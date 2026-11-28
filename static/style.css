@@ -357,7 +357,10 @@ ul, li {
 }
 .search-input:not(:placeholder-shown) ~ .search-clear { display: flex; }
 .search-clear svg { transform: translateX(1px); stroke-opacity: 0.72; }
-:root[data-theme="light"] .search-clear svg { stroke: url(#search-clear-light-gradient); }
+:root[data-theme="light"] .search-clear svg {
+  stroke: #294b80;
+  stroke: url(#search-clear-light-gradient) #294b80;
+}
 .search-clear:focus-visible { outline-offset: -3px; }
 
 .search-input::placeholder {
@@ -1921,7 +1924,7 @@ body.theme-transitioning .footer {
   :is(.history-del, .history-clear-all, .result-path) { opacity: 1; }
 }
 @media (forced-colors: active) {
-  .search-clear svg, :root[data-theme="light"] .search-clear svg { stroke: ButtonText; stroke-opacity: 1; }
+  .search-clear svg, :root[data-theme="light"] .search-clear svg { stroke: CanvasText; stroke-opacity: 1; }
   .toggle-row input[type="checkbox"] {
     position: static;
     width: 18px;

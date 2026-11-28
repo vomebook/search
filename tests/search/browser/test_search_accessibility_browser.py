@@ -1,4 +1,5 @@
 """Concrete search-UI keyboard/DOM accessibility regressions, not AT speech certification."""
+import base64
 import unittest
 from unittest import mock
 from tests.search.browser import test_paging_recovery as support
@@ -251,8 +252,11 @@ class SearchAccessibilityTests(unittest.TestCase):
                     self.assertEqual(icon.evaluate('n=>getComputedStyle(n).strokeOpacity'), '0.72')
                     self.assertEqual(path.evaluate('n=>getComputedStyle(n).strokeOpacity'), '0.72')
                     stroke = icon.evaluate('n=>getComputedStyle(n).stroke')
-                    self.assertEqual(stroke, 'rgb(196, 198, 207)' if theme == 'dark'
-                                     else 'url("#search-clear-light-gradient")')
+                    supports_fallback = page.evaluate("CSS.supports('stroke', 'url(#search-clear-light-gradient) #294b80')")
+                    expected_stroke = ('rgb(196, 198, 207)' if theme == 'dark' else
+                                       'url("#search-clear-light-gradient") rgb(41, 75, 128)' if supports_fallback else
+                                       'rgb(41, 75, 128)')
+                    self.assertEqual(stroke, expected_stroke)
                     contrast = minimum_contrast()
                     self.assertGreaterEqual(contrast, 3)
                     button.hover()
@@ -274,9 +278,14 @@ class SearchAccessibilityTests(unittest.TestCase):
                     try:
                         page.wait_for_function("matchMedia('(forced-colors: active)').matches")
                         wait_color_transitions()
-                        expected = page.evaluate("()=>{const n=document.createElement('span');n.style.color='ButtonText';document.body.append(n);const c=getComputedStyle(n).color;n.remove();return c}")
+                        canvas_text, canvas = page.evaluate("""()=>['CanvasText', 'Canvas'].map(color=>{
+                          const n=document.createElement('span');n.style.color=color;document.body.append(n);
+                          const value=getComputedStyle(n).color;n.remove();return value;
+                        })""")
+                        self.assertTrue(button.evaluate("n=>getComputedStyle(n).backgroundColor.endsWith(', 0)')"))
+                        self.assertEqual(search_box.evaluate('n=>getComputedStyle(n).backgroundColor'), canvas)
                         for node in (icon, path):
-                            self.assertEqual(node.evaluate('n=>getComputedStyle(n).stroke'), expected)
+                            self.assertEqual(node.evaluate('n=>getComputedStyle(n).stroke'), canvas_text)
                             self.assertEqual(node.evaluate('n=>getComputedStyle(n).strokeOpacity'), '1')
                         page.mouse.move(0, 0)
                         self.assertEqual(icon.evaluate('n=>getComputedStyle(n).strokeOpacity'), '1')
@@ -298,6 +307,58 @@ class SearchAccessibilityTests(unittest.TestCase):
             self.assertEqual(fixture.errors, [])
         finally:
             fixture.tearDown()
+
+    def test_clear_light_gradient_and_fallback_render_pixels(self):
+        page = self.page
+        page.mouse.move(0, 0)
+        page.evaluate('()=>{STATE.isDark=false;applyTheme()}')
+        button = page.get_by_role('button', name='清除搜索', exact=True)
+        icon = button.locator('svg')
+        gradient = icon.locator('linearGradient')
+        supports = page.evaluate("CSS.supports('stroke', 'url(#search-clear-light-gradient) #294b80')")
+
+        def pixels():
+            image = base64.b64encode(button.screenshot()).decode('ascii')
+            return page.evaluate("""image=>new Promise((resolve,reject)=>{
+              const img=new Image();img.onload=()=>{
+                const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
+                const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+                resolve(Array.from(ctx.getImageData(0,0,img.width,img.height).data));
+              };img.onerror=reject;img.src='data:image/png;base64,'+image;
+            })""", image)
+
+        def difference(a, b):
+            return sum(abs(a[i+j]-b[i+j]) for i in range(0, len(a), 4) for j in range(3))
+
+        normal = pixels()
+        gradient.evaluate("n=>n.id='missing-search-clear-gradient'")
+        missing = pixels()
+        icon.evaluate("n=>n.style.stroke='#294b80'")
+        solid = pixels()
+        icon.evaluate("n=>n.style.visibility='hidden'")
+        blank = pixels()
+        self.assertGreater(difference(missing, blank), 500)
+        self.assertLessEqual(difference(missing, solid), 3)
+        if supports:
+            self.assertGreater(difference(normal, solid), 30)
+        icon.evaluate("n=>{n.style.visibility='';n.style.stroke='none'}")
+        self.assertLessEqual(difference(pixels(), blank), 3)  # Negative control.
+
+        # Remove only the unsupported URL/fallback declaration before parsing.
+        css = page.evaluate("""async()=>{
+          const link=document.querySelector('link[rel=stylesheet][href*=\"style.css\"]');
+          return await (await fetch(link.href)).text();
+        }""")
+        declaration = '  stroke: url(#search-clear-light-gradient) #294b80;\n'
+        self.assertEqual(css.count(declaration), 1)
+        icon.evaluate("n=>n.style.stroke=''")
+        gradient.evaluate("n=>n.id='search-clear-light-gradient'")
+        page.evaluate("""css=>{
+          const link=document.querySelector('link[rel=stylesheet][href*=\"style.css\"]');
+          const style=document.createElement('style');style.textContent=css;link.replaceWith(style);
+        }""", css.replace(declaration, '', 1))
+        self.assertEqual(icon.evaluate('n=>getComputedStyle(n).stroke'), 'rgb(41, 75, 128)')
+        self.assertLessEqual(difference(pixels(), solid), 3)
 
     def test_clear_mouse_and_touch_preserve_existing_focus_at_desktop_and_mobile_widths(self):
         fixture = self.new_touch_fixture()
