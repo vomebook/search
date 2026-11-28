@@ -172,6 +172,60 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertTrue(page.locator('#search-clear').is_hidden())
         self.assertEqual(page.get_by_role('button', name='清除搜索', exact=True).count(), 0)
 
+    def test_clear_icon_appearance_and_hitbox_in_themes_and_forced_colors(self):
+        page = self.page
+        button = page.get_by_role('button', name='清除搜索', exact=True)
+        icon = button.locator('svg')
+        self.assertEqual(button.get_attribute('type'), 'button')
+        self.assertEqual(button.get_attribute('aria-controls'), 'search-input')
+        self.assertEqual(icon.get_attribute('aria-hidden'), 'true')
+        self.assertEqual(icon.get_attribute('focusable'), 'false')
+        self.assertEqual(icon.locator('path').count(), 1)
+        self.assertEqual(icon.locator('path').get_attribute('d'),
+                         'M3.625 3.625L10.375 10.375M10.375 3.625L3.625 10.375')
+        self.assertEqual(icon.locator('circle').count(), 0)
+        for width in (1280, 390):
+            page.set_viewport_size(dict(width=width, height=800))
+            for theme in ('dark', 'light'):
+                with self.subTest(width=width, theme=theme):
+                    page.evaluate("dark=>{STATE.isDark=dark;applyTheme()}", theme == 'dark')
+                    box, graphic = button.bounding_box(), icon.bounding_box()
+                    self.assertEqual((box['width'], box['height']), (34, 34))
+                    self.assertEqual((graphic['width'], graphic['height']), (14, 14))
+                    self.assertAlmostEqual(graphic['x'] + 7, box['x'] + 18, delta=0.01)
+                    self.assertAlmostEqual(graphic['y'] + 7, box['y'] + 17, delta=0.01)
+                    self.assertEqual(button.evaluate('n=>getComputedStyle(n).backgroundColor'), 'rgba(0, 0, 0, 0)')
+                    stroke = icon.evaluate('n=>getComputedStyle(n).stroke')
+                    self.assertEqual(stroke, 'rgb(255, 255, 255)' if theme == 'dark'
+                                     else 'url("#search-clear-light-gradient")')
+                    button.hover()
+                    self.assertEqual(icon.evaluate('n=>getComputedStyle(n).stroke'), stroke)
+                    self.assertEqual(button.evaluate('n=>getComputedStyle(n).backgroundColor'), 'rgba(0, 0, 0, 0)')
+                    def wait_color_transitions():
+                        page.wait_for_function("""() => {
+                          const nodes = ['.search-box', '#search-clear', '#search-clear svg', '#search-clear path']
+                            .map(selector => document.querySelector(selector)).filter(Boolean);
+                          for (const node of nodes) { void getComputedStyle(node).stroke; void getComputedStyle(node).color; }
+                          return nodes.every(node => node.getAnimations().every(animation =>
+                            !['color', 'stroke', 'all'].includes(animation.transitionProperty) ||
+                            !['running', 'pending'].includes(animation.playState)));
+                        }""")
+                    page.emulate_media(forced_colors='active')
+                    try:
+                        page.wait_for_function("matchMedia('(forced-colors: active)').matches")
+                        wait_color_transitions()
+                        expected = page.evaluate("()=>{const n=document.createElement('span');n.style.color='ButtonText';document.body.append(n);const c=getComputedStyle(n).color;n.remove();return c}")
+                        self.assertEqual(icon.evaluate('n=>getComputedStyle(n).stroke'), expected)
+                        self.assertEqual(icon.locator('path').evaluate('n=>getComputedStyle(n).stroke'), expected)
+                        page.locator('#search-input').focus()
+                        page.keyboard.press('Tab')
+                        self.assertTrue(button.evaluate('n=>n===document.activeElement'))
+                        self.assertNotEqual(button.evaluate('n=>getComputedStyle(n).outlineStyle'), 'none')
+                    finally:
+                        page.emulate_media(forced_colors='none')
+                        page.wait_for_function("matchMedia('(forced-colors: none)').matches")
+                        wait_color_transitions()
+
     def test_clear_mouse_and_touch_preserve_existing_focus_at_desktop_and_mobile_widths(self):
         fixture = support.PagingRecoveryTests()
         new_context = fixture.browser.new_context
@@ -377,7 +431,12 @@ class SearchAccessibilityTests(unittest.TestCase):
         field = page.get_by_role('searchbox', name='搜索文件', exact=True)
         field.focus()
         field.dispatch_event('compositionstart')
-        field.fill('正在输入')
+        field.evaluate("""node => {
+          node.value = '正在输入';
+          node.dispatchEvent(new InputEvent('input', {bubbles:true, isComposing:true,
+            inputType:'insertCompositionText', data:'正在输入'}));
+        }""")
+        self.assertTrue(page.evaluate('searchComposing'))
         page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
         page.get_by_role('button', name='清除搜索', exact=True).click()
         self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
@@ -442,7 +501,11 @@ class SearchAccessibilityTests(unittest.TestCase):
             field = page.locator('#search-input')
             field.focus()
             field.dispatch_event('compositionstart')
-            field.fill('startup draft')
+            field.evaluate("""node => {
+              node.value = 'startup draft';
+              node.dispatchEvent(new InputEvent('input', {bubbles:true, isComposing:true,
+                inputType:'insertCompositionText', data:'startup draft'}));
+            }""")
             self.assertTrue(page.evaluate("document.querySelector('#search-input')._earlySearchInput.composing"))
             page.get_by_role('button', name='清除搜索', exact=True).click()
             self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
