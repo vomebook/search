@@ -172,52 +172,115 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertTrue(page.locator('#search-clear').is_hidden())
         self.assertEqual(page.get_by_role('button', name='清除搜索', exact=True).count(), 0)
 
-    def test_clear_icon_appearance_and_hitbox_in_themes_and_forced_colors(self):
-        page = self.page
+    def new_touch_fixture(self):
+        fixture = support.PagingRecoveryTests()
+        new_context = fixture.browser.new_context
+        options = {'has_touch': True}
+        # Firefox supports touch emulation but not Playwright's is_mobile option.
+        if fixture.browser.browser_type.name != 'firefox':
+            options['is_mobile'] = True
+        with mock.patch.object(fixture.browser, 'new_context', side_effect=lambda *args, **kwargs:
+                               new_context(*args, **{**kwargs, **options})):
+            fixture.setUp()
+        return fixture
+
+    def assert_clear_icon_appearance(self, page, widths):
         button = page.get_by_role('button', name='清除搜索', exact=True)
+        field = page.locator('#search-input')
+        search_box = page.locator('.search-box')
         icon = button.locator('svg')
+        path = icon.locator('path')
         self.assertEqual(button.get_attribute('type'), 'button')
         self.assertEqual(button.get_attribute('aria-controls'), 'search-input')
+        self.assertTrue(button.evaluate('n=>n.previousElementSibling.id === "search-input"'))
+        self.assertEqual(icon.get_attribute('viewBox'), '0 0 14 14')
         self.assertEqual(icon.get_attribute('aria-hidden'), 'true')
         self.assertEqual(icon.get_attribute('focusable'), 'false')
-        self.assertEqual(icon.locator('path').count(), 1)
-        self.assertEqual(icon.locator('path').get_attribute('d'),
+        self.assertEqual(path.count(), 1)
+        self.assertEqual(path.get_attribute('d'),
                          'M3.625 3.625L10.375 10.375M10.375 3.625L3.625 10.375')
         self.assertEqual(icon.locator('circle').count(), 0)
-        for width in (1280, 390):
+        self.assertEqual(icon.locator('stop').evaluate_all(
+            'nodes=>nodes.map(n=>getComputedStyle(n).stopColor)'), ['rgb(53, 100, 157)', 'rgb(41, 75, 128)'])
+
+        def wait_color_transitions():
+            page.wait_for_function("""() => {
+              const nodes = ['.search-box', '#search-clear', '#search-clear svg', '#search-clear path']
+                .map(selector => document.querySelector(selector)).filter(Boolean);
+              for (const node of nodes) { void getComputedStyle(node).stroke; void getComputedStyle(node).color; }
+              return nodes.every(node => node.getAnimations().every(animation =>
+                !['color', 'stroke', 'stroke-opacity', 'all'].includes(animation.transitionProperty) ||
+                !['running', 'pending'].includes(animation.playState)));
+            }""")
+
+        def minimum_contrast():
+            # Compare the composited stroke endpoints with the actual search field background.
+            return icon.evaluate("""n=>{
+              const rgb = color => color.match(/[\\d.]+/g).slice(0, 3).map(Number);
+              const luminance = color => color.map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)
+                .reduce((sum,v,i)=>sum+v*[0.2126,0.7152,0.0722][i],0);
+              const style = getComputedStyle(n), alpha = Number(style.strokeOpacity);
+              const bg = rgb(getComputedStyle(n.closest('.search-box')).backgroundColor);
+              const colors = style.stroke.startsWith('url(')
+                ? Array.from(n.querySelectorAll('stop'), stop=>getComputedStyle(stop).stopColor) : [style.stroke];
+              return Math.min(...colors.map(color=>{
+                const fg = rgb(color).map((v,i)=>v*alpha+bg[i]*(1-alpha));
+                const a = luminance(fg), b = luminance(bg);
+                return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+              }));
+            }""")
+
+        for width in widths:
             page.set_viewport_size(dict(width=width, height=800))
             for theme in ('dark', 'light'):
-                with self.subTest(width=width, theme=theme):
+                with self.subTest(width=width, theme=theme, touch=page.context != self.page.context):
+                    page.mouse.move(0, 0)
                     page.evaluate("dark=>{STATE.isDark=dark;applyTheme()}", theme == 'dark')
-                    box, graphic = button.bounding_box(), icon.bounding_box()
+                    wait_color_transitions()
+                    box, graphic, input_box, outer = (node.bounding_box() for node in (button, icon, field, search_box))
                     self.assertEqual((box['width'], box['height']), (34, 34))
                     self.assertEqual((graphic['width'], graphic['height']), (14, 14))
+                    self.assertAlmostEqual(box['x'], input_box['x'] + input_box['width'], delta=0.01)
+                    self.assertGreaterEqual(box['x'], outer['x'])
+                    self.assertLessEqual(box['x'] + box['width'], outer['x'] + outer['width'])
                     self.assertAlmostEqual(graphic['x'] + 7, box['x'] + 18, delta=0.01)
                     self.assertAlmostEqual(graphic['y'] + 7, box['y'] + 17, delta=0.01)
                     self.assertEqual(button.evaluate('n=>getComputedStyle(n).backgroundColor'), 'rgba(0, 0, 0, 0)')
+                    self.assertEqual(icon.evaluate('n=>getComputedStyle(n).strokeWidth'), '1.5px')
+                    self.assertEqual(icon.evaluate('n=>getComputedStyle(n).opacity'), '1')
+                    self.assertEqual(icon.evaluate('n=>getComputedStyle(n).strokeOpacity'), '0.72')
+                    self.assertEqual(path.evaluate('n=>getComputedStyle(n).strokeOpacity'), '0.72')
                     stroke = icon.evaluate('n=>getComputedStyle(n).stroke')
-                    self.assertEqual(stroke, 'rgb(255, 255, 255)' if theme == 'dark'
+                    self.assertEqual(stroke, 'rgb(196, 198, 207)' if theme == 'dark'
                                      else 'url("#search-clear-light-gradient")')
+                    contrast = minimum_contrast()
+                    self.assertGreaterEqual(contrast, 3)
                     button.hover()
+                    hover_opacity = '0.72'
+                    page.wait_for_function("""opacity => ['#search-clear svg', '#search-clear path']
+                      .every(s => getComputedStyle(document.querySelector(s)).strokeOpacity === opacity)""", arg=hover_opacity)
                     self.assertEqual(icon.evaluate('n=>getComputedStyle(n).stroke'), stroke)
+                    self.assertEqual(icon.evaluate('n=>getComputedStyle(n).strokeOpacity'), hover_opacity)
+                    self.assertEqual(path.evaluate('n=>getComputedStyle(n).strokeOpacity'), hover_opacity)
                     self.assertEqual(button.evaluate('n=>getComputedStyle(n).backgroundColor'), 'rgba(0, 0, 0, 0)')
-                    def wait_color_transitions():
-                        page.wait_for_function("""() => {
-                          const nodes = ['.search-box', '#search-clear', '#search-clear svg', '#search-clear path']
-                            .map(selector => document.querySelector(selector)).filter(Boolean);
-                          for (const node of nodes) { void getComputedStyle(node).stroke; void getComputedStyle(node).color; }
-                          return nodes.every(node => node.getAnimations().every(animation =>
-                            !['color', 'stroke', 'all'].includes(animation.transitionProperty) ||
-                            !['running', 'pending'].includes(animation.playState)));
-                        }""")
+                    for before, node in zip((box, graphic, input_box, outer), (button, icon, field, search_box)):
+                        after = node.bounding_box()
+                        for key in ('x', 'y', 'width', 'height'):
+                            self.assertAlmostEqual(after[key], before[key], delta=0.01)
+                    hover_contrast = minimum_contrast()
+                    self.assertGreaterEqual(hover_contrast, 3)
+                    self.assertAlmostEqual(hover_contrast, contrast)
                     page.emulate_media(forced_colors='active')
                     try:
                         page.wait_for_function("matchMedia('(forced-colors: active)').matches")
                         wait_color_transitions()
                         expected = page.evaluate("()=>{const n=document.createElement('span');n.style.color='ButtonText';document.body.append(n);const c=getComputedStyle(n).color;n.remove();return c}")
-                        self.assertEqual(icon.evaluate('n=>getComputedStyle(n).stroke'), expected)
-                        self.assertEqual(icon.locator('path').evaluate('n=>getComputedStyle(n).stroke'), expected)
-                        page.locator('#search-input').focus()
+                        for node in (icon, path):
+                            self.assertEqual(node.evaluate('n=>getComputedStyle(n).stroke'), expected)
+                            self.assertEqual(node.evaluate('n=>getComputedStyle(n).strokeOpacity'), '1')
+                        page.mouse.move(0, 0)
+                        self.assertEqual(icon.evaluate('n=>getComputedStyle(n).strokeOpacity'), '1')
+                        field.focus()
                         page.keyboard.press('Tab')
                         self.assertTrue(button.evaluate('n=>n===document.activeElement'))
                         self.assertNotEqual(button.evaluate('n=>getComputedStyle(n).outlineStyle'), 'none')
@@ -226,12 +289,18 @@ class SearchAccessibilityTests(unittest.TestCase):
                         page.wait_for_function("matchMedia('(forced-colors: none)').matches")
                         wait_color_transitions()
 
+    def test_clear_icon_appearance_and_hitbox_in_themes_and_forced_colors(self):
+        self.assert_clear_icon_appearance(self.page, (1280, 390))
+        fixture = self.new_touch_fixture()
+        try:
+            fixture.page.emulate_media(reduced_motion='reduce')
+            self.assert_clear_icon_appearance(fixture.page, (390,))
+            self.assertEqual(fixture.errors, [])
+        finally:
+            fixture.tearDown()
+
     def test_clear_mouse_and_touch_preserve_existing_focus_at_desktop_and_mobile_widths(self):
-        fixture = support.PagingRecoveryTests()
-        new_context = fixture.browser.new_context
-        with mock.patch.object(fixture.browser, 'new_context', side_effect=lambda *args, **kwargs:
-                               new_context(*args, **{**kwargs, 'has_touch': True, 'is_mobile': True})):
-            fixture.setUp()
+        fixture = self.new_touch_fixture()
         try:
             for page, kind in ((self.page, 'mouse'), (fixture.page, 'touch')):
                 self.instrument_clear(page)
