@@ -458,7 +458,7 @@ class ReaderReloadSearchDocumentCases:
         self.assertEqual(self.page.url, search_url)
         assert_preserved_history(-1)
 
-    def test_return_response_does_not_steal_new_user_focus(self):
+    def assert_return_response_does_not_steal_focus(self, expected_focus):
         self.page.locator('#search-input').focus()
         # Stay at the top: scrolling saves a usable viewport preview, allowing
         # restoration to finish before the held validation response arrives.
@@ -469,13 +469,25 @@ class ReaderReloadSearchDocumentCases:
         self.page.locator('#search-input').wait_for(state='visible')
         self.page.wait_for_function('window.__returnHeld === true && STATE.isLoading')
         self.assertIsNotNone(self.page.evaluate('window.__arrivalHandoff'))
+        expected_url = self.page.url
         # Move focus with real keyboard input while keeping the route/view
         # unchanged: route invalidation must not hide a focus cancellation bug.
         search = self.page.locator('#search-input')
         search.click()
-        search.press('Tab')
-        self.assertEqual(self.page.evaluate('document.activeElement.id'), 'settings-btn')
-        expected_url = self.page.url
+        self.assertEqual(self.page.evaluate('document.activeElement.id'), 'search-input')
+        self.page.keyboard.press('Tab')
+        self.assertEqual(self.page.evaluate('document.activeElement.id'), 'search-clear')
+        if expected_focus == 'settings-btn':
+            self.page.keyboard.press('Tab')
+            self.assertEqual(self.page.evaluate('document.activeElement.id'), 'settings-btn')
+        self.assertEqual(self.page.url, expected_url)
+        self.assertTrue(self.page.evaluate('window.__returnHeld === true && !window.__returnReleased && STATE.isLoading'))
+        # Detect even a transient focus steal, not just the final active element.
+        self.page.evaluate('''() => {
+          window.__returnFocusEvents = [];
+          document.addEventListener('focusin', event =>
+            window.__returnFocusEvents.push(event.target.id || event.target.tagName), true);
+        }''')
         self.page.evaluate('window.__releaseReturn()')
         self.page.wait_for_function('window.__returnReleased === true')
         self.wait_search('paging')
@@ -484,8 +496,15 @@ class ReaderReloadSearchDocumentCases:
         self.assertEqual(search.input_value(), 'paging')
         self.assertEqual(self.page.url, expected_url)
         self.assertEqual(self.page.evaluate('STATE.query'), 'paging')
-        self.assertEqual(self.page.evaluate('document.activeElement.id'), 'settings-btn')
+        self.assertEqual(self.page.evaluate('document.activeElement.id'), expected_focus)
+        self.assertEqual(self.page.evaluate('window.__returnFocusEvents'), [])
         self.assertEqual(self.page.locator('iframe.reader-overlay').count(), 0)
+
+    def test_return_response_does_not_steal_new_user_focus(self):
+        self.assert_return_response_does_not_steal_focus('settings-btn')
+
+    def test_return_response_does_not_steal_clear_button_focus(self):
+        self.assert_return_response_does_not_steal_focus('search-clear')
 
     def test_controlled_worker_cache_fallback_preserves_reader_back(self):
         self.page.wait_for_function('navigator.serviceWorker.controller !== null')
