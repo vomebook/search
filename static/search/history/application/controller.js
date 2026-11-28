@@ -12,6 +12,13 @@
       list.unshift(q);
       store.save(list);
     }
+    /** @param {string} query */
+    function refreshDropdown(query) {
+      if (!query || !deps.recordHistory()) return;
+      const { historyDropdown, searchBox } = elements();
+      if (historyDropdown.style.display === 'none' || !searchBox.contains(document.activeElement)) return;
+      renderDropdown();
+    }
     function renderDropdown() {
       const { historyDropdown } = elements();
       if (!historyDropdown) return;
@@ -45,6 +52,12 @@
       if (restoreFocus) searchInput.focus({ preventScroll: true });
       historyDropdown.style.display = "none";
     }
+    /** @param {FocusEvent} event */
+    function onSearchFocus(event) {
+      const previous = /** @type {HTMLElement | null} */ (event.relatedTarget);
+      if (previous?.dataset.restoringFocus === 'true' && elements().historyDropdown.style.display === 'none') return;
+      renderDropdown();
+    }
     function setupSearchHistory() {
       const { searchInput, searchBox, historyDropdown } = elements();
       /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -58,7 +71,8 @@
           if (!hovering && !searchBox.contains(document.activeElement)) hideSearchHistory();
         }, 150);
       };
-      searchInput.addEventListener('focus', renderDropdown);
+      // Only an activation's focus return preserves a dismissed menu; Shift+Tab opens it.
+      searchInput.addEventListener('focus', onSearchFocus);
       searchBox.addEventListener('focusout', scheduleHide);
       historyDropdown.addEventListener('mouseenter', () => { hovering = true; });
       historyDropdown.addEventListener('mouseleave', () => { hovering = false; clearTimeout(pressTimer); scheduleHide(); });
@@ -117,7 +131,7 @@
       store.save(list);
       renderDropdown();
     }
-    return { addHistoryItem, renderDropdown, hideSearchHistory, setupSearchHistory };
+    return { addHistoryItem, renderDropdown, refreshDropdown, hideSearchHistory, setupSearchHistory };
   }
   globalThis.VoiceOfMLSearchHistory = { create };
 })();

@@ -13,7 +13,8 @@ interface VoiceOfMLSearchHistoryDependencies {
 declare var VoiceOfMLSearchHistoryStore: {create(storage: () => Storage): VoiceOfMLSearchHistoryStorePort};
 declare var VoiceOfMLSearchHistory: {create(deps: VoiceOfMLSearchHistoryDependencies): {
   addHistoryItem(query: string): void;
-  renderDropdown(): void; hideSearchHistory(restoreFocus?: boolean): void; setupSearchHistory(): void;
+  renderDropdown(): void; refreshDropdown(query: string): void;
+  hideSearchHistory(restoreFocus?: boolean): void; setupSearchHistory(): void;
 }};
 interface VoiceOfMLQuotationState {
   timer: ReturnType<typeof setTimeout> | null;

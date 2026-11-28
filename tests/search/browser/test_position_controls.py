@@ -226,7 +226,7 @@ class PositionControlTests(unittest.TestCase):
         self.page.evaluate("STATE.query='paging-other';doSearch()")
         self.page.wait_for_function('!STATE.isLoading')
         self.assertTrue(self.page.locator('#return-to-position-btn').is_hidden())
-        self.page.evaluate('DOM.searchInput.focus();renderDropdown()')
+        self.page.evaluate('DOM.searchInput.focus();getSearchHistoryController().renderDropdown()')
         self.page.locator('.history-item[data-query="paging-ui"]').click()
         self.wait_position(95000)
         self.page.locator('#search-input').press('Enter')

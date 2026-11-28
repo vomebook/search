@@ -679,7 +679,6 @@ function saveStoredExtensionFilters() {
 
 /** @param {string} q */
 function addHistoryItem(q) { getSearchHistoryController().addHistoryItem(q); }
-function renderDropdown() { getSearchHistoryController().renderDropdown(); }
 function hideSearchHistory(restoreFocus = false) { getSearchHistoryController().hideSearchHistory(restoreFocus); }
 function setupSearchHistory() { getSearchHistoryController().setupSearchHistory(); }
 
@@ -1298,7 +1297,8 @@ function cacheDOM() {
 
 function syncSearchInputState() {
   if (!DOM.searchInput) return;
-  const hasQuery = !!DOM.searchInput.value.trim();
+  const hasQuery = !!DOM.searchInput.value;
+  if (!hasQuery && document.activeElement?.id === "search-clear") DOM.searchInput.focus({ preventScroll: true });
   DOM.searchInput.dataset.hasQuery = hasQuery ? "true" : "false";
   DOM.searchBox?.classList.toggle("has-query", hasQuery);
 }
@@ -2647,7 +2647,7 @@ function submitSearchQuery(query, { restore = false, record = false, refreshHist
   STATE.page = 1;
   if (clearResults) { STATE.results = []; keyboardResultIndex = -1; }
   if (record) addHistoryItem(query);
-  if (refreshHistory) renderDropdown();
+  if (refreshHistory) getSearchHistoryController().refreshDropdown(query);
   // Publish the current route before the request settles. Reader return URLs
   // and browser session recovery must not capture the previous query.
   syncStateToURL();
