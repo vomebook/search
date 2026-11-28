@@ -242,8 +242,12 @@ test("fresh first-page results use bounded entrance motion", () => {
 test("search clear control follows the query state", () => {
   assert.match(app, /function syncSearchInputState\(\)/);
   assert.match(app, /DOM\.searchBox\?\.classList\.toggle\("has-query", hasQuery\)/);
-  assert.match(css, /\.search-input::\-webkit-search-cancel-button \{ opacity: 0 !important; pointer-events: none !important;/);
-  assert.match(css, /\.search-box\.has-query \.search-input::\-webkit-search-cancel-button \{ opacity: 1 !important; pointer-events: auto !important;/);
+  assert.match(html, /<button type="button" id="search-clear" class="search-clear" aria-label="清除搜索" aria-controls="search-input"/);
+  assert.match(html, /input\.dispatchEvent\(new Event\("input", \{ bubbles: true \}\)\)/);
+  assert.match(css, /\.search-input::\-webkit-search-cancel-button \{ -webkit-appearance: none;/);
+  assert.match(css, /\.search-input:not\(:placeholder-shown\) ~ \.search-clear \{ display: flex;/);
+  assert.match(app, /getSearchHistoryController\(\)\.refreshDropdown\(query\)/);
+  assert.match(app, /document\.activeElement\?\.id === "search-clear"/);
 });
 test("result actions use equal desktop heights and compact mobile column", () => {
   assert.doesNotMatch(resultRows, /class="result-summary"/);

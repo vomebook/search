@@ -1,5 +1,6 @@
 """Concrete search-UI keyboard/DOM accessibility regressions, not AT speech certification."""
 import unittest
+from unittest import mock
 from tests.search.browser import test_paging_recovery as support
 
 
@@ -147,6 +148,324 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').count(), 1)
         self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').get_attribute('data-path'), 'new')
         self.assertTrue(toggle.is_disabled())
+
+    def instrument_clear(self, page):
+        page.evaluate('''() => {
+          saveHistory(['remembered']);
+          window.clearInputs = []; window.clearSubmissions = []; window.clearPointers = [];
+          DOM.searchInput.addEventListener('input', event => clearInputs.push({value:event.target.value, bubbles:event.bubbles}));
+          document.querySelector('#search-clear').addEventListener('pointerdown', event =>
+            clearPointers.push({type:event.pointerType, trusted:event.isTrusted}));
+          const original = submitSearchQuery;
+          submitSearchQuery = (...args) => { clearSubmissions.push(args[0]); return original(...args); };
+        }''')
+
+    def assert_clear_settled(self, page):
+        page.wait_for_function("STATE.query === '' && searchTimer === null", timeout=10000)
+        page.wait_for_timeout(300)  # Catch a duplicate debounce or a delayed history reopening.
+        self.assertEqual(page.evaluate('clearSubmissions'), [''])
+        self.assertEqual(page.evaluate('clearInputs'), [dict(value='', bubbles=True)])
+        self.assertEqual(page.evaluate('''() => {
+          const url = new URL(location.href);
+          return new URLSearchParams(url.hash.includes('?') ? url.hash.split('?')[1] : url.search).get('q');
+        }'''), None)
+        self.assertTrue(page.locator('#search-clear').is_hidden())
+        self.assertEqual(page.get_by_role('button', name='清除搜索', exact=True).count(), 0)
+
+    def test_clear_mouse_and_touch_preserve_existing_focus_at_desktop_and_mobile_widths(self):
+        fixture = support.PagingRecoveryTests()
+        new_context = fixture.browser.new_context
+        with mock.patch.object(fixture.browser, 'new_context', side_effect=lambda *args, **kwargs:
+                               new_context(*args, **{**kwargs, 'has_touch': True, 'is_mobile': True})):
+            fixture.setUp()
+        try:
+            for page, kind in ((self.page, 'mouse'), (fixture.page, 'touch')):
+                self.instrument_clear(page)
+                for width in (1280, 390):
+                    page.set_viewport_size(dict(width=width, height=800))
+                    for focused in (False, True):
+                        with self.subTest(kind=kind, width=width, focused=focused):
+                            field = page.get_by_role('searchbox', name='搜索文件', exact=True)
+                            query = f'paging-clear-{kind}-{width}-{focused}'
+                            field.fill(query)
+                            page.wait_for_function('q => STATE.query === q && !STATE.isLoading', arg=query)
+                            field.focus()
+                            self.assertTrue(page.locator('#search-history-dropdown').is_visible())
+                            if not focused:
+                                page.locator('#theme-btn').focus()
+                                page.wait_for_timeout(180)
+                                self.assertTrue(page.locator('#search-history-dropdown').is_hidden())
+                            page.evaluate('clearInputs.length=0; clearSubmissions.length=0; clearPointers.length=0')
+                            button = page.get_by_role('button', name='清除搜索', exact=True)
+                            box = button.bounding_box()
+                            self.assertIsNotNone(box)
+                            self.assertGreaterEqual(box['x'], 0)
+                            self.assertLessEqual(box['x'] + box['width'], width)
+                            if kind == 'touch':
+                                button.tap()
+                            else:
+                                button.click()
+                            self.assertEqual(field.input_value(), '')
+                            self.assertEqual(page.evaluate('document.activeElement.id'),
+                                             'search-input' if focused else 'theme-btn')
+                            self.assertEqual(page.evaluate('clearPointers'), [dict(type=kind, trusted=True)])
+                            self.assert_clear_settled(page)
+                            self.assertEqual(page.locator('#search-history-dropdown').is_visible(), focused)
+            self.assertEqual(fixture.errors, [])
+        finally:
+            fixture.tearDown()
+
+    def test_clear_keyboard_accessible_name_focus_and_assistive_activation(self):
+        page = self.page
+        self.instrument_clear(page)
+        field = page.get_by_role('searchbox', name='搜索文件', exact=True)
+        for width in (1280, 390):
+            page.set_viewport_size(dict(width=width, height=800))
+            for key in ('Enter', 'Space'):
+                with self.subTest(width=width, key=key):
+                    query = f'paging-key-{width}-{key}'
+                    field.fill(query)
+                    page.wait_for_function('q => STATE.query === q && !STATE.isLoading', arg=query)
+                    field.focus()
+                    page.keyboard.press('Tab')
+                    button = page.get_by_role('button', name='清除搜索', exact=True)
+                    self.assertTrue(button.evaluate('node => node === document.activeElement'))
+                    self.assertNotEqual(button.evaluate('node => getComputedStyle(node).outlineStyle'), 'none')
+                    page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
+                    page.keyboard.press(key)
+                    self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+                    self.assert_clear_settled(page)
+                    self.assertTrue(page.locator('#search-history-dropdown').is_visible())
+            # Whitespace is still editable content and must be clearable.
+            field.fill('   ')
+            self.assertTrue(page.get_by_role('button', name='清除搜索', exact=True).is_visible())
+            page.locator('#theme-btn').focus()
+            page.wait_for_timeout(180)
+            page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
+            # A detail=0 DOM activation models the accessibility click path, not AT speech.
+            page.get_by_role('button', name='清除搜索', exact=True).evaluate('node => node.click()')
+            self.assertEqual(page.evaluate('document.activeElement.id'), 'theme-btn')
+            self.assert_clear_settled(page)
+            self.assertTrue(page.locator('#search-history-dropdown').is_hidden())
+
+    def test_shift_tab_from_clear_is_a_normal_history_focus(self):
+        page = self.page
+        self.instrument_clear(page)
+        field = page.locator('#search-input')
+        field.blur()
+        field.focus()
+        self.assertTrue(page.locator('#search-history-dropdown').is_visible())
+        page.keyboard.press('Escape')
+        self.assertTrue(page.locator('#search-history-dropdown').is_hidden())
+        page.keyboard.press('Tab')
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'search-clear')
+        page.keyboard.press('Shift+Tab')
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+        self.assertTrue(page.locator('#search-history-dropdown').is_visible())
+
+    def test_clear_does_not_destroy_focused_history_footer(self):
+        page = self.page
+        self.instrument_clear(page)
+        page.locator('#search-input').focus()
+        footer = page.get_by_role('button', name='清空历史', exact=True)
+        footer.focus()
+        page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
+        page.get_by_role('button', name='清除搜索', exact=True).click()
+        self.assertTrue(footer.evaluate('node => node === document.activeElement'))
+        self.assert_clear_settled(page)
+        self.assertTrue(footer.evaluate('node => node === document.activeElement'))
+        self.assertEqual(page.evaluate('searchHistoryStore.get()'), ['remembered'])
+
+    def test_programmatic_clear_moves_focus_from_disappearing_button(self):
+        page = self.page
+        self.instrument_clear(page)
+        field = page.locator('#search-input')
+        for mode in ('escape', 'route'):
+            with self.subTest(mode=mode):
+                query = 'paging-programmatic-' + mode
+                field.fill(query)
+                page.wait_for_function('q => STATE.query === q && !STATE.isLoading', arg=query)
+                field.focus()
+                page.keyboard.press('Escape')  # Dismiss history without changing the query.
+                page.keyboard.press('Tab')
+                self.assertEqual(page.evaluate('document.activeElement.id'), 'search-clear')
+                if mode == 'escape':
+                    page.evaluate('STATE.leftSidebarOpen=false; STATE.rightSidebarOpen=false; updateSidebarVisibility()')
+                    page.keyboard.press('Escape')
+                else:
+                    page.evaluate("""() => {
+                      const url = new URL(location.href);
+                      if (url.hash.includes('?')) {
+                        const [path, query] = url.hash.split('?');
+                        const params = new URLSearchParams(query); params.delete('q');
+                        url.hash = path + (params.toString() ? '?' + params : '');
+                      } else url.searchParams.delete('q');
+                      history.replaceState(null, '', url); ROUTER.apply();
+                    }""")
+                page.wait_for_function("DOM.searchInput.value === '' && STATE.query === ''", timeout=5000)
+                self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+                self.assertTrue(page.locator('#search-clear').is_hidden())
+
+    def test_clear_keyboard_does_not_restore_a_focused_history_row(self):
+        page = self.page
+        self.instrument_clear(page)
+        field = page.locator('#search-input')
+        field.blur()
+        field.focus()
+        page.keyboard.press('ArrowDown')
+        self.assertTrue(page.get_by_role('button', name='搜索：remembered', exact=True).evaluate(
+            'node => node === document.activeElement'))
+        # Make the visible history stale to expose an unwanted focus restoration.
+        page.evaluate("saveHistory(['updated'])")
+        page.keyboard.press('Shift+Tab')
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'search-clear')
+        page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
+        page.keyboard.press('Enter')
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+        self.assert_clear_settled(page)
+        self.assertEqual(page.get_by_role('button', name='搜索：updated', exact=True).count(), 1)
+        self.assertTrue(page.locator('#search-history-dropdown').is_visible())
+
+    def test_clear_replaces_pending_debounce_without_submitting_the_stale_query(self):
+        page = self.page
+        self.instrument_clear(page)
+        # Fill and native button activation occur within one task, before the 100ms debounce.
+        page.evaluate('''() => {
+          const field = DOM.searchInput;
+          field.value = 'uncommitted draft';
+          field.dispatchEvent(new Event('input', {bubbles:true}));
+          document.querySelector('#search-clear').click();
+        }''')
+        page.wait_for_function("STATE.query === '' && searchTimer === null", timeout=10000)
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate('clearSubmissions'), [''])
+        self.assertEqual(page.evaluate('clearInputs'), [dict(value='uncommitted draft', bubbles=True),
+                                                        dict(value='', bubbles=True)])
+        self.assertTrue(page.locator('#search-clear').is_hidden())
+
+    def test_clear_respects_dismissed_history_for_mouse_and_keyboard(self):
+        page = self.page
+        self.instrument_clear(page)
+        field = page.get_by_role('searchbox', name='搜索文件', exact=True)
+        for method in ('mouse', 'keyboard'):
+            with self.subTest(method=method):
+                query = 'paging-dismiss-' + method
+                field.fill(query)
+                page.wait_for_function('q => STATE.query === q && !STATE.isLoading', arg=query)
+                field.blur()
+                field.focus()
+                self.assertTrue(page.locator('#search-history-dropdown').is_visible())
+                page.keyboard.press('Escape')
+                self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+                self.assertTrue(page.locator('#search-history-dropdown').is_hidden())
+                if method == 'keyboard':
+                    page.keyboard.press('Tab')
+                    self.assertEqual(page.evaluate('document.activeElement.id'), 'search-clear')
+                page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
+                if method == 'keyboard':
+                    page.keyboard.press('Enter')
+                else:
+                    page.get_by_role('button', name='清除搜索', exact=True).click()
+                self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+                self.assertTrue(page.locator('#search-history-dropdown').is_hidden())
+                self.assert_clear_settled(page)
+                self.assertTrue(page.locator('#search-history-dropdown').is_hidden())
+
+    def test_clear_during_composition_cancels_ime_and_submits_once(self):
+        page = self.page
+        self.instrument_clear(page)
+        field = page.get_by_role('searchbox', name='搜索文件', exact=True)
+        field.focus()
+        field.dispatch_event('compositionstart')
+        field.fill('正在输入')
+        page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
+        page.get_by_role('button', name='清除搜索', exact=True).click()
+        self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+        self.assertFalse(page.evaluate('searchComposing'))
+        # A late browser composition tail must not submit a second query.
+        field.dispatch_event('compositionend')
+        field.evaluate("node => node.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertFromComposition'}))")
+        page.wait_for_function("STATE.query === '' && searchTimer === null", timeout=10000)
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate('clearSubmissions'), [''])
+        self.assertEqual(page.evaluate('clearInputs'), [dict(value='', bubbles=True), dict(value='', bubbles=True)])
+        self.assertEqual(field.input_value(), '')
+        self.assertTrue(page.locator('#search-clear').is_hidden())
+        self.assertIsNone(page.evaluate('''() => {
+          const url = new URL(location.href);
+          return new URLSearchParams(url.hash.includes('?') ? url.hash.split('?')[1] : url.search).get('q');
+        }'''))
+
+    def test_clear_during_chromium_native_ime_does_not_leave_composition_stuck(self):
+        if self.fixture.browser.browser_type.name != 'chromium':
+            self.skipTest('CDP native IME requires Chromium')
+        page = self.page
+        self.instrument_clear(page)
+        field = page.locator('#search-input')
+        field.focus()
+        session = page.context.new_cdp_session(page)
+        try:
+            session.send('Input.imeSetComposition', {'text': '中文', 'selectionStart': 2, 'selectionEnd': 2})
+            self.assertTrue(page.evaluate('searchComposing'))
+            self.assertTrue(field.input_value().endswith('中文'))
+            page.evaluate('clearInputs.length=0; clearSubmissions.length=0')
+            page.get_by_role('button', name='清除搜索', exact=True).click()
+            self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+            self.assertFalse(page.evaluate('searchComposing'))
+            self.assert_clear_settled(page)
+            self.assertEqual(field.input_value(), '')
+            # A new deliberate edit remains usable after canceling the native IME.
+            field.fill('paging-after-ime')
+            page.wait_for_function("STATE.query === 'paging-after-ime' && !STATE.isLoading")
+            self.assertEqual(page.evaluate('clearSubmissions'), ['', 'paging-after-ime'])
+        finally:
+            session.detach()
+
+    def test_clear_before_controller_mount_preserves_startup_draft(self):
+        page = self.fixture.context.new_page()
+        errors, held = [], []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.add_init_script('''window.earlyInputEvents = [];
+        document.addEventListener('input', event => {
+          if (event.target.id === 'search-input') earlyInputEvents.push(event.target.value);
+        }, true);
+        document.addEventListener('DOMContentLoaded', () => {
+          window.earlySubmissions = [];
+          const original = submitSearchQuery;
+          submitSearchQuery = (...args) => { earlySubmissions.push(args[0]); return original(...args); };
+        });''')
+        page.route('**/static/reader-resources.js', lambda route: held.append(route))
+        try:
+            page.goto(self.page.url, wait_until='commit')
+            page.locator('#search-input').wait_for(state='visible')
+            page.wait_for_function("document.querySelector('#search-input')._earlySearchInput !== undefined")
+            field = page.locator('#search-input')
+            field.focus()
+            field.dispatch_event('compositionstart')
+            field.fill('startup draft')
+            self.assertTrue(page.evaluate("document.querySelector('#search-input')._earlySearchInput.composing"))
+            page.get_by_role('button', name='清除搜索', exact=True).click()
+            self.assertEqual(page.evaluate('document.activeElement.id'), 'search-input')
+            self.assertFalse(page.evaluate("document.querySelector('#search-input')._earlySearchInput.composing"))
+            self.assertEqual(page.evaluate('earlyInputEvents'), ['startup draft', ''])
+            self.assertEqual(field.input_value(), '')
+            self.assertTrue(page.evaluate("document.querySelector('#search-input')._earlySearchInput.dirty"))
+            self.assertTrue(held, 'parser-blocking resource was not intercepted')
+            held.pop().continue_()
+            page.wait_for_function("typeof routeInitialized !== 'undefined' && routeInitialized && STATE.query === '' && searchTimer === null", timeout=10000)
+            page.wait_for_timeout(300)
+            self.assertEqual(page.evaluate('earlySubmissions'), [''])
+            self.assertEqual(field.input_value(), '')
+            self.assertTrue(page.locator('#search-clear').is_hidden())
+            self.assertIsNone(page.evaluate('''() => {
+              const url = new URL(location.href);
+              return new URLSearchParams(url.hash.includes('?') ? url.hash.split('?')[1] : url.search).get('q');
+            }'''))
+            self.assertEqual(errors, [])
+        finally:
+            for route in held:
+                route.continue_()
+            page.close()
 
     def test_landmarks_names_and_skip_preserve_result_position(self):
         for role, name in [('searchbox', '搜索文件'), ('combobox', '排序:')]:

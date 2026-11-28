@@ -343,9 +343,23 @@ ul, li {
   background: transparent;
   min-width: 0;
 }
-/* Keep the native clear control available only for a non-empty query. */
-.search-input::-webkit-search-cancel-button { opacity: 0 !important; pointer-events: none !important; cursor: default; }
-.search-box.has-query .search-input::-webkit-search-cancel-button { opacity: 1 !important; pointer-events: auto !important; cursor: pointer; }
+/* Use a real button: the native cancel control focuses an unfocused editor. */
+.search-input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.search-clear {
+  display: none;
+  flex: 0 0 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--on-surface-variant);
+  font-size: 20px;
+  line-height: 1;
+}
+.search-input:not(:placeholder-shown) ~ .search-clear { display: flex; }
+.search-clear:hover { color: var(--on-surface); }
+.search-clear:focus-visible { outline-offset: -3px; }
 
 .search-input::placeholder {
   color: var(--on-surface-variant);

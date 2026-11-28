@@ -84,9 +84,31 @@ if (!document.hidden && navigator.onLine) {
              aria-label="搜索文件" aria-controls="results-list search-history-dropdown"
              placeholder="搜索 VoiceOfML 数据仓库..."
              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button type="button" id="search-clear" class="search-clear" aria-label="清除搜索" aria-controls="search-input" title="清除搜索">×</button>
       <script>
       (() => {
         const input = document.getElementById("search-input");
+        const clear = document.getElementById("search-clear");
+        let composing = false;
+        input.addEventListener("compositionstart", () => { composing = true; });
+        input.addEventListener("compositionend", () => { composing = false; });
+        // Pointer activation must not focus the editor or blur an already focused one.
+        for (const type of ["pointerdown", "mousedown"]) clear.addEventListener(type, event => {
+          if (event.button === 0) event.preventDefault();
+        });
+        clear.addEventListener("click", () => {
+          if (!input.value) return;
+          // Keyboard/AT activation may focus the button, which will disappear.
+          if (document.activeElement === clear) {
+            clear.dataset.restoringFocus = "true";
+            try { input.focus({ preventScroll: true }); }
+            finally { delete clear.dataset.restoringFocus; }
+          }
+          // Setting value can cancel Chromium's IME without emitting compositionend.
+          if (composing) input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+          input.value = "";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
         const handoff = { dirty: false, composing: false, owner: null, dispose };
         function capture(renew) {
           handoff.dirty = true;

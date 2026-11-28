@@ -159,6 +159,8 @@
       publish();
     }
     function onEnd() {
+      // A clear may have already ended a composition that the browser ends late.
+      if (!state.composing) return;
       state.composing = false;
       publish();
       // Keep the visible draft; completion from an old visit cannot submit it.
