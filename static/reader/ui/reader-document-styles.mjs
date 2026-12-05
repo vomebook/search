@@ -62,7 +62,8 @@ export const CLEAN_WEB_HTML_STYLE = `<style>
 // The recognized article's fixed-width archive shell is not a data table.
 export const LEGACY_ARTICLE_HTML_STYLE = `<style>
 [data-reader-legacy-article]{display:block!important;box-sizing:border-box!important;
-  inline-size:100%!important;min-inline-size:0!important;max-inline-size:100%!important;float:none!important}
+  inline-size:100%!important;min-inline-size:0!important;max-inline-size:100%!important;float:none!important;
+  block-size:auto!important;max-block-size:none!important}
 table.center_tdbgall[data-reader-legacy-article]{overflow-x:auto!important}
 [data-reader-legacy-article] > td:not([data-reader-legacy-article]){max-inline-size:100%!important;overflow-wrap:anywhere}
 </style>`;
