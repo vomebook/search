@@ -72,6 +72,25 @@ class ReaderMatrixContractTests(unittest.TestCase):
         self.assertNotIn(True, self.workflow)
         self.assertEqual(len(self.contract['matrix_jobs']['github-search']['steps']), 47)
 
+    def test_hf_container_apt_timeouts_are_required(self):
+        job = self.workflow['jobs']['huggingface-search']
+        install = job['steps'][0]
+        self.assertEqual(job['timeout-minutes'], 45)
+        self.assertEqual(install['timeout-minutes'], 12)
+        run = install['run']
+        error = 'setup changed: Install non-browser CI tools'
+        for action in ('update', 'install'):
+            suffix = f' -o Acquire::https::Timeout=20 {action}'
+            with self.subTest(action=action):
+                self.assertEqual(run.count(' -o Acquire::http::Timeout=20' + suffix), 1)
+                install['run'] = run.replace(suffix, f' {action}')
+                with self.assertRaisesRegex(gate.ContractError, error):
+                    self.check()
+        install['run'] = run
+        del install['timeout-minutes']
+        with self.assertRaisesRegex(gate.ContractError, error):
+            self.check()
+
     def test_playwright_setup_cannot_change_image_or_mask_failure(self):
         for job in (*gate.JOBS, 'firefox-staged-pdf'):
             for mutation in ('mask', 'drop-tool', 'mutable-tag', 'other-digest', 'force-image', 'browser-path', 'shell'):

@@ -500,13 +500,13 @@ jobs:
     steps:
       - name: Install non-browser CI tools
         if: ${{ matrix.shard != 'static' && matrix.shard != 'navigation' }}
-        timeout-minutes: 6
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           tools=(curl git-lfs gcc libc6-dev)
           if [[ "$READER_CI_SHARD" == loading ]]; then tools+=(qpdf); fi
-          apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends "${tools[@]}"
+          apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends "${tools[@]}"
           git lfs version
           gcc --version
           if [[ "$READER_CI_SHARD" == loading ]]; then qpdf --version; fi

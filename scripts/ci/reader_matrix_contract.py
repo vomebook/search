@@ -209,13 +209,17 @@ def browser_image_setup(job):
     compiler = 'gcc --version\n' if hf else ''
     loading = 'if [[ "$READER_CI_SHARD" == loading ]]; then '
     apt = 'apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 '
+    timeout = 6
+    if hf:
+        apt += '-o Acquire::https::Timeout=20 '
+        timeout = 12
     if matrix:
         body = (f'tools=({tools})\n{loading}tools+=(qpdf); fi\n'
                 f'{apt}update\n{apt}install -y --no-install-recommends "${{tools[@]}}"\n'
                 f'git lfs version\n{compiler}{loading}qpdf --version; fi\n')
     else:
         body = f'{apt}update\n{apt}install -y --no-install-recommends {tools} qpdf\ngit lfs version\nqpdf --version\n'
-    install = {'name': 'Install non-browser CI tools', 'timeout-minutes': 6, 'run': 'set -euo pipefail\n' + body}
+    install = {'name': 'Install non-browser CI tools', 'timeout-minutes': timeout, 'run': 'set -euo pipefail\n' + body}
     if matrix:
         condition = '${{ ' + BROWSER_SHARDS[job] + ' }}'
         install.update({'if': condition, 'env': {'READER_CI_SHARD': '${{ matrix.shard }}'}})
