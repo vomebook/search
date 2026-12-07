@@ -715,13 +715,18 @@ export function createReaderHtmlFormat(readerContext) {
         RETURN_DOM_FRAGMENT: true,
         ADD_TAGS: ["style"],
         FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
-        FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-legacy-article", "data-reader-reviewed-thread", "data-reader-word-inset"]
+        FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-legacy-article", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
       });
     } finally {
       DOMPurify.removeHook("uponSanitizeAttribute", restrict);
     }
     const template = document.createElement("template");
     template.content.appendChild(clean);
+    // The srcdoc parser consumes the first newline immediately after <pre>.
+    template.content.querySelectorAll("pre").forEach(pre => {
+      const first = pre.firstChild;
+      if (first instanceof Text && first.data.startsWith("\n")) first.insertData(0, "\n");
+    });
     /** @param {string | null} value */
     const stripUrls = (value) => sanitizeCssReferences(value, { strict: true });
     for (const style of template.content.querySelectorAll("style")) {
@@ -767,7 +772,30 @@ export function createReaderHtmlFormat(readerContext) {
       return template.innerHTML + CLEAN_WEB_HTML_STYLE + TIEBA_READING_STYLE;
     }
     const layoutStyle = markLegacyArticleLayout(template.content) ? LEGACY_ARTICLE_HTML_STYLE : "";
+    markLegacyLayoutTables(template.content);
     return template.innerHTML + layoutStyle + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
+  }
+
+  /** @param {DocumentFragment} root */
+  function markLegacyLayoutTables(root) {
+    const shell = 'table[border="0"]:not([role]:not([role="presentation"],[role="none"]))' +
+      ':not([data-reader-legacy-article], [data-reader-legacy-article] *)' +
+      ':not(:has(> caption, > thead, > tfoot, > tbody > tr > :is(th,td[headers],td[scope])))';
+    // A single-cell frame can hold an entire article and its independent data tables.
+    const article = `${shell}[width]:has(> tbody:only-child > tr:only-child > td:only-child p)`;
+    root.querySelectorAll(article).forEach(table => table.setAttribute("data-reader-layout-table", "single"));
+
+    // One row with three or more percentage columns and nested tables is a page shell.
+    // Other rows may contain empty spacer cells.
+    const columns = `${shell}[width="100%"]:has(> tbody:only-child > tr > td:nth-child(3)[width$="%"])` +
+      ':has(> tbody > tr > td table)';
+    for (const table of root.querySelectorAll(columns)) {
+      const rows = table.querySelectorAll(":scope > tbody > tr:has(> td:not(:empty))");
+      if (rows.length !== 1) continue;
+      const row = rows.item(0);
+      if (!row.matches(':has(> td:nth-child(3)):not(:has(> td:not([width$="%"])))')) continue;
+      table.setAttribute("data-reader-layout-table", "columns");
+    }
   }
 
   const legacyArticleCell = "table.center_tdbgall > tbody > tr > td.main_tdbgall > table.tdbg_top_left_right > tbody > tr > td.main_tdbg_760";

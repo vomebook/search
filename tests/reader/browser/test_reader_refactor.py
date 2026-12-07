@@ -3337,13 +3337,15 @@ class ReaderRefactorTest(unittest.TestCase):
           <p><a id='url' href='#target'>""" + "https://example.test/" + "segment" * 28 + """</a></p>
           <p id='transparent' style='color:transparent'>透明标记</p>
           <div style='background:rgba(255,255,255,.12)'><p id='translucent' style='color:white'>可读文字</p></div>
-          <pre id='pre'>　　　""" + "unwrapped-code" * 45 + """</pre>
+          <pre id='pre'>
+
+　　　""" + "unwrapped-code" * 45 + """</pre>
           <table id='target' style='width:1000px'><tr><td>表格</td></tr></table></article>""").encode('gb18030'), 'text/html')
         self.open(self.reader_url('htm', 'old-prose'))
         frame = self.page.locator('.html-frame').element_handle().content_frame()
         self.assertEqual(frame.locator('#indent').text_content(), '　　首段　　换行')
         self.assertEqual(frame.locator('#ordinary').text_content(), '正文内　　　空格　　　Ctrl')
-        self.assertTrue(frame.locator('#pre').text_content().startswith('　　　'))
+        self.assertEqual(frame.locator('#pre').text_content(), '\n　　　' + 'unwrapped-code' * 45)
         self.assertEqual(frame.locator('#url').get_attribute('href'), '#target')
         self.assertEqual(frame.locator('#transparent').evaluate('n => getComputedStyle(n).color'), 'rgba(0, 0, 0, 0)')
         self.assertEqual(frame.locator('body').evaluate('n => getComputedStyle(n).fontSize'), '14px')
@@ -3977,6 +3979,32 @@ class ReaderRefactorTest(unittest.TestCase):
                 self.assertEqual(frame.locator('a[href="#kept"]').count(), 1)
         self.assertEqual(self.page.locator('#zoom').input_value(), '100')
 
+    def test_legacy_layout_table_reflows_columns_without_flattening_data_tables(self):
+        html = ('<!doctype html><meta charset="utf-8"><table id="layout" border="0" width="100%">'
+                '<tr><td colspan="5" height="1"></td></tr><tr><td width="14%"></td>'
+                '<td width="26%"><table width="99%"><tr><td id="metadata">收藏人数: 1</td>'
+                '<td>收藏时间: 01:29</td></tr></table></td><td width="13%">作者</td>'
+                '<td width="30%">推荐链接</td><td width="17%">[关闭]</td></tr></table>'
+                '<table id="article" border="0" width="960"><tr><td><p>正文</p>'
+                '<table id="data" data-reader-layout-table="columns" style="min-width:800px">'
+                '<tr><th>列</th><th>内容</th></tr><tr><td>甲</td><td>42</td></tr></table>'
+                '</td></tr></table>')
+        self.serve(html, 'text/html')
+        self.page.set_viewport_size({'width':390,'height':844})
+        self.open(self.reader_url('html', name='layout-columns'))
+        frame = self.page.frame_locator('.html-frame')
+        layout = frame.locator('#layout')
+        data = frame.locator('#data')
+        self.assertEqual(layout.evaluate('n => getComputedStyle(n).display'), 'block')
+        self.assertGreater(frame.locator('#metadata').evaluate('n => n.clientWidth'), 100)
+        self.assertLess(frame.locator('#article').evaluate('n => n.clientWidth'), 390)
+        self.assertEqual(data.get_attribute('data-reader-layout-table'), None)
+        self.assertEqual(data.locator('th').all_text_contents(), ['列', '内容'])
+        self.assertTrue(data.evaluate('''n => n.parentElement.tabIndex === 0 &&
+            n.parentElement.scrollWidth > n.parentElement.clientWidth'''))
+        self.page.set_viewport_size({'width': 1280, 'height': 844})
+        self.assertEqual(layout.evaluate('n => getComputedStyle(n).display'), 'table')
+
     def test_exact_tieba_reading_keeps_posts_media_and_archive(self):
         pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFuoAAAAASUVORK5CYII='
         posts = []
@@ -4163,7 +4191,9 @@ class ReaderRefactorTest(unittest.TestCase):
                 '<td class="main_tdbgall" width="720"><table class="tdbg_top_left_right" width="715">'
                 '<tr><td id="fontzoom" class="main_tdbg_760" height="300" style="max-height:300px">'
                 '<div id="ArticleContent"><div class="Section1">' + paragraphs +
-                f'<p class="MsoNormal"><a href="#note">原脚注</a><img src="{image}" alt="插图"></p>'
+                '<p class="MsoNormal"><a href="#note">原脚注</a></p>'
+                f'<p id="illustration" class="MsoNormal" align="center" style="text-indent:21pt">'
+                f'<span><img width="498" height="538" src="{image}" alt="插图">&nbsp;</span></p>'
                 '<table id="data" style="min-width:800px"><caption>数据表</caption>'
                 '<tr><th>栏目</th><th>内容</th></tr><tr><td>A</td><td>42</td></tr></table>'
                 '<p class="MsoNormal" id="note">正文最后一段</p></div></div>'
@@ -4173,7 +4203,7 @@ class ReaderRefactorTest(unittest.TestCase):
         self.serve(html, 'text/html')
         self.open(self.reader_url('html', name='legacy-fixed-height'))
         frame = self.page.frame_locator('.html-frame')
-        self.assertEqual(frame.locator('#ArticleContent p.MsoNormal').count(),26)
+        self.assertEqual(frame.locator('#ArticleContent p.MsoNormal').count(),27)
         self.assertEqual(frame.locator('#ArticleContent img[alt="插图"]').count(),1)
         self.assertEqual(frame.locator('#data caption').inner_text(),'数据表')
         self.assertEqual(frame.locator('a[href="#note"]').count(),1)
@@ -4188,13 +4218,15 @@ class ReaderRefactorTest(unittest.TestCase):
                   const data=doc.querySelector('#data'), scroller=data.closest('.reader-ebook-table-scroll');
                   return {cell:rect(cell), disclaimer:rect(disclaimer), editor:rect(editor),
                     display:getComputedStyle(data).display,scrollable:scroller.scrollWidth>scroller.clientWidth,
-                    width:doc.documentElement.clientWidth,scrollWidth:doc.documentElement.scrollWidth};
+                    width:doc.documentElement.clientWidth,scrollWidth:doc.documentElement.scrollWidth,
+                    figureIndent:getComputedStyle(doc.querySelector('#illustration')).textIndent};
                 }''')
                 self.assertGreaterEqual(facts['editor']['top']+1,facts['cell']['bottom'],facts)
                 self.assertGreaterEqual(facts['editor']['top']+1,facts['disclaimer']['bottom'],facts)
                 self.assertEqual(facts['display'],'table')
                 self.assertTrue(facts['scrollable'],facts)
                 self.assertLessEqual(facts['scrollWidth'],facts['width']+1,facts)
+                self.assertEqual(facts['figureIndent'], '0px' if width == 390 else '28px')
 
     def test_discourse_probe_keeps_encoded_and_quirks_mode_class_names(self):
         for name, prefix, cls, extracted in [('decimal', '<!doctype html>', 'post&#45;stream', True),
