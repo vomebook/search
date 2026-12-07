@@ -906,9 +906,13 @@ test("full release gates run on the exact candidate; Reader can skip only after 
   assert.deepStrictEqual(prepare.split("      - name: ").slice(1).filter(step => /^        if:/m.test(step)).map(step => {
     const [name, condition] = step.split("\n").filter((line, i) => i === 0 || line.startsWith("        if:"));
     return [name, condition];
-  }), ["Prove active code and Search for Reader refresh", "Checkout proven live Reader code"].map(name =>
-    [name, "        if: steps.intent.outputs.reader == 'true'"]).concat(codeOnly.map(name =>
-    [name, "        if: steps.intent.outputs.reader == 'false'"])));
+  }), [
+    ["Prove active code and Search for Reader refresh", "        if: steps.intent.outputs.reader == 'true'"],
+    ["Verify Reader publisher claim", "        if: env.READER_PUBLISHER_RUN != ''"],
+    ["Wait for exact Reader promotion", "        if: env.READER_PUBLISHER_RUN != ''"],
+    ["Checkout proven live Reader code", "        if: steps.intent.outputs.reader == 'true'"],
+    ...codeOnly.map(name => [name, "        if: steps.intent.outputs.reader == 'false'"]),
+  ]);
   assert.doesNotMatch(deploy, /^        if:|Check content-addressed PDF opening|REQUIRE_READER_MATRIX/m);
   for (const [name, timeout] of [
     ["Install PDF Python dependencies", 10], ["Install qpdf system dependency", 10],

@@ -39,6 +39,10 @@ on:
         description: Immutable Reader catalog SHA-256 (64 lowercase hex)
         required: false
         type: string
+      reader_publisher_run:
+        description: Pipeline run ID for an operator Reader refresh (first attempt only)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -55,6 +59,7 @@ env:
   READER_WORKFLOW_SHA: ${{ inputs.reader_workflow_sha }}
   READER_GENERATION: ${{ inputs.reader_generation }}
   READER_CATALOG_SHA256: ${{ inputs.reader_catalog_sha256 }}
+  READER_PUBLISHER_RUN: ${{ inputs.reader_publisher_run }}
 
 jobs:
   prepare:
@@ -69,6 +74,8 @@ jobs:
       release: ${{ steps.readback.outputs.release }}
       reader_receipt: ${{ steps.readback.outputs.reader_receipt }}
       search_manifest_sha: ${{ steps.readback.outputs.search_manifest_sha }}
+      pages_receipt_sha: ${{ steps.proof.outputs.pages_receipt_sha }}
+      reader_claim_sha: ${{ steps.reader_claim.outputs.claim_sha }}
     steps:
       - name: Checkout dispatch workflow revision
         uses: actions/checkout@v7
@@ -84,6 +91,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B -m scripts.ci.pages_release prove
+      - name: Verify Reader publisher claim
+        id: reader_claim
+        if: env.READER_PUBLISHER_RUN != ''
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEARCH_DEFAULT_GENERATION: ${{ vars.SEARCH_DATA_GENERATION }}
+          PROVEN_PAGES_RECEIPT_SHA: ${{ steps.proof.outputs.pages_receipt_sha }}
+        run: python3 -B -m scripts.ci.pages_release verify-reader-publisher
+      - name: Wait for exact Reader promotion
+        if: env.READER_PUBLISHER_RUN != ''
+        timeout-minutes: 36
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVEN_PAGES_RECEIPT_SHA: ${{ steps.proof.outputs.pages_receipt_sha }}
+          VERIFIED_READER_CLAIM: ${{ steps.reader_claim.outputs.claim_sha }}
+        run: python3 -B -m scripts.ci.pages_release wait-reader-promotion
       - name: Checkout proven live Reader code
         if: steps.intent.outputs.reader == 'true'
         uses: actions/checkout@v7
@@ -318,6 +342,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILT_RELEASE: ${{ needs.prepare.outputs.release }}
           BUILT_READER_RECEIPT: ${{ needs.prepare.outputs.reader_receipt }}
+          # This is the Actions vars snapshot; Pipeline checks the live variable.
+          SEARCH_DEFAULT_GENERATION: ${{ vars.SEARCH_DATA_GENERATION }}
+          PROVEN_PAGES_RECEIPT_SHA: ${{ needs.prepare.outputs.pages_receipt_sha }}
+          VERIFIED_READER_CLAIM: ${{ needs.prepare.outputs.reader_claim_sha }}
         run: |
           set -euo pipefail
           if [[ -n "$READER_REFRESH_ID" ]]; then
