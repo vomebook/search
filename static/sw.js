@@ -182,7 +182,7 @@ function revalidatedRequest(request) {
 function isImmutableAssetPath(pathname) {
   return HASHED_ASSET_PATTERN.test(pathname) ||
     /^\/search\/static\/vendor\/djvu-rs-reader\/release-[0-9a-f]{12}-[0-9a-f]{12}\/(?:scalar|simd128)\/djvu_rs(?:_bg\.wasm|\.js)$/.test(pathname) ||
-    /^\/search\/static\/vendor\/ruffle\/release-[0-9a-f]{12}\/(?:ruffle\.js|core\.ruffle\.[0-9a-f]{20}\.js|[0-9a-f]{20}\.wasm)$/.test(pathname);
+    /^\/search\/static\/vendor\/ruffle\/release-[0-9a-f]{12}\/(?:ruffle\.js|core\.ruffle\.[0-9a-f]{20}\.js|[0-9a-f]{20}\.wasm|ruffle_web_bg\.[A-Za-z0-9]{8}\.wasm|ruffle_web-wasm_mvp_bg\.[A-Za-z0-9]{8}\.wasm)$/.test(pathname);
 }
 
 const PRECACHE_URLS = [
