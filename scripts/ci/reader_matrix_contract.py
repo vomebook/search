@@ -326,8 +326,13 @@ PARALLEL_STEP_NAMES = {
 
 
 PARALLEL_WORKERS = {
-    'Check initial payload routing in both browsers': 1,
+    'Run search accessibility keyboard gates': 2,
+    'Check search and Reader history ownership': 2,
+    'Check search position persistence and pagination recovery': 2,
     'Check random reader pools and UI responsiveness': 1,
+    'Check initial payload routing in both browsers': 1,
+    'Run remaining Reader and search browser regressions': 2,
+    'Check compact mobile panel and high-density pages': 2,
 }
 
 
