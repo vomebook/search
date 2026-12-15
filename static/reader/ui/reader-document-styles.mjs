@@ -60,12 +60,13 @@ body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){
     max-inline-size:100%!important;min-inline-size:0!important;
   }
 }
-/* An archived Sina image can fill the column before the paragraph indent is applied. */
+/* Linked or centered illustrations can fill the column before authored indents apply. */
 @media(max-width:600px){
-  #sinabloga #articlebody .articalContent > p:has(> a:first-child > img){text-indent:0!important}
+  body p:has(> a:first-child > img),
+  body p[align="center"]:has(img){text-indent:0!important}
 }
-/* Word fixed tab stops can place dates/signatures beyond a phone column. */
-@media(max-width:600px){body p.MsoNormal[data-reader-word-inset]{text-indent:clamp(0px, var(--reader-word-indent), 70%)!important}}
+/* Large authored indents on short lines can place dates/signatures beyond a phone column. */
+@media(max-width:600px){body [data-reader-word-inset]{text-indent:clamp(0px, var(--reader-word-indent), 70%)!important}}
 @supports not (text-wrap-mode:wrap){
   body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){white-space:normal!important}
 }
@@ -92,19 +93,6 @@ export const CLEAN_WEB_HTML_STYLE = `<style>
 .reader-clean-web figcaption{font-size:.9rem;line-height:1.55;margin-top:.35rem}
 .reader-clean-web>details{border-block-start:1px solid currentColor;margin:1rem 0;padding-block:.6rem}
 .reader-clean-web summary{cursor:pointer;font-weight:600;line-height:1.5}
-</style>`;
-
-// The recognized article's fixed-width archive shell is not a data table.
-export const LEGACY_ARTICLE_HTML_STYLE = `<style>
-[data-reader-legacy-article]{display:block!important;box-sizing:border-box!important;
-  inline-size:100%!important;min-inline-size:0!important;max-inline-size:100%!important;float:none!important;
-  block-size:auto!important;max-block-size:none!important}
-table.center_tdbgall[data-reader-legacy-article]{overflow-x:auto!important}
-[data-reader-legacy-article] > td:not([data-reader-legacy-article]){max-inline-size:100%!important;overflow-wrap:anywhere}
-/* A centered Word illustration can fill the column before its authored indent is applied. */
-@media(max-width:600px){
-  [data-reader-legacy-article] #ArticleContent .Section1 p.MsoNormal[align="center"]:has(img){text-indent:0!important}
-}
 </style>`;
 
 // Reflow only the validated post shells; authored tables inside posts stay tables.
@@ -169,7 +157,7 @@ export const EBOOK_LAYOUT_STYLE = `
 /** @param {HTMLElement} body */
 export function wrapEbookTables(body) {
   // Layout shells may contain data tables with their own scrolling regions.
-  const unwrapped = "[data-reader-legacy-article], [data-reader-layout-table]";
+  const unwrapped = "[data-reader-layout-table]";
   const tables = /** @type {NodeListOf<HTMLTableElement>} */ (
     body.querySelectorAll(`table:not(${unwrapped}, table:not(${unwrapped}) table)`));
   for (const table of tables) {
