@@ -1,67 +1,78 @@
 (/** @param {import('../../../typings/reader-contract-strict').ContractRoot} root */ function (root) {
   "use strict";
+  const spaceOrigin = "https://voiceofml-search.hf.space";
+  const bucketResourceEndpoint = "/api/reader-bucket-resource";
+  const pdfPagesBucket = "vomebook/pdf-pages-v2";
+  const readerAssetsBucket = "vomebook/reader-assets-v2";
+
+  /** @typedef {import('../../../typings/reader-contract-strict').Asset} Asset */
+  /** @typedef {import('../../../typings/reader-contract-strict').AssetFields} AssetFields */
+  /** @typedef {import('../../../typings/reader-contract-strict').ReaderRecord} ReaderRecord */
+  /** @typedef {"pdf" | "chapter"} OpeningKind */
+
+  /** @param {OpeningKind} kind */
+  function openingSource(kind) {
+    const params = new URLSearchParams(location.search);
+    const id = params.get("id");
+    const source = (kind === "chapter" && params.get("chapter_manifest")) || params.get("url");
+    if (source) return source;
+    if (!id) return "";
+    for (const key of [`reader-source:${id}`, `reader-resolve:${id}`]) {
+      const value = /** @type {import('../../../typings/reader-contract-strict').StoredSource | null} */ (JSON.parse(sessionStorage.getItem(key) || "null"));
+      if (value?.url) return (kind === "chapter" && value.chapter_manifest) || value.url;
+    }
+    return "";
+  }
+
+  // Pages serves the reader shell locally but routes relative API sources to Space.
+  /** @param {string} source @param {string} base */
+  function openingResourceUrl(source, base) {
+    return new URL(source.startsWith("/api/") ? spaceOrigin + source : source, base);
+  }
+
+  /**
+   * @param {URL} url
+   * @param {NonNullable<import('../../../typings/reader-contract-strict').ContractRoot["VoiceOfMLReaderSecurity"]>} security
+   * @param {OpeningKind} kind
+   */
+  function startOpeningManifest(url, security, kind) {
+    const chapter = kind === "chapter";
+    const controller = new AbortController();
+    const shortDeadline = !chapter && ["huggingface.co", "hf-mirror.com"].includes(url.hostname);
+    const timer = setTimeout(() => controller.abort(), shortDeadline ? 1500 : 10000);
+    let disposed = false;
+    /** @param {PageTransitionEvent} event */
+    const onPageHide = event => { if (!event.persisted) dispose(); };
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      clearTimeout(timer);
+      controller.abort();
+      root.removeEventListener?.("pagehide", onPageHide);
+      if (chapter) root.removeEventListener?.("voice-reader-dispose", dispose);
+    };
+    const manifest = fetch(url.href, chapter
+      ? { signal: controller.signal, priority: "high", credentials: "omit" }
+      : { priority: "low", signal: controller.signal })
+      .then(async response => {
+        const bytes = await security.readBytes(response, security.LIMITS.manifestBytes);
+        return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
+      }).finally(() => clearTimeout(timer));
+    manifest.catch(() => {});
+    return { preload: { manifestUrl: url.href, manifest, dispose }, onPageHide };
+  }
+
   function preloadPdfOpeningResources() {
     // Classic-script and module consumers share the same in-flight preload.
     if (root.__VOICE_PDF_PRELOAD__) return;
     try {
-      const params = new URLSearchParams(location.search);
-      const id = params.get("id") || "";
-      let source = params.get("url") || "";
-      if (!source && id) {
-        for (const key of [`reader-source:${id}`, `reader-resolve:${id}`]) {
-          const value = /** @type {import('../../../typings/reader-contract-strict').StoredSource | null} */ (JSON.parse(sessionStorage.getItem(key) || "null"));
-          if (value?.url) {
-            source = value.url;
-            break;
-          }
-        }
-      }
-      if (source.startsWith("/api/")) source = `https://voiceofml-search.hf.space${source}`;
+      const source = openingSource("pdf");
       if (!source) return;
-      const manifestUrl = new URL(source, location.origin);
-      const sourceInfo = pdfPageSource(
-        manifestUrl.href,
-        location.origin,
-        "https://voiceofml-search.hf.space"
-      );
-      if (!sourceInfo) return;
+      const url = openingResourceUrl(source, location.origin);
+      if (!pdfPageSource(url.href, location.origin, spaceOrigin)) return;
       const security = root.VoiceOfMLReaderSecurity;
       if (!security) return;
-      const controller = new AbortController(),
-        directSource = ["huggingface.co", "hf-mirror.com"].includes(manifestUrl.hostname),
-        timer = setTimeout(() => controller.abort(), directSource ? 1500 : 10000);
-      let disposed = false;
-      let preload;
-      const dispose = () => {
-        if (disposed) return;
-        disposed = true;
-        clearTimeout(timer);
-        controller.abort();
-        root.removeEventListener?.("pagehide", onPageHide);
-      };
-      /** @param {PageTransitionEvent} event */
-      const onPageHide = (event) => {
-        if (!event.persisted) dispose();
-      };
-      const manifestRequest = fetch(manifestUrl.href, {
-        priority: "low",
-        signal: controller.signal
-      })
-        .then(async (response) => {
-          const bytes = await security.readBytes(response, security.LIMITS.manifestBytes);
-          return new Response(bytes, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers
-          });
-        })
-        .finally(() => clearTimeout(timer));
-      preload = {
-        manifestUrl: manifestUrl.href,
-        manifest: manifestRequest,
-        dispose
-      };
-      preload.manifest.catch(() => {});
+      const { preload, onPageHide } = startOpeningManifest(url, security, "pdf");
       root.addEventListener?.("pagehide", onPageHide);
       root.__VOICE_PDF_PRELOAD__ = preload;
     } catch (_) {}
@@ -71,44 +82,23 @@
     if (root.__VOICE_READER_CHAPTER_PRELOAD__) return;
     try {
       if (!location.pathname.endsWith("/reader.html")) return;
-      const params = new URLSearchParams(location.search), id = params.get("id") || "";
-      let source = params.get("chapter_manifest") || params.get("url") || "";
-      if (!source && id) {
-        for (const key of [`reader-source:${id}`, `reader-resolve:${id}`]) {
-          const value = /** @type {import('../../../typings/reader-contract-strict').StoredSource | null} */ (JSON.parse(sessionStorage.getItem(key) || "null"));
-          if (value?.url) { source = value.chapter_manifest || value.url; break; }
-        }
-      }
-      if (source.startsWith("/api/")) source = `https://voiceofml-search.hf.space${source}`;
-      const url = new URL(source, location.href), path = url.searchParams.get("path") || "";
-      if ((url.origin !== location.origin && url.origin !== "https://voiceofml-search.hf.space") ||
-          url.username || url.password || url.hash || url.pathname !== "/api/reader-bucket-resource" ||
-          [...url.searchParams.keys()].length !== 1 || !isBucketPath(path, true) ||
-          !path.startsWith("chapters/ebook/") || !path.endsWith("/chapter-manifest.json")) return;
+      const url = openingResourceUrl(openingSource("chapter"), location.href);
+      if (!isChapterOpeningManifest(url)) return;
       const security = root.VoiceOfMLReaderSecurity;
       if (!security) return;
-      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 10000);
-      let disposed = false;
-      /** @param {PageTransitionEvent} event */
-      const onPageHide = event => { if (!event.persisted) dispose(); };
-      const dispose = () => {
-        if (disposed) return;
-        disposed = true;
-        clearTimeout(timer);
-        controller.abort();
-        root.removeEventListener?.("pagehide", onPageHide);
-        root.removeEventListener?.("voice-reader-dispose", dispose);
-      };
-      const manifest = fetch(url.href, { signal: controller.signal, priority: "high", credentials: "omit" })
-        .then(async response => {
-          const bytes = await security.readBytes(response, security.LIMITS.manifestBytes);
-          return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
-        }).finally(() => clearTimeout(timer));
-      manifest.catch(() => {});
-      root.__VOICE_READER_CHAPTER_PRELOAD__ = { manifestUrl: url.href, manifest, dispose };
+      const { preload, onPageHide } = startOpeningManifest(url, security, "chapter");
+      // Unlike PDF, the chapter preload is visible during listener registration.
+      root.__VOICE_READER_CHAPTER_PRELOAD__ = preload;
       root.addEventListener?.("pagehide", onPageHide);
-      root.addEventListener?.("voice-reader-dispose", dispose);
+      root.addEventListener?.("voice-reader-dispose", preload.dispose);
     } catch (_) {}
+  }
+
+  /** @param {URL} url */
+  function isChapterOpeningManifest(url) {
+    if (!isBucketResourceUrl(url, location.origin) || hasUrlCredentialsOrFragment(url)) return false;
+    const path = bucketResourcePathQuery(url);
+    return isBucketPath(path, true) && path.startsWith("chapters/ebook/") && path.endsWith("/chapter-manifest.json");
   }
 
   const ReaderMode = Object.freeze({
@@ -288,44 +278,61 @@
     f: "swf"
   });
 
-  /** @param {string} path @param {boolean} [versioned] @param {string} [bucket] */
-  function isBucketPath(path, versioned = false, bucket = "vomebook/pdf-pages-v2") {
-    if (bucket === "vomebook/reader-assets-v2") return staticBucketPathPattern.test(path) || v2ChapterPathPattern.test(path) ||
-      bucketPathPattern.test(path) || imageAvifDocumentPathPattern.test(path);
-    if (bucket !== "vomebook/pdf-pages-v2") return false;
+  /** @param {string} path @param {boolean} versioned */
+  function isPdfBucketPath(path, versioned) {
     return /^objects\/([0-9a-f]{2})\/\1[0-9a-f]{62}\/[0-9a-f]{16}\/document\.djvu$/.test(path) ||
       /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/document\.pdf$/.test(path) ||
       (versioned ? versionedBucketPathPattern : bucketPathPattern).test(path) ||
       v3BucketPathPattern.test(path) || staticBucketPathPattern.test(path);
   }
 
+  /** @param {string} path @param {boolean} [versioned] @param {string} [bucket] */
+  function isBucketPath(path, versioned = false, bucket = pdfPagesBucket) {
+    if (bucket === readerAssetsBucket) return staticBucketPathPattern.test(path) || v2ChapterPathPattern.test(path) ||
+      bucketPathPattern.test(path) || imageAvifDocumentPathPattern.test(path);
+    return bucket === pdfPagesBucket && isPdfBucketPath(path, versioned);
+  }
+
+  /** @param {URL} url */
+  function hasUrlCredentialsOrFragment(url) {
+    return Boolean(url.username || url.password || url.hash);
+  }
+
+  /** @param {URL} url @param {string} bucketOrigin */
+  function isBucketResourceUrl(url, bucketOrigin) {
+    return [bucketOrigin, spaceOrigin].includes(url.origin) && url.pathname === bucketResourceEndpoint;
+  }
+
+  /** @param {URL} url */
+  function bucketResourcePathQuery(url) {
+    // Only one path parameter is accepted, with no duplicates or extras.
+    return [...url.searchParams.keys()].length === 1 ? url.searchParams.get("path") || "" : "";
+  }
+
+  /** @param {URL} url @param {string} bucketOrigin @param {string} bucketName */
+  function locatePageManifest(url, bucketOrigin, bucketName) {
+    if (hasUrlCredentialsOrFragment(url)) return null;
+    if (isBucketResourceUrl(url, bucketOrigin)) {
+      return { path: bucketResourcePathQuery(url), rawBucketPrefix: null };
+    }
+    const rawBucketPrefix = `/buckets/${bucketName}/resolve/`;
+    if (url.origin !== "https://huggingface.co" || !url.pathname.startsWith(rawBucketPrefix) || url.search) return null;
+    return { path: decodeURIComponent(url.pathname.slice(rawBucketPrefix.length)), rawBucketPrefix };
+  }
+
   // One parser for opening preload, manifest validation and page navigation.
   // Bucket paths require a 16-hex version segment.
   /** @param {string} raw @param {string} base @param {string} bucketOrigin @param {string} [filename] @param {string} [bucketName] @returns {import('../../../typings/reader-contract-strict').PageSource | null} */
-  function pdfPageSource(raw, base, bucketOrigin, filename = "page-manifest.json", bucketName = "vomebook/pdf-pages-v2") {
+  function pdfPageSource(raw, base, bucketOrigin, filename = "page-manifest.json", bucketName = pdfPagesBucket) {
     try {
       const url = new URL(raw, base);
-      if (url.username || url.password || url.hash) return null;
-      const bucket = [bucketOrigin, "https://voiceofml-search.hf.space"].includes(url.origin) &&
-        url.pathname === "/api/reader-bucket-resource";
-      const bucketPrefix = `/buckets/${bucketName}/resolve/`;
-      const directBucket = url.origin === "https://huggingface.co" &&
-        url.pathname.startsWith(bucketPrefix) && !url.search;
-      let path;
-      if (bucket) {
-        if (url.searchParams.getAll("path").length !== 1 ||
-            [...url.searchParams.keys()].some((key) => key !== "path")) return null;
-        path = url.searchParams.get("path") || "";
-      } else if (directBucket) {
-        path = decodeURIComponent(url.pathname.slice(bucketPrefix.length));
-      } else {
-        return null;
-      }
-      if (!isBucketPath(path, true, bucketName)) return null;
+      const manifest = locatePageManifest(url, bucketOrigin, bucketName);
+      if (!manifest || !isBucketPath(manifest.path, true, bucketName)) return null;
+      const { path, rawBucketPrefix } = manifest;
       if (!["page-manifest.json", "ocr-manifest.json", "reading-manifest.json"].includes(filename) ||
           !path.endsWith(`/${filename}`)) return null;
       const rootPath = path.slice(0, -filename.length - 1);
-      const imagePages = bucketName === "vomebook/reader-assets-v2" && filename === "page-manifest.json";
+      const imagePages = bucketName === readerAssetsBucket && filename === "page-manifest.json";
       /** @type {import('../../../typings/reader-contract-strict').PageSource} */
       const source = {
         root: rootPath,
@@ -339,10 +346,10 @@
             throw new Error("PDF_ASSET_INVALID");
           // Image streams always fetch through the proxy, even with a raw
           // bucket manifest URL.
-          const target = directBucket && imagePages
-            ? new URL("/api/reader-bucket-resource", bucketOrigin) : new URL(url.href);
-          if (bucket || imagePages) target.searchParams.set("path", relativePath);
-          else target.pathname = `${bucketPrefix}${relativePath}`;
+          const target = rawBucketPrefix && imagePages
+            ? new URL(bucketResourceEndpoint, bucketOrigin) : new URL(url.href);
+          if (rawBucketPrefix && !imagePages) target.pathname = `${rawBucketPrefix}${relativePath}`;
+          else target.searchParams.set("path", relativePath);
           return target.href;
         }
       };
@@ -363,27 +370,79 @@
 
   /** @param {string} raw @param {string} base @param {string} bucketOrigin */
   function imagePageSource(raw, base, bucketOrigin) {
-    return pdfPageSource(raw, base, bucketOrigin, "page-manifest.json", "vomebook/reader-assets-v2");
+    return pdfPageSource(raw, base, bucketOrigin, "page-manifest.json", readerAssetsBucket);
   }
 
-  /** @param {import('../../../typings/reader-contract-strict').Asset} asset @param {string} bucketBase */
+  /** @param {string} bucketBase @param {string} path */
+  function bucketAssetUrl(bucketBase, path) {
+    return `${bucketBase}?path=${encodeURIComponent(path)}`;
+  }
+
+  /** @param {Asset} asset @param {string} bucketBase */
   function pdfDocumentUrl(asset, bucketBase) {
     const { pd, pdb } = asset;
-    return typeof pd === "string" && (pdb === "vomebook/reader-assets-v2" || pdb === "vomebook/pdf-pages-v2") &&
+    return typeof pd === "string" && (pdb === readerAssetsBucket || pdb === pdfPagesBucket) &&
       pd.endsWith("/document.pdf") && isBucketPath(pd, true, pdb)
-      ? `${bucketBase}?path=${encodeURIComponent(pd)}` : "";
+      ? bucketAssetUrl(bucketBase, pd) : "";
   }
 
-  /** @param {import('../../../typings/reader-contract-strict').Asset | null | undefined} asset @param {string} bucketBase @param {string} [originalExtension] @returns {import('../../../typings/reader-contract-strict').AssetFields | null} */
+  /** @param {Asset} asset @param {string} bucketBase */
+  function ocrAssetFields(asset, bucketBase) {
+    const path = String(asset.o || "");
+    const bucket = asset.b === pdfPagesBucket || asset.ob === pdfPagesBucket;
+    if (!path.endsWith("/ocr-manifest.json") || !bucket || !isBucketPath(path, true)) return null;
+    return { ReaderOcrManifest: bucketAssetUrl(bucketBase, path), ReaderOcrMode: String(asset.om || "") };
+  }
+
+  /** @param {Asset} asset @param {string} path */
+  function validateConvertedAsset(asset, path) {
+    const validPath = isBucketPath(path, true, String(asset.b || readerAssetsBucket));
+    const avif = imageAvifDocumentPathPattern.test(path);
+    const mode = /** @type {string} */ (asset.m);
+    if (avif && (mode !== "i" || asset.c)) return null;
+    const chapterBucket = asset.cb === readerAssetsBucket && v2ChapterPathPattern.test(String(asset.c || ""));
+    if (path.endsWith(".djvu") || !Object.prototype.hasOwnProperty.call(assetModes, mode) ||
+        !validPath || (asset.cb && !chapterBucket)) return null;
+    return { mode, avif, chapterBucket };
+  }
+
+  /** @param {string} mode @param {string} path @param {boolean} avif */
+  function convertedAssetExtension(mode, path, avif) {
+    if (mode === "p" && /\/(?:page|reading)-manifest\.json$/.test(path)) return "pdf-pages";
+    if (mode === "i") {
+      if (path.endsWith("document.webp") || avif) return "image";
+      if (path.endsWith("page-manifest.json")) return "image-pages";
+    }
+    return assetModes[mode];
+  }
+
+  /**
+   * @param {Asset} asset @param {string} path @param {string} bucketBase
+   * @param {ReturnType<typeof ocrAssetFields>} ocr @returns {AssetFields | null}
+   */
+  function convertedAssetFields(asset, path, bucketBase, ocr) {
+    const validated = validateConvertedAsset(asset, path);
+    if (!validated) return null;
+    const { mode, avif, chapterBucket } = validated;
+    if (mode === "e" && !chapterBucket) return ocr;
+    const extension = convertedAssetExtension(mode, path, avif);
+    const readerExtension = asset.c ? "epub-chapters" : extension;
+    if (!readerExtension) return {};
+    return {
+      ReaderLink: bucketAssetUrl(bucketBase, /** @type {string} */ (chapterBucket ? asset.c : path)),
+      ReaderExtension: readerExtension,
+      ReaderChapterManifest: asset.c ? bucketAssetUrl(bucketBase, asset.c) : "",
+      ReaderOcrManifest: ocr?.ReaderOcrManifest ?? "",
+      ReaderOcrMode: String(asset.om || ""),
+      ReaderPdfDocument: pdfDocumentUrl(asset, bucketBase)
+    };
+  }
+
+  /** @param {Asset | null | undefined} asset @param {string} bucketBase @param {string} [originalExtension] @returns {AssetFields | null} */
   function assetFields(asset, bucketBase, originalExtension = "") {
     if (!asset) return null;
     const path = String(asset.p || "");
-    const ocrPath = String(asset.o || "");
-    const ocrBucket = asset.b === "vomebook/pdf-pages-v2" || asset.ob === "vomebook/pdf-pages-v2";
-    const ocrUrl = ocrPath.endsWith("/ocr-manifest.json") && ocrBucket && isBucketPath(ocrPath, true)
-      ? `${bucketBase}?path=${encodeURIComponent(ocrPath)}`
-      : "";
-    const ocr = ocrUrl ? { ReaderOcrManifest: ocrUrl, ReaderOcrMode: String(asset.om || "") } : null;
+    const ocr = ocrAssetFields(asset, bucketBase);
     if (asset.s === 3) return ocr;
     if (asset.s !== 2) return null;
     if (originalExtension.toLowerCase().replace(/^\./, "") === "djvu") return ocr;
@@ -391,49 +450,50 @@
       const pdfUrl = pdfDocumentUrl(asset, bucketBase);
       return pdfUrl ? { ...ocr, ReaderLink: pdfUrl, ReaderExtension: "pdf" } : ocr;
     }
-    const bucketName = String(asset.b || "vomebook/reader-assets-v2");
-    const bucket = isBucketPath(path, true, bucketName);
-    const avif = imageAvifDocumentPathPattern.test(path);
-    if (avif && (asset.m !== "i" || asset.c)) return null;
-    const chapterBucket = asset.cb === "vomebook/reader-assets-v2" &&
-      v2ChapterPathPattern.test(String(asset.c || ""));
-    if (
-      path.endsWith(".djvu") ||
-      !Object.prototype.hasOwnProperty.call(assetModes, /** @type {string} */ (asset.m)) ||
-      !bucket ||
-      (asset.b && bucketName !== "vomebook/pdf-pages-v2" && bucketName !== "vomebook/reader-assets-v2") ||
-      (asset.cb && !chapterBucket)
-    )
-      return null;
-    if (asset.m === "e" && !chapterBucket) return ocr;
-    const extension =
-      asset.m === "p" && /\/(?:page|reading)-manifest\.json$/.test(path)
-        ? "pdf-pages"
-        : asset.m === "i" && (path.endsWith("document.webp") || avif)
-          ? "image"
-          : asset.m === "i" && path.endsWith("page-manifest.json")
-            ? "image-pages"
-            : assetModes[/** @type {string} */ (asset.m)];
-    const readerExtension = asset.c ? "epub-chapters" : extension;
-    if (!readerExtension) return {};
-    return {
-      ReaderLink: `${bucketBase}?path=${encodeURIComponent(/** @type {string} */ (chapterBucket ? asset.c : path))}`,
-      ReaderExtension: readerExtension,
-      ReaderChapterManifest: asset.c ? `${bucketBase}?path=${encodeURIComponent(asset.c)}` : "",
-      ReaderOcrManifest: ocrUrl,
-      ReaderOcrMode: String(asset.om || ""),
-      ReaderPdfDocument: pdfDocumentUrl(asset, bucketBase)
-    };
+    return convertedAssetFields(asset, path, bucketBase, ocr);
   }
 
-  /** @param {import('../../../typings/reader-contract-strict').ReaderRecord | null | undefined} record @param {string} [basePath] */
-  function readerUrl(record, basePath) {
-    if (!record) return "";
+  /** @param {ReaderRecord} record */
+  function readerDestination(record) {
     const originalLink = record.Link || record.link;
     const originalExtension = record.Extension || record.extension;
     const source = record.ReaderLink || record.readerLink || originalLink;
     const ext = record.ReaderExtension || record.readerExtension || originalExtension || "";
-    if (!source || capability(ext).readerMode === ReaderMode.UNSUPPORTED) return "";
+    if (!source || capability(ext).readerMode === ReaderMode.UNSUPPORTED) return null;
+    return { originalLink, originalExtension, source, ext };
+  }
+
+  /** @param {ReaderRecord} record */
+  function readerFolderPath(record) {
+    const repo = String(record.Repo || record.repo || "").split("/").pop();
+    const folders = record.Folder || record.folder;
+    const folder = Array.isArray(folders) ? folders.join("/") : "";
+    return repo && (folder ? `${repo}/${folder}` : repo);
+  }
+
+  /** @param {URLSearchParams} params @param {ReaderRecord} record @param {string | undefined} download */
+  function appendReaderQueryMetadata(params, record, download) {
+    const path = readerFolderPath(record);
+    const extras = {
+      download,
+      ocr_manifest: record.ReaderOcrManifest || record.readerOcrManifest,
+      pdf_document: record.ReaderPdfDocument,
+      chapter_manifest: record.ReaderChapterManifest || record.readerChapterManifest || record.ChapterManifest || record.chapterManifest,
+      return: record.ReturnUrl || record.returnUrl,
+      path,
+      folder_url: record.FolderUrl || record.folderUrl
+    };
+    for (const [key, value] of Object.entries(extras)) {
+      if (value) params.set(key, value);
+    }
+  }
+
+  /** @param {ReaderRecord | null | undefined} record @param {string} [basePath] */
+  function readerUrl(record, basePath) {
+    if (!record) return "";
+    const destination = readerDestination(record);
+    if (!destination) return "";
+    const { originalLink, originalExtension, source, ext } = destination;
     const download = record.DownloadLink || record.downloadLink;
     const originalSource = download || originalLink || "";
     const title = (record.File || record.name || "") + (originalExtension ? "." + originalExtension : "");
@@ -442,21 +502,7 @@
       return base + "?" + new URLSearchParams({ id: shortSourceId(originalSource), title, ext });
     }
     const params = new URLSearchParams({ url: source, title, ext });
-    const repo = String(record.Repo || record.repo || "").split("/").pop();
-    const folders = record.Folder || record.folder;
-    const folder = Array.isArray(folders) ? folders.join("/") : "";
-    const extras = {
-      download,
-      ocr_manifest: record.ReaderOcrManifest || record.readerOcrManifest,
-      pdf_document: record.ReaderPdfDocument,
-      chapter_manifest: record.ReaderChapterManifest || record.readerChapterManifest || record.ChapterManifest || record.chapterManifest,
-      return: record.ReturnUrl || record.returnUrl,
-      path: repo && (folder ? `${repo}/${folder}` : repo),
-      folder_url: record.FolderUrl || record.folderUrl
-    };
-    for (const [key, value] of Object.entries(extras)) {
-      if (value) params.set(key, value);
-    }
+    appendReaderQueryMetadata(params, record, download);
     return base + "?" + params.toString();
   }
   /** @param {string} value */

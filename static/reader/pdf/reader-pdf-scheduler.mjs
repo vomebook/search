@@ -1,3 +1,6 @@
+/** @typedef {{ shell: import('../../../typings/reader-pdf-scheduler-strict').PdfShell,
+ *   canvas: HTMLCanvasElement | null, image: HTMLImageElement | null }} PdfSurfaceEntry */
+/** @typedef {{ pixels: number, budget: number, canvases: number, canvasLimit: number, images: number }} PdfRetentionState */
 /** @param {import('../../../typings/reader-pdf-scheduler-strict').SchedulerContext} readerContext */
 export function createReaderPdfScheduler(readerContext) {
   let pdfVisibleReconcileFrame = 0;
@@ -91,11 +94,9 @@ export function createReaderPdfScheduler(readerContext) {
     return pixels;
   }
 
-  /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null} [protectedShell] @param {number} [incomingPixels] */
-  function trimPdfSurfaces(protectedShell, incomingPixels = 0) {
-    readerContext.trimPdfManifestPrefetches();
+  /** @returns {{ surfaces: PdfSurfaceEntry[], canvases: number, images: number }} */
+  function collectPdfRenderedSurfaces() {
     const shells = /** @type {NodeListOf<import('../../../typings/reader-pdf-scheduler-strict').PdfShell>} */ (readerContext.content.querySelectorAll('.reader-page[data-render-state="rendered"]'));
-    const canvasLimit = matchMedia("(max-width: 700px)").matches ? 7 : 11;
     let canvases = 0, images = 0;
     const surfaces = Array.from(shells, shell => {
       const canvas = /** @type {HTMLCanvasElement | null} */ (shell.querySelector("canvas.ready"));
@@ -104,17 +105,25 @@ export function createReaderPdfScheduler(readerContext) {
       if (image) images++;
       return { shell, canvas, image };
     });
-    // The target canvas may already have a backing store that resizing replaces.
-    // Account for the larger of its current and incoming allocations, not both.
-    const currentCanvas = protectedShell?.querySelector("canvas");
-    const currentPixels = currentCanvas ? readerContext.pdfSurfacePixels(currentCanvas) : 0;
-    let pixels = readerContext.pdfRetainedPixels() + Math.max(0, incomingPixels - currentPixels);
-    const budget = readerContext.pdfPixelBudget();
-    if (pixels <= budget && canvases <= canvasLimit && images <= 25) {
-      readerContext.domSearch.pruneMarks();
-      return;
-    }
-    const retentionPage = Number(readerContext.pageAtMarker()?.dataset.page) || readerContext.documentState.page;
+    return { surfaces, canvases, images };
+  }
+
+  /** @param {number} pixels @param {number} budget @param {number} canvases
+   * @param {number} canvasLimit @param {number} images */
+  function isWithinPdfRetentionLimits(pixels, budget, canvases, canvasLimit, images) {
+    return pixels <= budget && canvases <= canvasLimit && images <= 25;
+  }
+
+  /** @param {HTMLCanvasElement | null} canvas @param {HTMLImageElement | null} image
+   * @param {PdfRetentionState} state */
+  function isWithinPdfSurfaceLimits(canvas, image, state) {
+    return state.pixels <= state.budget &&
+      !(canvas && state.canvases > state.canvasLimit) &&
+      !(image && state.images > 25);
+  }
+
+  /** @param {PdfSurfaceEntry[]} surfaces @param {number} retentionPage */
+  function sortPdfSurfacesForEviction(surfaces, retentionPage) {
     /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell} shell */
     const distance = shell => {
       const delta = Number(shell.dataset.page) - retentionPage;
@@ -122,37 +131,72 @@ export function createReaderPdfScheduler(readerContext) {
     };
     surfaces.sort((a, b) => distance(b.shell) - distance(a.shell) ||
       Number(a.shell.dataset.renderUsedAt || 0) - Number(b.shell.dataset.renderUsedAt || 0));
-    for (const { shell, canvas, image } of surfaces) {
-      if (pixels <= budget && !(canvas && canvases > canvasLimit) && !(image && images > 25)) continue;
-      if (shell === protectedShell || readerContext.isPdfPageVisible(shell) || Number(shell.dataset.page) === retentionPage || readerContext.pdfSelectionIntersects(shell) || shell.querySelector('.full-search-highlight, .reader-text-hit-box')) continue;
-      shell._textEpoch = (shell._textEpoch || 0) + 1;
-      if (canvas) {
-        pixels -= readerContext.pdfSurfacePixels(canvas);
-        canvas.width = canvas.height = 0;
-        canvas.classList.remove("ready");
-        canvases--;
-      }
-      if (image) {
-        pixels -= readerContext.pdfSurfacePixels(image);
-        // Completion schedules nearby pages again. Remember this viewing state
-        // so a page discarded for memory cannot immediately download itself in
-        // that same speculative pass. Visible/explicit demand always wins.
-        shell._pdfImageEvictedAt = {
-          page: readerContext.documentState.page, zoom: readerContext.documentState.zoom,
-          direction: readerContext.pdfScrollDirection, budget,
-          width: readerContext.viewport.clientWidth, height: readerContext.viewport.clientHeight
-        };
-        image.removeAttribute("src");
-        image.remove();
-        images--;
-      }
-      shell.querySelector(".reader-pdf-text")?.replaceChildren();
-      shell._bookmarkTextItems = [];
-      shell.dataset.textReady = "0";
-      delete shell.dataset.nativeTextFallback;
-      shell.dataset.renderState = "idle";
-      const pageState = shell.querySelector(".reader-page-state");
-      if (pageState) readerContext.setPdfPageLoadingState(pageState, shell.dataset.page);
+  }
+
+  /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell} shell
+   * @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null | undefined} protectedShell
+   * @param {number} retentionPage */
+  function isProtectedPdfSurface(shell, protectedShell, retentionPage) {
+    return shell === protectedShell || readerContext.isPdfPageVisible(shell) ||
+      Number(shell.dataset.page) === retentionPage || readerContext.pdfSelectionIntersects(shell) ||
+      shell.querySelector('.full-search-highlight, .reader-text-hit-box');
+  }
+
+  /** @param {PdfSurfaceEntry} entry @param {PdfRetentionState} state */
+  function evictPdfSurface(entry, state) {
+    const { shell, canvas, image } = entry;
+    shell._textEpoch = (shell._textEpoch || 0) + 1;
+    if (canvas) {
+      state.pixels -= readerContext.pdfSurfacePixels(canvas);
+      canvas.width = canvas.height = 0;
+      canvas.classList.remove("ready");
+      state.canvases--;
+    }
+    if (image) {
+      state.pixels -= readerContext.pdfSurfacePixels(image);
+      // Completion schedules nearby pages again. Remember this viewing state
+      // so a page discarded for memory cannot immediately download itself in
+      // that same speculative pass. Visible/explicit demand always wins.
+      shell._pdfImageEvictedAt = {
+        page: readerContext.documentState.page, zoom: readerContext.documentState.zoom,
+        direction: readerContext.pdfScrollDirection, budget: state.budget,
+        width: readerContext.viewport.clientWidth, height: readerContext.viewport.clientHeight
+      };
+      image.removeAttribute("src");
+      image.remove();
+      state.images--;
+    }
+    shell.querySelector(".reader-pdf-text")?.replaceChildren();
+    shell._bookmarkTextItems = [];
+    shell.dataset.textReady = "0";
+    delete shell.dataset.nativeTextFallback;
+    shell.dataset.renderState = "idle";
+    const pageState = shell.querySelector(".reader-page-state");
+    if (pageState) readerContext.setPdfPageLoadingState(pageState, shell.dataset.page);
+  }
+
+  /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null} [protectedShell] @param {number} [incomingPixels] */
+  function trimPdfSurfaces(protectedShell, incomingPixels = 0) {
+    readerContext.trimPdfManifestPrefetches();
+    const { surfaces, canvases, images } = collectPdfRenderedSurfaces();
+    const canvasLimit = matchMedia("(max-width: 700px)").matches ? 7 : 11;
+    // The target canvas may already have a backing store that resizing replaces.
+    // Account for the larger of its current and incoming allocations, not both.
+    const currentCanvas = protectedShell?.querySelector("canvas");
+    const currentPixels = currentCanvas ? readerContext.pdfSurfacePixels(currentCanvas) : 0;
+    const pixels = readerContext.pdfRetainedPixels() + Math.max(0, incomingPixels - currentPixels);
+    const budget = readerContext.pdfPixelBudget();
+    if (isWithinPdfRetentionLimits(pixels, budget, canvases, canvasLimit, images)) {
+      readerContext.domSearch.pruneMarks();
+      return;
+    }
+    const retentionPage = Number(readerContext.pageAtMarker()?.dataset.page) || readerContext.documentState.page;
+    sortPdfSurfacesForEviction(surfaces, retentionPage);
+    const state = { pixels, budget, canvases, canvasLimit, images };
+    for (const entry of surfaces) {
+      if (isWithinPdfSurfaceLimits(entry.canvas, entry.image, state)) continue;
+      if (isProtectedPdfSurface(entry.shell, protectedShell, retentionPage)) continue;
+      evictPdfSurface(entry, state);
     }
     readerContext.domSearch.pruneMarks();
   }
@@ -182,55 +226,70 @@ export function createReaderPdfScheduler(readerContext) {
     return record.image;
   }
 
+  function pdfManifestPrefetchPaused() {
+    return readerContext.readerAbortController.signal.aborted || document.hidden || !navigator.onLine ||
+      readerContext.pdfManifestPrefetchActive.size >= pdfManifestPrefetchConcurrency() ||
+      readerContext.pdfManifestPrefetchCount >= pdfManifestPrefetchMaxPages() ||
+      ((readerContext.pdfActiveRenders || pdfPreviewActive.size) &&
+        readerContext.content.querySelector('.reader-page[data-render-visible="1"][data-render-state="rendering"]'));
+  }
+
+  /** @param {string} url */
+  function startPdfManifestPrefetch(url) {
+    const image = new Image();
+    const record = { image, url, timeout: 0 };
+    image.decoding = "async";
+    image.fetchPriority = "low";
+    /** @param {boolean} failed */
+    const finish = (failed) => {
+      if (!readerContext.pdfManifestPrefetchActive.has(record)) return;
+      readerContext.pdfManifestPrefetchActive.delete(record);
+      clearTimeout(record.timeout);
+      image.onload = image.onerror = null;
+      if (failed) {
+        readerContext.pdfManifestPrefetches.delete(url);
+        image.removeAttribute("src");
+      }
+      readerContext.trimPdfManifestPrefetches();
+      readerContext.queuePdfManifestPrefetch();
+    };
+    image.onload = () => finish(false);
+    image.onerror = () => finish(true);
+    readerContext.pdfManifestPrefetches.set(url, record);
+    readerContext.pdfManifestPrefetchActive.add(record);
+    readerContext.pdfManifestPrefetchCount++;
+    record.timeout = setTimeout(() => finish(true), 15000);
+    image.src = url;
+    readerContext.trimPdfManifestPrefetches();
+  }
+
+  function fillPdfManifestPrefetchQueue() {
+    while (readerContext.pdfManifestPrefetchActive.size < pdfManifestPrefetchConcurrency()) {
+      if (readerContext.pdfManifestPrefetchCount >= pdfManifestPrefetchMaxPages()) return;
+      if (readerContext.pdfManifestPrefetchWrapped && readerContext.pdfManifestPrefetchNext >= readerContext.pdfManifestPrefetchOrigin) return;
+      if (readerContext.pdfManifestPrefetchNext > readerContext.documentState.pageCount) {
+        readerContext.pdfManifestPrefetchNext = 1;
+        readerContext.pdfManifestPrefetchWrapped = true;
+      }
+      const next = readerContext.pdfManifestPrefetchNext++;
+      const shell = readerContext.pdfManifestShells[next];
+      if (shell && /** @type {(string | undefined)[]} */ (["rendering", "rendered"]).includes(shell.dataset.renderState)) continue;
+      const url = /** @type {{ pageUrl(page: number): string }} */ (readerContext.pdfPageManifest).pageUrl(next);
+      if (readerContext.pdfManifestPrefetches.has(url)) continue;
+      startPdfManifestPrefetch(url);
+    }
+  }
+
+  function runPdfManifestPrefetch() {
+    readerContext.pdfManifestPrefetchTimer = 0;
+    if (pdfManifestPrefetchPaused()) return;
+    fillPdfManifestPrefetchQueue();
+  }
+
   function queuePdfManifestPrefetch(delay = 250) {
     if (readerContext.readerAbortController.signal.aborted || !readerContext.pdfManifestPrefetchOrigin || !canPrefetchPdfImages()) return;
     clearTimeout(readerContext.pdfManifestPrefetchTimer);
-    readerContext.pdfManifestPrefetchTimer = setTimeout(() => {
-      readerContext.pdfManifestPrefetchTimer = 0;
-      if (readerContext.readerAbortController.signal.aborted || document.hidden || !navigator.onLine ||
-          readerContext.pdfManifestPrefetchActive.size >= pdfManifestPrefetchConcurrency() ||
-          readerContext.pdfManifestPrefetchCount >= pdfManifestPrefetchMaxPages() ||
-          ((readerContext.pdfActiveRenders || pdfPreviewActive.size) &&
-            readerContext.content.querySelector('.reader-page[data-render-visible="1"][data-render-state="rendering"]'))) return;
-      while (readerContext.pdfManifestPrefetchActive.size < pdfManifestPrefetchConcurrency()) {
-        if (readerContext.pdfManifestPrefetchCount >= pdfManifestPrefetchMaxPages()) return;
-        if (readerContext.pdfManifestPrefetchWrapped && readerContext.pdfManifestPrefetchNext >= readerContext.pdfManifestPrefetchOrigin) return;
-        if (readerContext.pdfManifestPrefetchNext > readerContext.documentState.pageCount) {
-          readerContext.pdfManifestPrefetchNext = 1;
-          readerContext.pdfManifestPrefetchWrapped = true;
-        }
-        const next = readerContext.pdfManifestPrefetchNext++;
-        const shell = readerContext.pdfManifestShells[next];
-        if (shell && /** @type {(string | undefined)[]} */ (["rendering", "rendered"]).includes(shell.dataset.renderState)) continue;
-        const url = /** @type {{ pageUrl(page: number): string }} */ (readerContext.pdfPageManifest).pageUrl(next);
-        if (readerContext.pdfManifestPrefetches.has(url)) continue;
-        const image = new Image();
-        const record = { image, url, timeout: 0 };
-        image.decoding = "async";
-        image.fetchPriority = "low";
-        /** @param {boolean} failed */
-        const finish = (failed) => {
-          if (!readerContext.pdfManifestPrefetchActive.has(record)) return;
-          readerContext.pdfManifestPrefetchActive.delete(record);
-          clearTimeout(record.timeout);
-          image.onload = image.onerror = null;
-          if (failed) {
-            readerContext.pdfManifestPrefetches.delete(url);
-            image.removeAttribute("src");
-          }
-          readerContext.trimPdfManifestPrefetches();
-          readerContext.queuePdfManifestPrefetch();
-        };
-        image.onload = () => finish(false);
-        image.onerror = () => finish(true);
-        readerContext.pdfManifestPrefetches.set(url, record);
-        readerContext.pdfManifestPrefetchActive.add(record);
-        readerContext.pdfManifestPrefetchCount++;
-        record.timeout = setTimeout(() => finish(true), 15000);
-        image.src = url;
-        readerContext.trimPdfManifestPrefetches();
-      }
-    }, delay);
+    readerContext.pdfManifestPrefetchTimer = setTimeout(runPdfManifestPrefetch, delay);
   }
 
   /** @param {string} target */
@@ -291,6 +350,14 @@ export function createReaderPdfScheduler(readerContext) {
 
   // Index of the waiter to admit next: live priority first, then the nearest
   // page, with pages behind the scroll direction counted at twice the distance.
+  /** @param {import('../../../typings/reader-pdf-scheduler-strict').PreviewWaiter} waiter @param {DOMRect} bounds */
+  function pdfWaiterDistance(waiter, bounds) {
+    const rect = waiter.shell?.getBoundingClientRect();
+    const gap = rect ? Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom, 0) : Infinity;
+    const behind = rect && (readerContext.pdfScrollDirection < 0 ? rect.top >= bounds.bottom : rect.bottom <= bounds.top);
+    return gap * (behind ? 2 : 1);
+  }
+
   /** @param {import('../../../typings/reader-pdf-scheduler-strict').PreviewWaiter[]} waiters */
   function nextPdfWaiterIndex(waiters) {
     let index = -1, best = -1, nearest = Infinity;
@@ -299,10 +366,7 @@ export function createReaderPdfScheduler(readerContext) {
       const waiter = waiters[i];
       if (!waiter) continue;
       const value = waiter.shell ? readerContext.pdfPagePriority(waiter.shell) : waiter.priority;
-      const rect = waiter.shell?.getBoundingClientRect();
-      const gap = rect ? Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom, 0) : Infinity;
-      const behind = rect && (readerContext.pdfScrollDirection < 0 ? rect.top >= bounds.bottom : rect.bottom <= bounds.top);
-      const distance = gap * (behind ? 2 : 1);
+      const distance = pdfWaiterDistance(waiter, bounds);
       if (value > best || (value === best && distance < nearest)) {
         best = value; nearest = distance; index = i;
       }
@@ -438,27 +502,37 @@ export function createReaderPdfScheduler(readerContext) {
     });
   }
 
-  function drainPdfTextWaiters() {
-    if (readerContext.readerAbortController.signal.aborted) return;
-    const limit = matchMedia("(max-width: 700px)").matches ? 2 : 3;
+  /** @param {import('../../../typings/reader-pdf-scheduler-strict').TextRequest} request */
+  function isStalePdfTextRequest(request) {
+    return !request.demanded &&
+      (request.generation === null || !readerContext.isReaderGenerationCurrent("search", request.generation));
+  }
+
+  function retireStalePdfTextPromises() {
     // Remove ownership before aborting so a new generation cannot join a
     // retiring DjVu extraction, even during synchronous abort listeners.
     for (const [page, task] of readerContext.pdfTextContentPromises) {
       const request = task.request;
-      if (request.controller && !request.demanded &&
-          (request.generation === null || !readerContext.isReaderGenerationCurrent("search", request.generation))) {
+      if (request.controller && isStalePdfTextRequest(request)) {
         readerContext.pdfTextContentPromises.delete(page);
         request.controller.abort(readerContext.readerAbortError());
       }
     }
+  }
+
+  function rejectStalePdfTextWaiters() {
     for (let index = readerContext.pdfTextWaiters.length - 1; index >= 0; index--) {
       const request = readerContext.pdfTextWaiters[index]?.request;
-      if (request && !request.demanded && (request.generation === null || !readerContext.isReaderGenerationCurrent("search", request.generation))) {
+      if (request && isStalePdfTextRequest(request)) {
         if (readerContext.pdfTextContentPromises.get(request.page)?.request === request)
           readerContext.pdfTextContentPromises.delete(request.page);
         readerContext.pdfTextWaiters.splice(index, 1)[0]?.reject(readerContext.readerAbortError());
       }
     }
+  }
+
+  /** @param {number} limit */
+  function admitPdfTextWaiters(limit) {
     while (readerContext.pdfActiveTextLoads < limit) {
       let index = readerContext.pdfTextWaiters.findIndex(waiter => waiter.priority || waiter.request?.demanded);
       if (index < 0) index = readerContext.pdfTextWaiters.findIndex(waiter =>
@@ -471,6 +545,14 @@ export function createReaderPdfScheduler(readerContext) {
       if (background) readerContext.pdfActiveSearchTextLoads++;
       waiter.resolve(background);
     }
+  }
+
+  function drainPdfTextWaiters() {
+    if (readerContext.readerAbortController.signal.aborted) return;
+    const limit = matchMedia("(max-width: 700px)").matches ? 2 : 3;
+    retireStalePdfTextPromises();
+    rejectStalePdfTextWaiters();
+    admitPdfTextWaiters(limit);
   }
 
   function releasePdfTextSlot(background = false) {
@@ -521,6 +603,14 @@ export function createReaderPdfScheduler(readerContext) {
     return low;
   }
 
+  /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell} shell @param {boolean} force */
+  function reconcileVisiblePdfShell(shell, force) {
+    if (shell.dataset.renderState === "rendered" || shell._backgroundRender || shell.dataset.renderFailed === "1") return;
+    if (!force && !shell._pdfRenderNeedsRequeue) return;
+    delete shell._pdfRenderNeedsRequeue;
+    readerContext.renderPdfInBackground(shell, false, readerContext.pdfPagePriority(shell))?.catch?.(() => {});
+  }
+
   /** @param {boolean} force */
   function reconcileVisiblePdfRenders(force) {
     // Page shells are in vertical document order, including partially mounted
@@ -533,10 +623,7 @@ export function createReaderPdfScheduler(readerContext) {
       const shell = pages.item(i);
       if (!shell) break;
       if (shell.getBoundingClientRect().top >= view.bottom) break;
-      if (shell.dataset.renderState === "rendered" || shell._backgroundRender || shell.dataset.renderFailed === "1") continue;
-      if (!force && !shell._pdfRenderNeedsRequeue) continue;
-      delete shell._pdfRenderNeedsRequeue;
-      readerContext.renderPdfInBackground(shell, false, readerContext.pdfPagePriority(shell))?.catch?.(() => {});
+      reconcileVisiblePdfShell(shell, force);
     }
   }
 

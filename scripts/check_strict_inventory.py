@@ -46,6 +46,33 @@ def backend_sources(root: Path) -> set[str]:
             if "__pycache__" not in path.relative_to(root).parts}
 
 
+def group_errors(name, sources, strict, baseline, previous_debt):
+    errors = []
+    if len(baseline) != len(set(baseline)):
+        errors.append(f"duplicate {name} debt entries")
+    if previous_debt is not None:
+        for path in sorted(set(baseline) - set(previous_debt.get(name, []))):
+            errors.append(f"strict debt cannot grow: {path}")
+    missing = sources - strict
+    errors.extend(f"new {name} source is not in a strict gate: {path}"
+                  for path in sorted(missing - set(baseline)))
+    errors.extend(f"stale {name} debt entry (remove it): {path}"
+                  for path in sorted(set(baseline) - missing))
+    return errors
+
+
+def suppression_errors(root):
+    errors = []
+    for path in sorted(backend_sources(root)):
+        if re.search(r"#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|strict|basic|off))\b",
+                     (root / path).read_text()):
+            errors.append(f"inline Python type suppression or mode directive is forbidden: {path}")
+    for path in sorted(browser_sources(root)):
+        if re.search(r"@ts-(?:nocheck|ignore|expect-error)\b", (root / path).read_text()):
+            errors.append(f"inline JavaScript type suppression is forbidden: {path}")
+    return errors
+
+
 def inventory_errors(root: Path, js_strict: set[str], js_basic: set[str],
                      py_strict: set[str], debt: dict[str, list[str]],
                      previous_debt: dict[str, list[str]] | None = None) -> list[str]:
@@ -57,26 +84,10 @@ def inventory_errors(root: Path, js_strict: set[str], js_basic: set[str],
     if set(debt) != set(groups):
         errors.append("debt inventory must contain browser_js and backend_python only")
     for name, (sources, strict) in groups.items():
-        baseline = debt.get(name, [])
-        if len(baseline) != len(set(baseline)):
-            errors.append(f"duplicate {name} debt entries")
-        if previous_debt is not None:
-            for path in sorted(set(baseline) - set(previous_debt.get(name, []))):
-                errors.append(f"strict debt cannot grow: {path}")
-        missing = sources - strict
-        for path in sorted(missing - set(baseline)):
-            errors.append(f"new {name} source is not in a strict gate: {path}")
-        for path in sorted(set(baseline) - missing):
-            errors.append(f"stale {name} debt entry (remove it): {path}")
+        errors.extend(group_errors(name, sources, strict, debt.get(name, []), previous_debt))
     for path in sorted(browser_sources(root) - js_basic):
         errors.append(f"browser source is not in the basic gate: {path}")
-    for path in sorted(backend_sources(root)):
-        if re.search(r"#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|strict|basic|off))\b",
-                     (root / path).read_text()):
-            errors.append(f"inline Python type suppression or mode directive is forbidden: {path}")
-    for path in sorted(browser_sources(root)):
-        if re.search(r"@ts-(?:nocheck|ignore|expect-error)\b", (root / path).read_text()):
-            errors.append(f"inline JavaScript type suppression is forbidden: {path}")
+    errors.extend(suppression_errors(root))
     return errors
 
 
@@ -106,30 +117,51 @@ def compiler_files(root: Path, config: str) -> set[str]:
     return paths
 
 
-def main() -> int:
-    types = json.loads((ROOT / "package.json").read_text())["scripts"]["types"]
+def frontend_debt_errors(browser, strict, debt):
+    return [f"browser source must be checked with all seven frontend flags: {path}"
+            for path in sorted((browser - strict) & set(debt.get("browser_js", [])))]
+
+
+def type_command_errors(root, types):
     commands = {command.strip() for command in types.split("&&")}
     for project in STRICT_FRONTEND_PROJECTS:
         if f"tsc --project {project}" not in commands:
             raise RuntimeError(f"{project}: npm run types must compile this strict frontend project")
+
+
+def strict_options_errors(config, module_detection, options):
+    implied = ("strictNullChecks", "noImplicitAny", "strictFunctionTypes", "strictBindCallApply",
+               "strictPropertyInitialization", "noImplicitThis", "useUnknownInCatchVariables",
+               "alwaysStrict", "strictBuiltinIteratorReturn")
+    if (not all(options.get(key) is True for key in ("strict", "allowJs", "checkJs", "noEmit"))
+            or options.get("noCheck", False) is not False
+            or any(options.get(key, True) is not True for key in implied)):
+        raise RuntimeError(f"{config}: strict JavaScript checking must remain enabled")
+    for flag in REQUIRED_FRONTEND_FLAGS:
+        if options.get(flag) is not True:
+            raise RuntimeError(f"{config}: effective {flag} must be enabled")
+    if options.get("moduleDetection") != module_detection:
+        raise RuntimeError(f"{config}: effective moduleDetection must be {module_detection}")
+
+
+def validate_strict_configs(root):
     for config, module_detection in STRICT_FRONTEND_PROJECTS.items():
-        options = json.loads(compiler_output(ROOT, config, "--showConfig"))["compilerOptions"]
-        # --showConfig resolves extends, but may omit strict's implied flags.
-        if (not all(options.get(key) is True for key in ("strict", "allowJs", "checkJs", "noEmit"))
-                or options.get("noCheck", False) is not False
-                or any(options.get(key, True) is not True for key in (
-                    "strictNullChecks", "noImplicitAny", "strictFunctionTypes", "strictBindCallApply",
-                    "strictPropertyInitialization", "noImplicitThis", "useUnknownInCatchVariables",
-                    "alwaysStrict", "strictBuiltinIteratorReturn"))):
-            raise RuntimeError(f"{config}: strict JavaScript checking must remain enabled")
-        for flag in REQUIRED_FRONTEND_FLAGS:
-            if options.get(flag) is not True:
-                raise RuntimeError(f"{config}: effective {flag} must be enabled")
-        if options.get("moduleDetection") != module_detection:
-            raise RuntimeError(f"{config}: effective moduleDetection must be {module_detection}")
-    basic = (compiler_files(ROOT, "config/types/jsconfig.check.json")
-             | compiler_files(ROOT, "config/types/jsconfig.service-worker.json"))
-    strict = set().union(*(compiler_files(ROOT, project) for project in STRICT_FRONTEND_PROJECTS))
+        options = json.loads(compiler_output(root, config, "--showConfig"))["compilerOptions"]
+        strict_options_errors(config, module_detection, options)
+
+
+def compiler_inventory(root):
+    basic = (compiler_files(root, "config/types/jsconfig.check.json")
+             | compiler_files(root, "config/types/jsconfig.service-worker.json"))
+    strict = set().union(*(compiler_files(root, project) for project in STRICT_FRONTEND_PROJECTS))
+    return basic, strict
+
+
+def main() -> int:
+    types = json.loads((ROOT / "package.json").read_text())["scripts"]["types"]
+    type_command_errors(ROOT, types)
+    validate_strict_configs(ROOT)
+    basic, strict = compiler_inventory(ROOT)
     py_config = json.loads((ROOT / "pyrightconfig.strict.json").read_text())
     if py_config.get("typeCheckingMode") != "strict":
         raise RuntimeError("backend strict type gate must use strict mode")
@@ -140,8 +172,7 @@ def main() -> int:
         raise RuntimeError("usage: python scripts/check_strict_inventory.py [BASELINE_DEBT_JSON]")
     browser = browser_sources(ROOT)
     errors = inventory_errors(ROOT, strict, basic, py_strict, debt, previous)
-    for path in sorted((browser - strict) & set(debt.get("browser_js", []))):
-        errors.append(f"browser source must be checked with all seven frontend flags: {path}")
+    errors.extend(frontend_debt_errors(browser, strict, debt))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

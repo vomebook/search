@@ -2752,7 +2752,9 @@ keepValue(1, 2);
         gate = self.root / paths[1]
         script = gate.read_text()
         # Exercise one targeted mutant per run without changing its logic.
-        script = script.replace('for(const probe of probes){', 'for(const probe of probes.slice(0,1)){')
+        anchor = 'const counts = countMutantResults(probes);'
+        self.assertEqual(script.count(anchor), 1)
+        script = script.replace(anchor, 'const counts = countMutantResults(probes.slice(0, 1));')
         test = self.root / paths[2]
         original = test.read_text()
         name = 'synchronous work throw aborts queued write before promise settles'
@@ -3384,8 +3386,10 @@ syncBuiltinESMExports();
             "static/search/reader-assets/infrastructure/scheduling.js",
             "static/search/reader-assets/infrastructure/sidecar.js",
             "static/search/reader-assets/application/snapshot.js",
+            "static/search/reader-assets/application/intent-warming.js",
             "static/search/results/virtual/domain/heights.js",
             "static/search/results/virtual/presentation/rows.js",
+            "static/search/results/virtual/presentation/scrollbar.js",
             "static/search/results/virtual/application/controller.js",
             "static/search/bootstrap/domain/initial-payload.js",
             "static/search/bootstrap/application/controller.js",
@@ -3406,6 +3410,7 @@ syncBuiltinESMExports();
             "static/search/positions/infrastructure/indexed-db.js",
             "static/search/positions/application/persistence.js",
             "static/search/positions/application/restoration.js",
+            "static/search/positions/presentation/controls.js",
             "static/search/reader-host/presentation/return-position.js",
             "static/search/reader-host/application/host.js",
             "static/search/execution/domain/policy.js",

@@ -1,4 +1,5 @@
 """Real DjVu Range/fallback checks with local synthetic bytes and no production calls."""
+import hashlib
 import unittest
 from pathlib import Path
 
@@ -281,6 +282,78 @@ class DjvuRangeBrowserTests(unittest.TestCase):
         }''')
         self.assertIn('Page1text',selected)
         self.assertTrue(state['source'] and all(row['range'] for row in state['source']))
+        self.assert_no_page_images()
+
+    def test_range_reads_exact_original_bytes_and_rejects_a_changed_identity(self):
+        data = separated_pages()
+        window = 1024 * 1024
+        source_url = self.origin + '/range-contract.djvu'
+        requests = []
+
+        def source(route):
+            byte_range = route.request.headers.get('range')
+            requests.append((byte_range, route.request.headers.get('if-range')))
+            if not byte_range:
+                route.fulfill(status=200, body=data)
+                return
+            start, end = map(int, byte_range.removeprefix('bytes=').split('-'))
+            end = min(end, len(data) - 1)
+            route.fulfill(status=206, body=data[start:end + 1], content_type='image/vnd.djvu', headers={
+                'Content-Range': f'bytes {start}-{end}/{len(data)}',
+                'ETag': '"changed"' if start == 2 * window else '"original"'})
+
+        self.page.route(source_url, source)
+        self.page.goto(self.origin + PREFIX + '/static/manifest.json')
+        self.page.add_script_tag(url=PREFIX + '/static/reader/core/reader-security.js')
+        module = '/static/reader/pdf/reader-djvu-range.mjs'
+        with self.page.expect_response(self.origin + PREFIX + module) as served:
+            result = self.page.evaluate('''async ({url, module, windowBytes}) => {
+              const {openDjvuRange} = await import(module);
+              const range = await openDjvuRange({url, signal:new AbortController().signal});
+              try {
+                const digests = [];
+                for (const start of [0, windowBytes]) {
+                  const bytes = await range.read(start, windowBytes);
+                  digests.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+                    byte => byte.toString(16).padStart(2, '0')).join(''));
+                }
+                const failures = [];
+                for (const offset of [2 * windowBytes, 0]) {
+                  try { await range.read(offset, 1); failures.push('accepted'); }
+                  catch (error) { failures.push([error.message, error === range.failure]); }
+                }
+                return {digests, failures, stats:range.stats()};
+              } finally { range.close(); }
+            }''', {'url': source_url, 'module': PREFIX + module, 'windowBytes': window})
+        self.assertEqual(served.value.body(), (ROOT / module.lstrip('/')).read_bytes())
+        self.assertEqual(result, {
+            'digests': [hashlib.sha256(data[i:i + window]).hexdigest() for i in (0, window)],
+            'failures': [['DJVU_SOURCE_CHANGED', True]] * 2,
+            'stats': {'requests': 3, 'transferred': 2 * window, 'retained': 0, 'windows': 0}})
+        self.assertEqual(requests, [(f'bytes=0-{window - 1}', None),
+                                    (f'bytes={window}-{2 * window - 1}', '"original"'),
+                                    (f'bytes={2 * window}-{len(data) - 1}', '"original"')])
+
+    def test_malformed_initial_range_never_falls_back_to_the_original(self):
+        data = separated_pages()
+        requests = []
+
+        def source(route):
+            header = route.request.headers.get('range')
+            requests.append((header, route.request.headers.get('if-range')))
+            if not header:
+                route.fulfill(status=200, body=data, headers={'Access-Control-Allow-Origin': '*'})
+                return
+            end = 1024 * 1024 - 1
+            route.fulfill(status=206, body=data[1:end + 1], content_type='image/vnd.djvu', headers={
+                'ETag': '"original"', 'Content-Range': f'bytes 1-{end}/{len(data)}',
+                'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'ETag,Content-Range,Content-Length'})
+
+        state = install(self.page, self.origin, prefix=PREFIX, body=data, source_handler=source)
+        self.page.goto(state['url'], wait_until='domcontentloaded')
+        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'failed'")
+        self.assertEqual(requests, [('bytes=0-1048575', None)])
+        self.assertEqual(self.page.locator('canvas.ready').count(), 0)
         self.assert_no_page_images()
 
     def test_missing_range_support_falls_back_to_the_complete_original(self):

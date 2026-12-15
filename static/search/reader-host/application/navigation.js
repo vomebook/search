@@ -26,20 +26,26 @@
   }
   /** @param {string} readerPath @param {{resume?: (url: string) => void; close?: () => void}} [options] */
   function createNavigation(readerPath, options = {}) {
+    function readerStoreScriptUrl() {
+      const script = frame?.contentDocument?.querySelector('script[src*="/reader/core/reader-store"]');
+      const url = new URL(script?.getAttribute("src") || readerPath.replace(/reader\.html$/, "reader/core/reader-store.js"), location.origin);
+      const prefix = readerPath.slice(0, -"reader.html".length) + "reader/core/";
+      if (url.origin !== location.origin || !url.pathname.startsWith(prefix) ||
+          !/^reader-store(?:\.[0-9a-f]{12})?\.js$/.test(url.pathname.slice(prefix.length))) return null;
+      return url;
+    }
     /** @param {{url?: unknown; closeTime?: unknown} | null | undefined} progress */
     function persistProgress(progress) {
       if (!progress || typeof progress.url !== "string" || !progress.url) return;
       let readerStoreUrl;
-      try {
-        const script = frame?.contentDocument?.querySelector('script[src*="/reader/core/reader-store"]');
-        readerStoreUrl = new URL(script?.getAttribute("src") || readerPath.replace(/reader\.html$/, "reader/core/reader-store.js"), location.origin);
-        const prefix = readerPath.slice(0, -"reader.html".length) + "reader/core/";
-        if (readerStoreUrl.origin !== location.origin || !readerStoreUrl.pathname.startsWith(prefix) ||
-            !/^reader-store(?:\.[0-9a-f]{12})?\.js$/.test(readerStoreUrl.pathname.slice(prefix.length))) return;
-      } catch (_) { return; }
+      try { readerStoreUrl = readerStoreScriptUrl(); }
+      catch (_) { return; }
+      if (!readerStoreUrl) return;
       const { closeTime, ...snapshot } = progress;
       const entry = { ...snapshot, url: progress.url, lastReadAt: Number.isFinite(closeTime) ? closeTime : Date.now() };
-      const version = /^reader-store\.([0-9a-f]{12})\.js$/.exec(/** @type {string} */ (readerStoreUrl.pathname.split("/").pop()))?.[1];
+      const version = /^reader-store\.([0-9a-f]{12})$/.exec(
+        /** @type {string} */ (readerStoreUrl.pathname.split("/").pop()).replace(/\.js$/, "")
+      )?.[1];
       progressStore(readerStoreUrl.href, version).then(store => /** @type {ReaderStoreApi} */ (store).put(entry)).catch(error => console.warn("Reader progress was not saved", error));
     }
     /** @type {HTMLIFrameElement | null} */
@@ -117,6 +123,28 @@
       target.src = "about:blank";
       target.remove();
     }
+    /** @param {HTMLIFrameElement} target @param {string} selector @param {string} fallback */
+    function speechText(target, selector, fallback) {
+      return inFrame(target, selector)?.textContent?.trim() || fallback;
+    }
+    /** @param {HTMLIFrameElement} target @param {HTMLElement} label @param {HTMLButtonElement} play */
+    function syncParkedSpeech(target, label, play) {
+      const state = speech(target);
+      if (!state?.active) return handleInactiveParked(target, label);
+      speechDeadline.delete(target);
+      const title = speechText(target, "#speech-title", "朗读");
+      const status = speechText(target, "#speech-status", "");
+      label.textContent = status ? `${title} · ${status}` : title;
+      play.textContent = speechText(target, "#speech-play", state.playing ? "暂停" : "继续");
+    }
+    /** @param {HTMLIFrameElement} target @param {HTMLElement} label */
+    function handleInactiveParked(target, label) {
+      if (awaitingSpeech(target)) {
+        label.textContent = "正在恢复朗读…";
+        return;
+      }
+      if (parked?.frame === target) disposeParked();
+    }
     function releaseParked() {
       if (!parked) return null;
       const current = parked;
@@ -176,22 +204,7 @@
       });
       stop.setAttribute("aria-label", "停止朗读并关闭阅读器");
       bar.append(label, back, play, stop);
-      const sync = () => {
-        const state = speech(target);
-        if (!state?.active) {
-          if (awaitingSpeech(target)) {
-            label.textContent = "正在恢复朗读…";
-            return;
-          }
-          if (parked?.frame === target) disposeParked();
-          return;
-        }
-        speechDeadline.delete(target);
-        const title = inFrame(target, "#speech-title")?.textContent?.trim() || "朗读";
-        const status = inFrame(target, "#speech-status")?.textContent?.trim() || "";
-        label.textContent = status ? `${title} · ${status}` : title;
-        play.textContent = inFrame(target, "#speech-play")?.textContent?.trim() || (state.playing ? "暂停" : "继续");
-      };
+      const sync = () => syncParkedSpeech(target, label, play);
       document.body.append(bar);
       parked = { frame: target, bar, key: bookKey(target.src), timer: setInterval(sync, 1000) };
       sync();
@@ -203,18 +216,25 @@
         throw new Error("Invalid reader destination");
       return url;
     }
-    /** @param {string | URL} rawTarget @param {URLSearchParams | string} source @param {{hashRoute?: boolean; keys?: readonly string[]}} [options] */
-    function mergeSearchParams(rawTarget, source, { hashRoute = false, keys = [] } = {}) {
-      const target = new URL(rawTarget, location.origin);
-      const sourceParams = source instanceof URLSearchParams ? source : new URLSearchParams(source || "");
-      const hashParts = hashRoute ? target.hash.split("?", 2) : null;
-      const params = hashRoute ? new URLSearchParams(/** @type {string[]} */ (hashParts)[1] || "") : target.searchParams;
+    /** @param {URLSearchParams} params @param {URLSearchParams} sourceParams @param {readonly string[]} keys */
+    function mergeParameterValues(params, sourceParams, keys) {
       for (const key of keys) {
         params.delete(key);
         for (const value of sourceParams.getAll(key)) params.append(key, value);
       }
-      if (hashRoute)
-        target.hash = /** @type {string[]} */ (hashParts)[0] + (params.toString() ? `?${params.toString()}` : "");
+    }
+    /** @param {string | URL} rawTarget @param {URLSearchParams | string} source @param {{hashRoute?: boolean; keys?: readonly string[]}} [options] */
+    function mergeSearchParams(rawTarget, source, { hashRoute = false, keys = [] } = {}) {
+      const target = new URL(rawTarget, location.origin);
+      const sourceParams = source instanceof URLSearchParams ? source : new URLSearchParams(source || "");
+      if (!hashRoute) {
+        mergeParameterValues(target.searchParams, sourceParams, keys);
+        return target;
+      }
+      const hashParts = target.hash.split("?", 2);
+      const params = new URLSearchParams(hashParts[1] || "");
+      mergeParameterValues(params, sourceParams, keys);
+      target.hash = hashParts[0] + (params.toString() ? `?${params.toString()}` : "");
       return target;
     }
     /** @returns {unknown} */
@@ -313,50 +333,49 @@
           return state;
         });
     }
-    /** @param {URL} url @param {boolean} [deferTitle] @returns {HTMLIFrameElement | null} */
-    function mount(url, deferTitle = false) {
-      let owner = ++revision;
-      const key = bookKey(url.href);
-      if (parked && key && parked.key === key && !url.hash && !url.searchParams.get("bookmark")) {
-        // No explicit target: show the Reader that kept reading, at its reading position.
-        if (frame && frame !== parked.frame) {
-          owner++;
-          unmount(false);
-          if (revision !== owner) return frame;
-        }
-        const { frame: kept } = /** @type {NonNullable<ReturnType<typeof releaseParked>>} */ (releaseParked());
-        returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        frame = kept;
-        reusedMount = true;
-        searchTitle = document.title;
-        titleDismissed = false;
-        titleMount = { frame: kept, url: url.href, title: "", deferred: deferTitle };
-        try { showTitle(kept, kept.contentDocument?.title); } catch (_) {}
-        kept.classList.remove("reader-overlay-parked");
-        kept.style.removeProperty("opacity");
-        kept.style.removeProperty("pointer-events");
-        kept.removeAttribute("inert");
-        kept.removeAttribute("aria-hidden");
-        shade(kept);
-        if (revision !== owner) return frame;
-        try { kept.contentWindow?.dispatchEvent(new Event("voice-reader-overlay-resume")); } catch (_) {}
-        if (revision !== owner) return frame;
-        kept.focus();
-        if (revision !== owner) return frame;
-        // Show the sentence being read (not the "回到原位置" toggle of the panel button).
-        try { /** @type {Window} */ (kept.contentWindow).CCRDSpeech?.reveal?.(); } catch (_) {}
-        return frame;
-      }
-      // A foreground Reader that is reading aloud becomes the background
-      // Reader. Existing background speech can continue during a targeted
-      // or different-book open until the new Reader starts speaking or the listener stops it.
-      if (frame) {
-        owner++;
-        unmount(true);
-        if (revision !== owner) return frame;
-      }
-      if (parked && !speech(parked.frame)?.active && !awaitingSpeech(parked.frame)) disposeParked();
+    /** @param {URL} url @param {string | null} key */
+    function matchesParkedReader(url, key) {
+      return !!parked && !!key && parked.key === key && !url.hash && !url.searchParams.get("bookmark");
+    }
+    /** @param {HTMLIFrameElement} kept @param {URL} url @param {boolean} deferTitle */
+    function restoreParkedFrame(kept, url, deferTitle) {
+      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      frame = kept;
+      reusedMount = true;
+      searchTitle = document.title;
+      titleDismissed = false;
+      titleMount = { frame: kept, url: url.href, title: "", deferred: deferTitle };
+      try { showTitle(kept, kept.contentDocument?.title); } catch (_) {}
+      kept.classList.remove("reader-overlay-parked");
+      kept.style.removeProperty("opacity");
+      kept.style.removeProperty("pointer-events");
+      kept.removeAttribute("inert");
+      kept.removeAttribute("aria-hidden");
+      shade(kept);
+    }
+    /** @param {HTMLIFrameElement} kept @param {number} owner */
+    function resumeParkedFrame(kept, owner) {
       if (revision !== owner) return frame;
+      try { kept.contentWindow?.dispatchEvent(new Event("voice-reader-overlay-resume")); } catch (_) {}
+      if (revision !== owner) return frame;
+      kept.focus();
+      if (revision !== owner) return frame;
+      try { /** @type {Window} */ (kept.contentWindow).CCRDSpeech?.reveal?.(); } catch (_) {}
+      return frame;
+    }
+    /** @param {URL} url @param {boolean} deferTitle @param {number} owner */
+    function mountParkedReader(url, deferTitle, owner) {
+      if (frame && frame !== parked?.frame) {
+        owner++;
+        unmount(false);
+        if (revision !== owner) return frame;
+      }
+      const { frame: kept } = /** @type {NonNullable<ReturnType<typeof releaseParked>>} */ (releaseParked());
+      restoreParkedFrame(kept, url, deferTitle);
+      return resumeParkedFrame(kept, owner);
+    }
+    /** @param {URL} url @param {boolean} deferTitle */
+    function prepareNewMount(url, deferTitle) {
       searchTitle = document.title;
       titleDismissed = false;
       const next = document.createElement("iframe");
@@ -369,52 +388,84 @@
       reusedMount = false;
       titleMount = { frame: next, url: url.href, title: "", deferred: deferTitle };
       showTitle(next, initialTitle(url));
-      opening = document.createElement("div");
-      opening.className = "reader-overlay-opening";
+      return next;
+    }
+    function returnToSearch() {
+      if (typeof options.close === "function") options.close();
+      else history.back();
+    }
+    /** @param {HTMLIFrameElement} next */
+    function revealMountedFrame(next) {
+      if (frame !== next || !opening || titleDismissed) return;
+      next.classList.remove("reader-overlay-pending");
+      opening?.remove();
+      opening = null;
+      releaseOpening?.();
+      next.focus();
+    }
+    function createOpening() {
+      const cover = document.createElement("div");
+      cover.className = "reader-overlay-opening";
       const back = document.createElement("button");
       back.className = "icon-button";
       back.type = "button";
       back.setAttribute("aria-label", "返回搜索");
       back.textContent = "\u2190";
-      back.addEventListener("click", () => {
-        if (typeof options.close === "function") options.close();
-        else history.back();
-      });
+      back.addEventListener("click", returnToSearch);
       const status = document.createElement("span");
       status.setAttribute("role", "status");
       status.textContent = "正在打开阅读器...";
-      opening.append(back, status);
-      const reveal = () => {
-        if (frame !== next || !opening || titleDismissed) return;
-        next.classList.remove("reader-overlay-pending");
-        opening?.remove();
-        opening = null;
-        releaseOpening?.();
-        next.focus();
-      };
+      cover.append(back, status);
+      return {cover, back};
+    }
+    /** @param {MessageEvent} event @param {HTMLIFrameElement} next */
+    function revealFromShell(event, next) {
+      if (event.origin === location.origin && event.source === next.contentWindow && event.data?.type === "voice-reader-shell")
+        revealMountedFrame(next);
+    }
+    /** @param {HTMLIFrameElement} next */
+    function revealOnLoad(next) {
+      if (next.contentDocument?.URL === "about:blank") return;
+      try {
+        const title = next.contentDocument?.title;
+        if (title && title !== "VoiceOfML Reader") showTitle(next, title);
+      } catch (_) {}
+      revealMountedFrame(next);
+    }
+    /** @param {HTMLIFrameElement} next */
+    function listenForMount(next) {
       /** @param {MessageEvent} event */
-      const onShell = event => {
-        if (event.origin === location.origin && event.source === next.contentWindow && event.data?.type === "voice-reader-shell") reveal();
-      };
+      const onShell = event => revealFromShell(event, next);
       window.addEventListener("message", onShell);
       releaseOpening = () => { window.removeEventListener("message", onShell); releaseOpening = null; };
-      next.addEventListener(
-        "load",
-        () => {
-          if (next.contentDocument?.URL === "about:blank") return;
-          try {
-            const title = next.contentDocument?.title;
-            if (title && title !== "VoiceOfML Reader") showTitle(next, title);
-          } catch (_) {}
-          reveal();
-        }
-      );
+      next.addEventListener("load", () => revealOnLoad(next));
+    }
+    /** @param {URL} url @param {boolean} deferTitle @param {number} owner */
+    function mountNewFrame(url, deferTitle, owner) {
+      const next = prepareNewMount(url, deferTitle);
+      const overlay = createOpening();
+      opening = overlay.cover;
+      listenForMount(next);
       document.body.append(next, opening);
       if (revision !== owner) return frame;
-      back.focus();
+      overlay.back.focus();
       if (revision !== owner) return frame;
       shade(next);
       return frame;
+    }
+    /** @param {URL} url @param {boolean} [deferTitle] @returns {HTMLIFrameElement | null} */
+    function mount(url, deferTitle = false) {
+      let owner = ++revision;
+      const key = bookKey(url.href);
+      if (matchesParkedReader(url, key)) return mountParkedReader(url, deferTitle, owner);
+      if (frame) {
+        owner++;
+        unmount(true);
+        if (revision !== owner) return frame;
+      }
+      if (parked && !speech(parked.frame)?.active && !awaitingSpeech(parked.frame)) disposeParked();
+      if (revision !== owner) return frame;
+      return mountNewFrame(url, deferTitle, owner);
     }
     /** @param {string} raw */
     function showCloseRecovery(raw) {
@@ -462,6 +513,37 @@
         target.style.setProperty("pointer-events", "none", "important");
       }
     }
+    /** @param {HTMLIFrameElement} target @param {boolean} keepSpeech */
+    function preserveSpeech(target, keepSpeech) {
+      return keepSpeech && !target.classList.contains("reader-overlay-pending") &&
+        (speech(target)?.active || awaitingSpeech(target));
+    }
+    /** @param {HTMLIFrameElement} target */
+    function captureProgress(target) {
+      try {
+        // Capture synchronously before the iframe or its write queue vanishes.
+        target.contentWindow?.dispatchEvent(new CustomEvent("voice-reader-capture-progress", { detail: persistProgress }));
+      } catch (_) {}
+    }
+    function restoreBackground() {
+      for (const state of background) {
+        if (!state.inert) state.element.removeAttribute("inert");
+        if (state.ariaHidden === null) state.element.removeAttribute("aria-hidden");
+        else state.element.setAttribute("aria-hidden", state.ariaHidden);
+      }
+      background = [];
+    }
+    function releaseMountedFrame() {
+      frame = null;
+      opening?.remove();
+      opening = null;
+      releaseOpening?.();
+      restoreBackground();
+      document.body.classList.remove("reader-overlay-open");
+      const focus = returnFocus;
+      returnFocus = null;
+      return focus;
+    }
     // `keepSpeech` parks a Reader that is reading aloud instead of disposing it.
     function unmount(keepSpeech = true) {
       // A close during disposal must also cancel the mount awaiting that disposal.
@@ -473,27 +555,10 @@
       searchTitle = null;
       titleMount = null;
       const target = frame;
-      const keep = keepSpeech && !target.classList.contains("reader-overlay-pending") &&
-        (speech(target)?.active || awaitingSpeech(target));
-      try {
-        // Capture synchronously before the iframe or its write queue vanishes.
-        // Dispatch on the child but let the surviving search store own the put.
-        target.contentWindow?.dispatchEvent(new CustomEvent("voice-reader-capture-progress", { detail: persistProgress }));
-      } catch (_) {}
+      const keep = preserveSpeech(target, keepSpeech);
+      captureProgress(target);
       // Release ownership before lifecycle callbacks can synchronously reenter.
-      frame = null;
-      opening?.remove();
-      opening = null;
-      releaseOpening?.();
-      for (const state of background) {
-        if (!state.inert) state.element.removeAttribute("inert");
-        if (state.ariaHidden === null) state.element.removeAttribute("aria-hidden");
-        else state.element.setAttribute("aria-hidden", state.ariaHidden);
-      }
-      background = [];
-      document.body.classList.remove("reader-overlay-open");
-      const focus = returnFocus;
-      returnFocus = null;
+      const focus = releaseMountedFrame();
       if (keep) park(target);
       else dispose(target);
       return focus;
@@ -515,29 +580,32 @@
       returnFocus = focus;
       return frame;
     }
-    // A standalone Reader that was reading aloud when the reader went back here
-    // (reader-speech.mjs records it): keep reading in a background Reader.
-    // Leaving the page cannot keep its audio; this restarts at that sentence.
-    function resumeSpeech() {
-      let handoff = null;
-      const {storageKey, windowMs, frameName} = root.VoiceOfMLReader.speechHandoff;
+    /** @param {string} storageKey @returns {{at: number; settings?: {deadline?: number | null} | null; readerUrl: string} | null} */
+    /** @typedef {{at: number; readerUrl: string; pending?: boolean; unit?: number; offset?: number; settings?: {deadline?: number | null; [key: string]: unknown} | null}} SpeechHandoff */
+    /** @param {string} storageKey @returns {SpeechHandoff | null} */
+    function readSpeechHandoff(storageKey) {
       try {
-        handoff = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+        let handoff = JSON.parse(sessionStorage.getItem(storageKey) || "null");
         sessionStorage.removeItem(storageKey);
         // A fresh tab has no search document to receive the session.
         if (!handoff) handoff = JSON.parse(localStorage.getItem(storageKey) || "null");
         localStorage.removeItem(storageKey);
-      } catch (_) {
-        return;
-      }
-      if (!handoff || !(Date.now() - handoff.at < windowMs) || frame || parked || !document.body ||
-          (handoff.settings?.deadline && handoff.settings.deadline <= Date.now())) return;
-      let url;
-      try {
-        url = parse(handoff.readerUrl);
-      } catch (_) {
-        return;
-      }
+        return handoff;
+      } catch (_) { return null; }
+    }
+    /** @param {SpeechHandoff | null} handoff @param {number} windowMs @returns {handoff is SpeechHandoff} */
+    function validSpeechHandoff(handoff, windowMs) {
+      return !!handoff && Date.now() - handoff.at < windowMs && !frame && !parked && !!document.body &&
+        !(handoff.settings?.deadline && handoff.settings.deadline <= Date.now());
+    }
+    /** @param {SpeechHandoff} handoff */
+    function speechResumeUrl(handoff) {
+      try { return parse(handoff.readerUrl); }
+      catch (_) { return null; }
+    }
+    /** @param {SpeechHandoff} handoff @param {URL} url @param {number} windowMs
+     * @param {ReaderContractApi["speechHandoff"]["frameName"]} frameName */
+    function mountResumedSpeech(handoff, url, windowMs, frameName) {
       url.searchParams.delete("return");
       url.searchParams.delete("nav");
       const next = document.createElement("iframe");
@@ -546,10 +614,18 @@
       next.name = frameName(handoff);
       next.src = url.href;
       document.body.append(next);
-      // A first load of the search page can take longer than the old 30 s
-      // grace to boot the resumed Reader. Keep the bar until it is reading or
-      // the listener stops it instead of silently dropping the session.
+      // Keep the bar until the resumed Reader is reading or the listener stops it.
       park(next, Date.now() + windowMs);
+    }
+    // A standalone Reader that was reading aloud when the reader went back here
+    // (reader-speech.mjs records it): keep reading in a background Reader.
+    // Leaving the page cannot keep its audio; this restarts at that sentence.
+    function resumeSpeech() {
+      const {storageKey, windowMs, frameName} = root.VoiceOfMLReader.speechHandoff;
+      const handoff = readSpeechHandoff(storageKey);
+      if (!validSpeechHandoff(handoff, windowMs)) return;
+      const url = speechResumeUrl(handoff);
+      if (url) mountResumedSpeech(handoff, url, windowMs, frameName);
     }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", resumeSpeech, { once: true });
     else setTimeout(resumeSpeech);

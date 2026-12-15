@@ -54,27 +54,37 @@
       scheduled = true;
       Promise.resolve().then(pump);
     }
+    /** @param {number} index */
+    function cancelDemandExcept(index) {
+      for (const record of records.values())
+        if (record.demand && record.index !== index) cancel(record);
+    }
+    /** @param {number} index */
+    function cancelSpeculationExcept(index) {
+      for (const record of records.values())
+        if (!record.demand && record.index !== index) cancel(record);
+    }
+    /** @param {number} index @param {boolean} demand */
+    function createRecord(index, demand) {
+      // The Promise executor synchronously installs resolve/reject before the
+      // record is published to the queue or used by any scheduler callback.
+      const record = /** @type {SchedulerRecord<T>} */ (/** @type {unknown} */ (
+        { index, demand, started: false, controller: new root.AbortController() }));
+      record.promise = new Promise((resolve, reject) => Object.assign(record, { resolve, reject }));
+      return record;
+    }
     /** @param {number} index @param {boolean} [demand] @param {boolean} [exclusive] */
     function load(index, demand = true, exclusive = false) {
       if (disposed) return Promise.reject(abortError());
-      if (demand && exclusive)
-        for (const record of records.values())
-          if (record.demand && record.index !== index) cancel(record);
+      if (demand && exclusive) cancelDemandExcept(index);
       let record = records.get(index);
-      if (demand && !record) {
-        for (const record of records.values())
-          if (!record.demand && record.index !== index) cancel(record);
-      }
+      if (demand && !record) cancelSpeculationExcept(index);
       if (record) {
         record.demand ||= demand;
         schedule();
         return record.promise;
       }
-      // The Promise executor synchronously installs resolve/reject before the
-      // record is published to the queue or used by any scheduler callback.
-      record = /** @type {SchedulerRecord<T>} */ (/** @type {unknown} */ (
-        { index, demand, started: false, controller: new root.AbortController() }));
-      record.promise = new Promise((resolve, reject) => Object.assign(record, { resolve, reject }));
+      record = createRecord(index, demand);
       records.set(index, record);
       schedule();
       return record.promise;

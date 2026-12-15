@@ -40,6 +40,11 @@ export function createReaderPdfPageWindow(readerContext) {
   /** @typedef {import('../../../typings/reader-page-window-strict').PdfOutlineDocument} PdfOutlineDocument */
   /** @typedef {import('../../../typings/reader-page-window-strict').DjvuOutlineDocument} DjvuOutlineDocument */
 
+  /** @param {number} index @param {PdfOutlineDocument | DjvuOutlineDocument} pdf */
+  function outlinePageNumber(index, pdf) {
+    return Number.isSafeInteger(index) && index >= 0 && index < pdf.numPages ? index + 1 : null;
+  }
+
   /** @param {OutlineItem} item @param {PdfOutlineDocument | DjvuOutlineDocument} pdf @param {boolean} isDjvu */
   async function resolveOutlinePage(item, pdf, isDjvu) {
     try {
@@ -53,7 +58,7 @@ export function createReaderPdfPageWindow(readerContext) {
       } else if (!isDjvu && ref && typeof ref === "object") {
         index = await /** @type {PdfOutlineDocument} */ (pdf).getPageIndex(ref);
       }
-      if (Number.isSafeInteger(index) && index >= 0 && index < pdf.numPages) return index + 1;
+      return outlinePageNumber(index, pdf);
     } catch (_) { /* A broken destination does not discard the remaining outline. */ }
     return null;
   }
@@ -150,6 +155,7 @@ export function createReaderPdfPageWindow(readerContext) {
   }
 
   /** @typedef {import('../../../typings/reader-page-window-strict').WindowShell} WindowShell */
+  /** @typedef {import('../../../typings/reader-page-window-strict').PdfWindowChunk} PdfWindowChunk */
 
   /** @param {(page: number) => HTMLElement} createShell @param {number} total @param {number} batchSize @param {number} earlyPage */
   function startShellLayout(createShell, total, batchSize, earlyPage) {
@@ -238,25 +244,50 @@ export function createReaderPdfPageWindow(readerContext) {
   function correctPdfCrossPageSelection(x, y, start = null) {
     const selection = document.getSelection();
     if (!selection?.rangeCount) return;
-    const anchorNode = start?.anchorNode || selection.anchorNode;
-    const anchorOffset = start?.anchorNode ? start.anchorOffset : selection.anchorOffset;
-    if (!start?.anchorNode && selection.isCollapsed) return;
+    const fromDrag = !!start?.anchorNode;
+    if (!fromDrag && selection.isCollapsed) return;
+    extendPdfSelection(selection, fromDrag ? start : selection, fromDrag, x, y);
+  }
+
+  /** @param {Selection} selection @param {import('../../../typings/reader-page-window-strict').PdfSelectionAnchor} anchor
+   * @param {boolean} fromDrag @param {number} x @param {number} y */
+  function extendPdfSelection(selection, {anchorNode, anchorOffset}, fromDrag, x, y) {
     const origin = anchorNode?.parentElement?.closest(".reader-page");
-    let target = document.elementFromPoint(x, y)?.closest(".reader-page");
-    const caret = start?.anchorNode && readerContext.independentTextCaret(document, x, y);
-    if (caret && anchorNode && origin?.contains(anchorNode) && readerContext.content.contains(caret.node)) {
-      selection.setBaseAndExtent(anchorNode, anchorOffset, caret.node, caret.offset);
-      return;
+    const hit = document.elementFromPoint(x, y)?.closest(".reader-page");
+    if (fromDrag && extendToIndependentCaret(selection, anchorNode, anchorOffset, origin, x, y)) return;
+    extendToPdfPage(selection, anchorNode, anchorOffset, origin, hit || nearestPdfShell(y), x, y);
+  }
+
+  /** @param {Selection} selection @param {Node | null} anchorNode @param {number} anchorOffset
+   * @param {Element | null | undefined} origin @param {number} x @param {number} y */
+  function extendToIndependentCaret(selection, anchorNode, anchorOffset, origin, x, y) {
+    const caret = readerContext.independentTextCaret(document, x, y);
+    if (!caret || !anchorNode || !origin?.contains(anchorNode) || !readerContext.content.contains(caret.node)) return false;
+    selection.setBaseAndExtent(anchorNode, anchorOffset, caret.node, caret.offset);
+    return true;
+  }
+
+  /** @param {number} y */
+  function nearestPdfShell(y) {
+    let nearest = null, distance = Infinity;
+    for (const shell of readerContext.content.querySelectorAll(".reader-page")) {
+      const rect = shell.getBoundingClientRect();
+      const gap = Math.max(rect.top - y, y - rect.bottom, 0);
+      if (gap < distance) { distance = gap; nearest = shell; }
     }
-    if (!target) {
-      let distance = Infinity;
-      for (const shell of readerContext.content.querySelectorAll(".reader-page")) {
-        const rect = shell.getBoundingClientRect();
-        const gap = Math.max(rect.top - y, y - rect.bottom, 0);
-        if (gap < distance) { distance = gap; target = shell; }
-      }
-    }
+    return nearest;
+  }
+
+  /** @param {Selection} selection @param {Node | null} anchorNode @param {number} anchorOffset
+   * @param {Element | null | undefined} origin @param {Element | null} target @param {number} x @param {number} y */
+  function extendToPdfPage(selection, anchorNode, anchorOffset, origin, target, x, y) {
     if (!anchorNode || !origin || !target || origin === target || !readerContext.content.contains(origin) || !readerContext.content.contains(target)) return;
+    const endpoint = nearestPdfTextCaret(target, x, y);
+    if (endpoint) selection.setBaseAndExtent(anchorNode, anchorOffset, endpoint.node, endpoint.offset);
+  }
+
+  /** @param {Element} target @param {number} x @param {number} y */
+  function nearestPdfTextCaret(target, x, y) {
     const runs = target.querySelectorAll(".reader-pdf-text-run");
     let nearest = null, distance = Infinity;
     for (const run of runs) {
@@ -267,8 +298,65 @@ export function createReaderPdfPageWindow(readerContext) {
       const gap = Math.hypot(dx, dy);
       if (gap < distance) { nearest = run; distance = gap; }
     }
-    const endpoint = nearest && pdfTextRunCaret(nearest, x, y);
-    if (endpoint) selection.setBaseAndExtent(anchorNode, anchorOffset, endpoint.node, endpoint.offset);
+    return nearest && pdfTextRunCaret(nearest, x, y);
+  }
+
+  /** @param {Selection | null} selection @param {Map<number, WindowShell>} retainedShells */
+  function snapshotRetainedSelection(selection, retainedShells) {
+    if (!selection?.rangeCount || ![...retainedShells.values()].some(shell => readerContext.pdfSelectionIntersects(shell))) return null;
+    return {
+      anchor: selection.anchorNode, anchorOffset: selection.anchorOffset,
+      focus: selection.focusNode, focusOffset: selection.focusOffset,
+      ranges: Array.from({length: selection.rangeCount}, (_, index) => {
+        const range = selection.getRangeAt(index);
+        return {start: range.startContainer, startOffset: range.startOffset, end: range.endContainer, endOffset: range.endOffset};
+      })
+    };
+  }
+
+  /** @param {Selection | null} selection @param {ReturnType<typeof snapshotRetainedSelection>} savedSelection */
+  function restoreRetainedSelection(selection, savedSelection) {
+    if (!savedSelection?.anchor?.isConnected || !savedSelection.focus?.isConnected || !selection) return;
+    try {
+      selection.removeAllRanges();
+      if (savedSelection.ranges.length === 1 && selection.setBaseAndExtent) {
+        selection.setBaseAndExtent(savedSelection.anchor, savedSelection.anchorOffset, savedSelection.focus, savedSelection.focusOffset);
+      } else restoreSelectionRanges(selection, savedSelection.ranges);
+    } catch (_) { /* A concurrent selection edit must not break the document. */ }
+  }
+
+  /** @param {Selection} selection @param {NonNullable<ReturnType<typeof snapshotRetainedSelection>>['ranges']} ranges */
+  function restoreSelectionRanges(selection, ranges) {
+    for (const saved of ranges) {
+      if (!saved.start.isConnected || !saved.end.isConnected) continue;
+      const range = document.createRange();
+      range.setStart(saved.start, saved.startOffset);
+      range.setEnd(saved.end, saved.endOffset);
+      selection.addRange(range);
+    }
+  }
+
+  /** @param {PdfWindowChunk} chunk @param {Map<number, WindowShell>} retainedShells
+   * @param {(page: number) => WindowShell} createShell */
+  function mountRetainedChunk(chunk, retainedShells, createShell) {
+    const retained = [];
+    for (let page = chunk.start; page <= chunk.end; page++) {
+      const shell = retainedShells.get(page);
+      if (shell?.isConnected) retained.push(shell);
+    }
+    if (!retained.length) return;
+    chunk.element.style.height = "";
+    chunk.element.removeAttribute("aria-hidden");
+    chunk.mounted = true;
+    for (const shell of retained) {
+      chunk.element.appendChild(shell);
+      retainedShells.delete(Number(shell.dataset.page));
+    }
+    for (let page = chunk.start; page <= chunk.end; page++) {
+      if (chunk.element.querySelector(`.reader-page[data-page="${page}"]`)) continue;
+      const next = [...chunk.element.children].find(node => Number(/** @type {HTMLElement} */ (node).dataset.page) > page);
+      chunk.element.insertBefore(createShell(page), next || null);
+    }
   }
 
   /**
@@ -317,45 +405,11 @@ export function createReaderPdfPageWindow(readerContext) {
     // remain placeholders and are mounted/retired by the ordinary window.
     if (retainedShells?.size) readerContext.content.insertBefore(fragment, retainedShells.values().next().value || null);
     else readerContext.content.appendChild(fragment);
-    const selection = retainedShells ? document.getSelection() : null;
-    const savedSelection = selection?.rangeCount && retainedShells && [...retainedShells.values()].some(shell => readerContext.pdfSelectionIntersects(shell))
-      ? {anchor:selection.anchorNode, anchorOffset:selection.anchorOffset, focus:selection.focusNode, focusOffset:selection.focusOffset,
-        ranges:[...Array(selection.rangeCount)].map((_,index)=>{
-          const range=selection.getRangeAt(index);
-          return {start:range.startContainer,startOffset:range.startOffset,end:range.endContainer,endOffset:range.endOffset};
-        })} : null;
-    for (const chunk of chunks) {
-      const retained = [];
-      if (retainedShells) for (let page = chunk.start; page <= chunk.end; page++) {
-        const shell = retainedShells.get(page);
-        if (shell?.isConnected) retained.push(shell);
-      }
-      if (!retained.length) continue;
-      chunk.element.style.height = "";
-      chunk.element.removeAttribute("aria-hidden");
-      chunk.mounted = true;
-      for (const shell of retained) {
-        chunk.element.appendChild(shell);
-        retainedShells?.delete(Number(shell.dataset.page));
-      }
-      for (let page=chunk.start;page<=chunk.end;page++) {
-        const existing=chunk.element.querySelector(`.reader-page[data-page="${page}"]`);
-        if (existing) continue;
-        const next=[...chunk.element.children].find(node => Number(/** @type {HTMLElement} */ (node).dataset.page) > page);
-        chunk.element.insertBefore(createShell(page),next || null);
-      }
-    }
-    if (savedSelection?.anchor?.isConnected && savedSelection.focus?.isConnected && selection) {
-      try {
-        selection.removeAllRanges();
-        if (savedSelection.ranges.length === 1 && selection.setBaseAndExtent)
-          selection.setBaseAndExtent(savedSelection.anchor,savedSelection.anchorOffset,savedSelection.focus,savedSelection.focusOffset);
-        else for (const saved of savedSelection.ranges) {
-          if (!saved.start.isConnected || !saved.end.isConnected) continue;
-          const range=document.createRange();range.setStart(saved.start,saved.startOffset);range.setEnd(saved.end,saved.endOffset);
-          selection.addRange(range);
-        }
-      } catch (_) { /* A concurrent selection edit must not break the document. */ }
+    if (retainedShells) {
+      const selection = document.getSelection();
+      const savedSelection = snapshotRetainedSelection(selection, retainedShells);
+      for (const chunk of chunks) mountRetainedChunk(chunk, retainedShells, createShell);
+      restoreRetainedSelection(selection, savedSelection);
     }
     /** @param {import('../../../typings/reader-page-window-strict').PdfWindowChunk} chunk */
     function mount(chunk) {
@@ -512,6 +566,9 @@ export function createReaderPdfPageWindow(readerContext) {
     return window;
   }
 
+  /** @typedef {import('../../../typings/reader-v3-strict').ReadingManifest} ReadingManifest */
+  /** @typedef {import('../../../typings/reader-page-window-strict').PageWindowRepository} PageWindowRepository */
+
   /** @param {Response | Promise<Response>} prepared */
   async function renderPdfPages(prepared) {
     pdfPagesBook = { seedRatio: 0 };
@@ -523,76 +580,91 @@ export function createReaderPdfPageWindow(readerContext) {
       ? readerContext.validateReadingManifest(decoded, VoiceOfMLReaderSecurity.LIMITS.pdfPages)
       : VoiceOfMLReaderSecurity.validatePdfPageManifest(decoded);
     if (manifest.kind === "pdf-reading") {
-      if (readerContext.pdfManifestSource()?.root.split("/").slice(0, 3).join("/") !==
-          `objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}`)
-        throw new Error("PDF_V3_SOURCE_MISMATCH");
-      const repository = readerContext.pdfV3Repository =
-        readerContext.createPdfV3Repository(manifest.source_sha256, manifest.page_count);
-      readerContext.pdfV3Manifest = manifest;
-      readerContext.pdfOcrManifest = manifest.text_layer ? manifest : null;
-      readerContext.ocrManifestUrl = manifest.text_layer ? readerContext.sourceUrl : "";
-      if (manifest.primary.kind === "pdf") {
-        // PDF and PDF-converted documents draw the primary directly. Keep the
-        // independent text layer/map, but never request old preview partitions,
-        // race a page image, or fall back to a raster stream after failure.
-        readerContext.extension = "pdf";
-        readerContext.capability = readerContext.readerRuntime.negotiate(VoiceOfMLReader.capability("pdf"));
-        readerContext.readerRuntime.update("source", { extension: "pdf" });
-        readerContext.syncCapabilityControls();
-        const pending = readerContext.loadPdfDocument(readerContext.v3ResourceUrl(manifest.primary.resource));
-        pending.catch(() => {});
-        readerContext.pdfV3Map = readerContext.validatePageMap(await repository.read(manifest.page_map), manifest);
-        const pdf = await pending;
-        readerContext.assertReaderActive();
-        if (pdf.numPages !== manifest.page_count) {
-          await pdf.destroy?.();
-          throw new Error("PDF_PRIMARY_PAGE_COUNT_MISMATCH");
-        }
-        return readerContext.renderPdf(pdf);
-      }
-      readerContext.extension = "pdf";
-      readerContext.capability = readerContext.readerRuntime.negotiate(VoiceOfMLReader.capability("pdf"));
-      readerContext.readerRuntime.update("source", { extension: "pdf" });
-      readerContext.syncCapabilityControls();
-      /** @type {string} */
-      const djvuLoaderUrl = "/search/static/reader/pdf/reader-djvu-loader.mjs";
-      // The checked map is independent of decoder bootstrap. Start it as soon
-      // as the manifest is validated, not after the loader module graph arrives.
-      const pageMap = repository.read(manifest.page_map).then(map => readerContext.validatePageMap(map, manifest));
-      const loading = import(djvuLoaderUrl);
-      // Fail on a bad map even if the import is stalled. The loader can still
-      // prepare the decoder and read the primary while a valid map is pending.
-      const { openDirectDjvu } = /** @type {typeof import('./reader-djvu-loader.mjs')} */ (await readerContext.awaitReader(
-        Promise.race([loading, pageMap.then(() => loading)])));
-      readerContext.assertReaderActive();
-      let pdf;
-      try {
-        pdf = /** @type {import('../../../typings/reader-page-window-strict').DirectDjvuDocument} */ (await openDirectDjvu(readerContext, manifest, pageMap));
-        readerContext.pdfV3Map = await pageMap;
-        return await readerContext.renderPdf(pdf);
-      } catch (error) {
-        pdf?.destroy();
-        throw error;
-      }
+      const repository = attachReadingManifest(manifest);
+      useDirectPdfPageWindow();
+      return manifest.primary.kind === "pdf" ? renderReadingPdf(manifest, repository) : renderReadingDjvu(manifest, repository);
     }
     if (readerContext.capability.mode !== "image-pages") {
-      const extension = String(readerContext.resolvedReaderData?.original_extension || "").toLowerCase();
-      let originalPath = "";
-      try {
-        const url = new URL(readerContext.downloadUrl, location.href);
-        originalPath = url.searchParams.get("path") || url.pathname;
-      } catch (_) {}
-      const djvu = manifest.source_format === "djvu" || extension === "djvu" || /\.djvu$/i.test(originalPath);
-      if (djvu) throw new Error("DJVU_LEGACY_READING_UNSUPPORTED");
-      const primary = readerContext.pdfPrimarySource();
-      if (!primary) throw new Error("PDF_PRIMARY_REQUIRED");
-      readerContext.extension = "pdf";
-      readerContext.capability = readerContext.readerRuntime.negotiate(VoiceOfMLReader.capability("pdf"));
-      readerContext.readerRuntime.update("source", { extension: "pdf" });
-      readerContext.syncCapabilityControls();
+      const primary = legacyPdfPrimary(manifest);
+      useDirectPdfPageWindow();
       return readerContext.renderPdf(readerContext.loadPdfDocument(primary));
     }
     return renderImagePageWindow(manifest.page_count, book, manifest.toc);
+  }
+
+  function useDirectPdfPageWindow() {
+    readerContext.extension = "pdf";
+    readerContext.capability = readerContext.readerRuntime.negotiate(VoiceOfMLReader.capability("pdf"));
+    readerContext.readerRuntime.update("source", { extension: "pdf" });
+    readerContext.syncCapabilityControls();
+  }
+
+  /** @param {ReadingManifest} manifest */
+  function attachReadingManifest(manifest) {
+    if (readerContext.pdfManifestSource()?.root.split("/").slice(0, 3).join("/") !==
+        `objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}`)
+      throw new Error("PDF_V3_SOURCE_MISMATCH");
+    const repository = readerContext.pdfV3Repository =
+      readerContext.createPdfV3Repository(manifest.source_sha256, manifest.page_count);
+    readerContext.pdfV3Manifest = manifest;
+    readerContext.pdfOcrManifest = manifest.text_layer ? manifest : null;
+    readerContext.ocrManifestUrl = manifest.text_layer ? readerContext.sourceUrl : "";
+    return repository;
+  }
+
+  /** @param {ReadingManifest} manifest @param {PageWindowRepository} repository */
+  async function renderReadingPdf(manifest, repository) {
+    // PDF and PDF-converted documents draw the primary directly. Keep the
+    // independent text layer/map; never race or fall back to preview images.
+    const pending = readerContext.loadPdfDocument(readerContext.v3ResourceUrl(manifest.primary.resource));
+    pending.catch(() => {});
+    readerContext.pdfV3Map = readerContext.validatePageMap(await repository.read(manifest.page_map), manifest);
+    const pdf = await pending;
+    readerContext.assertReaderActive();
+    if (pdf.numPages !== manifest.page_count) {
+      await pdf.destroy?.();
+      throw new Error("PDF_PRIMARY_PAGE_COUNT_MISMATCH");
+    }
+    return readerContext.renderPdf(pdf);
+  }
+
+  /** @param {ReadingManifest} manifest @param {PageWindowRepository} repository */
+  async function renderReadingDjvu(manifest, repository) {
+    /** @type {string} */
+    const djvuLoaderUrl = "/search/static/reader/pdf/reader-djvu-loader.mjs";
+    // The checked map is independent of decoder bootstrap. Start it as soon
+    // as the manifest is validated, not after the loader module graph arrives.
+    const pageMap = repository.read(manifest.page_map).then(map => readerContext.validatePageMap(map, manifest));
+    const loading = import(djvuLoaderUrl);
+    // Fail on a bad map even if the import is stalled. The loader can still
+    // prepare the decoder and read the primary while a valid map is pending.
+    const { openDirectDjvu } = /** @type {typeof import('./reader-djvu-loader.mjs')} */ (await readerContext.awaitReader(
+      Promise.race([loading, pageMap.then(() => loading)])));
+    readerContext.assertReaderActive();
+    let pdf;
+    try {
+      pdf = /** @type {import('../../../typings/reader-page-window-strict').DirectDjvuDocument} */ (await openDirectDjvu(readerContext, manifest, pageMap));
+      readerContext.pdfV3Map = await pageMap;
+      return await readerContext.renderPdf(pdf);
+    } catch (error) {
+      pdf?.destroy();
+      throw error;
+    }
+  }
+
+  /** @param {import('../../../typings/reader-security-strict').ValidatedPdfPageManifest} manifest */
+  function legacyPdfPrimary(manifest) {
+    const extension = String(readerContext.resolvedReaderData?.original_extension || "").toLowerCase();
+    let originalPath = "";
+    try {
+      const url = new URL(readerContext.downloadUrl, location.href);
+      originalPath = url.searchParams.get("path") || url.pathname;
+    } catch (_) {}
+    const djvu = manifest.source_format === "djvu" || extension === "djvu" || /\.djvu$/i.test(originalPath);
+    if (djvu) throw new Error("DJVU_LEGACY_READING_UNSUPPORTED");
+    const primary = readerContext.pdfPrimarySource();
+    if (!primary) throw new Error("PDF_PRIMARY_REQUIRED");
+    return primary;
   }
 
   /**
@@ -624,13 +696,7 @@ export function createReaderPdfPageWindow(readerContext) {
    * @param {import('../../../typings/reader-page-window-strict').ImagePageIntegrity[]} [avifPages] */
   async function mountImagePageWindow(totalPages, book, toc, ownsOpeningPosition, publishLayout, avifPages) {
     readerContext.assertReaderActive();
-    const source = readerContext.pdfManifestSource();
-    if (!source?.pageUrl) throw new Error("PDF_MANIFEST_INVALID");
-    const codec = avifPages ? "avif" : "webp";
-    const sourcePageUrl = source.pageUrl;
-    const pageUrl = (/** @type {number} */ page) => sourcePageUrl(page, codec);
-    if (avifPages) pageUrl(1); // Reject unsupported roots before publishing navigation.
-    readerContext.pdfPageManifest = { ...source, pageUrl, avifPages, pageCount: totalPages, codec };
+    const {codec, pageUrl} = installImagePageManifest(totalPages, avifPages);
     readerContext.updateDocumentState({ pageCount: totalPages });
     readerContext.pageInput.max = String(totalPages);
     /** @type {HTMLElement} */ (document.querySelector("#page-total")).textContent = `/ ${totalPages}`;
@@ -649,50 +715,11 @@ export function createReaderPdfPageWindow(readerContext) {
     if (readerContext.ocrManifestUrl && !navigator.connection?.saveData) {
       readerContext.loadPdfOcrPage(initialPage).catch(() => {});
     }
-    if (Array.isArray(toc) && toc.length)
-      readerContext.setToc(
-        toc.map((item) => ({
-          label: `${item.title} · 第 ${item.page} 页`,
-          depth: item.depth,
-          page: item.page,
-          activate: (generation) => readerContext.goToPage(item.page, generation)
-        }))
-      );
+    setImagePageToc(toc);
     const observers = createPageObservers(true);
     /** @param {number} page */
-    const createShell = (page) => {
-      const shell = document.createElement("section");
-      shell.className = "reader-page";
-      shell.dataset.page = String(page);
-      shell.style.aspectRatio = `1 / ${book.seedRatio || 1.414}`;
-      if (readerContext.pdfV3Map) {
-        const geometry = /** @type {import('../../../typings/reader-v3-strict').PageMap['pages'][number]} */ (readerContext.pdfV3Map.pages[page - 1]);
-        shell.style.aspectRatio = `${geometry.width} / ${geometry.height}`;
-      }
-      readerContext.pdfManifestShells[page] = shell;
-      shell.tabIndex = 0;
-      shell.setAttribute("role", "region");
-      shell.setAttribute("aria-label", `第 ${page} 页`);
-      const pageState = document.createElement("div");
-      pageState.className = "reader-page-state";
-      readerContext.setPdfPageLoadingState(pageState, page);
-      pageState.hidden = true;
-      const textLayer = document.createElement("div");
-      textLayer.className = "reader-pdf-text";
-      textLayer.setAttribute("role", "document");
-      textLayer.setAttribute("aria-label", `第 ${page} 页正文`);
-      shell.append(pageState, textLayer);
-      const openingImage = readerContext.pdfFirstPagePreload;
-      if (openingImage && page === readerContext.pdfFirstPagePreloadPage) {
-        // Hand it off once. A later remount must never move a stale image back
-        // into the window, and a new jump can abandon an unmounted opening page.
-        readerContext.pdfFirstPagePreload = null;
-        if (ownsOpeningPosition() && (!openingImage.complete || openingImage.naturalWidth))
-          shell.appendChild(openingImage);
-        else
-          openingImage.removeAttribute("src");
-      }
-      shell.addEventListener("focus", () => readerContext.renderPdfInBackground(shell));
+    const createShell = page => {
+      const shell = createImagePageShell(page, book, ownsOpeningPosition);
       observers.observe(shell);
       return shell;
     };
@@ -705,48 +732,8 @@ export function createReaderPdfPageWindow(readerContext) {
     const {shellsReady, waitForOpeningBatch} = startShellLayout(createShell, totalPages, 250, initialPage);
     publishLayout();
     try {
-      if (ownsOpeningPosition()) {
-        if (waitForOpeningBatch) await waitForOpeningBatch();
-        readerContext.assertReaderActive();
-        if (ownsOpeningPosition()) {
-          const openingShell = readerContext.pdfShellWindow?.ensure(initialPage) || (initialPage === 1
-            ? firstShell : readerContext.content.querySelector(`.reader-page[data-page="${initialPage}"]`));
-          if (!openingShell) throw new Error("PDF initial page shell missing");
-          try {
-            await drawOpeningImagePage(openingShell, ownsOpeningPosition);
-          } catch (error) {
-            // An early error can precede a newer, successful page jump
-            // while unrelated shells are still mounting. Don't fail that view.
-            await shellsReady.catch(() => {});
-            readerContext.assertReaderActive();
-            if (ownsOpeningPosition()) {
-              // A speculative first image was not the saved page if history
-              // missed the short opening window. Try the newly known target.
-              const history = readerContext.readerRestorationPromise;
-              const saved = history && await readerContext.awaitReader(Promise.race([
-                history, readerContext.waitForReader(150).then(() => null)
-              ]));
-              readerContext.assertReaderActive();
-              if (ownsOpeningPosition()) {
-                const page = Number(saved?.page);
-                if (!Number.isInteger(page) || page < 1 || page > totalPages || page === initialPage) throw error;
-                const fallback = readerContext.pdfShellWindow?.ensure(page) ||
-                  readerContext.content.querySelector(`.reader-page[data-page="${page}"]`);
-                if (!fallback) throw error;
-                try { await drawOpeningImagePage(fallback, ownsOpeningPosition); }
-                catch (failure) { if (ownsOpeningPosition()) throw failure; }
-              }
-            }
-          }
-          if (waitForOpeningBatch) {
-            await shellsReady;
-            // Near the temporary end the scroll can clamp. Align again before
-            // releasing observers, but leave any newer navigation untouched.
-            if (ownsOpeningPosition() && openingShell.isConnected)
-              readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(openingShell);
-          }
-        }
-      }
+      if (ownsOpeningPosition())
+        await openImageInLayout(initialPage, totalPages, firstShell, shellsReady, waitForOpeningBatch, ownsOpeningPosition);
     } finally {
       // Restore or fall back only after the batch stops mutating the layout.
       // Keep the original image error if the abandoned batch also fails.
@@ -756,6 +743,123 @@ export function createReaderPdfPageWindow(readerContext) {
       if (!readerContext.readerAbortController.signal.aborted) observers.release();
     }
     await shellsReady;
+  }
+
+  /** @param {number} totalPages
+   * @param {import('../../../typings/reader-page-window-strict').ImagePageIntegrity[] | undefined} avifPages */
+  function installImagePageManifest(totalPages, avifPages) {
+    const source = readerContext.pdfManifestSource();
+    if (!source?.pageUrl) throw new Error("PDF_MANIFEST_INVALID");
+    const codec = avifPages ? "avif" : "webp";
+    const sourcePageUrl = source.pageUrl;
+    const pageUrl = (/** @type {number} */ page) => sourcePageUrl(page, codec);
+    if (avifPages) pageUrl(1); // Reject unsupported roots before publishing navigation.
+    return readerContext.pdfPageManifest = { ...source, pageUrl, avifPages, pageCount: totalPages, codec };
+  }
+
+  /** @param {number} page @param {number} total @param {WindowShell} firstShell @param {Promise<void>} shellsReady
+   * @param {ReturnType<typeof startShellLayout>['waitForOpeningBatch']} waitForOpeningBatch
+   * @param {() => boolean} ownsOpeningPosition */
+  async function openImageInLayout(page, total, firstShell, shellsReady, waitForOpeningBatch, ownsOpeningPosition) {
+    if (waitForOpeningBatch) await waitForOpeningBatch();
+    readerContext.assertReaderActive();
+    if (!ownsOpeningPosition()) return;
+    const shell = findOpeningImageShell(page, firstShell);
+    if (!shell) throw new Error("PDF initial page shell missing");
+    try {
+      await drawOpeningImagePage(shell, ownsOpeningPosition);
+    } catch (error) {
+      await recoverOpeningImagePage(error, shellsReady, page, total, ownsOpeningPosition);
+    }
+    if (waitForOpeningBatch) {
+      await shellsReady;
+      // The temporary layout can clamp scroll near the end of a batch.
+      if (ownsOpeningPosition() && shell.isConnected)
+        readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(shell);
+    }
+  }
+
+  /** @param {import('../../../typings/reader-security-strict').ValidatedPdfPageManifest['toc']} toc */
+  function setImagePageToc(toc) {
+    if (Array.isArray(toc) && toc.length)
+      readerContext.setToc(
+        toc.map((item) => ({
+          label: `${item.title} · 第 ${item.page} 页`,
+          depth: item.depth,
+          page: item.page,
+          activate: (generation) => readerContext.goToPage(item.page, generation)
+        }))
+      );
+  }
+
+  /** @param {number} page @param {{seedRatio: number}} book @param {() => boolean} ownsOpeningPosition */
+  function createImagePageShell(page, book, ownsOpeningPosition) {
+    const shell = document.createElement("section");
+    shell.className = "reader-page";
+    shell.dataset.page = String(page);
+    shell.style.aspectRatio = `1 / ${book.seedRatio || 1.414}`;
+    applyMappedPageGeometry(shell, page);
+    readerContext.pdfManifestShells[page] = shell;
+    shell.tabIndex = 0;
+    shell.setAttribute("role", "region");
+    shell.setAttribute("aria-label", `第 ${page} 页`);
+    const pageState = document.createElement("div");
+    pageState.className = "reader-page-state";
+    readerContext.setPdfPageLoadingState(pageState, page);
+    pageState.hidden = true;
+    shell.append(pageState, createPdfPageTextLayer(page));
+    handOffOpeningImage(shell, page, ownsOpeningPosition);
+    shell.addEventListener("focus", () => readerContext.renderPdfInBackground(shell));
+    return shell;
+  }
+
+  /** @param {WindowShell} shell @param {number} page */
+  function applyMappedPageGeometry(shell, page) {
+    if (!readerContext.pdfV3Map) return;
+    const geometry = /** @type {import('../../../typings/reader-v3-strict').PageMap['pages'][number]} */ (readerContext.pdfV3Map.pages[page - 1]);
+    shell.style.aspectRatio = `${geometry.width} / ${geometry.height}`;
+  }
+
+  /** @param {WindowShell} shell @param {number} page @param {() => boolean} ownsOpeningPosition */
+  function handOffOpeningImage(shell, page, ownsOpeningPosition) {
+    const openingImage = readerContext.pdfFirstPagePreload;
+    if (!openingImage || page !== readerContext.pdfFirstPagePreloadPage) return;
+    // Hand it off once. A later remount must never move a stale image back
+    // into the window, and a new jump can abandon an unmounted opening page.
+    readerContext.pdfFirstPagePreload = null;
+    if (ownsOpeningPosition() && (!openingImage.complete || openingImage.naturalWidth))
+      shell.appendChild(openingImage);
+    else
+      openingImage.removeAttribute("src");
+  }
+
+  /** @param {number} page @param {WindowShell} [firstShell] */
+  function findOpeningImageShell(page, firstShell) {
+    return readerContext.pdfShellWindow?.ensure(page) || (page === 1 && firstShell ? firstShell : findMountedPdfShell(page));
+  }
+
+  /** @param {unknown} error @param {Promise<void>} shellsReady @param {number} initialPage
+   * @param {number} totalPages @param {() => boolean} ownsOpeningPosition */
+  async function recoverOpeningImagePage(error, shellsReady, initialPage, totalPages, ownsOpeningPosition) {
+    // An early error can precede a newer, successful page jump while unrelated
+    // shells are still mounting. Don't fail that view.
+    await shellsReady.catch(() => {});
+    readerContext.assertReaderActive();
+    if (!ownsOpeningPosition()) return;
+    // A speculative first image was not the saved page if history missed the
+    // short opening window. Try the newly known target.
+    const history = readerContext.readerRestorationPromise;
+    const saved = history && await readerContext.awaitReader(Promise.race([
+      history, readerContext.waitForReader(150).then(() => null)
+    ]));
+    readerContext.assertReaderActive();
+    if (!ownsOpeningPosition()) return;
+    const page = Number(saved?.page);
+    if (!Number.isInteger(page) || page < 1 || page > totalPages || page === initialPage) throw error;
+    const fallback = findOpeningImageShell(page);
+    if (!fallback) throw error;
+    try { await drawOpeningImagePage(fallback, ownsOpeningPosition); }
+    catch (failure) { if (ownsOpeningPosition()) throw failure; }
   }
 
   /** @param {Element} target @param {() => boolean} ownsOpeningPosition */
@@ -773,15 +877,23 @@ export function createReaderPdfPageWindow(readerContext) {
       readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(target);
   }
 
+  /** @typedef {{path?: unknown, bytes?: unknown, sha256?: unknown} | null} ImageStreamPage */
+  /** @typedef {{version: number, kind: string, image_format?: unknown, page_count: number, pages: ImageStreamPage[]}} ImageStream */
+
   /** @param {Response | Promise<Response>} prepared */
   async function renderImagePages(prepared) {
     const response = await prepared;
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    /** @type {{version: number, kind: string, image_format?: unknown, page_count: number,
-     *   pages: ({path?: unknown, bytes?: unknown, sha256?: unknown} | null)[]} | null} */
-    const manifest = JSON.parse(
+    const manifest = validateImageStream(JSON.parse(
       await VoiceOfMLReaderSecurity.readText(response, VoiceOfMLReaderSecurity.LIMITS.manifestBytes)
-    );
+    ));
+    const avifPages = imageStreamAvifPages(manifest);
+    pdfPagesBook = { seedRatio: 0 };
+    return renderImagePageWindow(manifest.page_count, pdfPagesBook, undefined, avifPages);
+  }
+
+  /** @param {ImageStream | null} manifest */
+  function validateImageStream(manifest) {
     if (!manifest || manifest.version !== 1 || manifest.kind !== "image-page-stream" ||
         !Number.isInteger(manifest.page_count) || manifest.page_count < 1 ||
         !Array.isArray(manifest.pages) || manifest.pages.length !== manifest.page_count ||
@@ -789,20 +901,27 @@ export function createReaderPdfPageWindow(readerContext) {
       throw new Error("IMAGE_MANIFEST_INVALID");
     if (manifest.page_count > VoiceOfMLReaderSecurity.LIMITS.pdfPages)
       throw Object.assign(new Error("READER_RESOURCE_LIMIT"), { code: "READER_RESOURCE_LIMIT" });
-    if (manifest.image_format !== undefined && manifest.image_format !== "webp" && manifest.image_format !== "avif")
+    return manifest;
+  }
+
+  /** @param {ImageStream} manifest */
+  function imageStreamAvifPages(manifest) {
+    // Legacy WebP derives URLs from the root. AVIF also needs ordinal paths
+    // and integrity pins from the manifest before the renderer can use it.
+    if (manifest.image_format === "avif") return manifest.pages.map(validateAvifPage);
+    if (manifest.image_format !== undefined && manifest.image_format !== "webp")
       throw new Error("IMAGE_MANIFEST_INVALID");
-    // Legacy WebP entries never supplied the URL. Require exact ordinal paths
-    // and integrity pins for AVIF, but still derive the URL from the trusted root.
-    const avifPages = manifest.image_format === "avif" ? manifest.pages.map((entry, index) => {
-      const path = `pages/page-${String(index + 1).padStart(6, "0")}.avif`;
-      if (entry?.path !== path || typeof entry.bytes !== "number" || !Number.isSafeInteger(entry.bytes) ||
-          entry.bytes < 1 || entry.bytes > VoiceOfMLReaderSecurity.LIMITS.imagePageBytes ||
-          typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256))
-        throw new Error("IMAGE_MANIFEST_INVALID");
-      return { bytes: entry.bytes, sha256: entry.sha256 };
-    }) : undefined;
-    pdfPagesBook = { seedRatio: 0 };
-    return renderImagePageWindow(manifest.page_count, pdfPagesBook, undefined, avifPages);
+    return undefined;
+  }
+
+  /** @param {ImageStreamPage} entry @param {number} index */
+  function validateAvifPage(entry, index) {
+    const path = `pages/page-${String(index + 1).padStart(6, "0")}.avif`;
+    if (entry?.path !== path || typeof entry.bytes !== "number" || !Number.isSafeInteger(entry.bytes) ||
+        entry.bytes < 1 || entry.bytes > VoiceOfMLReaderSecurity.LIMITS.imagePageBytes ||
+        typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256))
+      throw new Error("IMAGE_MANIFEST_INVALID");
+    return { bytes: entry.bytes, sha256: entry.sha256 };
   }
 
   /** @typedef {import('../../../typings/reader-page-window-strict').PdfPreviewDocument | import('../../../typings/reader-page-window-strict').DirectDjvuDocument} VerifiedPdf */
@@ -828,473 +947,600 @@ export function createReaderPdfPageWindow(readerContext) {
     shell.tabIndex = 0;
     shell.addEventListener("focus", () => readerContext.renderPdfInBackground(shell));
   }
+
+  /** @typedef {import('../../../typings/reader-page-window-strict').PendingPdfDocument} PendingPdf */
+  /** @typedef {import('../../../typings/reader-page-window-strict').PdfPreviewPage} PdfPreviewPage */
+  /** @typedef {{shell: WindowShell | null, anchor: PreviewAnchor | null, padding: HTMLDivElement | null, pages: Map<number, WindowShell>}} PreviewHandoff */
+  /** @typedef {Awaited<import('../../../typings/reader-page-window-strict').PageWindowContext['readerRestorationPromise']>} SavedPosition */
+  /** @typedef {{count: number, refs: unknown[]}} VerifiedPageCount */
+
+  /** @param {SavedPosition | undefined} saved */
+  function canPreviewSavedPosition(saved) {
+    const savedPage = Number(saved?.page);
+    return !saved || (savedPage === 1 && Number(saved.pageOffset || 0) === 0 && !saved.id);
+  }
+
+  /** @param {PendingPdf} pdf @param {boolean} canPreview @param {number} navigation */
+  function canDrawPdfPreview(pdf, canPreview, navigation) {
+    return !readerContext.restorationFailed && canPreview && !readerContext.ocrManifestUrl &&
+      !readerContext.pdfV3Map && !pdf.isPureXfa && navigation === readerContext.readerRuntime.currentGeneration("navigation");
+  }
+
+  /** @param {WindowShell} shell @param {number} page @param {string} aspectRatio */
+  function configurePreviewShell(shell, page, aspectRatio) {
+    shell.className = "reader-page reader-pdf-opening";
+    shell.dataset.page = String(page);
+    shell.style.aspectRatio = aspectRatio;
+    shell.setAttribute("role", "region");
+    shell.setAttribute("aria-label", `第 ${page} 页，正在检查文档`);
+    shell.append(createPdfPageTextLayer(page));
+  }
+
+  /** @param {PdfPreviewPage} page @param {PendingPdf} pdf @param {WindowShell} firstShell */
+  function startPreviewWarmDraw(page, pdf, firstShell) {
+    const base = page.getViewport({scale:1});
+    const scale = Math.min(pdf.readerRenderScaleLimit ?? 3, firstShell.clientWidth / base.width);
+    const viewport = page.getViewport({scale});
+    const outputScale = readerContext.pdfOutputScale(viewport);
+    const canvas = document.createElement("canvas");
+    const width = Math.ceil(viewport.width * outputScale), height = Math.ceil(viewport.height * outputScale);
+    if (width * height > readerContext.pdfPixelBudget()) return null;
+    canvas.width = width; canvas.height = height;
+    const task = page.render({canvasContext:canvas.getContext("2d"), viewport,
+      transform:outputScale === 1 ? null : [outputScale,0,0,outputScale,0,0]});
+    return {canvas, task};
+  }
+
+  /** @param {unknown[]} prefix @param {unknown[]} refs */
+  function matchesPagePrefix(prefix, refs) {
+    return !prefix.some((ref, index) => ref !== refs[index]);
+  }
+
+  /** @param {{refs: unknown[]} | null | undefined} installed @param {unknown[]} refs */
+  function matchesInstalledPrefix(installed, refs) {
+    return installed?.refs?.length === refs.length && matchesPagePrefix(installed.refs, refs);
+  }
+
+  function startPdfValidationDeadline() {
+    const timed = /** @type {PromiseWithResolvers<never>} */ (Promise.withResolvers());
+    const timer = setTimeout(() => timed.reject(Object.assign(new Error("PDF 检查超时，请重试加载。"),
+      {code:"READER_PDF_TRANSPORT"})), readerContext.READER_PROXY_TIMEOUT_MS);
+    return {promise: timed.promise, clear: () => clearTimeout(timer)};
+  }
+
+  /** @param {VerifiedPageCount} verified */
+  function verifiedPdfPageCount(verified) {
+    if (!Number.isSafeInteger(verified?.count) || verified.count < 1 ||
+        verified.count > VoiceOfMLReaderSecurity.LIMITS.pdfPages) throw new Error("PDF 页数验证失败");
+    return verified.count;
+  }
+
+  /** @param {PendingPdf} pdf @param {PreviewHandoff} handoff @param {SavedPosition | undefined} saved */
+  function createPdfPreview(pdf, handoff, saved) {
+    const lifetime = new AbortController();
+    const untrackPreview = readerContext.trackReaderResource(() => {
+      lifetime.abort(readerContext.readerAbortError());
+      handoff.padding?.remove();
+      discardPreviewPages();
+    });
+    /** @type {HTMLElement | null} */
+    let controls = null;
+    let inputWasDisabled = false, bookmarkWasDisabled = false;
+    /** @type {WeakMap<WindowShell, PreviewDraw>} */
+    const previewDraws = new WeakMap();
+    let previewNavigationChanged = false;
+    let provisionalDocument = false;
+    let previewActive = true, previewCount = 1, previewPage = 1, previewTurnUntil = 0;
+    /** @type {Promise<void> | null} */
+    let prefixTask = null;
+    /** @type {Promise<void> | null} */
+    let previewMoreTask = null;
+    /** @type {unknown[] | null} */
+    let previewRefs = null;
+    let previewPendingPage = 0, previewExhausted = false, previewPrefixFailed = false, previewPrefixTimer = 0;
+    /** @type {(() => void) | null} */
+    let cancelWarm = null;
+    /** @type {(() => Promise<VerifiedPageCount>) | null} */
+    let startValidation = null;
+    let validationTimer = 0;
+    let removePreviewControls = () => {};
+    let disconnectPreviewObserver = () => {};
+    let releasePrefixTimeout = () => {};
+    readerContext.status.textContent = "正在检查文档";
+    /** @type {HTMLElement} */ (document.querySelector("#page-total")).textContent = "";
+    const gateControls = /** @type {HTMLElement} */ (document.querySelector(".page-controls")), gateWasHidden = gateControls.hidden;
+    gateControls.hidden = true;
+
+    function claimPreviewNavigation() {
+      if (!previewNavigationChanged && saved) readerContext.beginReaderNavigation();
+      previewNavigationChanged = true;
+    }
+
+    async function paintFirstPage() {
+      // Use the current catalog, not a possibly stale linearized first-page hint.
+      const refs = await readerContext.awaitReader(pdf._transport.messageHandler.sendWithPromise("ReaderPrepareFirstPage", null), lifetime.signal);
+      if (!Array.isArray(refs) || refs.length !== 1) throw new Error("PDF_PREFIX_INVALID");
+      previewRefs = refs;
+      const page = await readerContext.awaitReader(pdf.getPage(1), lifetime.signal);
+      const shell = mountFirstPreviewShell(page);
+      const generation = readerContext.readerRuntime.currentGeneration("pdf");
+      await readerContext.renderPdfShell(shell, false, true);
+      readerContext.assertReaderActive();
+      shell.dataset.previewReady = "1";
+      previewDraws.set(shell, previewDraw(shell, generation));
+      readerContext.markReaderContentReady();
+    }
+
+    /** @param {PdfPreviewPage} page */
+    function mountFirstPreviewShell(page) {
+      const base = page.getViewport({scale:1});
+      const shell = handoff.shell = document.createElement("section");
+      configurePreviewShell(shell, 1, `${base.width} / ${base.height}`);
+      readerContext.content.appendChild(shell);
+      handoff.pages.set(1, shell);
+      inputWasDisabled = readerContext.pageInput.disabled;
+      readerContext.pageInput.disabled = true;
+      bookmarkWasDisabled = readerContext.bookmarkRibbon.disabled;
+      readerContext.bookmarkRibbon.disabled = true;
+      readerContext.status.textContent = "正在检查文档";
+      /** @type {HTMLElement} */ (document.querySelector("#page-total")).textContent = "";
+      controls = /** @type {HTMLElement} */ (document.querySelector(".page-controls"));
+      controls.hidden = true;
+      readerContext.pdfDocument = pdf;
+      provisionalDocument = true;
+      return shell;
+    }
+
+    function startPrefix() {
+      // The bounded prefix is ordered by the page tree, never by unverified /Count.
+      const prefixDeadline = Promise.withResolvers();
+      const prefixTimer = setTimeout(() => prefixDeadline.resolve(null), 5000);
+      releasePrefixTimeout = () => { clearTimeout(prefixTimer); prefixDeadline.resolve(null); };
+      const prefix = Promise.race([
+        pdf._transport.messageHandler.sendWithPromise("ReaderGetPagePrefix", {limit:2}), prefixDeadline.promise
+      ]).finally(() => clearTimeout(prefixTimer));
+      prefixTask = prefix.then(installInitialPrefix).catch(() => { startValidation?.(); });
+    }
+
+    /** @param {unknown} refs */
+    async function installInitialPrefix(refs) {
+      if (!previewActive || !Array.isArray(refs) || refs.length < 2 || refs.length > 4) { startValidation?.(); return; }
+      const installed = await readerContext.awaitReader(pdf._transport.messageHandler.sendWithPromise("ReaderInstallPagePrefix", null), lifetime.signal);
+      if (!previewActive || !matchesInstalledPrefix(installed, refs)) { startValidation?.(); return; }
+      publishPrefixRefs(refs);
+      // Warm only the next reachable page. Its detached canvas is disposable
+      // and visible demand can cancel the queued slot or the running draw.
+      pdf.getPage(2).then(warmPreviewPage).catch(() => {});
+      enableSequentialPreview();
+      startValidation?.();
+    }
+
+    /** @param {PdfPreviewPage} page */
+    async function warmPreviewPage(page) {
+      if (!previewActive) return;
+      const warmController = new AbortController();
+      const acquire = readerContext.acquirePdfRenderSlot(true, null, warmController.signal);
+      let acquired = false;
+      const cancelQueued = () => warmController.abort(readerContext.readerAbortError());
+      cancelWarm = cancelQueued;
+      try {
+        await readerContext.awaitReader(acquire, lifetime.signal);
+        acquired = true;
+        if (!previewActive) return;
+        const draw = startPreviewWarmDraw(page, pdf, /** @type {WindowShell} */ (handoff.shell));
+        if (!draw) return;
+        const {canvas, task} = draw;
+        cancelWarm = () => { cancelQueued(); task.cancel?.(); };
+        const untrack = readerContext.trackReaderResource(() => task.cancel?.());
+        try { await readerContext.awaitReader(task.promise, lifetime.signal); }
+        finally { untrack(); canvas.width = canvas.height = 0; }
+      } finally {
+        cancelWarm = null;
+        if (acquired) readerContext.releasePdfRenderSlot();
+      }
+    }
+
+    /** @param {unknown[]} refs */
+    function publishPrefixRefs(refs) {
+      previewRefs = refs;
+      previewCount = refs.length;
+      pdf._transport.pagesMapper.pagesNumber = previewCount;
+    }
+
+    /** @param {number} page */
+    function createSequentialShell(page) {
+      const shell = document.createElement("section");
+      configurePreviewShell(shell, page, /** @type {WindowShell} */ (handoff.shell).style.aspectRatio);
+      const pageState = document.createElement("div");
+      pageState.className = "reader-page-state";
+      readerContext.setPdfPageLoadingState(pageState, page);
+      shell.append(pageState);
+      return shell;
+    }
+
+    /** @param {WindowShell} shell @param {number} page @param {WindowShell | undefined} after */
+    function insertSequentialShell(shell, page, after) {
+      readerContext.content.insertBefore(shell, after || handoff.padding);
+      handoff.pages.set(page, shell);
+    }
+
+    function ensurePreviewPadding() {
+      if (handoff.padding) return;
+      // Prevent clamping at the end of the exposed prefix; this is not a page.
+      handoff.padding = document.createElement("div");
+      handoff.padding.setAttribute("aria-hidden", "true");
+      handoff.padding.style.height = `${readerContext.viewport.clientHeight}px`;
+      readerContext.content.appendChild(handoff.padding);
+    }
+
+    /** @param {WindowShell} shell */
+    function cancelDisplacedPreviewDraws(shell) {
+      // Explicit next/previous wins even if a sliver of the old page is visible.
+      for (const other of handoff.pages.values()) {
+        if (other === shell || other.dataset.renderState !== "rendering" || readerContext.pdfSelectionIntersects(other)) continue;
+        other._pdfRenderCancelled = true;
+        other._pdfRenderNeedsRequeue = true;
+        other._renderCancel?.();
+      }
+    }
+
+    /** @param {WindowShell} shell @param {number | boolean} priority */
+    function renderPreview(shell, priority = readerContext.pdfPagePriority(shell)) {
+      const generation = readerContext.readerRuntime.currentGeneration("pdf");
+      readerContext.renderPdfInBackground(shell, false, priority)?.then(() => {
+        if (!previewActive || shell.dataset.renderState !== "rendered") return;
+        shell.dataset.previewPageReady = "1";
+        previewDraws.set(shell, previewDraw(shell, generation));
+      }).catch(() => {});
+    }
+
+    function enableSequentialPreview() {
+      /** @type {HTMLElement} */ (controls).hidden = false;
+      const total = /** @type {HTMLElement} */ (document.querySelector("#page-total")),
+        previous = /** @type {HTMLButtonElement} */ (document.querySelector("#page-prev")),
+        next = /** @type {HTMLButtonElement} */ (document.querySelector("#page-next"));
+      const inputHidden = readerContext.pageInput.hidden, totalHidden = total.hidden;
+      const previousLabel = previous.getAttribute("aria-label"), nextLabel = next.getAttribute("aria-label");
+      const previousWasDisabled = previous.disabled, nextWasDisabled = next.disabled;
+      readerContext.pageInput.hidden = true;
+      total.hidden = true;
+      previous.disabled = false; next.disabled = false;
+      previous.setAttribute("aria-label", "上一页");
+      next.setAttribute("aria-label", "下一页");
+      readerContext.status.textContent = "正在检查文档，可顺序阅读";
+
+      function queueNextPreviewPage() {
+        if (previewExhausted || previewPrefixFailed) return;
+        previewPendingPage = previewPage + 1;
+        readerContext.status.textContent = "正在检查文档，正在加载下一页";
+        clearTimeout(previewPrefixTimer); previewPrefixTimer = 0;
+        requestMore();
+      }
+
+      /** @param {number} delta */
+      function turn(delta) {
+        cancelWarm?.();
+        if (delta < 0) previewPendingPage = 0;
+        if (delta > 0 && previewPage >= previewCount) { queueNextPreviewPage(); return; }
+        claimPreviewNavigation();
+        previewPage = Math.min(previewCount, Math.max(1, previewPage + delta));
+        previewTurnUntil = performance.now() + 1500;
+        handoff.anchor = {page:previewPage, top:null};
+        let shell = handoff.pages.get(previewPage);
+        if (!shell) {
+          shell = createSequentialShell(previewPage);
+          const after = [...handoff.pages.entries()].find(([number]) => number > previewPage)?.[1];
+          insertSequentialShell(shell, previewPage, after);
+        }
+        ensurePreviewPadding();
+        shell.scrollIntoView({block:"start"});
+        cancelDisplacedPreviewDraws(shell);
+        renderPreview(shell, true);
+        if (delta > 0) loadNearFrontier();
+      }
+
+      /** @param {Event} event */
+      const onPrevious = event => { event.stopImmediatePropagation(); turn(-1); };
+      /** @param {Event} event */
+      const onNext = event => { event.stopImmediatePropagation(); turn(1); };
+      function ensureSequentialShells(start = 2) {
+        for (let number = start; number <= previewCount; number++) {
+          if (handoff.pages.has(number)) continue;
+          const shell = createSequentialShell(number);
+          const after = [...handoff.pages.entries()].filter(([page]) => page > number).sort((a, b) => a[0] - b[0])[0]?.[1];
+          insertSequentialShell(shell, number, after);
+          previewObserver.observe(shell);
+        }
+      }
+      const previewObserver = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+          const shell = /** @type {WindowShell} */ (target);
+          if (!previewActive || !isIntersecting || shell.dataset.renderState === "rendered") continue;
+          cancelWarm?.();
+          renderPreview(shell);
+          if (Number(shell.dataset.page) === previewCount && readerContext.isPdfPageVisible(shell)) requestMore();
+        }
+      }, {root:readerContext.viewport, rootMargin:"200px 0px"});
+
+      function requestMore() {
+        // At most one page beyond the exposed prefix, in tree order.
+        if (!previewActive || previewMoreTask || previewExhausted || previewPrefixFailed ||
+            previewCount > previewPage + 1 ||
+            previewCount >= VoiceOfMLReaderSecurity.LIMITS.pdfPages) return previewMoreTask;
+        const limit = previewCount + 1;
+        const task = extendPreviewPrefix(limit).catch(failFrontierRead).finally(() => {
+          if (previewMoreTask === task) previewMoreTask = null;
+          if (previewActive && !previewExhausted && !previewPrefixFailed &&
+              (previewPendingPage > previewCount || readerContext.isPdfPageVisible(handoff.pages.get(previewCount)))) requestMore();
+        });
+        previewMoreTask = task;
+        return task;
+      }
+
+      /** @param {number} limit */
+      async function extendPreviewPrefix(limit) {
+        const refs = await readerContext.awaitReader(
+          pdf._transport.messageHandler.sendWithPromise("ReaderGetPagePrefix", {limit}), lifetime.signal);
+        if (!previewActive) return;
+        if (!Array.isArray(refs) || refs.length > limit || refs.length < previewCount ||
+            !matchesPagePrefix(/** @type {unknown[]} */ (previewRefs), refs)) throw new Error("PDF_PREFIX_INVALID");
+        if (refs.length < limit) {
+          previewExhausted = true;
+          previewPendingPage = 0;
+          readerContext.status.textContent = "正在检查文档";
+          return;
+        }
+        const installed = await readerContext.awaitReader(pdf._transport.messageHandler.sendWithPromise("ReaderInstallPagePrefix", null), lifetime.signal);
+        if (!previewActive) return;
+        if (!matchesInstalledPrefix(installed, refs)) throw new Error("PDF_PREFIX_INVALID");
+        publishFrontier(refs);
+      }
+
+      /** @param {unknown[]} refs */
+      function publishFrontier(refs) {
+        const previousCount = previewCount;
+        publishPrefixRefs(refs);
+        ensureSequentialShells(previousCount + 1);
+        readerContext.status.textContent = "正在检查文档，可顺序阅读";
+        if (previewPendingPage === previewCount && previewPage === previewCount - 1) {
+          previewPendingPage = 0;
+          turn(1);
+        }
+      }
+
+      /** @param {{name?: string} | null} error */
+      function failFrontierRead(error) {
+        if (!previewActive || error?.name === "AbortError") return;
+        previewPrefixFailed = true;
+        previewPendingPage = 0;
+        readerContext.status.textContent = "正在检查文档，下一页暂不可用";
+      }
+
+      function scheduleMore() {
+        if (previewPrefixTimer) return;
+        previewPrefixTimer = setTimeout(() => {
+          previewPrefixTimer = 0;
+          requestMore();
+        }, 200);
+      }
+
+      function loadNearFrontier() {
+        if (previewPage === previewCount) requestMore();
+        else if (previewPage === previewCount - 1) scheduleMore();
+      }
+
+      disconnectPreviewObserver = () => previewObserver.disconnect();
+      ensureSequentialShells();
+      const onScroll = () => {
+        if (performance.now() < previewTurnUntil) return;
+        const shell = readerContext.pageAtMarker();
+        const number = Number(shell?.dataset.page);
+        if (previewActive && shell && number >= 1 && number <= previewCount) {
+          if (number !== 1) claimPreviewNavigation();
+          previewPage = number;
+          handoff.anchor = {page:number, top:shell.getBoundingClientRect().top};
+          loadNearFrontier();
+        }
+      };
+      const onScrollIntent = () => {
+        previewTurnUntil = 0; previewPendingPage = 0;
+      };
+      /** @param {KeyboardEvent} event */
+      const onPageKeyIntent = event => {
+        if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey &&
+            !["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(/** @type {Element | null} */ (event.target)?.tagName || "") &&
+            ["PageDown", "PageUp", "ArrowDown", "ArrowUp", " "].includes(event.key)) onScrollIntent();
+      };
+      readerContext.viewport.addEventListener("scroll", onScroll, {passive:true});
+      for (const type of ["wheel", "touchstart", "pointerdown"])
+        readerContext.viewport.addEventListener(type, onScrollIntent, {passive:true});
+      document.addEventListener("keydown", onPageKeyIntent, true);
+      previous.addEventListener("click", onPrevious, true);
+      next.addEventListener("click", onNext, true);
+      removePreviewControls = () => {
+        previous.removeEventListener("click", onPrevious, true);
+        next.removeEventListener("click", onNext, true);
+        readerContext.viewport.removeEventListener("scroll", onScroll);
+        for (const type of ["wheel", "touchstart", "pointerdown"])
+          readerContext.viewport.removeEventListener(type, onScrollIntent);
+        document.removeEventListener("keydown", onPageKeyIntent, true);
+        readerContext.pageInput.hidden = inputHidden; total.hidden = totalHidden;
+        previous.disabled = previousWasDisabled; next.disabled = nextWasDisabled;
+        if (previousLabel === null) previous.removeAttribute("aria-label"); else previous.setAttribute("aria-label", previousLabel);
+        if (nextLabel === null) next.removeAttribute("aria-label"); else next.setAttribute("aria-label", nextLabel);
+      };
+    }
+
+    /** @param {Promise<never>} deadline */
+    function waitForValidation(deadline) {
+      /** @type {Promise<VerifiedPageCount> | null} */
+      let validation = null;
+      const validationStarted = /** @type {PromiseWithResolvers<VerifiedPageCount>} */ (Promise.withResolvers());
+      startValidation = () => {
+        if (!validation) {
+          validation = pdf._transport.messageHandler.sendWithPromise("ReaderValidatePageCount", null);
+          validationStarted.resolve(validation);
+        }
+        return validation;
+      };
+      if (prefixTask) validationTimer = setTimeout(() => startValidation?.(), 350);
+      else startValidation();
+      return readerContext.awaitReader(Promise.race([validationStarted.promise, deadline]), lifetime.signal);
+    }
+
+    /** @param {VerifiedPageCount} verified */
+    function acceptVerifiedCount(verified) {
+      const pendingTurn = previewPendingPage;
+      // Both prefix tasks check previewActive after every worker response.
+      previewActive = false;
+      const count = verifiedPdfPageCount(verified);
+      if (previewRefs && (verified.refs?.length < previewRefs.length || !matchesPagePrefix(previewRefs, verified.refs)))
+        throw new Error("PDF_PREFIX_CHANGED");
+      // Full validation can win while a click is still waiting for the next ref.
+      if (pendingTurn > 0 && pendingTurn <= count && pendingTurn === previewPage + 1) {
+        claimPreviewNavigation();
+        handoff.anchor = {page:pendingTurn, top:readerContext.viewport.getBoundingClientRect().top};
+      }
+      return count;
+    }
+
+    function discardPreviewPages() {
+      for (const shell of handoff.pages.values()) { shell._renderCancel?.(); shell.remove(); }
+    }
+
+    function discardPreview() {
+      cancelWarm?.();
+      handoff.padding?.remove();
+      if (provisionalDocument && readerContext.pdfDocument === pdf) readerContext.pdfDocument = null;
+      discardPreviewPages();
+    }
+
+    function releasePreview() {
+      previewActive = false;
+      clearTimeout(validationTimer);
+      clearTimeout(previewPrefixTimer);
+      releasePrefixTimeout();
+      cancelWarm?.();
+      removePreviewControls();
+      disconnectPreviewObserver();
+      // Unregister the abort cleanup; on success the verified window reuses
+      // the still-connected shells and any current canvas/text nodes.
+      untrackPreview();
+      if (readerContext.readerAbortController.signal.aborted) return;
+      gateControls.hidden = gateWasHidden;
+      if (controls) {
+        controls.hidden = gateWasHidden;
+        readerContext.pageInput.disabled = inputWasDisabled;
+        readerContext.bookmarkRibbon.disabled = bookmarkWasDisabled;
+      }
+    }
+
+    /** @param {number} count */
+    function beginVerifiedHandoff(count) {
+      readerContext.assertReaderActive();
+      pdf._pdfInfo.numPages = count;
+      pdf._transport.pagesMapper.pagesNumber = count;
+      delete pdf._pdfInfo.readerPageCountPending;
+      if (!handoff.shell) return;
+      const anchor = previewNavigationChanged && handoff.anchor ? handoff.pages.get(handoff.anchor.page) : readerContext.pageAtMarker();
+      if (anchor && handoff.pages.has(Number(anchor.dataset.page)))
+        handoff.anchor = {page:Number(anchor.dataset.page), top:anchor.getBoundingClientRect().top};
+    }
+
+    /** @param {number} number @param {WindowShell} shell */
+    function beginShellHandoff(number, shell) {
+      const incomplete = !shell.querySelector("canvas.ready");
+      const requested = previewNavigationChanged && handoff.anchor?.page === number;
+      let pendingDraw = null;
+      if (shell._renderPromise && !requested) {
+        if (incomplete) shell._renderCancel?.();
+        pendingDraw = shell._renderPromise.catch(() => {});
+      }
+      return {pendingDraw, requested, incomplete};
+    }
+
+    /** @param {number} number @param {WindowShell} shell @param {ReturnType<typeof beginShellHandoff>} draw */
+    function completeShellHandoff(number, shell, {requested, incomplete}) {
+      if (!requested && (incomplete || !shell.querySelector("canvas.ready"))) {
+        shell.remove(); handoff.pages.delete(number);
+        return;
+      }
+      finishPreviewShell(shell, number, previewDraws.get(shell), !incomplete);
+    }
+
+    function finishVerifiedHandoff() {
+      if (handoff.shell) finishPreviewShell(handoff.shell, 1, previewDraws.get(handoff.shell), true);
+      if (handoff.anchor && !handoff.pages.has(handoff.anchor.page) && !previewNavigationChanged) handoff.anchor = null;
+    }
+
+    return {paintFirstPage, startPrefix, waitForValidation, acceptVerifiedCount, discardPreview, releasePreview,
+      beginVerifiedHandoff, beginShellHandoff, completeShellHandoff, finishVerifiedHandoff};
+  }
+
+  /** @param {unknown} error */
+  function pdfOpeningFailure(error) {
+    readerContext.assertReaderActive();
+    // A live opening failure must not be mistaken for reader disposal.
+    return (/** @type {{name?: string} | null} */ (error))?.name === "AbortError"
+      ? new Error("PDF 页面加载中断，请重试。", {cause: error}) : error;
+  }
+
   /** @param {VerifiedPdf | Promise<VerifiedPdf>} prepared */
   async function renderPdf(prepared) {
     const pdf = await prepared;
     readerContext.assertReaderActive();
-    /** @type {import('../../../typings/reader-page-window-strict').WindowShell | null} */
-    let previewShell = null;
-    /** @type {PreviewAnchor | null} */
-    let previewAnchor = null;
-    /** @type {HTMLDivElement | null} */
-    let previewPadding = null;
-    let previewNavigationChanged = false;
-    /** @type {Map<number, import('../../../typings/reader-page-window-strict').WindowShell>} */
-    const previewPages = new Map();
-    const previewDocument = pdf;
-    if (previewDocument._pdfInfo?.readerPageCountPending === true) {
-      // A pending page count is a PDF.js staged document with a transport.
-      const pdf = /** @type {import('../../../typings/reader-page-window-strict').PendingPdfDocument} */ (previewDocument);
-      // Until validation succeeds neither navigation nor history receives an
-      // untrusted count. The preview uses the original page and renderer.
-      const navigation = readerContext.readerRuntime.currentGeneration("navigation");
-      const history = readerContext.readerRestorationPromise;
-      const known = history ? await readerContext.awaitReader(Promise.race([
-        history.then(saved => ({ saved })), readerContext.waitForReader(150).then(() => null)
-      ])) : { saved: null };
-      const saved = known?.saved, savedPage = Number(saved?.page);
-      const canPreview = !!known && (!saved || (savedPage === 1 && Number(saved?.pageOffset || 0) === 0 && !saved?.id));
-      const lifetime = new AbortController();
-      let preservePreview = false;
-      const discardPreviewPages = () => {
-        for (const shell of previewPages.values()) { shell._renderCancel?.(); shell.remove(); }
-      };
-      const untrackPreview = readerContext.trackReaderResource(() => {
-        lifetime.abort(readerContext.readerAbortError());
-        previewPadding?.remove();
-        if (!preservePreview) discardPreviewPages();
-      });
-      /** @type {HTMLElement | null} */
-      let controls = null;
-      let previousDisabled = false;
-      let bookmarkDisabled = false;
-      let verifiedCount = null;
-      /** @type {WeakMap<WindowShell, PreviewDraw>} */
-      const previewDraws = new WeakMap();
-      const claimPreviewNavigation = () => {
-        if (!previewNavigationChanged && saved) readerContext.beginReaderNavigation();
-        previewNavigationChanged = true;
-      };
-      let provisionalDocument = false;
-      let previewActive = true, previewCount = 1, previewPage = 1, previewTurnUntil = 0;
-      /** @type {Promise<void> | null} */
-      let prefixTask = null;
-      /** @type {Promise<void> | null} */
-      let previewMoreTask = null;
-      /** @type {unknown[] | null} */
-      let previewRefs = null;
-      let previewPendingPage = 0, previewExhausted = false, previewPrefixFailed = false, previewPrefixTimer = 0;
-      /** @type {Promise<void> | null} */
-      let warmTask = null;
-      /** @type {(() => void) | null} */
-      let cancelWarm = null;
-      /** @type {(() => Promise<{count: number, refs: unknown[]}>) | null} */
-      let startValidation = null;
-      let validationTimer = 0;
-      let removePreviewControls = () => {};
-      let disconnectPreviewObserver = () => {};
-      let releasePrefixTimeout = () => {};
-      const cleanupControls = () => {
-        removePreviewControls(); removePreviewControls = () => {};
-        disconnectPreviewObserver(); disconnectPreviewObserver = () => {};
-      };
-      readerContext.status.textContent = "正在检查文档";
-      /** @type {HTMLElement} */ (document.querySelector("#page-total")).textContent = "";
-      const gateControls = /** @type {HTMLElement} */ (document.querySelector(".page-controls")), gateWasHidden = gateControls.hidden;
-      gateControls.hidden = true;
+    /** @type {PreviewHandoff} */
+    const handoff = {shell:null, anchor:null, padding:null, pages:new Map()};
+    return pdf._pdfInfo?.readerPageCountPending === true
+      ? renderStagedPdf(/** @type {PendingPdf} */ (pdf), handoff)
+      : openVerifiedPdfWindow(pdf, handoff);
+  }
+
+  /** @param {PendingPdf} pdf @param {PreviewHandoff} handoff */
+  async function renderStagedPdf(pdf, handoff) {
+    // Until validation neither navigation nor history receives an untrusted count.
+    const navigation = readerContext.readerRuntime.currentGeneration("navigation");
+    const history = readerContext.readerRestorationPromise;
+    const known = history ? await readerContext.awaitReader(Promise.race([
+      history.then(saved => ({ saved })), readerContext.waitForReader(150).then(() => null)
+    ])) : { saved: null };
+    const saved = known?.saved;
+    const canPreview = !!known && canPreviewSavedPosition(saved);
+    const preview = createPdfPreview(pdf, handoff, saved);
+    let verifiedCount;
+    try {
+      if (canDrawPdfPreview(pdf, canPreview, navigation)) {
+        await preview.paintFirstPage();
+        // Let the browser paint before validation competes for network/CPU.
+        await Promise.race([readerContext.waitForReader(0, true), readerContext.waitForReader(100)]);
+        preview.startPrefix();
+      }
+      const deadline = startPdfValidationDeadline();
       try {
-        if (!readerContext.restorationFailed && canPreview && !readerContext.ocrManifestUrl &&
-            !readerContext.pdfV3Map && !pdf.isPureXfa &&
-            navigation === readerContext.readerRuntime.currentGeneration("navigation")) {
-          // Prefix identities come from the current catalog, even when an old
-          // linearized first-page hint exists after an incremental update.
-          const refs = await readerContext.awaitReader(
-            /** @type {NonNullable<import('../../../typings/reader-page-window-strict').PdfPreviewDocument['_transport']>} */ (pdf._transport).messageHandler.sendWithPromise("ReaderPrepareFirstPage", null), lifetime.signal);
-          if (!Array.isArray(refs) || refs.length !== 1) throw new Error("PDF_PREFIX_INVALID");
-          previewRefs = refs;
-          const page = await readerContext.awaitReader(pdf.getPage(1), lifetime.signal);
-          const base = page.getViewport({scale:1});
-          previewShell = document.createElement("section");
-          previewShell.className = "reader-page reader-pdf-opening";
-          previewShell.dataset.page = "1";
-          previewShell.style.aspectRatio = `${base.width} / ${base.height}`;
-          previewShell.setAttribute("role", "region");
-          previewShell.setAttribute("aria-label", "第 1 页，正在检查文档");
-          const text = document.createElement("div");
-          text.className = "reader-pdf-text";
-          text.setAttribute("role", "document");
-          text.setAttribute("aria-label", "第 1 页正文");
-          previewShell.append(text);
-          readerContext.content.appendChild(previewShell);
-          previewPages.set(1, previewShell);
-          previousDisabled = readerContext.pageInput.disabled;
-          readerContext.pageInput.disabled = true;
-          bookmarkDisabled = readerContext.bookmarkRibbon.disabled;
-          readerContext.bookmarkRibbon.disabled = true;
-          readerContext.status.textContent = "正在检查文档";
-          /** @type {HTMLElement} */ (document.querySelector("#page-total")).textContent = "";
-          controls = /** @type {HTMLElement} */ (document.querySelector(".page-controls"));
-          controls.hidden = true;
-          readerContext.pdfDocument = pdf;
-          provisionalDocument = true;
-          const pdfGeneration = readerContext.readerRuntime.currentGeneration("pdf");
-          await readerContext.renderPdfShell(previewShell, false, true);
-          readerContext.assertReaderActive();
-          previewShell.dataset.previewReady = "1";
-          previewDraws.set(previewShell, previewDraw(previewShell, pdfGeneration));
-          readerContext.markReaderContentReady();
-          // Let the browser paint before validation competes for network/CPU.
-          await Promise.race([readerContext.waitForReader(0, true), readerContext.waitForReader(100)]);
-          // The reader stays on the original PDF. Its bounded prefix is ordered
-          // by a left-to-right page-tree walk, never by unverified /Count.
-          const prefixDeadline = Promise.withResolvers();
-          const prefixTimer = setTimeout(() => prefixDeadline.resolve(null), 5000);
-          releasePrefixTimeout = () => { clearTimeout(prefixTimer); prefixDeadline.resolve(null); };
-          const prefix = Promise.race([
-            pdf._transport.messageHandler.sendWithPromise("ReaderGetPagePrefix", {limit:2}), prefixDeadline.promise
-          ]).finally(() => clearTimeout(prefixTimer));
-          prefixTask = prefix.then(async refs => {
-            if (!previewActive || !Array.isArray(refs) || refs.length < 2 || refs.length > 4) { startValidation?.(); return; }
-            const installed = await readerContext.awaitReader(
-              /** @type {NonNullable<import('../../../typings/reader-page-window-strict').PdfPreviewDocument['_transport']>} */ (pdf._transport).messageHandler.sendWithPromise("ReaderInstallPagePrefix", null), lifetime.signal);
-            if (!previewActive || installed?.refs?.length !== refs.length ||
-                installed.refs.some((ref, index) => ref !== refs[index])) { startValidation?.(); return; }
-            previewRefs = refs;
-            const count = refs.length;
-            previewCount = count;
-            /** @type {NonNullable<import('../../../typings/reader-page-window-strict').PdfPreviewDocument['_transport']>} */ (pdf._transport).pagesMapper.pagesNumber = count;
-            // Warm only the next page the reader can actually request. The
-            // detached canvas is disposable and yields to visible rendering.
-            warmTask = pdf.getPage(2).then(async page => {
-              if (!previewActive) return;
-              const warmController = new AbortController();
-              const acquire = readerContext.acquirePdfRenderSlot(true, null, warmController.signal);
-              let acquired = false;
-              const cancelQueued = () => warmController.abort(readerContext.readerAbortError());
-              cancelWarm = cancelQueued;
-              try {
-                await readerContext.awaitReader(acquire, lifetime.signal);
-                acquired = true;
-                if (!previewActive) return;
-                const base = page.getViewport({scale:1});
-                const scale = Math.min(pdf.readerRenderScaleLimit ?? 3, /** @type {import('../../../typings/reader-page-window-strict').WindowShell} */ (previewShell).clientWidth / base.width);
-                const viewport = page.getViewport({scale});
-                const outputScale = readerContext.pdfOutputScale(viewport);
-                const canvas = document.createElement("canvas");
-                const width = Math.ceil(viewport.width * outputScale), height = Math.ceil(viewport.height * outputScale);
-                if (width * height > readerContext.pdfPixelBudget()) return;
-                canvas.width = width; canvas.height = height;
-                const task = page.render({canvasContext:/** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d")),viewport,
-                  transform:outputScale === 1 ? null : [outputScale,0,0,outputScale,0,0]});
-                cancelWarm = () => { cancelQueued(); task.cancel?.(); };
-                const untrack = readerContext.trackReaderResource(() => task.cancel?.());
-                try { await readerContext.awaitReader(task.promise, lifetime.signal); }
-                finally { untrack(); canvas.width = canvas.height = 0; }
-              } finally {
-                cancelWarm = null;
-                if (acquired) readerContext.releasePdfRenderSlot();
-              }
-            });
-            warmTask.catch(() => {});
-            /** @type {HTMLElement} */ (controls).hidden = false;
-            const total = /** @type {HTMLElement} */ (document.querySelector("#page-total")),
-              previous = /** @type {HTMLButtonElement} */ (document.querySelector("#page-prev")),
-              next = /** @type {HTMLButtonElement} */ (document.querySelector("#page-next"));
-            const inputHidden = readerContext.pageInput.hidden, totalHidden = total.hidden;
-            const previousLabel = previous.getAttribute("aria-label"), nextLabel = next.getAttribute("aria-label");
-            const previousWasDisabled = previous.disabled, nextWasDisabled = next.disabled;
-            readerContext.pageInput.hidden = true;
-            total.hidden = true;
-            previous.disabled = false; next.disabled = false;
-            previous.setAttribute("aria-label", "上一页");
-            next.setAttribute("aria-label", "下一页");
-            readerContext.status.textContent = "正在检查文档，可顺序阅读";
-            /** @param {import('../../../typings/reader-page-window-strict').WindowShell} shell @param {number | boolean} priority */
-            const renderPreview = (shell, priority = readerContext.pdfPagePriority(shell)) => {
-              const generation = readerContext.readerRuntime.currentGeneration("pdf");
-              readerContext.renderPdfInBackground(shell, false, priority)?.then(() => {
-                if (!previewActive || shell.dataset.renderState !== "rendered") return;
-                shell.dataset.previewPageReady = "1";
-                previewDraws.set(shell, previewDraw(shell, generation));
-              }).catch(() => {});
-            };
-            /** @param {number} delta */
-            const turn = delta => {
-              cancelWarm?.();
-              if (delta < 0) previewPendingPage = 0;
-              if (delta > 0 && previewPage >= previewCount) {
-                if (!previewExhausted && !previewPrefixFailed) {
-                  previewPendingPage = previewPage + 1;
-                  readerContext.status.textContent = "正在检查文档，正在加载下一页";
-                  clearTimeout(previewPrefixTimer); previewPrefixTimer = 0;
-                  requestMore();
-                }
-                return;
-              }
-              claimPreviewNavigation();
-              previewPage = Math.min(previewCount, Math.max(1, previewPage + delta));
-              previewTurnUntil = performance.now() + 1500;
-              previewAnchor = {page:previewPage, top:null};
-              let shell = previewPages.get(previewPage);
-              if (!shell) {
-                shell = document.createElement("section");
-                shell.className = "reader-page reader-pdf-opening";
-                shell.dataset.page = String(previewPage);
-                shell.style.aspectRatio = /** @type {import('../../../typings/reader-page-window-strict').WindowShell} */ (previewShell).style.aspectRatio;
-                shell.setAttribute("role", "region");
-                shell.setAttribute("aria-label", `第 ${previewPage} 页，正在检查文档`);
-                const text = document.createElement("div");
-                text.className = "reader-pdf-text"; text.setAttribute("role", "document");
-                text.setAttribute("aria-label", `第 ${previewPage} 页正文`); shell.append(text);
-                const pageState = document.createElement("div");
-                pageState.className = "reader-page-state";
-                readerContext.setPdfPageLoadingState(pageState, previewPage); shell.append(pageState);
-                const after = [...previewPages.entries()].find(([number]) => number > previewPage)?.[1];
-                if (after) readerContext.content.insertBefore(shell, after); else readerContext.content.insertBefore(shell, previewPadding);
-                previewPages.set(previewPage, shell);
-              }
-              // A temporary end spacer prevents button navigation from being
-              // clamped when fewer than one viewport of verified prefix pages
-              // follows the target. It represents no page or count.
-              if (!previewPadding) {
-                previewPadding = document.createElement("div");
-                previewPadding.setAttribute("aria-hidden", "true");
-                previewPadding.style.height = `${readerContext.viewport.clientHeight}px`;
-                readerContext.content.appendChild(previewPadding);
-              }
-              shell.scrollIntoView({block:"start"});
-              // Explicit next/previous wins over an incomplete old page even
-              // when a sliver of that page remains inside the viewport.
-              for (const other of previewPages.values()) {
-                if (other === shell || other.dataset.renderState !== "rendering" ||
-                    readerContext.pdfSelectionIntersects(other)) continue;
-                other._pdfRenderCancelled = true;
-                other._pdfRenderNeedsRequeue = true;
-                other._renderCancel?.();
-              }
-              renderPreview(shell, true);
-              if (delta > 0) loadNearFrontier();
-            };
-            /** @param {Event} event */
-            const onPrevious = event => { event.stopImmediatePropagation(); turn(-1); };
-            /** @param {Event} event */
-            const onNext = event => { event.stopImmediatePropagation(); turn(1); };
-            const ensureSequentialShells = (start = 2) => {
-              for (let number=start; number<=previewCount; number++) {
-                if (previewPages.has(number)) continue;
-                const shell=document.createElement("section");
-                shell.className="reader-page reader-pdf-opening";
-                shell.dataset.page=String(number);
-                shell.style.aspectRatio=/** @type {import('../../../typings/reader-page-window-strict').WindowShell} */ (previewShell).style.aspectRatio;
-                shell.setAttribute("role","region");
-                shell.setAttribute("aria-label",`第 ${number} 页，正在检查文档`);
-                const text=document.createElement("div");
-                text.className="reader-pdf-text";text.setAttribute("role","document");
-                text.setAttribute("aria-label",`第 ${number} 页正文`);shell.append(text);
-                const pageState=document.createElement("div");pageState.className="reader-page-state";
-                readerContext.setPdfPageLoadingState(pageState,number);shell.append(pageState);
-                const after=[...previewPages.entries()].filter(([page])=>page>number).sort((a,b)=>a[0]-b[0])[0]?.[1];
-                if (after) readerContext.content.insertBefore(shell,after); else readerContext.content.insertBefore(shell,previewPadding);
-                previewPages.set(number,shell);
-                previewObserver.observe(shell);
-              }
-            };
-            const previewObserver=new IntersectionObserver(entries=>{
-              for (const entry of entries) {
-                if (!previewActive || !entry.isIntersecting || /** @type {HTMLElement} */ (entry.target).dataset.renderState === "rendered") continue;
-                cancelWarm?.();
-                const shell=/** @type {HTMLElement} */ (entry.target);
-                renderPreview(shell);
-                if (Number(shell.dataset.page) === previewCount && readerContext.isPdfPageVisible(shell)) requestMore();
-              }
-            },{root:readerContext.viewport,rootMargin:"200px 0px"});
-            // Resolve at most one page beyond the exposed prefix. Its ref is
-            // walked from the current catalog, in tree order, without /Count.
-            // This is neither a total nor permission to jump arbitrarily.
-            const requestMore = () => {
-              if (!previewActive || previewMoreTask || previewExhausted || previewPrefixFailed ||
-                  previewCount > previewPage + 1 ||
-                  previewCount >= VoiceOfMLReaderSecurity.LIMITS.pdfPages) return previewMoreTask;
-              const limit = previewCount + 1;
-              const task = (async () => {
-                const refs = await readerContext.awaitReader(
-                  pdf._transport.messageHandler.sendWithPromise("ReaderGetPagePrefix", {limit}), lifetime.signal);
-                if (!previewActive) return;
-                if (!Array.isArray(refs) || refs.length > limit || refs.length < previewCount ||
-                    (/** @type {unknown[]} */ (previewRefs)).some((ref,index) => refs[index] !== ref)) throw new Error("PDF_PREFIX_INVALID");
-                if (refs.length < limit) {
-                  previewExhausted = true;
-                  previewPendingPage = 0;
-                  readerContext.status.textContent = "正在检查文档";
-                  return;
-                }
-                const installed = await readerContext.awaitReader(
-                  /** @type {NonNullable<import('../../../typings/reader-page-window-strict').PdfPreviewDocument['_transport']>} */ (pdf._transport).messageHandler.sendWithPromise("ReaderInstallPagePrefix", null), lifetime.signal);
-                if (!previewActive) return;
-                if (installed?.refs?.length !== refs.length || installed.refs.some((ref,index) => ref !== refs[index]))
-                  throw new Error("PDF_PREFIX_INVALID");
-                previewRefs = refs;
-                const previousCount = previewCount;
-                previewCount = refs.length;
-                /** @type {NonNullable<import('../../../typings/reader-page-window-strict').PdfPreviewDocument['_transport']>} */ (pdf._transport).pagesMapper.pagesNumber = previewCount;
-                ensureSequentialShells(previousCount + 1);
-                readerContext.status.textContent = "正在检查文档，可顺序阅读";
-                if (previewPendingPage === previewCount && previewPage === previewCount - 1) {
-                  previewPendingPage = 0;
-                  turn(1);
-                }
-              })().catch(error => {
-                if (!previewActive || error?.name === "AbortError") return;
-                previewPrefixFailed = true;
-                previewPendingPage = 0;
-                readerContext.status.textContent = "正在检查文档，下一页暂不可用";
-              }).finally(() => {
-                if (previewMoreTask === task) previewMoreTask = null;
-                if (previewActive && !previewExhausted && !previewPrefixFailed &&
-                    (previewPendingPage > previewCount || readerContext.isPdfPageVisible(previewPages.get(previewCount)))) requestMore();
-              });
-              previewMoreTask = task;
-              return task;
-            };
-            const scheduleMore = () => {
-              if (previewPrefixTimer) return;
-              previewPrefixTimer = setTimeout(() => {
-                previewPrefixTimer = 0;
-                requestMore();
-              }, 200);
-            };
-            const loadNearFrontier = () => {
-              if (previewPage === previewCount) requestMore();
-              else if (previewPage === previewCount - 1) scheduleMore();
-            };
-            disconnectPreviewObserver=()=>previewObserver.disconnect();
-            ensureSequentialShells();
-            const onScroll = () => {
-              if (performance.now() < previewTurnUntil) return;
-              const shell = readerContext.pageAtMarker();
-              const number = Number(shell?.dataset.page);
-              if (previewActive && shell && number >= 1 && number <= previewCount) {
-                if (number !== 1) claimPreviewNavigation();
-                previewPage = number;
-                previewAnchor = {page:number, top:shell.getBoundingClientRect().top};
-                loadNearFrontier();
-              }
-            };
-            const onScrollIntent = () => {
-              previewTurnUntil = 0; previewPendingPage = 0;
-            };
-            /** @param {KeyboardEvent} event */
-            const onPageKeyIntent = event => {
-              if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey &&
-                  !["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(/** @type {Element | null} */ (event.target)?.tagName || "") &&
-                  ["PageDown", "PageUp", "ArrowDown", "ArrowUp", " "].includes(event.key)) onScrollIntent();
-            };
-            readerContext.viewport.addEventListener("scroll", onScroll, {passive:true});
-            for (const type of ["wheel", "touchstart", "pointerdown"])
-              readerContext.viewport.addEventListener(type, onScrollIntent, {passive:true});
-            document.addEventListener("keydown", onPageKeyIntent, true);
-            previous.addEventListener("click", onPrevious, true);
-            next.addEventListener("click", onNext, true);
-            removePreviewControls = () => {
-              previous.removeEventListener("click", onPrevious, true);
-              next.removeEventListener("click", onNext, true);
-              readerContext.viewport.removeEventListener("scroll", onScroll);
-              for (const type of ["wheel", "touchstart", "pointerdown"])
-                readerContext.viewport.removeEventListener(type, onScrollIntent);
-              document.removeEventListener("keydown", onPageKeyIntent, true);
-              readerContext.pageInput.hidden = inputHidden; total.hidden = totalHidden;
-              previous.disabled = previousWasDisabled; next.disabled = nextWasDisabled;
-              if (previousLabel === null) previous.removeAttribute("aria-label"); else previous.setAttribute("aria-label", previousLabel);
-              if (nextLabel === null) next.removeAttribute("aria-label"); else next.setAttribute("aria-label", nextLabel);
-            };
-            startValidation?.();
-          }).catch(() => { startValidation?.(); });
-        }
-        const timed = Promise.withResolvers();
-        const timer = setTimeout(() => timed.reject(Object.assign(new Error("PDF 检查超时，请重试加载。"),
-          {code:"READER_PDF_TRANSPORT"})), readerContext.READER_PROXY_TIMEOUT_MS);
-        try {
-          /** @type {Promise<{count: number, refs: unknown[]}> | null} */
-          let validation = null;
-          const validationStarted = Promise.withResolvers();
-          startValidation = () => {
-            if (!validation) {
-              validation = /** @type {NonNullable<import('../../../typings/reader-page-window-strict').PdfPreviewDocument['_transport']>} */ (pdf._transport).messageHandler.sendWithPromise("ReaderValidatePageCount", null);
-              validationStarted.resolve(validation);
-            }
-            return validation;
-          };
-          if (prefixTask) validationTimer = setTimeout(() => startValidation?.(),350);
-          else startValidation();
-          const verified = await readerContext.awaitReader(Promise.race([
-            validationStarted.promise, timed.promise
-          ]), lifetime.signal);
-          const pendingTurn = previewPendingPage;
-          previewActive = false;
-          // Both prefix tasks observe previewActive immediately after their
-          // worker response; they cannot publish beyond this handoff.
-          if (!Number.isSafeInteger(verified?.count) || verified.count < 1 ||
-              verified.count > VoiceOfMLReaderSecurity.LIMITS.pdfPages) throw new Error("PDF 页数验证失败");
-          verifiedCount = verified.count;
-          if (previewRefs && (verified.refs?.length < previewRefs.length ||
-              previewRefs.some((ref, index) => verified.refs[index] !== ref)))
-            throw new Error("PDF_PREFIX_CHANGED");
-          // A click at the frontier may still be waiting for the next ref when
-          // full validation wins. Carry that request into the normal reader.
-          if (pendingTurn > 0 && pendingTurn <= verifiedCount && pendingTurn === previewPage + 1) {
-            claimPreviewNavigation();
-            previewAnchor = {page:pendingTurn, top:readerContext.viewport.getBoundingClientRect().top};
-          }
-        } finally { clearTimeout(timer); }
-      } catch (error) {
-        (/** @type {(() => void) | null} */ (cancelWarm))?.();
-        (/** @type {HTMLDivElement | null} */ (previewPadding))?.remove();
-        if (provisionalDocument && readerContext.pdfDocument === pdf) readerContext.pdfDocument = null;
-        discardPreviewPages();
-        throw error;
-      } finally {
-        previewActive = false;
-        clearTimeout(validationTimer);
-        clearTimeout(previewPrefixTimer);
-        releasePrefixTimeout();
-        (/** @type {(() => void) | null} */ (cancelWarm))?.();
-        cleanupControls();
-        preservePreview = verifiedCount !== null && !readerContext.readerAbortController.signal.aborted;
-        untrackPreview();
-        if (!readerContext.readerAbortController.signal.aborted) {
-          gateControls.hidden = gateWasHidden;
-          if (controls) {
-            controls.hidden = gateWasHidden;
-            readerContext.pageInput.disabled = previousDisabled;
-            readerContext.bookmarkRibbon.disabled = bookmarkDisabled;
-          }
-        }
-      }
-      readerContext.assertReaderActive();
-      pdf._pdfInfo.numPages = verifiedCount;
-      /** @type {NonNullable<import('../../../typings/reader-page-window-strict').PdfPreviewDocument['_transport']>} */ (pdf._transport).pagesMapper.pagesNumber = verifiedCount;
-      delete pdf._pdfInfo.readerPageCountPending;
-      if (previewShell) {
-        const anchor = previewNavigationChanged && previewAnchor ? previewPages.get(previewAnchor.page) : readerContext.pageAtMarker();
-        if (anchor && previewPages.has(Number(anchor.dataset.page)))
-          previewAnchor = {page:Number(anchor.dataset.page),top:anchor.getBoundingClientRect().top};
-        for (const [number, shell] of [...previewPages]) {
-          if (number === 1) continue;
-          const incomplete = !shell.querySelector("canvas.ready");
-          const requested = previewNavigationChanged && previewAnchor?.page === number;
-          if (shell._renderPromise && !requested) {
-            if (incomplete) shell._renderCancel?.();
-            await shell._renderPromise.catch(() => {});
-          }
-          if (!requested && (incomplete || !shell.querySelector("canvas.ready"))) {
-            shell.remove(); previewPages.delete(number); continue;
-          }
-          finishPreviewShell(shell, number, previewDraws.get(shell), !incomplete);
-        }
-        finishPreviewShell(previewShell, 1, previewDraws.get(previewShell), true);
-      }
-      if (previewAnchor && !previewPages.has(previewAnchor.page) && !previewNavigationChanged) previewAnchor = null;
+        const verified = await preview.waitForValidation(deadline.promise);
+        verifiedCount = preview.acceptVerifiedCount(verified);
+      } finally { deadline.clear(); }
+    } catch (error) {
+      preview.discardPreview();
+      throw error;
+    } finally {
+      preview.releasePreview();
     }
+    preview.beginVerifiedHandoff(verifiedCount);
+    // Only displaced draws can delay the verified layout. A requested page's
+    // in-flight draw retains ownership of its canvas and render slot.
+    for (const [number, shell] of [...handoff.pages]) {
+      if (number === 1) continue;
+      const draw = preview.beginShellHandoff(number, shell);
+      if (draw.pendingDraw) await draw.pendingDraw;
+      preview.completeShellHandoff(number, shell, draw);
+    }
+    preview.finishVerifiedHandoff();
+    return openVerifiedPdfWindow(pdf, handoff);
+  }
+
+  /** @param {VerifiedPdf} pdf @param {PreviewHandoff} handoff */
+  async function openVerifiedPdfWindow(pdf, handoff) {
     // Publish a pending layout before the verified count enables page jumps.
     // Navigation can wait for shell lookup without waiting for a canvas draw.
     const layout = Promise.withResolvers();
@@ -1306,16 +1552,12 @@ export function createReaderPdfPageWindow(readerContext) {
     };
     window.addEventListener("voice-reader-navigation-changed", onNavigation);
     try {
-      await renderVerifiedPdf(pdf, previewShell, previewAnchor, previewPages, previewPadding, superseded.promise, () => {
+      await renderVerifiedPdf(pdf, handoff, superseded.promise, () => {
         readerContext.pdfShellLayoutReady = null;
         layout.resolve(true);
       });
     } catch (error) {
-      readerContext.assertReaderActive();
-      // A live opening failure must not be mistaken for reader disposal.
-      if (/** @type {{name?: string} | null} */ (error)?.name === "AbortError")
-        throw new Error("PDF 页面加载中断，请重试。", { cause: error });
-      throw error;
+      throw pdfOpeningFailure(error);
     } finally {
       window.removeEventListener("voice-reader-navigation-changed", onNavigation);
       readerContext.pdfShellLayoutReady = null;
@@ -1323,170 +1565,241 @@ export function createReaderPdfPageWindow(readerContext) {
     }
   }
 
-  /** @param {VerifiedPdf} pdf
-   * @param {import('../../../typings/reader-page-window-strict').WindowShell | null} previewShell
-   * @param {PreviewAnchor | null} previewAnchor
-   * @param {Map<number, import('../../../typings/reader-page-window-strict').WindowShell>} previewPages
-   * @param {HTMLDivElement | null} previewPadding
-   * @param {Promise<null>} superseded
-   * @param {() => void} publishLayout */
-  async function renderVerifiedPdf(pdf, previewShell, previewAnchor, previewPages, previewPadding, superseded, publishLayout) {
+  /** @param {VerifiedPdf} pdf @param {PreviewHandoff} handoff
+   * @param {Promise<null>} superseded @param {() => void} publishLayout */
+  async function renderVerifiedPdf(pdf, handoff, superseded, publishLayout) {
     const openingNavigation = readerContext.readerRuntime.currentGeneration("navigation");
     const ownsOpeningPosition = () => readerContext.isReaderGenerationCurrent("navigation", openingNavigation);
     readerContext.pdfDocument = pdf;
     readerContext.updateDocumentState({ pageCount: pdf.numPages });
-    if (pdf.sourceSha256 && readerContext.ocrManifestUrl) {
-      // Existing OCR is optional and never allowed to change the source image.
-      // Attach it only when its manifest identifies these exact source bytes.
-      try {
-        const manifest = await readerContext.loadPdfOcrManifest();
-        if (manifest?.source_sha256 !== pdf.sourceSha256) throw new Error("DJVU_OCR_SOURCE_MISMATCH");
-      } catch (error) {
-        if (readerContext.readerAbortController.signal.aborted) throw error;
-        console.warn("DjVu OCR text does not match this source; using embedded text", error);
-        readerContext.ocrManifestUrl = "";
-        readerContext.pdfOcrManifest = null;
-        readerContext.pdfOcrManifestPromise = null;
-      }
-    }
+    if (pdf.sourceSha256 && readerContext.ocrManifestUrl) await attachMatchingDjvuText(pdf.sourceSha256);
     readerContext.pageInput.max = String(readerContext.documentState.pageCount);
     /** @type {HTMLElement} */ (document.querySelector("#page-total")).textContent = `/ ${readerContext.documentState.pageCount}`;
     readerContext.status.textContent = `${pdf.numPages} 页`;
     await readerContext.getInitialReaderRestoration();
-    const initialPage = previewAnchor?.page || readerContext.initialReaderPage(pdf.numPages);
-    const firstPage = ownsOpeningPosition() ? await Promise.race([
-      readerContext.measurePdf(readerContext.awaitReader(pdf.getPage(initialPage)), "page", initialPage).catch(error => {
-        if (!ownsOpeningPosition()) return null;
-        throw error;
-      }), superseded
-    ]) : null;
+    const initialPage = handoff.anchor?.page || readerContext.initialReaderPage(pdf.numPages);
+    const geometry = startOpeningPdfGeometry(pdf, initialPage, ownsOpeningPosition, superseded);
+    const firstPage = geometry ? await geometry : null;
     readerContext.assertReaderActive();
     const firstViewport = firstPage?.getViewport({ scale: 1 }) || { width: 612, height: 792 };
-    const observers = createPageObservers(false);
-    /** @param {number} page */
-    const createShell = (page) => {
-      if (previewPages.has(page)) {
-        const existing = /** @type {import('../../../typings/reader-page-window-strict').WindowShell} */ (previewPages.get(page));
-        // Virtual-window eviction must not resurrect stale canvas/text.
-        previewPages.delete(page);
-        observers.observe(existing);
-        return existing;
-      }
-      const shell = document.createElement("section");
-      shell.className = "reader-page";
-      shell.dataset.page = String(page);
-      shell.style.aspectRatio = `${firstViewport.width} / ${firstViewport.height}`;
-      if (readerContext.pdfV3Map) {
-        const geometry = /** @type {import('../../../typings/reader-v3-strict').PageMap['pages'][number]} */ (readerContext.pdfV3Map.pages[page - 1]);
-        shell.style.aspectRatio = `${geometry.width} / ${geometry.height}`;
-      }
-      shell.tabIndex = 0;
-      shell.setAttribute("role", "region");
-      shell.setAttribute("aria-label", `第 ${page} 页`);
-      // The canvas is created by the renderer on first use: a 300x150 default
-      // canvas per shell costs ~180 KB, so a 250-page PDF held ~45 MB of blank
-      // backing stores before any page was visible.
-      const textLayer = document.createElement("div");
-      textLayer.className = "reader-pdf-text";
-      textLayer.setAttribute("role", "document");
-      textLayer.setAttribute("aria-label", `第 ${page} 页正文`);
-      shell.append(textLayer);
-      const pageState = document.createElement("div");
-      pageState.className = "reader-page-state";
-      readerContext.setPdfPageLoadingState(pageState, page);
-      shell.appendChild(pageState);
-      shell.addEventListener("focus", () => readerContext.renderPdfInBackground(shell));
-      observers.observe(shell);
-      return shell;
-    };
-    const djvuOpeningPage = !previewShell && pdf.numPages > 256 && ownsOpeningPosition() && !readerContext.pdfUserHasScrolled &&
-      (readerContext.extension === "djvu" || readerContext.pdfV3Manifest?.primary.kind === "djvu") ? initialPage : undefined;
-    const firstShell = previewShell || createShell(djvuOpeningPage ?? 1);
-    if (!previewShell) readerContext.content.appendChild(firstShell);
-    else for (const shell of previewPages.values()) observers.observe(shell);
-    readerContext.pdfShellWindow = readerContext.createPdfShellWindow(pdf.numPages, firstShell, createShell, observers.unobserve,
-      firstViewport.height / firstViewport.width, previewPages, djvuOpeningPage);
-    const drawWhileBatching = !readerContext.pdfShellWindow && !previewShell && readerContext.extension === "pdf";
-    // The target can paint once its own batch is connected, but restore and
-    // adjacent observers still need the full layout (including near the end).
-    const {shellsReady, waitForOpeningBatch} = startShellLayout(createShell, pdf.numPages, 24, drawWhileBatching ? initialPage : 1);
+    const layout = mountVerifiedPdfShells(pdf.numPages, firstViewport, handoff, initialPage, ownsOpeningPosition);
     publishLayout();
+    await finishVerifiedPdfLayout(layout, handoff, initialPage, ownsOpeningPosition, superseded);
+    startVerifiedPdfOutline(pdf);
+    readerContext.assertReaderActive();
+  }
+
+  /** @param {ReturnType<typeof mountVerifiedPdfShells>} layout @param {PreviewHandoff} handoff
+   * @param {number} initialPage @param {() => boolean} ownsOpeningPosition @param {Promise<null>} superseded */
+  async function finishVerifiedPdfLayout(layout, handoff, initialPage, ownsOpeningPosition, superseded) {
+    const {shellsReady, waitForOpeningBatch, drawWhileBatching, observers} = layout;
     let releaseObservers = !drawWhileBatching;
     try {
-      const targetShell = djvuOpeningPage !== undefined || !ownsOpeningPosition() || (drawWhileBatching && initialPage === 1)
-        ? firstShell
-        : readerContext.pdfShellWindow
-          ? readerContext.pdfShellWindow.ensure(initialPage)
-          : (await (waitForOpeningBatch?.() ?? shellsReady),
-            readerContext.content.querySelector(`.reader-page[data-page="${initialPage}"]`));
+      const mounted = mountedOpeningPdfShell(layout, initialPage, ownsOpeningPosition);
+      const targetShell = mounted === undefined
+        ? (await (waitForOpeningBatch?.() ?? shellsReady), findMountedPdfShell(initialPage)) : mounted;
       readerContext.assertReaderActive();
       if (!targetShell) throw new Error("PDF initial page shell missing");
-      previewPadding?.remove();
-      if (previewAnchor && ownsOpeningPosition()) {
-        const anchor = readerContext.content.querySelector(`.reader-page[data-page="${previewAnchor.page}"]`);
-        if (anchor) {
-          readerContext.viewport.scrollTop += anchor.getBoundingClientRect().top - /** @type {number} */ (previewAnchor.top);
-          readerContext.updateDocumentState({page:previewAnchor.page});
-          readerContext.pageInput.value = String(previewAnchor.page);
-          readerContext.pageNavigationLockUntil = performance.now() + 500;
-          // Initial restoration uses this generation; marker sync is locked
-          // briefly while the verified shell window takes ownership.
-        }
-      }
-      readerContext.markReaderContentReady();
-      const shouldDraw = ownsOpeningPosition();
-      if (!previewShell && shouldDraw) readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(targetShell);
+      handoff.padding?.remove();
+      restoreVerifiedPdfAnchor(handoff.anchor, ownsOpeningPosition);
+      const shouldDraw = prepareOpeningPdfDraw(targetShell, handoff.shell, ownsOpeningPosition);
       try {
         if (shouldDraw) await Promise.race([readerContext.renderPdfShell(targetShell, false, true), superseded]);
       } catch (error) {
-        // New visible demand can preempt the first draw, and a virtual-window
-        // jump can evict its shell entirely. Neither is a document failure.
-        const shell = /** @type {import('../../../typings/reader-page-window-strict').WindowShell} */ (targetShell);
-        const cancelled = shell._pdfRenderCancelled || !shell.isConnected;
-        if (readerContext.readerAbortController.signal.aborted || (ownsOpeningPosition() && (!cancelled ||
-            /** @type {{name?: string} | null} */ (error)?.name !== "AbortError"))) throw error;
+        checkOpeningDrawFailure(targetShell, ownsOpeningPosition, error);
       }
-      readerContext.markReaderContentReady();
-      if (!previewShell && !drawWhileBatching && targetShell.isConnected && ownsOpeningPosition())
-        readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(targetShell);
+      finishOpeningPdfDraw(targetShell, handoff.shell, drawWhileBatching, ownsOpeningPosition);
       await shellsReady;
       readerContext.assertReaderActive();
-      // A short last mounted slice can clamp the initial scroll. Correct it
-      // once there is enough layout, but never after a newer navigation.
+      // The temporary layout can clamp scroll near the end of a batch.
       if (waitForOpeningBatch && ownsOpeningPosition())
         readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(targetShell);
       releaseObservers = true;
     } finally {
-      if (releaseObservers && !readerContext.readerAbortController.signal.aborted) {
-        observers.release();
-        readerContext.pdfShellWindow?.finishOpening();
-      }
+      if (releaseObservers) releaseVerifiedPdfObservers(observers);
     }
-    const isDjvu = readerContext.extension === "djvu" || readerContext.pdfV3Manifest?.primary.kind === "djvu";
+  }
+
+  /** @param {ReturnType<typeof createPageObservers>} observers */
+  function releaseVerifiedPdfObservers(observers) {
+    if (readerContext.readerAbortController.signal.aborted) return;
+    observers.release();
+    readerContext.pdfShellWindow?.finishOpening();
+  }
+
+  /** @param {string} sourceSha256 */
+  async function attachMatchingDjvuText(sourceSha256) {
+    // The optional OCR layer must identify the exact source bytes.
+    try {
+      const manifest = await readerContext.loadPdfOcrManifest();
+      if (manifest?.source_sha256 !== sourceSha256) throw new Error("DJVU_OCR_SOURCE_MISMATCH");
+    } catch (error) {
+      if (readerContext.readerAbortController.signal.aborted) throw error;
+      console.warn("DjVu OCR text does not match this source; using embedded text", error);
+      readerContext.ocrManifestUrl = "";
+      readerContext.pdfOcrManifest = null;
+      readerContext.pdfOcrManifestPromise = null;
+    }
+  }
+
+  /** @param {VerifiedPdf} pdf @param {number} initialPage
+   * @param {() => boolean} ownsOpeningPosition @param {Promise<null>} superseded */
+  function startOpeningPdfGeometry(pdf, initialPage, ownsOpeningPosition, superseded) {
+    if (!ownsOpeningPosition()) return null;
+    return Promise.race([
+      readerContext.measurePdf(readerContext.awaitReader(pdf.getPage(initialPage)), "page", initialPage).catch(error => {
+        if (!ownsOpeningPosition()) return null;
+        throw error;
+      }), superseded
+    ]);
+  }
+
+  function usesDjvuPageWindow() {
+    return readerContext.extension === "djvu" || readerContext.pdfV3Manifest?.primary.kind === "djvu";
+  }
+
+  /** @param {number} totalPages @param {number} initialPage @param {WindowShell | null} previewShell
+   * @param {() => boolean} ownsOpeningPosition */
+  function djvuOpeningWindowPage(totalPages, initialPage, previewShell, ownsOpeningPosition) {
+    if (!previewShell && totalPages > 256 && ownsOpeningPosition() && !readerContext.pdfUserHasScrolled && usesDjvuPageWindow())
+      return initialPage;
+    return undefined;
+  }
+
+  /** @param {number} page */
+  function createPdfPageTextLayer(page) {
+    const textLayer = document.createElement("div");
+    textLayer.className = "reader-pdf-text";
+    textLayer.setAttribute("role", "document");
+    textLayer.setAttribute("aria-label", `第 ${page} 页正文`);
+    return textLayer;
+  }
+
+  /** @param {number} page @param {string} aspectRatio */
+  function createVerifiedPdfShell(page, aspectRatio) {
+    const shell = document.createElement("section");
+    shell.className = "reader-page";
+    shell.dataset.page = String(page);
+    shell.style.aspectRatio = aspectRatio;
+    applyMappedPageGeometry(shell, page);
+    shell.tabIndex = 0;
+    shell.setAttribute("role", "region");
+    shell.setAttribute("aria-label", `第 ${page} 页`);
+    // The renderer allocates the canvas on demand. Unvisited shells have no backing store.
+    shell.append(createPdfPageTextLayer(page));
+    const pageState = document.createElement("div");
+    pageState.className = "reader-page-state";
+    readerContext.setPdfPageLoadingState(pageState, page);
+    shell.appendChild(pageState);
+    shell.addEventListener("focus", () => readerContext.renderPdfInBackground(shell));
+    return shell;
+  }
+
+  /** @param {number} totalPages @param {{width: number, height: number}} firstViewport
+   * @param {PreviewHandoff} handoff @param {number} initialPage @param {() => boolean} ownsOpeningPosition */
+  function mountVerifiedPdfShells(totalPages, firstViewport, handoff, initialPage, ownsOpeningPosition) {
+    const observers = createPageObservers(false);
+    const {pages, shell: previewShell} = handoff;
+    const aspectRatio = `${firstViewport.width} / ${firstViewport.height}`;
+    /** @param {number} page */
+    const createShell = page => {
+      const existing = pages.get(page);
+      // Consume the retained shell once. Eviction must not resurrect its draw.
+      const shell = existing || createVerifiedPdfShell(page, aspectRatio);
+      if (existing) pages.delete(page);
+      observers.observe(shell);
+      return shell;
+    };
+    const djvuOpeningPage = djvuOpeningWindowPage(totalPages, initialPage, previewShell, ownsOpeningPosition);
+    const firstShell = previewShell || createShell(djvuOpeningPage ?? 1);
+    if (!previewShell) readerContext.content.appendChild(firstShell);
+    else for (const shell of pages.values()) observers.observe(shell);
+    readerContext.pdfShellWindow = readerContext.createPdfShellWindow(totalPages, firstShell, createShell, observers.unobserve,
+      firstViewport.height / firstViewport.width, pages, djvuOpeningPage);
+    const drawWhileBatching = !readerContext.pdfShellWindow && !previewShell && readerContext.extension === "pdf";
+    // The target can paint once its batch is connected. Restore and the
+    // observers still wait for the full layout.
+    const {shellsReady, waitForOpeningBatch} = startShellLayout(createShell, totalPages, 24, drawWhileBatching ? initialPage : 1);
+    return {firstShell, djvuOpeningPage, drawWhileBatching, observers, shellsReady, waitForOpeningBatch};
+  }
+
+  /** @param {ReturnType<typeof mountVerifiedPdfShells>} layout @param {number} initialPage
+   * @param {() => boolean} ownsOpeningPosition */
+  function mountedOpeningPdfShell(layout, initialPage, ownsOpeningPosition) {
+    if (layout.djvuOpeningPage !== undefined || !ownsOpeningPosition() || (layout.drawWhileBatching && initialPage === 1))
+      return layout.firstShell;
+    // Undefined means the caller has to wait for a batch. A virtual window's
+    // null result is a missing shell and must still be reported immediately.
+    return readerContext.pdfShellWindow?.ensure(initialPage);
+  }
+
+  /** @param {number} page */
+  function findMountedPdfShell(page) {
+    return readerContext.content.querySelector(`.reader-page[data-page="${page}"]`);
+  }
+
+  /** @param {PreviewAnchor | null} previewAnchor @param {() => boolean} ownsOpeningPosition */
+  function restoreVerifiedPdfAnchor(previewAnchor, ownsOpeningPosition) {
+    if (!previewAnchor || !ownsOpeningPosition()) return;
+    const anchor = findMountedPdfShell(previewAnchor.page);
+    if (!anchor) return;
+    readerContext.viewport.scrollTop += anchor.getBoundingClientRect().top - /** @type {number} */ (previewAnchor.top);
+    readerContext.updateDocumentState({page:previewAnchor.page});
+    readerContext.pageInput.value = String(previewAnchor.page);
+    // Initial restoration keeps this generation. Hold marker sync briefly
+    // while the verified window takes ownership.
+    readerContext.pageNavigationLockUntil = performance.now() + 500;
+  }
+
+  /** @param {Element} target @param {WindowShell | null} previewShell @param {() => boolean} ownsOpeningPosition */
+  function prepareOpeningPdfDraw(target, previewShell, ownsOpeningPosition) {
+    readerContext.markReaderContentReady();
+    const shouldDraw = ownsOpeningPosition();
+    if (!previewShell && shouldDraw) readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(target);
+    return shouldDraw;
+  }
+
+  /** @param {Element} target @param {WindowShell | null} previewShell @param {boolean} drawWhileBatching
+   * @param {() => boolean} ownsOpeningPosition */
+  function finishOpeningPdfDraw(target, previewShell, drawWhileBatching, ownsOpeningPosition) {
+    readerContext.markReaderContentReady();
+    if (!previewShell && !drawWhileBatching && target.isConnected && ownsOpeningPosition())
+      readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(target);
+  }
+
+  /** @param {Element} target @param {() => boolean} ownsOpeningPosition @param {unknown} error */
+  function checkOpeningDrawFailure(target, ownsOpeningPosition, error) {
+    // Visible demand can preempt the first draw and a jump can evict its shell.
+    const cancelled = /** @type {WindowShell} */ (target)._pdfRenderCancelled || !target.isConnected;
+    if (readerContext.readerAbortController.signal.aborted || (ownsOpeningPosition() && (!cancelled ||
+        /** @type {{name?: string} | null} */ (error)?.name !== "AbortError"))) throw error;
+  }
+
+  /** @param {VerifiedPdf} pdf */
+  function startVerifiedPdfOutline(pdf) {
+    const isDjvu = usesDjvuPageWindow();
     if (pdf.outlineNeedsFullSource) {
-      // An ambiguous range index may hide document-level NAVM after page
-      // components. Keep first paint fast; fetch the whole original only when
-      // the reader explicitly opens its contents panel.
-      let requested=false;
+      // An ambiguous range index can hide document-level NAVM. Fetch the
+      // whole original only when the reader requests the contents panel.
+      let requested = false;
       /** @param {string} label @returns {import('../../../typings/reader-page-window-strict').PdfOutlineEntry} */
-      const outlineEntry=(label)=>({label,depth:0,activate:async(generation)=>{
+      const outlineEntry = label => ({label, depth:0, activate:async generation => {
         if (requested) return false;
-        requested=true;
+        requested = true;
         try {
-          const entries=await loadPdfOutline(pdf, isDjvu);
-          if (!readerContext.isReaderGenerationCurrent("navigation",generation)) return false;
+          const entries = await loadPdfOutline(pdf, isDjvu);
+          if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
           readerContext.setToc(entries || [outlineEntry("原件目录加载失败，点击重试")]);
-        } finally { requested=false; }
+        } finally { requested = false; }
         return false;
       }});
       readerContext.setToc([outlineEntry("加载原件目录")]);
     } else {
-      const outlineReady = loadPdfOutline(pdf, isDjvu).then((entries) => {
+      const outlineReady = loadPdfOutline(pdf, isDjvu).then(entries => {
         if (entries?.length) readerContext.setToc(entries);
       });
       outlineReady.catch(() => {});
     }
-    readerContext.assertReaderActive();
   }
 
   return {

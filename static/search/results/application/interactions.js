@@ -15,6 +15,36 @@
       deps.showToast(success);
     }
 
+    /** @param {HTMLElement} actionBtn */
+    function openResultReader(actionBtn) {
+      const record = deps.recordForRow(actionBtn.closest(".result-item"));
+      if (record) {
+        actionBtn.dataset.readerUrl = deps.freshReaderLink(record);
+        // Pointer activation does not focus buttons in every browser.
+        actionBtn.focus({ preventScroll: true });
+      }
+      deps.navigateToReader(actionBtn.dataset.readerUrl);
+    }
+
+    /** @param {HTMLElement} folderLink */
+    function navigateFolderLink(folderLink) {
+      const folder = folderLink.dataset.folder;
+      const frepo = folderLink.dataset.repo;
+      if (frepo && folder !== undefined) {
+        // Preserve query filters and open the selected subtree in one history entry.
+        const hash = "#/" + encodeURIComponent(frepo);
+        const sp = deps.buildSearchURLParams({ displaySizes: true });
+        if (folder) {
+          sp.set("path", folder);
+          sp.append("folder_subtree", folder);
+        }
+        const qs = sp.toString();
+        const nextHash = qs ? hash + "?" + qs : hash;
+        if (window.location.hash === nextHash) deps.renderBrowser(folder);
+        else window.location.hash = nextHash;
+      }
+    }
+
     function installSelection() {
       if (elements.multiSelectToggle) elements.multiSelectToggle.addEventListener("change", deps.updateSelectionUI);
       elements.resultsList.addEventListener("click", function(e) {
@@ -86,13 +116,7 @@
             return undefined;
           }
           if (action === "read") {
-            const record = deps.recordForRow(actionBtn.closest(".result-item"));
-            if (record) {
-              actionBtn.dataset.readerUrl = deps.freshReaderLink(record);
-              // Pointer activation does not focus buttons in every browser.
-              actionBtn.focus({ preventScroll: true });
-            }
-            deps.navigateToReader(actionBtn.dataset.readerUrl);
+            openResultReader(actionBtn);
             return undefined;
           }
         }
@@ -103,21 +127,7 @@
         }
         const folderLink = /** @type {HTMLElement | null} */ (target.closest(".path-folder"));
         if (folderLink) {
-          const folder = folderLink.dataset.folder;
-          const frepo = folderLink.dataset.repo;
-          if (frepo && folder !== undefined) {
-            // Preserve query filters and open the selected subtree in one history entry.
-            const hash = "#/" + encodeURIComponent(frepo);
-            const sp = deps.buildSearchURLParams({ displaySizes: true });
-            if (folder) {
-              sp.set("path", folder);
-              sp.append("folder_subtree", folder);
-            }
-            const qs = sp.toString();
-            const nextHash = qs ? hash + "?" + qs : hash;
-            if (window.location.hash === nextHash) deps.renderBrowser(folder);
-            else window.location.hash = nextHash;
-          }
+          navigateFolderLink(folderLink);
         }
         return undefined;
       });

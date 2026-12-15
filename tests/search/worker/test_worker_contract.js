@@ -1,9 +1,10 @@
 const fs = require("fs");
 const assert = require("assert");
 const vm = require("vm");
+const path = require("node:path");
 const { test, run } = require("../../support/test_harness");
 // Run application lifecycle races through the existing CI Worker entrypoint.
-require(require("path").resolve("tests/search/worker/test_app_worker_lifecycle.js"));
+require(path.resolve("tests/search/worker/test_app_worker_lifecycle.js"));
 
 const source = fs.readFileSync("static/search/index-worker.js", "utf8");
 const app = fs.readFileSync("static/app.js", "utf8");
@@ -68,9 +69,12 @@ function makeWorker(workerSource = source, options = {}) {
   vm.createContext(context);
   context.importScripts = url => {
     assert.ok(["./worker/domain/text.js", "./worker/domain/intersection.js"].includes(url));
-    vm.runInContext(fs.readFileSync("static/search/" + url.slice(2), "utf8"), context, {filename: url});
+    const filename = path.resolve("static/search", url);
+    vm.runInContext(fs.readFileSync(filename, "utf8"), context, {filename});
   };
-  vm.runInContext(workerSource, context, { filename: "static/search/index-worker.js" });
+  const workerPath = path.resolve("static/search/index-worker.js");
+  // Source-injection tests run alternate bytes; V8 must not attribute their ranges to the real file.
+  vm.runInContext(workerSource, context, {filename: workerSource === source ? workerPath : `${workerPath}.fixture`});
   async function send(type, payload, options) {
     const settings = Object.assign({ protocol: PROTOCOL, id: "request" }, options || {});
     const before = messages.length;
@@ -189,6 +193,42 @@ test("sorted posting intersection agrees with set intersection without changing 
   }
   context.lists=[[9,2,7,1],[7,9,1]];
   assert.strictEqual(vm.runInContext('JSON.stringify(intersectCandidateLists(lists))',context),'[9,7,1]');
+});
+
+test("posting intersection preserves stable ties, storage type, and its input arrays", () => {
+  const { context } = makeWorker();
+  const single = new Uint32Array([2, 7, 9]);
+  const ordered = new Uint32Array([9, 2, 7, 9, 1]);
+  for (const [lists, sorted, expected, typed = false] of [
+    [[], true, []],
+    [[], false, []],
+    [[single], true, [2, 7, 9]],
+    [[single], false, [2, 7, 9], true],
+    [[[], single], true, []],
+    [[[1, 5, 8], new Uint32Array([0, 5, 7, 9])], true, [5]],
+    [[ordered, [7, 9, 1], new Uint32Array([8, 9, 1, 7])], false, [9, 7, 9, 1], true],
+    [[ordered, [1, 5], [7, 9]], false, [], true],
+  ]) {
+    const before = lists.map(list => Array.from(list));
+    context.lists = lists;
+    context.sorted = sorted;
+    const result = vm.runInContext('intersectCandidateLists(lists, sorted)', context);
+    assert.strictEqual(Object.prototype.toString.call(result), typed ? '[object Uint32Array]' : '[object Array]');
+    assert.ok(lists.every(list => list !== result), 'result must not alias a posting');
+    assert.deepStrictEqual(Array.from(result), expected);
+    assert.deepStrictEqual(lists.map(list => Array.from(list)), before);
+  }
+});
+
+test("dense sorted intersection stops at exhausted postings without skipping later matches", () => {
+  const { context } = makeWorker();
+  const shortest = Array.from({length: 512}, (_, i) => i * 2 + 10);
+  const exhausts = Uint32Array.from({length: 513}, (_, i) => i);
+  const gaps = Uint32Array.from({length: 700}, (_, i) => i * 3);
+  context.lists = [gaps, exhausts, shortest];
+  const result = vm.runInContext('intersectCandidateLists(lists, true)', context);
+  assert.deepStrictEqual(Array.from(result), shortest.filter(index => index <= 512 && index % 3 === 0));
+  assert.deepStrictEqual(context.lists, [gaps, exhausts, shortest], 'input order is unchanged');
 });
 
 test("warm exact Chinese postings preserve full-scan results, ties, filters and anchors", async () => {
@@ -699,6 +739,55 @@ test("demanded indexing yields to metadata and cancellation without discarding p
   assert.strictEqual(response.error.code, "SEARCH_CANCELLED");
   assert(vm.runInContext("fulltextBuild !== null && searchJobs.size === 0", worker.context));
   assert.strictEqual((await worker.request("local-search", {q:"alpha"})).total, 1200);
+});
+
+test("message-task indexing yields to cancellation and reuses its channel on demand", async () => {
+  const {MessageChannel} = require('node:worker_threads');
+  const {worker, tasks, tick} = scheduledWorker({MessageChannel, navigator: {deviceMemory: 2}});
+  delete worker.context.drive;
+  const count = 1200;
+  await worker.request('replace-corpus', {data: compact(Array.from({length: count}, () => records[0]))});
+  while (tasks.size) tick();
+  try {
+    const pending = worker.listeners.message({data: {
+      protocol: PROTOCOL, type: 'local-search', id: 'message-task', payload: {q: 'alpha'},
+    }});
+    const channel = vm.runInContext('indexYieldChannel', worker.context);
+    assert.ok(channel instanceof MessageChannel);
+    assert(vm.runInContext('indexYieldQueue.length === 1 && fulltextBuild.next < records.length', worker.context));
+    assert.strictEqual((await worker.request('metadata')).count, count);
+    await worker.request('cancel-search', {requestId: 'message-task'}, {id: 'cancel-message-task'});
+    await pending;
+    assert.strictEqual(worker.messages.find(message => message.id === 'message-task').error.code, 'SEARCH_CANCELLED');
+    assert(vm.runInContext('indexYieldQueue.length === 0 && searchJobs.size === 0 && wordIndex === null', worker.context));
+    assert.strictEqual((await worker.request('local-search', {q: 'alpha'})).total, count);
+    assert.strictEqual(vm.runInContext('indexYieldChannel', worker.context), channel);
+    assert(vm.runInContext('indexYieldQueue.length === 0 && fulltextBuild === null', worker.context));
+  } finally {
+    vm.runInContext('indexYieldChannel?.port1.close(); indexYieldChannel?.port2.close();', worker.context);
+  }
+});
+
+test("busy search with a duplicate ID leaves the admitted job cancellable", async () => {
+  const {worker, tasks, tick} = scheduledWorker({navigator: {deviceMemory: 2}});
+  await worker.request("replace-corpus", {data: compact(Array.from({length:257}, () => records[0]))});
+  while (tasks.size) tick();
+  const pending = Array.from({length:32}, (_, id) => worker.listeners.message({
+    data: {protocol:1, type:"local-search", id, payload:{q:"a"}},
+  }));
+  await Promise.resolve();
+  assert.deepStrictEqual(await worker.send("local-search", {q:"a"}, {id:0}), {
+    protocol:1, type:"response", id:0, ok:false, error:{code:"SEARCH_BUSY", message:"Search Worker is busy"},
+  });
+  assert.deepStrictEqual(await worker.request("cancel-search", {requestId:0}, {id:"cancel"}), {cancelled:true});
+  while (tasks.size) { tick(); await Promise.resolve(); }
+  await Promise.all(pending);
+  const responses = worker.messages.filter(message => message.id === 0);
+  assert.strictEqual(responses.length, 2);
+  assert.deepStrictEqual(responses[1], {
+    protocol:1, type:"response", id:0, ok:false, error:{code:"SEARCH_CANCELLED", message:"Search cancelled"},
+  });
+  assert.strictEqual(vm.runInContext("searchJobs.size", worker.context), 0);
 });
 
 test("single-character cold search agrees with a warmed index without building one", async () => {
@@ -1535,6 +1624,69 @@ test('gzip decode, digest, parse, and install failures leave the published corpu
   }
 });
 
+test('gzip admission rejects HTTP, unavailable decoding, and oversized headers before replacing the corpus', async () => {
+  const worker = gzipWorker();
+  await worker.request('replace-corpus', {data: compact(records)});
+  const before = await worker.request('local-search', {q: 'alpha'});
+  const metadata = await worker.request('metadata');
+  const check = async (response, code) => {
+    worker.context.fetch = async url => {
+      assert.strictEqual(url, '/next');
+      return response;
+    };
+    await assert.rejects(worker.request('load-corpus', {url: '/next'}), {code});
+    assert.deepStrictEqual(await worker.request('metadata'), metadata);
+    assert.deepStrictEqual(await worker.request('local-search', {q: 'alpha'}), before);
+  };
+  const noRead = () => assert.fail('rejected corpus body was read');
+  let cancelled = 0;
+  const body = new ReadableStream({pull: noRead, cancel() { cancelled++; }}, {highWaterMark: 0});
+  const headers = {'content-length': '33554433'};
+  worker.context.DecompressionStream = undefined;
+  await check(new Response(body, {status: 503, headers}), 'CORPUS_FETCH_FAILED');
+  await check(new Response(body, {headers}), 'GZIP_UNAVAILABLE');
+  worker.context.DecompressionStream = DecompressionStream;
+  await check(new Response(null, {headers}), 'GZIP_UNAVAILABLE');
+  assert.strictEqual(cancelled, 0);
+  const oversized = new ReadableStream({pull: noRead, cancel() {
+    cancelled++;
+    throw new Error('transport cancel failed');
+  }}, {highWaterMark: 0});
+  await check(new Response(oversized, {headers}), 'CORPUS_TOO_LARGE');
+  assert.strictEqual(cancelled, 1);
+});
+
+test('gzip without a length header stops at the actual compressed limit and retains the installed snapshot', async () => {
+  let decoders = 0;
+  const worker = gzipWorker({DecompressionStream: class extends DecompressionStream {
+    constructor(...args) { super(...args); decoders++; }
+  }});
+  await worker.request('replace-corpus', {data: compact(records)});
+  const before = await worker.request('local-search', {q: 'alpha'});
+  const metadata = await worker.request('metadata');
+  const chunks = [new Uint8Array(32 * 1024 * 1024), Uint8Array.of(0)];
+  let reads = 0, reason;
+  const body = new ReadableStream({
+    pull(controller) {
+      const next = chunks[reads++];
+      assert.ok(next, 'must not read after exceeding the limit');
+      controller.enqueue(next);
+    },
+    cancel(error) {
+      reason = error;
+      return Promise.reject(new Error('transport cancel failed'));
+    },
+  }, {highWaterMark: 0});
+  worker.context.fetch = async () => new Response(body);
+  await assert.rejects(worker.request('load-corpus', {url: '/chunked'}), {code: 'CORPUS_TOO_LARGE'});
+  assert.strictEqual(reads, 2);
+  assert.strictEqual(reason.code, 'CORPUS_TOO_LARGE');
+  assert.strictEqual(body.locked, false);
+  assert.strictEqual(decoders, 0);
+  assert.deepStrictEqual(await worker.request('metadata'), metadata);
+  assert.deepStrictEqual(await worker.request('local-search', {q: 'alpha'}), before);
+});
+
 test('gzip and replace-corpus keep the per-worker generation fallback without fingerprint support', async () => {
   const {gzipSync} = require('node:zlib');
   const data = compact(records);
@@ -1895,6 +2047,20 @@ test("root folder with direct files and children exposes the direct-files toggle
   assert.deepStrictEqual(mixed.records.map((record) => record.File), ["root-file", "nested-file", "deep-file"]);
   assert.strictEqual(mixed.total, 3);
   assert.strictEqual(mixed.ids.length, mixed.total);
+});
+
+test('multiple prefix filters test whole ancestor segments and retain source order', async () => {
+  const folders = [[], ['docs'], ['docs', 'a', 'leaf'], ['docs-extra', 'leaf'],
+    ['elsewhere'], ['archive', 'b'], ['archive', 'copy', 'b']];
+  const input = folders.map((Folder, index) => ({...records[0], File: `term ${index}`, Folder}));
+  const {worker} = await loaded(input);
+  const params = {q: 'term', folders: ['docs', 'archive/b'], folderMatchMode: 'prefix'};
+  assert.deepStrictEqual((await worker.request('local-search', params)).records, [input[1], input[2], input[5]]);
+  // Exercise the actual fallback predicate even when the directory plan can avoid scanning unrelated folders.
+  worker.context.params = params;
+  assert.deepStrictEqual(Array.from(vm.runInContext(
+    'const acceptsPrefix = buildRecordFilter(params); records.map((_, index) => acceptsPrefix(index))', worker.context)),
+  [false, true, true, false, false, true, false]);
 });
 
 function observeFolderSearch(worker) {
@@ -2545,6 +2711,35 @@ test("folder contents request returns only one directory", async () => {
   const direct = await worker.request("folder-contents", { repo: "Repo/A", path: "docs/root" });
   assert.deepStrictEqual(direct.files, [{ name: "alpha guide", ext: "txt", size: 100 }]);
 });
+test('folder contents preserves sorted files, case-sensitive paths, and compact-row fallbacks', async () => {
+  const worker = makeWorker();
+  const {generation} = await worker.request('replace-corpus', {data: {
+    v: 2, rp: [''], fd: [[], ['a'], ['B']], rc: [
+      [0, 'z', 'pdf', 0, 90, 0], [0, 'a', 'txt', 0, 1, 0],
+      [12, null, null, 12, 0, 0], [0, 'first', 'txt', 1, 2, 0], [0, 'second', 'txt', 2, 3, 0],
+    ],
+  }});
+  const before = worker.messages.length;
+  await worker.listeners.message({data: {protocol: 1, type: 'folder-contents', id: 'no-payload'}});
+  assert.deepStrictEqual(worker.messages.slice(before), [{protocol: 1, type: 'response', id: 'no-payload', ok: true, result: {
+    folders: [{name: 'B', path: 'B', count: 1}, {name: 'a', path: 'a', count: 1}],
+    files: [{name: '', ext: '', size: ''}, {name: 'a', ext: 'txt', size: 1}, {name: 'z', ext: 'pdf', size: 90}],
+    current_path: '', generation,
+  }}]);
+  assert.deepStrictEqual(await worker.request('folder-contents', {path: '/present-nowhere/'}), {
+    folders: [], files: [], current_path: 'present-nowhere', generation,
+  });
+  assert.strictEqual((await worker.request('folder-tree')).tree[0].count, 5);
+});
+
+test('a ready exact index does not narrow a legacy mixed-type repository selection', async () => {
+  const {worker} = await loaded();
+  await worker.request('local-search', {q: 'alpa'});
+  assert.strictEqual(vm.runInContext('Boolean(wordIndex)', worker.context), true);
+  const params = {q: '手机', exact: true, repos: [27, 'Repo/C']};
+  assert.deepStrictEqual((await worker.request('local-search', params)).records, [records[4]]);
+});
+
 test("folder tree request preserves direct-file and child metadata", async () => {
   const { worker } = await loaded();
   const result = await worker.request("folder-tree", { repo: "Repo/C" });
@@ -2589,10 +2784,24 @@ test("untrusted corpus fields and protocol failures retain their legacy outcomes
   assert.strictEqual((await worker.send("handshake", {}, {protocol:9})).error.code, "PROTOCOL_MISMATCH");
 });
 
+test('wildcard literal masks remain exact after more than 512 distinct input characters', () => {
+  const {context} = makeWorker();
+  context.longText = 'a\n' + Array.from({length: 520}, (_, i) => String.fromCharCode(0x4e00 + i)).join('') + '\nz';
+  const found = vm.runInContext(`(() => {
+    const matcher = compileWildcardMatcher('a?*?z');
+    return [matcher.test('a甲乙z'), matcher.test(longText), matcher.test('a甲乙z'), matcher.test('a甲z')];
+  })()`, context);
+  assert.deepStrictEqual(Array.from(found), [true, false, true, false]);
+});
+
 test("wildcard DP numeric conversion matches the original typed-array coercion", () => {
   const {context} = makeWorker();
-  const prior = source.replace("Number(current[j] || (dot && previous[j + 1]))", "(current[j] || (dot && previous[j + 1]))")
-    .replace('Number(previous[j] && (tokens[j] === "?" ? dot : mask[j]))', '(previous[j] && (tokens[j] === "?" ? dot : mask[j]))');
+  let prior = source;
+  for (const value of ["current[j] || (dot && previous[j + 1])", 'previous[j] && (tokens[j] === "?" ? dot : mask[j])']) {
+    const conversion = `toNumber(${value})`;
+    assert.strictEqual(prior.split(conversion).length, 2, `expected one ${conversion}`);
+    prior = prior.replace(conversion, `(${value})`);
+  }
   const old = makeWorker(prior).context;
   let seed = 123;
   const random = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n);

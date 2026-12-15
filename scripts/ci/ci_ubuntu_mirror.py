@@ -26,25 +26,25 @@ CODES = frozenset({
 })
 
 
-def validate(os_release, sources, mirror):
-    """Reject unknown layouts; arguments are injectable only for isolated tests."""
-    os_text = os_release.read_text(encoding='utf-8')
-    if not re.search(r'^ID=ubuntu$', os_text, re.M) or not re.search(
-            r'^VERSION_ID="?24\.04"?$', os_text, re.M):
-        raise Rejection('unsupported_os', 'not Ubuntu 24.04')
+def source_fields(paragraph):
+    fields = {}
+    for line in paragraph.splitlines():
+        if line.startswith('#'):
+            continue
+        if not line or line[0].isspace() or ':' not in line:
+            raise Rejection('sources_layout', 'unsupported sources layout')
+        key, value = line.split(':', 1)
+        key = key.lower()
+        if key in fields:
+            raise Rejection('duplicate_field', 'duplicate source field')
+        fields[key] = value.strip()
+    return fields
+
+
+def validate_sources(sources):
     matched = False
     for paragraph in re.split(r'\n\s*\n', sources.read_text(encoding='utf-8').strip()):
-        fields = {}
-        for line in paragraph.splitlines():
-            if line.startswith('#'):
-                continue
-            if not line or line[0].isspace() or ':' not in line:
-                raise Rejection('sources_layout', 'unsupported sources layout')
-            key, value = line.split(':', 1)
-            key = key.lower()
-            if key in fields:
-                raise Rejection('duplicate_field', 'duplicate source field')
-            fields[key] = value.strip()
+        fields = source_fields(paragraph)
         if fields.get('enabled', 'yes').lower() == 'no':
             continue
         if fields.get('uris') != URI or fields.get('types') not in ('deb', 'deb deb-src'):
@@ -52,6 +52,9 @@ def validate(os_release, sources, mirror):
         matched = True
     if not matched:
         raise Rejection('no_enabled_source', 'no enabled mirror+file source')
+
+
+def validate_mirrors(mirror):
     info = mirror.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
         raise Rejection('mirror_metadata', 'mirror list is not a root-owned regular file')
@@ -63,6 +66,16 @@ def validate(os_release, sources, mirror):
         seen.add(match.group(1))
     if not seen.intersection(ALLOWED - {'http://azure.archive.ubuntu.com/ubuntu/'}):
         raise Rejection('missing_fallback', 'missing trusted HTTPS fallback')
+
+
+def validate(os_release, sources, mirror):
+    """Reject unknown layouts; arguments are injectable only for isolated tests."""
+    os_text = os_release.read_text(encoding='utf-8')
+    if not re.search(r'^ID=ubuntu$', os_text, re.M) or not re.search(
+            r'^VERSION_ID="?24\.04"?$', os_text, re.M):
+        raise Rejection('unsupported_os', 'not Ubuntu 24.04')
+    validate_sources(sources)
+    validate_mirrors(mirror)
 
 
 def main():

@@ -68,20 +68,8 @@ function scheduleVirtualRender(scrollIntent = false) {
   });
 }
 
-function renderVisible() {
-  const items = deps.results();
-  const len = deps.hasWindow() ? deps.windowTotal() : items.length;
-  ensureVirtualHeights(len);
-  if (len === 0) {
-    if (VSCROLL.renderStart !== 0 || VSCROLL.renderEnd !== 0) {
-      // Validation can replace a nonempty preview in place. Reconcile the
-      // old rows and spacers rather than leaving clickable stale records.
-      reconcileVirtualRows(items, 0, 0, 0, 0, DOM.resultsContainer.clientHeight);
-      VSCROLL.renderStart = VSCROLL.renderEnd = 0;
-    }
-    updateScrollTrack();
-    return true;
-  }
+/** @param {number} len */
+function prepareRenderViewport(len) {
   const container = DOM.resultsContainer;
   const scrollTop = getResultScrollTop();
   const viewH = container.clientHeight;
@@ -100,9 +88,11 @@ function renderVisible() {
   const scrollingDown = scrollTop >= previousScrollTop;
   VSCROLL.scrollDirection = scrollingDown ? 1 : -1;
   VSCROLL.lastScrollTop = scrollTop;
-  const totalH = getVirtualOffset(len);
-  const segmentNeedsRecenter = getResultScrollOrigin(totalH, scrollTop, viewH) !== scroll.origin;
-  const needsLayout = segmentNeedsRecenter || scroll.target !== null;
+  return { len, scrollTop, viewH, tightWindow, baseOverscanPx, velocityOverscanPx, scrollingDown };
+}
+
+/** @param {ReturnType<typeof prepareRenderViewport>} viewport */
+function requestSafeWindow({ len, scrollTop, viewH, tightWindow, baseOverscanPx }) {
   // A scroll event from drag compensation must not widen the released
   // window. Normal overscan resumes as soon as the viewport actually moves.
   if (releasedDragTop !== null && Math.abs(scrollTop - releasedDragTop) > 1) releasedDragTop = null;
@@ -111,8 +101,11 @@ function renderVisible() {
   const safeEnd = Math.min(len, findVirtualIndex(scrollTop + viewH + safePadding) + 1);
   ensureResultWindowPages(safeStart, safeEnd);
   updateCurrentResultPosition();
-  if (!deps.pendingEntrance() && !needsLayout
-      && VSCROLL.renderStart <= safeStart && VSCROLL.renderEnd >= safeEnd) return false;
+  return { safeStart, safeEnd };
+}
+
+/** @param {ReturnType<typeof prepareRenderViewport>} viewport */
+function requestOverscanWindow({ len, scrollTop, viewH, tightWindow, scrollingDown, baseOverscanPx, velocityOverscanPx }) {
   let beforePx, afterPx;
   if (tightWindow) {
     beforePx = afterPx = viewH * 0.35;
@@ -123,12 +116,17 @@ function renderVisible() {
     beforePx = baseOverscanPx * 2 + velocityOverscanPx;
     afterPx = baseOverscanPx;
   }
-  let start = findVirtualIndex(Math.max(0, scrollTop - beforePx));
+  const start = findVirtualIndex(Math.max(0, scrollTop - beforePx));
   let end = Math.min(len, findVirtualIndex(scrollTop + viewH + afterPx) + 1);
   if (end - start < 10 && len > 10) end = Math.min(start + 30, len);
   if (deps.pendingEntrance() && start === 0) end = Math.min(len, Math.max(end, 30));
   ensureResultWindowPages(start, end);
-  if (start === VSCROLL.renderStart && end === VSCROLL.renderEnd && !needsLayout) return false;
+  return { start, end };
+}
+
+/** @param {ReturnType<SearchVirtualDependencies['results']>} items @param {number} start @param {number} end
+ * @param {number} totalH @param {ReturnType<typeof prepareRenderViewport>} viewport */
+function renderWindow(items, start, end, totalH, { len, scrollTop, viewH }) {
   VSCROLL.renderStart = start;
   VSCROLL.renderEnd = end;
   const topH = getVirtualOffset(start);
@@ -169,6 +167,36 @@ function renderVisible() {
   return true;
 }
 
+/** @param {ReturnType<SearchVirtualDependencies['results']>} items */
+function renderEmptyWindow(items) {
+  if (VSCROLL.renderStart !== 0 || VSCROLL.renderEnd !== 0) {
+    // Validation can replace a nonempty preview in place. Reconcile the
+    // old rows and spacers to remove stale records and their actions.
+    reconcileVirtualRows(items, 0, 0, 0, 0, DOM.resultsContainer.clientHeight);
+    VSCROLL.renderStart = VSCROLL.renderEnd = 0;
+  }
+  updateScrollTrack();
+  return true;
+}
+
+function renderVisible() {
+  const items = deps.results();
+  const len = deps.hasWindow() ? deps.windowTotal() : items.length;
+  ensureVirtualHeights(len);
+  if (len === 0) return renderEmptyWindow(items);
+  const viewport = prepareRenderViewport(len);
+  const { scrollTop, viewH } = viewport;
+  const totalH = getVirtualOffset(len);
+  const segmentNeedsRecenter = getResultScrollOrigin(totalH, scrollTop, viewH) !== scroll.origin;
+  const needsLayout = segmentNeedsRecenter || scroll.target !== null;
+  const { safeStart, safeEnd } = requestSafeWindow(viewport);
+  if (!deps.pendingEntrance() && !needsLayout
+      && VSCROLL.renderStart <= safeStart && VSCROLL.renderEnd >= safeEnd) return false;
+  const { start, end } = requestOverscanWindow(viewport);
+  if (start === VSCROLL.renderStart && end === VSCROLL.renderEnd && !needsLayout) return false;
+  return renderWindow(items, start, end, totalH, viewport);
+}
+
 function resetVirtualScrollState() {
   scroll.origin = 0;
   scroll.target = null;
@@ -195,13 +223,26 @@ function resetVirtualScrollState() {
   updateScrollTrack();
 }
 
+/** @param {number} previousLength @param {number} topH @param {number} endH @param {number} logicalTop */
+function canKeepWindowAfterAppend(previousLength, topH, endH, logicalTop) {
+  const viewH = DOM.resultsContainer.clientHeight, estimate = VSCROLL.estimatedHeight || 60;
+  const buffer = 2 * Math.max(10, Math.floor(viewH / estimate)) * estimate + 3 * viewH;
+  return !deps.hasWindow() && previousLength < deps.results().length && VSCROLL.renderEnd < previousLength
+    && topH <= logicalTop && endH >= logicalTop + viewH
+    && getVirtualOffset(previousLength) > logicalTop + viewH + buffer;
+}
+
+function isRenderWindowInvalid() {
+  return VSCROLL.renderStart < 0 || VSCROLL.renderEnd <= VSCROLL.renderStart;
+}
+
 function refreshVirtualAfterAppend(updateView = true) {
   if (updateView && !deps.restoring() && deps.loadedPage() >= 1) rememberDisplayedSearchView();
   const previousLength = VSCROLL.heights.length;
   ensureVirtualHeights(deps.results().length);
   const topSpacer = /** @type {HTMLElement | null} */ (DOM.resultsList.querySelector(".virtual-spacer-top"));
   const bottomSpacer = /** @type {HTMLElement | null} */ (DOM.resultsList.querySelector(".virtual-spacer-bottom"));
-  if (!topSpacer || !bottomSpacer || VSCROLL.renderStart < 0 || VSCROLL.renderEnd <= VSCROLL.renderStart) {
+  if (!topSpacer || !bottomSpacer || isRenderWindowInvalid()) {
     VSCROLL.renderStart = -1;
     VSCROLL.renderEnd = -1;
     if (updateView) scheduleVirtualRender();
@@ -214,11 +255,7 @@ function refreshVirtualAfterAppend(updateView = true) {
   layoutResultScrollSegment(topSpacer, bottomSpacer, topH, endH, totalH, logicalTop);
   if (previousOrigin !== scroll.origin) DOM.resultsContainer.scrollTop = logicalTop - scroll.origin;
   if (updateView) {
-    const viewH = DOM.resultsContainer.clientHeight, estimate = VSCROLL.estimatedHeight || 60;
-    const buffer = 2 * Math.max(10, Math.floor(viewH / estimate)) * estimate + 3 * viewH;
-    if (!deps.hasWindow() && previousLength < deps.results().length && VSCROLL.renderEnd < previousLength
-        && topH <= logicalTop && endH >= logicalTop + viewH
-        && getVirtualOffset(previousLength) > logicalTop + viewH + buffer) {
+    if (canKeepWindowAfterAppend(previousLength, topH, endH, logicalTop)) {
       updateScrollTrack();
       return;
     }
@@ -230,7 +267,7 @@ function refreshVirtualAfterAppend(updateView = true) {
 }
 
 function ensureVirtualViewportCovered() {
-  if (VSCROLL.renderStart < 0 || VSCROLL.renderEnd <= VSCROLL.renderStart) return;
+  if (isRenderWindowInvalid()) return;
   const viewTop = getResultScrollTop();
   const viewBottom = viewTop + DOM.resultsContainer.clientHeight;
   if ((VSCROLL.renderStart > 0 && viewTop < getVirtualOffset(VSCROLL.renderStart) - 1)
@@ -250,20 +287,17 @@ function measureHeights(start = VSCROLL.renderStart, end = VSCROLL.renderEnd, an
   return measureRenderedHeights(start, end, anchor || { index, offset: top - getVirtualOffset(index) });
 }
 
-/** @param {number} start @param {number} end @param {{index: number, offset: number}} anchor */
-function measureRenderedHeights(start, end, anchor, pinBottom = false) {
-  const rowMeasureKey = getHeightMeasurementKey();
-  const measureKey = [rowMeasureKey, start, end].join(":");
-  if (VSCROLL.measuredWindowKey === measureKey) return false;
+/** @param {string} rowMeasureKey */
+function collectRowMeasurements(rowMeasureKey) {
+  const results = deps.results();
   const els = /** @type {NodeListOf<HTMLElement>} */ (DOM.resultsList.querySelectorAll(".result-item"));
   /** @type {[number, number][]} */
   const measurements = [];
   let measuredSum = 0;
   let measuredCount = 0;
-  let changed = false;
   for (let i = 0; i < els.length; i++) {
     const idx = parseInt(/** @type {string} */ (/** @type {HTMLElement} */ (els[i]).dataset.index));
-    if (!deps.results()[idx]) continue;
+    if (!results[idx]) continue;
     if (!Number.isInteger(idx) || idx < 0 || idx >= VSCROLL.heights.length) continue;
     if (VSCROLL.measuredRowKeys[idx] === rowMeasureKey && /** @type {number} */ (VSCROLL.heights[idx]) > 0) {
       measuredSum += /** @type {number} */ (VSCROLL.heights[idx]);
@@ -277,11 +311,15 @@ function measureRenderedHeights(start, end, anchor, pinBottom = false) {
     measuredCount++;
     VSCROLL.measuredRowKeys[idx] = rowMeasureKey;
     deps.recordMeasurement();
-    VSCROLL.heightCache.set(getResultStableId(deps.results()[idx]), { height, measurementKey: rowMeasureKey });
+    VSCROLL.heightCache.set(getResultStableId(results[idx]), { height, measurementKey: rowMeasureKey });
   }
-  for (let i = 0; i < measurements.length; i++) {
-    const idx = /** @type {[number, number]} */ (measurements[i])[0];
-    const height = /** @type {[number, number]} */ (measurements[i])[1];
+  return { measurements, measuredSum, measuredCount };
+}
+
+/** @param {[number, number][]} measurements */
+function applyRowMeasurements(measurements) {
+  let changed = false;
+  for (const [idx, height] of measurements) {
     if (VSCROLL.heights[idx] !== height) {
       const prev = VSCROLL.heights[idx] || VSCROLL.estimatedHeight || 60;
       VSCROLL.heights[idx] = height;
@@ -293,22 +331,34 @@ function measureRenderedHeights(start, end, anchor, pinBottom = false) {
       changed = true;
     }
   }
-  if (!VSCROLL.isDraggingThumb && !VSCROLL.sparseHeights && measuredCount > 10 && VSCROLL.estimateMeasurementKey !== rowMeasureKey) {
-    VSCROLL.estimateMeasurementKey = rowMeasureKey;
-    const nextEstimate = measuredSum / measuredCount;
-    if (Math.abs(nextEstimate - VSCROLL.estimatedHeight) > 1) {
-      VSCROLL.estimatedHeight = nextEstimate;
-      // Seed estimates at the top only. Rescaling the entire unseen list
-      // from each new window moves the thumb and can clamp scrollTop to bottom.
-      if (getResultScrollTop() === 0 && start === 0) {
-        for (let index = 0; index < VSCROLL.heights.length; index++) {
-          if (!VSCROLL.measuredRowKeys[index]) VSCROLL.heights[index] = nextEstimate;
-        }
-        VSCROLL.heightsDirty = true;
-        changed = true;
-      }
-    }
+  return changed;
+}
+
+/** @param {number} start @param {string} rowMeasureKey @param {number} measuredSum @param {number} measuredCount */
+function updateHeightEstimate(start, rowMeasureKey, measuredSum, measuredCount) {
+  if (VSCROLL.isDraggingThumb || VSCROLL.sparseHeights || measuredCount <= 10 || VSCROLL.estimateMeasurementKey === rowMeasureKey) return false;
+  VSCROLL.estimateMeasurementKey = rowMeasureKey;
+  const nextEstimate = measuredSum / measuredCount;
+  if (!(Math.abs(nextEstimate - VSCROLL.estimatedHeight) > 1)) return false;
+  VSCROLL.estimatedHeight = nextEstimate;
+  // Seed estimates at the top only. Rescaling the entire unseen list
+  // from each new window moves the thumb and can clamp scrollTop to bottom.
+  if (getResultScrollTop() !== 0 || start !== 0) return false;
+  for (let index = 0; index < VSCROLL.heights.length; index++) {
+    if (!VSCROLL.measuredRowKeys[index]) VSCROLL.heights[index] = nextEstimate;
   }
+  VSCROLL.heightsDirty = true;
+  return true;
+}
+
+/** @param {number} start @param {number} end @param {{index: number, offset: number}} anchor */
+function measureRenderedHeights(start, end, anchor, pinBottom = false) {
+  const rowMeasureKey = getHeightMeasurementKey();
+  const measureKey = [rowMeasureKey, start, end].join(":");
+  if (VSCROLL.measuredWindowKey === measureKey) return false;
+  const { measurements, measuredSum, measuredCount } = collectRowMeasurements(rowMeasureKey);
+  let changed = applyRowMeasurements(measurements);
+  if (updateHeightEstimate(start, rowMeasureKey, measuredSum, measuredCount)) changed = true;
   VSCROLL.measuredWindowKey = measureKey;
   if (changed) {
     refreshVirtualAfterAppend(false);

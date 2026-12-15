@@ -27,8 +27,35 @@ function testCaptureReadsEachRectOnce() {
   assert.deepStrictEqual(candidates.map(node => node.reads), [1,1,1,1,1,0,1]);
 }
 
+function testRestoreWhenNodeDetaches() {
+  const viewport = {scrollTop: 0, getBoundingClientRect: () => ({top: 0, bottom: 100})};
+  const node = {isConnected: true, getBoundingClientRect() {
+    assert.strictEqual(this.isConnected, true, "a detached node should not be measured");
+    return {top: 10, bottom: 30, height: 20};
+  }};
+  const manager = loadManager({viewport, candidates: () => [node], ResizeObserverImpl: null,
+    requestFrame: () => assert.fail("restore should not queue a frame"), cancelFrame: () => {},
+    setTimer: () => assert.fail("restore should not start a timer"), clearTimer: () => {}});
+  const snapshot = manager.capture();
+  assert.strictEqual(snapshot.node, node);
+
+  // The snapshot accessor can detach the node after the initial validity check.
+  let reads = 0;
+  assert.strictEqual(manager.restore({
+    ...snapshot,
+    get node() {
+      if (++reads === 2) node.isConnected = false;
+      return node;
+    }
+  }), false);
+  assert.strictEqual(node.isConnected, false);
+  assert.strictEqual(viewport.scrollTop, 0);
+  manager.dispose();
+}
+
 function main() {
   testCaptureReadsEachRectOnce();
+  testRestoreWhenNodeDetaches();
   const frames = new Map();
   let nextFrame = 1, resizeCallback;
   class ResizeObserverMock {
@@ -102,7 +129,7 @@ function main() {
     removeEventListener: (name) => activeListeners.delete(name) };
   const node = { isConnected: true, top: 10,
     getBoundingClientRect() { return { top: this.top - scope.scrollTop, bottom: this.top - scope.scrollTop + 20, height: 20 }; },
-    contains(other) { return other === this.child; } };
+    contains(other) { return other === this; } };
   const tie = { isConnected: true,
     getBoundingClientRect() { return { top: node.top - scope.scrollTop, bottom: node.top - scope.scrollTop + 40, height: 40 }; } };
   let candidates = [tie, node];
@@ -120,7 +147,11 @@ function main() {
   assert.strictEqual(second.preserve(() => { node.top += 15; return "retained"; }), "retained");
   assert.strictEqual(scope.scrollTop, 15);
   assert.strictEqual(queuedFrames.size, 1);
-  node.top += 5;
+  const originalFrame = [...queuedFrames.keys()][0];
+  assert.strictEqual(second.preserve(() => { node.top += 3; return "coalesced"; }), "coalesced");
+  assert.strictEqual(scope.scrollTop, 18);
+  assert.deepStrictEqual([...queuedFrames.keys()], [originalFrame]);
+  node.top += 2;
   const queued = [...queuedFrames.entries()][0];
   queuedFrames.delete(queued[0]);
   queued[1](0);
@@ -139,6 +170,15 @@ function main() {
   candidates = [];
   assert.strictEqual(second.capture(), null, "unobserving the anchored node clears the snapshot");
   candidates = [node];
+  second.observe(node);
+  const parent = {contains: child => child === node};
+  second.observe(parent);
+  second.unobserve(parent);
+  assert.strictEqual(observer.nodes.has(parent), false);
+  assert.strictEqual(observer.nodes.has(node), true);
+  candidates = [];
+  assert.strictEqual(second.capture(), null, "unobserving an ancestor clears its descendant's anchor");
+  candidates = [node];
   second.preserve(() => {});
   assert.strictEqual(queuedFrames.size, 0, "scrolling changes do not queue a later restoration");
   const end = [...timers.entries()][0];
@@ -148,20 +188,31 @@ function main() {
   assert.strictEqual(queuedFrames.size, 1);
   second.invalidate();
   assert.strictEqual(queuedFrames.size, 0, "invalidation cancels pending restoration");
-  activeListeners.get("pointerdown")();
+  const pointerdown = activeListeners.get("pointerdown");
+  pointerdown();
+  const lateScrollEnd = timers.values().next().value;
+  second.whenIdle(() => assert.fail("dispose should discard queued idle work"));
   second.dispose();
   second.dispose();
   assert.strictEqual(second.capture(), null);
   assert.strictEqual(second.restore(beforeDispose), false);
-  assert.strictEqual(timers.size, 0);
+  second.remember();
+  assert.strictEqual(second.preserve(() => "changed after disposal"), "changed after disposal");
+  second.whenIdle(() => assert.fail("disposed manager should not run idle work"));
+  pointerdown();
+  assert.strictEqual(queuedFrames.size, 0);
+  assert.strictEqual(timers.size, 0, "a late input callback cannot restart the idle timer");
+  lateScrollEnd();
   assert.strictEqual(activeListeners.size, 0);
   assert.strictEqual(observer.disconnected, true);
 
   const noObserver = loadManager({ viewport: scope, candidates: () => [], ResizeObserverImpl: null,
-    requestFrame: () => 1, cancelFrame: () => {}, setTimer: () => 1, clearTimer: () => {} });
+    requestFrame: () => assert.fail("no anchor to restore"), cancelFrame: () => {}, setTimer: () => 1, clearTimer: () => {} });
   noObserver.observe(node);
   noObserver.unobserve(node);
   assert.strictEqual(noObserver.capture(), null);
+  assert.strictEqual(noObserver.restore(), false);
+  assert.strictEqual(noObserver.preserve(() => "no anchor"), "no anchor");
   noObserver.dispose();
 
   const filename = path.join(__dirname, "../../../static/reader/ui/reader-scroll-anchor.js");

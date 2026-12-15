@@ -37,7 +37,7 @@ def positive(value):
     return type(value) is int and value > 0
 
 
-def intent(env):
+def workflow_identity(env):
     sha = env.get('GITHUB_SHA')
     event = env.get('GITHUB_EVENT_NAME')
     if (env.get('GITHUB_REPOSITORY') != REPO or env.get('GITHUB_REF') != 'refs/heads/main'
@@ -45,17 +45,26 @@ def intent(env):
             or not hex_id(sha, 40) or env.get('GITHUB_WORKFLOW_SHA') != sha
             or event not in ('push', 'workflow_dispatch')):
         raise ValueError('Invalid Pages workflow identity')
+    return sha, event
+
+
+def reader_intent(env, reader, sha, event, operation, search):
+    if (event != 'workflow_dispatch' or env.get('GITHUB_RUN_ATTEMPT') != '1' or operation or not search
+            or not all(hex_id(value, size) for value, size in zip(reader, (32, 40, 40, 64, 64)))
+            or reader[2] != sha):
+        raise ValueError('Incomplete, mixed or mismatched Reader refresh intent')
+    return reader
+
+
+def intent(env):
+    sha, event = workflow_identity(env)
     reader = tuple(env.get(key, '') for key in READER_INPUTS)
     operation = env.get('SEARCH_TRANSITION', '')
     search = env.get('SEARCH_INPUT_GENERATION', '')
     if search and (event != 'workflow_dispatch' or not hex_id(search, 64)):
         raise ValueError('Invalid explicit Search generation')
     if any(reader):
-        if (event != 'workflow_dispatch' or env.get('GITHUB_RUN_ATTEMPT') != '1' or operation or not search
-                or not all(hex_id(value, size) for value, size in zip(reader, (32, 40, 40, 64, 64)))
-                or reader[2] != sha):
-            raise ValueError('Incomplete, mixed or mismatched Reader refresh intent')
-        return reader
+        return reader_intent(env, reader, sha, event, operation, search)
     if operation and (event != 'workflow_dispatch' or not hex_id(operation, 32) or not search):
         raise ValueError('Search transition requires an exact operation ID and explicit generation')
     return None
@@ -129,9 +138,53 @@ def deployment_association(status):
     runs = {int(rid) for rid, _, _, _ in links}
     attempts = {int(a) for _, path, _, query in links for a in (path, query) if a}
     jobs = {int(job) for _, _, job, _ in links if job}
+    return unique_association(runs, attempts, jobs)
+
+
+def unique_association(runs, attempts, jobs):
     if len(runs) != 1 or len(attempts) > 1 or len(jobs) > 1:
         raise ValueError('Missing or ambiguous Pages deployment Actions association')
     return runs.pop(), next(iter(attempts), None), next(iter(jobs), None)
+
+
+def pending_deployment_is_own(api, deployment, status, own):
+    rid, attempt, jid = deployment_association(status)
+    if jid is not None:
+        job, _ = api(f'/actions/jobs/{jid}', {})
+        if (job.get('id') != jid or job.get('run_id') != rid or job.get('name') != 'deploy'
+                or job.get('head_sha') != deployment['sha']
+                or (attempt is not None and job.get('run_attempt') != attempt)):
+            raise ValueError('Pending deployment job does not match this promotion')
+        attempt = job.get('run_attempt')
+    return (rid, attempt) == own or ((rid, attempt) == (own[0], None) and own[1] == 1)
+
+
+def skippable_deployment(api, deployment, statuses, has_next, own):
+    if has_next or any(status.get('state') == 'success' for status in statuses):
+        return False
+    latest = statuses[0]
+    state = latest.get('state')
+    if state in ('error', 'failure'):
+        return True
+    return bool(state in ('in_progress', 'pending', 'queued') and own
+                and pending_deployment_is_own(api, deployment, latest, own))
+
+
+def deployment_status(api, deployment, own):
+    did = deployment.get('id')
+    if (not positive(did) or deployment.get('environment') != ENVIRONMENT
+            or not hex_id(deployment.get('sha'), 40)):
+        raise ValueError('Invalid GitHub Pages deployment identity')
+    statuses, has_next = api(f'/deployments/{did}/statuses', {'per_page': 30})
+    if statuses:
+        latest = statuses[0]
+        if latest.get('state') == 'success':
+            if latest.get('environment') != ENVIRONMENT:
+                raise ValueError('Unexpected Pages deployment status environment')
+            return latest
+        if skippable_deployment(api, deployment, statuses, has_next, own):
+            return None
+    raise ValueError('Cannot prove which GitHub Pages deployment is live')
 
 
 def effective_deployment(api, own=None):
@@ -140,40 +193,15 @@ def effective_deployment(api, own=None):
     for page in range(1, 4):
         deployments, more = api('/deployments', {'environment': ENVIRONMENT, 'per_page': 30, 'page': page})
         for deployment in deployments:
-            did = deployment.get('id')
-            if (not positive(did) or deployment.get('environment') != ENVIRONMENT
-                    or not hex_id(deployment.get('sha'), 40)):
-                raise ValueError('Invalid GitHub Pages deployment identity')
-            statuses, has_next = api(f'/deployments/{did}/statuses', {'per_page': 30})
-            if statuses:
-                latest = statuses[0]
-                state = latest.get('state')
-                if state == 'success':
-                    if latest.get('environment') != ENVIRONMENT:
-                        raise ValueError('Unexpected Pages deployment status environment')
-                    return deployment, latest
-                if not has_next and not any(s.get('state') == 'success' for s in statuses):
-                    if state in ('error', 'failure'):
-                        continue
-                    if state in ('in_progress', 'pending', 'queued') and own:
-                        rid, attempt, jid = deployment_association(latest)
-                        if jid is not None:
-                            job, _ = api(f'/actions/jobs/{jid}', {})
-                            if (job.get('id') != jid or job.get('run_id') != rid or job.get('name') != 'deploy'
-                                    or job.get('head_sha') != deployment['sha']
-                                    or (attempt is not None and job.get('run_attempt') != attempt)):
-                                raise ValueError('Pending deployment job does not match this promotion')
-                            attempt = job.get('run_attempt')
-                        if (rid, attempt) == own or (rid, attempt) == (own[0], None) and own[1] == 1:
-                            continue
-            raise ValueError('Cannot prove which GitHub Pages deployment is live')
+            latest = deployment_status(api, deployment, own)
+            if latest is not None:
+                return deployment, latest
         if not more:
             break
     raise ValueError('No effective GitHub Pages deployment found')
 
 
-def associated_run(api, deployment, status):
-    rid, attempt, jid = deployment_association(status)
+def associated_attempt(api, rid, attempt, jid):
     if jid is not None:
         job, _ = api(f'/actions/jobs/{jid}', {})
         observed = job.get('run_attempt')
@@ -187,6 +215,12 @@ def associated_run(api, deployment, status):
         if run.get('id') != rid or run.get('run_attempt') != 1:
             raise ValueError('Deployment URL does not identify an exact run attempt')
         attempt = 1
+    return attempt
+
+
+def associated_run(api, deployment, status):
+    rid, attempt, jid = deployment_association(status)
+    attempt = associated_attempt(api, rid, attempt, jid)
     run = checked_run(api, rid, attempt, deployment['sha'])
     jobs = jobs_for(api, rid, attempt)
     deploy = jobs.get('deploy')
@@ -203,15 +237,24 @@ def validate_receipt(receipt):
             or any(not hex_id(receipt.get(key), size) for key, size in
                    (('code_sha', 40), ('workflow_sha', 40), ('search_generation', 64)))):
         raise ValueError('Invalid Pages release receipt')
+    validate_reader_receipt(receipt)
+
+
+def validate_reader_receipt(receipt):
     ref = receipt['reader_refresh_id']
     reader = receipt['reader_generation'], receipt['reader_catalog_sha256']
-    if (reader != (None, None) and not all(hex_id(value, 64) for value in reader)):
+    if reader != (None, None) and not all(hex_id(value, 64) for value in reader):
         raise ValueError('Invalid Pages receipt Reader data')
     if ref is None:
         if (receipt['code_sha'] != receipt['workflow_sha'] or receipt['code_proof_run_id'] != receipt['run_id']
                 or receipt['code_proof_run_attempt'] != receipt['run_attempt']):
             raise ValueError('Full release must carry its own exact code proof')
-    elif (not hex_id(ref, 32) or reader == (None, None) or receipt['event'] != 'workflow_dispatch'
+        return
+    validate_refresh_provenance(receipt, ref, reader)
+
+
+def validate_refresh_provenance(receipt, ref, reader):
+    if (not hex_id(ref, 32) or reader == (None, None) or receipt['event'] != 'workflow_dispatch'
           or receipt['run_attempt'] != 1 or receipt['code_proof_run_attempt'] != 1
           or receipt['code_proof_run_id'] == receipt['run_id']):
         raise ValueError('Invalid Reader refresh provenance')
@@ -260,6 +303,10 @@ def check_search_promotion(bucket_raw, env, selected):
             raise ValueError('Built Search is stale against the published desired generation')
         return
 
+    check_transition_claim(bucket_raw, operation, env, selected)
+
+
+def check_transition_claim(bucket_raw, operation, env, selected):
     head_path = 'published/transition.json'
     head = json.loads(bucket_raw(head_path))
     transition, digest = head.get('transition'), head.get('record')
@@ -270,17 +317,22 @@ def check_search_promotion(bucket_raw, env, selected):
     if sha256(raw).hexdigest() != digest:
         raise ValueError('Search transition journal digest differs from its head')
     record = json.loads(raw)
+    action = claimed_action(record, head, operation, env)
+    target = record.get('candidate') if action == 'apply' else validate_search_pointer(record['parent_pointer'])['desired']
+    if not hex_id(target, 64) or target != selected or json.loads(bucket_raw(head_path)) != head:
+        raise ValueError('Search transition target or active journal changed')
+
+
+def claimed_action(record, head, operation, env):
     pending = record.get('pending') or {}
     action = pending.get('operation')
     if (record.get('version') != 1 or record.get('kind') != 'search-transition-record'
-            or record.get('transition') != transition or record.get('sequence') != head['sequence']
+            or record.get('transition') != head['transition'] or record.get('sequence') != head['sequence']
             or pending.get('site') != 'pages' or pending.get('operation_id') != operation
             or pending.get('expected_revision') != env['GITHUB_SHA'] or not hex_id(pending.get('write_claim'), 32)
             or action not in ('apply', 'rollback')):
         raise ValueError('No matching claimed Pages operation in the Search transition journal')
-    target = record.get('candidate') if action == 'apply' else validate_search_pointer(record['parent_pointer'])['desired']
-    if not hex_id(target, 64) or target != selected or json.loads(bucket_raw(head_path)) != head:
-        raise ValueError('Search transition target or active journal changed')
+    return action
 
 
 def check_search_manifest(manifest, search):
@@ -297,27 +349,29 @@ def observe_live(api, public, sha, search, own=None):
             raise ValueError('Legacy live release does not match requested code')
         proof = legacy_proof(api, sha, run, jobs)
     else:
-        receipt = public(RECEIPT)
-        validate_receipt(receipt)
-        if (receipt['run_id'] != run['id'] or receipt['run_attempt'] != run['run_attempt']
-                or receipt['workflow_sha'] != run['head_sha'] or receipt['event'] != run['event']
-                or receipt['code_sha'] != sha or receipt['search_generation'] != search):
-            raise ValueError('Public receipt differs from the effective deployment or requested code/Search')
-        refresh_id = receipt['reader_refresh_id']
-        if refresh_id is None:
-            proof = exact_full_proof(run, jobs)
-        else:
-            if (run['display_title'] != f'reader-refresh/{refresh_id}'
-                    or not steps_passed(jobs['prepare'], 'Prove active code and Search for Reader refresh',
-                                        'Verify tested artifact fingerprint', 'Upload artifact', 'Verify uploaded candidate fingerprint')
-                    or not steps_passed(jobs['deploy'], 'Wait for the uploaded Pages artifact', 'Check final promotion',
-                                        'Read back the public Pages release')):
-                raise ValueError('Incomplete deployed Reader refresh evidence')
-            rid, attempt = receipt['code_proof_run_id'], receipt['code_proof_run_attempt']
-            full = checked_run(api, rid, attempt, sha)
-            proof = exact_full_proof(full, jobs_for(api, rid, attempt), legacy_push=True)
+        proof = deployed_receipt_proof(api, public(RECEIPT), run, jobs, sha, search)
     check_search_manifest(public(SEARCH_MANIFEST), search)
     return proof
+
+
+def deployed_receipt_proof(api, receipt, run, jobs, sha, search):
+    validate_receipt(receipt)
+    if (receipt['run_id'] != run['id'] or receipt['run_attempt'] != run['run_attempt']
+            or receipt['workflow_sha'] != run['head_sha'] or receipt['event'] != run['event']
+            or receipt['code_sha'] != sha or receipt['search_generation'] != search):
+        raise ValueError('Public receipt differs from the effective deployment or requested code/Search')
+    refresh_id = receipt['reader_refresh_id']
+    if refresh_id is None:
+        return exact_full_proof(run, jobs)
+    if (run['display_title'] != f'reader-refresh/{refresh_id}'
+            or not steps_passed(jobs['prepare'], 'Prove active code and Search for Reader refresh',
+                                'Verify tested artifact fingerprint', 'Upload artifact', 'Verify uploaded candidate fingerprint')
+            or not steps_passed(jobs['deploy'], 'Wait for the uploaded Pages artifact', 'Check final promotion',
+                                'Read back the public Pages release')):
+        raise ValueError('Incomplete deployed Reader refresh evidence')
+    rid, attempt = receipt['code_proof_run_id'], receipt['code_proof_run_attempt']
+    full = checked_run(api, rid, attempt, sha)
+    return exact_full_proof(full, jobs_for(api, rid, attempt), legacy_push=True)
 
 
 def wait_for_public(public_raw, release, reader, manifest_sha256, *, sleep=time.sleep, attempts=12):
@@ -402,24 +456,25 @@ def main():
             for key, value in fields.items():
                 print(f'{key}={value}', file=out)
 
-    command, *args = sys.argv[1:]
-    if command == 'intent' and not args:
+    def show_intent():
         output(reader=str(bool(reader)).lower(), code_sha=reader[1] if reader else env['GITHUB_SHA'])
-    elif command == 'prove' and not args and reader:
+
+    def prove():
         rid, attempt = live()
         output(run_id=rid, run_attempt=attempt)
         print(f'Exact live Pages code proved by full run {rid}, attempt {attempt}')
-    elif command == 'record' and len(args) == 1:
-        root = Path(args[0])
+
+    def record(site):
+        root = Path(site)
         proof = (int(env['CODE_PROOF_RUN_ID']), int(env['CODE_PROOF_RUN_ATTEMPT'])) if reader else None
         search = json.loads((root / SEARCH_MANIFEST).read_bytes())['generation']
         active = json.loads((root / READER_RECEIPT).read_bytes())
         receipt = release_receipt(env, search, active, proof)
         (root / RECEIPT).write_text(json.dumps(receipt, sort_keys=True) + '\n', encoding='utf-8')
-    elif command == 'export' and len(args) == 1:
-        # Read metadata from the very archive just checked against the tested
-        # fingerprint. The locked job need not download that archive again.
-        with tarfile.open(args[0], 'r:') as archive:
+
+    def export(artifact):
+        # Read metadata from the archive checked against the tested fingerprint.
+        with tarfile.open(artifact, 'r:') as archive:
             def read(path):
                 entry = archive.getmember('./' + path)
                 if not entry.isreg() or entry.size > 16 * 1024:
@@ -430,7 +485,8 @@ def main():
             with archive.extractfile('./' + SEARCH_MANIFEST) as stream:
                 manifest_sha = sha256(stream.read()).hexdigest()
             output(release=read(RECEIPT), reader_receipt=read(READER_RECEIPT), search_manifest_sha=manifest_sha)
-    elif command == 'promote' and not args:
+
+    def promote():
         candidate = json.loads(env['BUILT_RELEASE'])
         validate_receipt(candidate)
         proof = live((int(env['GITHUB_RUN_ID']), int(env['GITHUB_RUN_ATTEMPT']))) if reader else None
@@ -439,12 +495,21 @@ def main():
         if not reader:
             check_search_promotion(bucket_raw, env, candidate['search_generation'])
         print('Pages release receipt and promotion intent verified')
-    elif command == 'readback' and not args:
+
+    def readback():
         wait_for_public(public_raw, json.loads(env['BUILT_RELEASE']), json.loads(env['BUILT_READER_RECEIPT']),
                         env['BUILT_SEARCH_MANIFEST_SHA'])
         print('Exact public Pages release, Reader receipt and Search generation are visible')
-    else:
+
+    handlers = {('intent', 0): show_intent, ('record', 1): record, ('export', 1): export,
+                ('promote', 0): promote, ('readback', 0): readback}
+    if reader:
+        handlers['prove', 0] = prove
+    command, *args = sys.argv[1:]
+    handler = handlers.get((command, len(args)))
+    if handler is None:
         raise ValueError('Expected intent | prove | record SITE | export TAR | promote | readback')
+    handler(*args)
 
 
 if __name__ == '__main__':

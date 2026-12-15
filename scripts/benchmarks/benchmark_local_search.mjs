@@ -58,29 +58,40 @@ const usage = "usage: node scripts/benchmarks/benchmark_local_search.mjs --data-
 const pathPolicy = "Directory components, including --data-dir, may be symlinks; the manifest and corpus files must not be symlinks. O_NONBLOCK and O_NOFOLLOW are required; this is not a parent-directory sandbox.";
 const gzipPolicy = "Benchmark-only gzip subset: exactly one DEFLATE gzip member with FLG=0 (as emitted by gzip.compress), no trailing bytes or padding, valid CRC32 and ISIZE; compressed <= 32 MiB and expanded <= 256 MiB. This conservative subset may reject historical inputs accepted by the production selector; it does not change production. Requires Node zlib inflateRawSync info/bytesWritten and crc32 (Node 22.15+ or 23.6+).";
 
+function parseOption(args, index, options, names) {
+  const name = args[index];
+  if (!names.has(name) || Object.hasOwn(options, name) || !args[index + 1] || args[index + 1].startsWith("--"))
+    throw new Error(usage);
+  options[name] = args[index + 1];
+  return index + 2;
+}
+
+function integerOption(options, name, fallback, min, max) {
+  const raw = options[name] ?? String(fallback);
+  if (!/^(0|[1-9][0-9]*)$/.test(raw)) throw new Error(`${name} must be an integer from ${min} to ${max}`);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || value > max)
+    throw new Error(`${name} must be an integer from ${min} to ${max}`);
+  return value;
+}
+
+function parseWorkload(options) {
+  const workload = options["--workload"] ?? "mixed";
+  if (workload !== "mixed" && workload !== "fuzzy") throw new Error(usage);
+  if (workload === "fuzzy" && typeof globalThis.gc !== "function")
+    throw new Error("fuzzy workload requires node --expose-gc");
+  return workload;
+}
+
 function parseArgs(args) {
   const options = {};
   const names = new Set(["--data-dir", "--generation", "--iterations", "--warmup", "--workload"]);
-  for (let i = 0; i < args.length; i++) {
-    const name = args[i];
-    if (!names.has(name) || Object.hasOwn(options, name) || !args[i + 1] || args[i + 1].startsWith("--")) {
-      throw new Error(usage);
-    }
-    options[name] = args[++i];
-  }
+  for (let i = 0; i < args.length;) i = parseOption(args, i, options, names);
   if (!options["--data-dir"]?.trim() || !HEX.test(options["--generation"] || "")) throw new Error(usage);
-  function integer(name, fallback, min, max) {
-    const raw = options[name] ?? String(fallback);
-    if (!/^(0|[1-9][0-9]*)$/.test(raw)) throw new Error(`${name} must be an integer from ${min} to ${max}`);
-    const value = Number(raw);
-    if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`${name} must be an integer from ${min} to ${max}`);
-    return value;
-  }
-  const workload = options["--workload"] ?? "mixed";
-  if (workload !== "mixed" && workload !== "fuzzy") throw new Error(usage);
-  if (workload === "fuzzy" && typeof globalThis.gc !== "function") throw new Error("fuzzy workload requires node --expose-gc");
+  const workload = parseWorkload(options);
   return {dataDir: path.resolve(options["--data-dir"]), generation: options["--generation"], workload,
-    iterations: integer("--iterations", 7, 1, 100), warmup: integer("--warmup", 1, 0, 10)};
+    iterations: integerOption(options, "--iterations", 7, 1, 100),
+    warmup: integerOption(options, "--warmup", 1, 0, 10)};
 }
 
 // Same identity canonicalization and excluded publication fields as the
@@ -115,16 +126,8 @@ function validMember(item, limit) {
     Number.isSafeInteger(item.bytes) && item.bytes > 0 && item.bytes <= limit;
 }
 
-function inflateSingleMember(compressed) {
-  // RFC 1952 fixed header. No optional fields: gzip.compress emits FLG=0.
-  if (compressed.length < 20 || compressed[0] !== 0x1f || compressed[1] !== 0x8b ||
-      compressed[2] !== 8 || compressed[3] !== 0)
-    throw new Error("unsupported or truncated gzip header (single member, FLG=0 required)");
+function inflateOptions() {
   if (typeof zlib.crc32 !== "function") throw new Error("Node zlib crc32 support is required");
-
-  // Node's info.engine.bytesWritten counts input actually consumed. Require
-  // Z_FINISH and probe the first-stream boundary, truncation, and output cap:
-  // the trailer and any subsequent members must remain unconsumed.
   const options = {info: true, finishFlush: zlib.constants.Z_FINISH};
   const probe = zlib.inflateRawSync(Buffer.from([0x03, 0x00, 0x1f, 0x8b]), {...options, maxOutputLength: 1});
   let rejectsTruncated = false, enforcesOutputLimit = false;
@@ -135,7 +138,19 @@ function inflateSingleMember(compressed) {
   catch (error) { enforcesOutputLimit = error.code === "ERR_BUFFER_TOO_LARGE"; }
   if (!rejectsTruncated || !enforcesOutputLimit || probe.buffer?.length !== 0 || probe.engine?.bytesWritten !== 2)
     throw new Error("Node zlib cannot reliably identify the end of a DEFLATE stream or enforce its output bound");
+  return options;
+}
 
+function checkedGzipHeader(compressed) {
+  if (compressed.length < 20 || compressed[0] !== 0x1f || compressed[1] !== 0x8b ||
+      compressed[2] !== 8 || compressed[3] !== 0)
+    throw new Error("unsupported or truncated gzip header (single member, FLG=0 required)");
+}
+
+function inflateSingleMember(compressed) {
+  // RFC 1952 fixed header. No optional fields: gzip.compress emits FLG=0.
+  checkedGzipHeader(compressed);
+  const options = inflateOptions();
   // Raw inflate stops after one DEFLATE stream even when followed by another
   // gzip member. Its output bound is independent of the untrusted ISIZE.
   const result = zlib.inflateRawSync(compressed.subarray(10), {...options, maxOutputLength: MAX_EXPANDED_BYTES});
@@ -149,33 +164,62 @@ function inflateSingleMember(compressed) {
   return raw;
 }
 
-function loadGeneration(dataDir, generation) {
-  const manifestBytes = readBounded(path.join(dataDir, "generation-manifest.json"), MAX_MANIFEST_BYTES);
-  const manifest = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(manifestBytes));
+function readGenerationManifest(dataDir) {
+  const bytes = readBounded(path.join(dataDir, "generation-manifest.json"), MAX_MANIFEST_BYTES);
+  const manifest = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes));
+  return {bytes, manifest};
+}
+
+function validateGenerationIdentity(manifest, generation) {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || manifest.version !== 1 ||
       manifest.kind !== "search-snapshot-local" || manifest.generation !== generation ||
-      manifest.object_layout !== "objects/sha256/<first-two>/<sha256>") throw new Error("invalid or unexpected generation manifest");
+      manifest.object_layout !== "objects/sha256/<first-two>/<sha256>")
+    throw new Error("invalid or unexpected generation manifest");
   const {generation: _generation, remote_writes: _writes, publication_ready: _ready,
     object_layout: _layout, objects: _objects, additional_checks: _checks, ...identity} = manifest;
   if (hash(Buffer.from(canonical(identity) + "\n")) !== generation) throw new Error("generation identity mismatch");
-  const member = manifest.files?.pages?.["search_data.json.gz"];
-  const object = manifest.objects?.pages?.["search_data.json.gz"];
+}
+
+function validateGenerationMemberPair(member, object) {
   if (!validMember(member, MAX_COMPRESSED_BYTES) || !validMember(object, MAX_COMPRESSED_BYTES) ||
       member.sha256 !== object.sha256 || member.bytes !== object.bytes ||
       object.object !== `objects/sha256/${member.sha256.slice(0, 2)}/${member.sha256}`)
     throw new Error("invalid Pages corpus manifest member");
+}
+
+function generationMember(manifest) {
+  const member = manifest.files?.pages?.["search_data.json.gz"];
+  const object = manifest.objects?.pages?.["search_data.json.gz"];
+  validateGenerationMemberPair(member, object);
   if (!validMember(manifest.source_payload, Number.MAX_SAFE_INTEGER) ||
-      !Number.isSafeInteger(manifest.record_count) || manifest.record_count < 1) throw new Error("invalid corpus identity or record count");
+      !Number.isSafeInteger(manifest.record_count) || manifest.record_count < 1)
+    throw new Error("invalid corpus identity or record count");
+  return member;
+}
+
+function readGenerationCorpus(dataDir, member) {
   const compressed = readBounded(path.join(dataDir, "search_data.json.gz"), MAX_COMPRESSED_BYTES);
-  if (compressed.length !== member.bytes || hash(compressed) !== member.sha256) throw new Error("Pages corpus gzip size or SHA-256 mismatch");
-  const raw = inflateSingleMember(compressed);
-  // The generation pins the original source metadata and the Pages gzip
-  // separately; JSON serialization can change between those two artifacts.
+  if (compressed.length !== member.bytes || hash(compressed) !== member.sha256)
+    throw new Error("Pages corpus gzip size or SHA-256 mismatch");
+  return {compressed, raw: inflateSingleMember(compressed)};
+}
+
+function decodeGenerationCorpus(raw, recordCount) {
+  // The generation pins source metadata and the Pages gzip separately; JSON serialization can change.
   const parseStart = performance.now();
   const data = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(raw));
   const parseMs = performance.now() - parseStart;
   if (!data || data.v !== 2 || !Array.isArray(data.rp) || !Array.isArray(data.fd) || !Array.isArray(data.rc) ||
-      data.rc.length !== manifest.record_count) throw new Error("compact-v2 corpus or record count mismatch");
+      data.rc.length !== recordCount) throw new Error("compact-v2 corpus or record count mismatch");
+  return {data, parseMs};
+}
+
+function loadGeneration(dataDir, generation) {
+  const {bytes: manifestBytes, manifest} = readGenerationManifest(dataDir);
+  validateGenerationIdentity(manifest, generation);
+  const member = generationMember(manifest);
+  const {compressed, raw} = readGenerationCorpus(dataDir, member);
+  const {data, parseMs} = decodeGenerationCorpus(raw, manifest.record_count);
   return {data, parseMs, manifestSha256: hash(manifestBytes), gzipSha256: member.sha256, gzipBytes: compressed.length,
     sourceSha256: manifest.source_payload.sha256, sourceBytes: manifest.source_payload.bytes,
     expandedSha256: hash(raw), expandedBytes: raw.length, count: data.rc.length};
@@ -215,6 +259,54 @@ function measureIndex(context) {
     return {all: histogram(wordIndex), files_only: histogram(wordIndexFilesOnly)};
   })()`, context);
   return {build_ms: build.ms, memory_before: before, memory_after: after, length_histograms: lengths};
+}
+
+function measureUncachedOrder(params, corpusCount, context, controls, indexedBefore) {
+  const request = {...params, page: 1, pageSize: PAGE_SIZE};
+  const misses = context.__benchmarkSearchCacheMisses, hits = context.__benchmarkSearchCacheHits;
+  const uncached = measure(() => context.searchLocal(request));
+  if (context.__benchmarkSearchCacheMisses !== misses + 1 || context.__benchmarkSearchCacheHits !== hits)
+    throw new Error(`uncached order path not observed: ${JSON.stringify(params)}`);
+  const indexedAfter = controls.indexed();
+  const order = controls.order(request);
+  if (!Array.isArray(order)) throw new Error("missing cached search order");
+  const orderedIds = Array.from(controls.ids(order));
+  if (orderedIds.length > corpusCount || orderedIds.some(id => typeof id !== "string") ||
+      uncached.value.total !== orderedIds.length || uncached.value.page !== 1 || uncached.value.pageSize !== PAGE_SIZE ||
+      JSON.stringify(uncached.value.ids) !== JSON.stringify(orderedIds.slice(0, PAGE_SIZE)))
+    throw new Error(`uncached order/page mismatch: ${JSON.stringify(params)}`);
+  return {request, order, orderedIds, uncached, uncachedHash: digest(orderedIds), indexedBefore, indexedAfter};
+}
+
+function assertCachedOrderHit(context, controls, request, order, misses, previousHits, params) {
+  if (context.__benchmarkSearchCacheHits !== previousHits + 1 ||
+            context.__benchmarkSearchCacheMisses !== misses || controls.order(request) !== order)
+    throw new Error(`cached order not reused: ${JSON.stringify(params)}`);
+}
+
+function measureCachedOrder(params, context, controls, request, order, orderedIds, uncachedHash) {
+  const misses = context.__benchmarkSearchCacheMisses;
+  const hitsBefore = context.__benchmarkSearchCacheHits;
+  const cached = measure(() => context.searchLocal(request));
+  assertCachedOrderHit(context, controls, request, order, misses, hitsBefore, params);
+  const pagedIds = [];
+  const pages = Math.max(1, Math.ceil(orderedIds.length / PAGE_SIZE));
+  for (let page = 1; page <= pages; page++) {
+    let result = cached.value;
+    if (page > 1) {
+      const pageHits = context.__benchmarkSearchCacheHits;
+      result = context.searchLocal({...request, page});
+      assertCachedOrderHit(context, controls, request, order, misses, pageHits, params);
+    }
+    const size = Math.min(PAGE_SIZE, orderedIds.length - pagedIds.length);
+    if (result.total !== orderedIds.length || result.page !== page || result.pageSize !== PAGE_SIZE ||
+        !Array.isArray(result.ids) || result.ids.length !== size || result.ids.some(id => typeof id !== "string"))
+      throw new Error(`cached pagination mismatch: ${JSON.stringify(params)}, page ${page}`);
+    pagedIds.push(...result.ids);
+  }
+  const cachedHash = digest(pagedIds);
+  if (cachedHash !== uncachedHash) throw new Error(`cached full-order mismatch: ${JSON.stringify(params)}`);
+  return {cached, cachedHash};
 }
 
 function benchmark(options, corpus, source) {
@@ -270,51 +362,14 @@ function benchmark(options, corpus, source) {
     const sample = () => {
       controls.clear();
       const indexedBefore = controls.indexed();
-      const request = {...params, page: 1, pageSize: PAGE_SIZE};
-      const missesBefore = context.__benchmarkSearchCacheMisses, hitsBefore = context.__benchmarkSearchCacheHits;
-      const uncached = measure(() => context.searchLocal(request));
-      if (context.__benchmarkSearchCacheMisses !== missesBefore + 1 || context.__benchmarkSearchCacheHits !== hitsBefore)
-        throw new Error(`uncached order path not observed: ${JSON.stringify(params)}`);
-      const indexedAfter = controls.indexed();
-      const order = controls.order(request);
-      if (!Array.isArray(order)) throw new Error("missing cached search order");
-      const orderedIds = Array.from(controls.ids(order));
-      if (orderedIds.length > corpus.count || orderedIds.some(id => typeof id !== "string") ||
-          uncached.value.total !== orderedIds.length || uncached.value.page !== 1 || uncached.value.pageSize !== PAGE_SIZE ||
-          JSON.stringify(uncached.value.ids) !== JSON.stringify(orderedIds.slice(0, PAGE_SIZE)))
-        throw new Error(`uncached order/page mismatch: ${JSON.stringify(params)}`);
-      const uncachedHash = digest(orderedIds);
-      if (expected && (expected.total !== orderedIds.length || expected.hash !== uncachedHash))
+      const uncached = measureUncachedOrder(params, corpus.count, context, controls, indexedBefore);
+      if (expected && (expected.total !== uncached.orderedIds.length || expected.hash !== uncached.uncachedHash))
         throw new Error(`unstable uncached order: ${JSON.stringify(params)}`);
-      expected = {total: orderedIds.length, hash: uncachedHash};
-      const misses = context.__benchmarkSearchCacheMisses;
-      const assertCacheHit = previousHits => {
-        if (context.__benchmarkSearchCacheHits !== previousHits + 1 ||
-            context.__benchmarkSearchCacheMisses !== misses || controls.order(request) !== order)
-          throw new Error(`cached order not reused: ${JSON.stringify(params)}`);
-      };
-      const cachedHitsBefore = context.__benchmarkSearchCacheHits;
-      const cached = measure(() => context.searchLocal(request));
-      assertCacheHit(cachedHitsBefore);
-      const pagedIds = [];
-      const pages = Math.max(1, Math.ceil(orderedIds.length / PAGE_SIZE));
-      for (let page = 1; page <= pages; page++) {
-        let result = cached.value;
-        if (page > 1) {
-          const pageHitsBefore = context.__benchmarkSearchCacheHits;
-          result = context.searchLocal({...request, page});
-          assertCacheHit(pageHitsBefore);
-        }
-        const size = Math.min(PAGE_SIZE, orderedIds.length - pagedIds.length);
-        if (result.total !== orderedIds.length || result.page !== page || result.pageSize !== PAGE_SIZE ||
-            !Array.isArray(result.ids) || result.ids.length !== size || result.ids.some(id => typeof id !== "string"))
-          throw new Error(`cached pagination mismatch: ${JSON.stringify(params)}, page ${page}`);
-        pagedIds.push(...result.ids);
-      }
-      const cachedHash = digest(pagedIds);
-      if (cachedHash !== uncachedHash) throw new Error(`cached full-order mismatch: ${JSON.stringify(params)}`);
-      return {uncached_ms: uncached.ms, cached_ms: cached.ms, uncached_sha256: uncachedHash,
-        cached_sha256: cachedHash, index_before: indexedBefore, index_after: indexedAfter};
+      expected = {total: uncached.orderedIds.length, hash: uncached.uncachedHash};
+      const {cached, cachedHash} = measureCachedOrder(params, context, controls, uncached.request,
+        uncached.order, uncached.orderedIds, uncached.uncachedHash);
+      return {uncached_ms: uncached.uncached.ms, cached_ms: cached.ms, uncached_sha256: uncached.uncachedHash,
+        cached_sha256: cachedHash, index_before: uncached.indexedBefore, index_after: uncached.indexedAfter};
     };
     const first = sample();
     for (let i = 0; i < options.warmup; i++) sample();

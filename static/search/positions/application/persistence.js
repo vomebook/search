@@ -31,30 +31,45 @@
       recentPages.delete(id); recentPages.set(id, entry);
       while (recentPages.size > policy.RECENT_PAGE_MAX) recentPages.delete(/** @type {string} */ (recentPages.keys().next().value));
     }
+    /** @param {unknown[]} results @param {number} length */
+    function isCompletePage(results, length) {
+      return results.length === length && Object.keys(results).length === length && !results.some(record => !record);
+    }
+    /** @param {SearchRecentPage | undefined} previous @param {{first: unknown; last: unknown} | undefined} source
+     * @param {SearchPositionView} view @param {number} start @param {number} length
+     * @param {{generation?: string | undefined; total: number}} metadata */
+    function canReuseRecentPage(previous, source, view, start, length, metadata) {
+      return !!previous && source?.first === view.results[start] && source?.last === view.results[start + length - 1]
+        && previous.generation === metadata.generation && previous.resultBackend === view.resultBackend
+        && Date.now() - previous.savedAt < 60000;
+    }
+    /** @param {SearchPositionView} view @param {number} page @param {number} size @param {SearchRecentPage[]} writes */
+    function captureRecentPage(view, page, size, writes) {
+      const start = (page - 1) * size, length = Math.min(size, view.total - start);
+      const metadata = view.window || deps.metadata(view.results[start]);
+      if (!metadata?.generation || metadata.total !== view.total || (view.window && !view.window.pages.has(page))) return;
+      /** @type {[string, number]} */
+      const id = [view.key, page];
+      const previous = recentPages.get(JSON.stringify(id)), source = previous && pageSources.get(previous);
+      if (canReuseRecentPage(previous, source, view, start, length, metadata)) {
+        cachePage(/** @type {SearchRecentPage} */ (previous)); return;
+      }
+      const results = view.results.slice(start, start + length);
+      if (!isCompletePage(results, length)) return;
+      const entry = {id, key: view.key, page, page_size: size, total: view.total, generation: metadata.generation,
+        resultBackend: view.resultBackend, results: results.map(deps.cloneResult), savedAt: Date.now()};
+      if (new TextEncoder().encode(JSON.stringify(entry)).byteLength > policy.RECENT_PAGE_BYTES_MAX) return;
+      cachePage(entry);
+      pageSources.set(entry, {first: results[0], last: results[length - 1]});
+      writes.push(entry);
+    }
     /** @param {SearchPosition} position @param {SearchPositionView} view @param {number} visibleEnd */
     function saveRecentPages(position, view, visibleEnd) {
       const size = JSON.parse(view.key).pageSize;
+      /** @type {SearchRecentPage[]} */
       const writes = [];
       for (let page = Math.floor(position.index / size) + 1; page <= Math.floor(visibleEnd / size) + 1; page++) {
-        const start = (page - 1) * size, length = Math.min(size, view.total - start);
-        const metadata = view.window || deps.metadata(view.results[start]);
-        if (!metadata?.generation || metadata.total !== view.total || (view.window && !view.window.pages.has(page))) continue;
-        /** @type {[string, number]} */
-        const id = [view.key, page];
-        const previous = recentPages.get(JSON.stringify(id)), source = previous && pageSources.get(previous);
-        if (previous && source?.first === view.results[start] && source?.last === view.results[start + length - 1]
-            && previous.generation === metadata.generation && previous.resultBackend === view.resultBackend
-            && Date.now() - previous.savedAt < 60000) {
-          cachePage(previous); continue;
-        }
-        const results = view.results.slice(start, start + length);
-        if (results.length !== length || Object.keys(results).length !== length || results.some(record => !record)) continue;
-        const entry = {id, key: view.key, page, page_size: size, total: view.total, generation: metadata.generation,
-          resultBackend: view.resultBackend, results: results.map(deps.cloneResult), savedAt: Date.now()};
-        if (new TextEncoder().encode(JSON.stringify(entry)).byteLength > policy.RECENT_PAGE_BYTES_MAX) continue;
-        cachePage(entry);
-        pageSources.set(entry, {first: results[0], last: results[length - 1]});
-        writes.push(entry);
+        captureRecentPage(view, page, size, writes);
       }
       storage.writeContent("recent-pages", writes, policy.RECENT_PAGE_MAX, policy.RECENT_PAGE_TTL);
     }
@@ -72,6 +87,29 @@
     async function readViewport(key) {
       return viewports.get(key) || /** @type {SearchPositionViewport | null} */ (await storage.read("viewports", key));
     }
+    /** @param {SearchPositionViewport | undefined} previous @param {Map<number, {record: unknown; height: number}> | undefined} source
+     * @param {SearchPosition} position @param {SearchPositionView} view
+     * @param {Pick<SearchPositionGeometry, 'visibleEnd' | 'measurementKey' | 'heightAt'>} geometry @param {string | undefined} generation */
+    function canReuseViewport(previous, source, position, view, {visibleEnd, measurementKey, heightAt}, generation) {
+      if (!previous || !source || previous.total !== view.total || previous.generation !== generation ||
+          previous.resultBackend !== view.resultBackend || previous.measurementKey !== measurementKey ||
+          !(Date.now() - previous.savedAt < 24 * 60 * 60 * 1000)) return false;
+      for (let index = position.index; index <= visibleEnd; index++) {
+        const saved = source.get(index);
+        if (!saved || saved.record !== view.results[index] || saved.height !== heightAt(index)) return false;
+      }
+      return true;
+    }
+    /** @param {SearchPosition} position @param {SearchPositionView} view @param {SearchPositionGeometry['heightAt']} heightAt */
+    function captureViewportRecords(position, view, heightAt) {
+      const start = Math.max(0, position.index - 24), end = Math.min(view.results.length, position.index + 56);
+      /** @type {[number, unknown, number][]} */
+      const records = [];
+      for (let index = start; index < end; index++) {
+        if (view.results[index]) records.push([index, deps.cloneResult(view.results[index]), heightAt(index)]);
+      }
+      return records;
+    }
     /** @param {SearchPosition} position @param {SearchPositionView} view @param {SearchPositionGeometry} geometry */
     function saveViewport(position, view, geometry) {
       const {visibleEnd, pageSize, measurementKey, estimatedHeight, heightAt} = geometry;
@@ -79,21 +117,8 @@
       const previous = viewports.get(view.key), source = previous && viewportSources.get(previous);
       const pageStart = Math.floor(position.index / pageSize) * pageSize;
       const generation = view.window?.generation || deps.metadata(view.results[pageStart])?.generation;
-      if (previous && source && previous.total === view.total && previous.generation === generation
-          && previous.resultBackend === view.resultBackend && previous.measurementKey === measurementKey && Date.now() - previous.savedAt < 24 * 60 * 60 * 1000) {
-        let covered = true;
-        for (let index = position.index; index <= visibleEnd; index++) {
-          const saved = source.get(index);
-          if (!saved || saved.record !== view.results[index] || saved.height !== heightAt(index)) { covered = false; break; }
-        }
-        if (covered) return;
-      }
-      const start = Math.max(0, position.index - 24), end = Math.min(view.results.length, position.index + 56);
-      /** @type {[number, unknown, number][]} */
-      const records = [];
-      for (let index = start; index < end; index++) {
-        if (view.results[index]) records.push([index, deps.cloneResult(view.results[index]), heightAt(index)]);
-      }
+      if (canReuseViewport(previous, source, position, view, {visibleEnd, measurementKey, heightAt}, generation)) return;
+      const records = captureViewportRecords(position, view, heightAt);
       /** @type {SearchPositionViewport} */
       const viewport = {key: position.key, savedAt: position.savedAt, anchorId: position.anchorId, index: position.index,
         total: view.total, generation, resultBackend: view.resultBackend, estimatedHeight, measurementKey, records: []};

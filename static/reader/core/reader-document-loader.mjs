@@ -92,22 +92,33 @@ export function createReaderDocumentLoader(readerContext) {
     }
   }
 
-  /** @param {string} rawUrl @param {RequestInit} [requestInit] @param {{retryBucket?: boolean}} [policy] */
-  function fetchReaderUrl(rawUrl, requestInit = {}, {retryBucket = false} = {}) {
-    let proxyUrl = readerContext.readerContentUrl(rawUrl), alreadyProxied = false;
+  /** @param {URL} target @param {string} proxyOrigin */
+  function isReaderBucketProxyTarget(target, proxyOrigin) {
+    return ["https://voiceofml-search.hf.space", proxyOrigin].includes(target.origin) &&
+      !target.username && !target.password && !target.hash && target.pathname === "/api/reader-bucket-resource" &&
+      target.searchParams.getAll("path").length === 1 &&
+      [...target.searchParams.keys()].every(key => key === "path");
+  }
+
+  /** @param {string} rawUrl */
+  function resolveReaderProxyUrl(rawUrl) {
+    let proxyUrl = readerContext.readerContentUrl(rawUrl);
     // Some chapter URLs already name the deployed API, even on a local Space
     // origin. Don't interpret an arbitrary URL containing the route as a proxy.
     try {
       const base = typeof location === "undefined" ? "https://voiceofml-search.hf.space" : location.href;
       const target = new URL(rawUrl, base);
       const proxyOrigin = new URL(readerContext.readerDownloadApiUrl("/api/reader-bucket-resource"), base).origin;
-      if (["https://voiceofml-search.hf.space", proxyOrigin].includes(target.origin) &&
-          !target.username && !target.password && !target.hash && target.pathname === "/api/reader-bucket-resource" &&
-          target.searchParams.getAll("path").length === 1 && [...target.searchParams.keys()].every(key => key === "path")) {
-        alreadyProxied = true;
-        if (/^https?:\/\//.test(rawUrl)) proxyUrl = target.href;
+      if (isReaderBucketProxyTarget(target, proxyOrigin)) {
+        return { proxyUrl: /^https?:\/\//.test(rawUrl) ? target.href : proxyUrl, alreadyProxied: true };
       }
     } catch (_) {}
+    return { proxyUrl, alreadyProxied: false };
+  }
+
+  /** @param {string} rawUrl @param {RequestInit} [requestInit] @param {{retryBucket?: boolean}} [policy] */
+  function fetchReaderUrl(rawUrl, requestInit = {}, {retryBucket = false} = {}) {
+    const { proxyUrl, alreadyProxied } = resolveReaderProxyUrl(rawUrl);
     // OCR and other sidecars already own their own recovery policy.
     if (alreadyProxied && !retryBucket)
       return readerContext.fetchWithReaderTimeout(proxyUrl, readerContext.READER_PROXY_TIMEOUT_MS, requestInit);

@@ -24,15 +24,44 @@ function validTap(text, target, passing) {
   const summary = {tests: results.length, pass: passing ? 1 : 0, fail: passing ? 0 : 1,
     skipped, cancelled: 0, todo: 0, suites: 0};
   return lines[0] === 'TAP version 13' && active.length === 1 && active[0] === expected &&
-    lines.filter(line => line === `# Subtest: ${target}`).length === 1 &&
-    lines.filter(line => /^# Subtest: /.test(line)).length === results.length &&
-    lines.filter(line => /^1\.\.\d+$/.test(line)).length === 1 && lines.includes(`1..${results.length}`) &&
+    lines.filter(line => line === `# Subtest: ${target}`).length === 1 && hasExpectedTapPlan(lines, summary);
+}
+
+function hasExpectedTapPlan(lines, summary) {
+  return lines.filter(line => /^# Subtest: /.test(line)).length === summary.tests &&
+    lines.filter(line => /^1\.\.\d+$/.test(line)).length === 1 && lines.includes(`1..${summary.tests}`) &&
     Object.entries(summary).every(([key, value]) =>
       lines.filter(line => line.startsWith(`# ${key} `)).length === 1 && lines.includes(`# ${key} ${value}`));
 }
-let killed = 0, survived = 0, errors = 0;
-for (const [name, before, after, test, diagnostic] of probes) {
-  if (source.split(before).length !== 2) { console.error(`${name}: expected exactly one target`); errors++; continue; }
+
+function classifyMutant(result, name, test, escaped, diagnostic) {
+  if (result.error || result.signal || result.status === null) {
+    console.error(`${name}: execution error`);
+    return 'errors';
+  }
+  if (result.status === 0) {
+    console.error(`${name}: survived`);
+    return 'survived';
+  }
+  const output = (result.stdout || '').replace(/\r\n/g, '\n');
+  const failure = new RegExp(`^not ok \\d+ - ${escaped}\\n([\\s\\S]*?)(?=\\n(?:# Subtest:|1\\.\\.))`, 'm').exec(output);
+  const expectedError = diagnostic.startsWith('TypeError:')
+    ? `  error: |-\n    The "invalid" validation function is expected to return "true". Received false\n    \n    Caught error:\n    \n    ${diagnostic}\n`
+    : `  error: '${diagnostic}'\n`;
+  if (!validTap(output, test, false) || !failure || !failure[1].includes(expectedError) ||
+      !/^  code: 'ERR_ASSERTION'$/m.test(failure[1]) || !/^  name: 'AssertionError'$/m.test(failure[1])) {
+    console.error(`${name}: unexpected failure\n${output}`);
+    return 'errors';
+  }
+  console.log(`${name}: killed by ${test} (${diagnostic})`);
+  return 'killed';
+}
+
+function checkProbe([name, before, after, test, diagnostic]) {
+  if (source.split(before).length !== 2) {
+    console.error(`${name}: expected exactly one target`);
+    return 'errors';
+  }
   const temp = mkdtempSync(join(tmpdir(), 'reader-v3-mutant-'));
   try {
     for (const path of ['static/reader/core/reader-contract.js', 'tests/reader/pdf-v3/test_reader_v3_untrusted.mjs']) {
@@ -47,23 +76,15 @@ for (const [name, before, after, test, diagnostic] of probes) {
     writeFileSync(target, source);
     const baseline = run();
     if (baseline.error || baseline.signal || baseline.status !== 0 || !validTap(baseline.stdout, test, true)) {
-      errors++; console.error(`${name}: baseline failed\n${baseline.stdout || ''}`); continue;
+      console.error(`${name}: baseline failed\n${baseline.stdout || ''}`);
+      return 'errors';
     }
     writeFileSync(target, source.replace(before, after));
-    const result = run();
-    if (result.error || result.signal || result.status === null) { errors++; console.error(`${name}: execution error`); continue; }
-    if (result.status === 0) { survived++; console.error(`${name}: survived`); continue; }
-    const output = (result.stdout || '').replace(/\r\n/g, '\n');
-    const failure = new RegExp(`^not ok \\d+ - ${escaped}\\n([\\s\\S]*?)(?=\\n(?:# Subtest:|1\\.\\.))`, 'm').exec(output);
-    const expectedError = diagnostic.startsWith('TypeError:')
-      ? `  error: |-\n    The "invalid" validation function is expected to return "true". Received false\n    \n    Caught error:\n    \n    ${diagnostic}\n`
-      : `  error: '${diagnostic}'\n`;
-    if (!validTap(output, test, false) || !failure || !failure[1].includes(expectedError) ||
-        !/^  code: 'ERR_ASSERTION'$/m.test(failure[1]) || !/^  name: 'AssertionError'$/m.test(failure[1])) {
-      errors++; console.error(`${name}: unexpected failure\n${output}`); continue;
-    }
-    killed++; console.log(`${name}: killed by ${test} (${diagnostic})`);
+    return classifyMutant(run(), name, test, escaped, diagnostic);
   } finally { rmSync(temp, {recursive:true, force:true}); }
 }
-console.log(JSON.stringify({scope:'targeted reader-v3 mutations', total:probes.length, killed, survived, errors}));
-if (killed !== probes.length || survived || errors) process.exitCode = 1;
+
+const counts = {killed: 0, survived: 0, errors: 0};
+for (const probe of probes) counts[checkProbe(probe)]++;
+console.log(JSON.stringify({scope:'targeted reader-v3 mutations', total:probes.length, ...counts}));
+if (counts.killed !== probes.length || counts.survived || counts.errors) process.exitCode = 1;

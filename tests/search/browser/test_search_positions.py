@@ -231,7 +231,7 @@ class SearchPositionTests(unittest.TestCase):
     def test_history_click_recovers_evicted_position(self):
         self.page.evaluate("STATE.query='paging-other'; doSearch()")
         self.page.wait_for_function('!STATE.isLoading')
-        self.page.evaluate("resultSnapshots.snapshots.clear(); addHistoryItem('paging-original'); DOM.searchInput.focus(); renderDropdown()")
+        self.page.evaluate("resultSnapshots.snapshots.clear(); addHistoryItem('paging-original'); DOM.searchInput.focus(); getSearchHistoryController().renderDropdown()")
         self.page.locator('.history-item[data-query="paging-original"]').click()
         self.assert_position()
 

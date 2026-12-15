@@ -2,6 +2,8 @@
 /** @typedef {import("../../../typings/reader-pdf-engine-strict").PdfModule} PdfModule */
 /** @typedef {import("../../../typings/reader-pdf-engine-strict").PdfOptions} PdfOptions */
 /** @typedef {import("../../../typings/reader-pdf-engine-strict").Initial} Initial */
+/** @typedef {import("../../../typings/reader-pdf-engine-strict").InitialRange} InitialRange */
+/** @typedef {import("../../../typings/reader-pdf-engine-strict").Restoration} Restoration */
 /** @typedef {import("../../../typings/reader-pdf-engine-strict").PdfTask} PdfTask */
 /** @param {EngineContext} readerContext */
 export function createReaderPdfEngine(readerContext) {
@@ -102,33 +104,30 @@ export function createReaderPdfEngine(readerContext) {
     return pdfEnginePreload;
   }
 
+  /** @param {AbortSignal | null} signal */
+  function assertPdfWorkerActive(signal) {
+    readerContext.assertReaderActive();
+    if (signal?.aborted) throw readerContext.readerAbortError();
+  }
+
   /** @param {PdfModule} pdfjs @param {boolean} firstPage @param {AbortSignal | null} signal */
   async function preparePdfWorker(pdfjs, firstPage = false, signal = null) {
     for (let attempt = 0; attempt < 3; attempt++) {
-      readerContext.assertReaderActive();
-      if (signal?.aborted) throw readerContext.readerAbortError();
+      assertPdfWorkerActive(signal);
       if (attempt && !firstPage) await readerContext.awaitReader(readerContext.waitForReader(attempt * 500), signal);
       try {
         return await readerContext.measurePdf(preparePdfWorkerAttempt(pdfjs, attempt, firstPage, signal),
           firstPage && attempt === 0 ? "engine-worker-staged" : "engine-worker");
       } catch (error) {
-        readerContext.assertReaderActive();
-        if (signal?.aborted) throw readerContext.readerAbortError();
+        assertPdfWorkerActive(signal);
         if ((/** @type {{code?: string} | null | undefined} */ (error))?.code !== "READER_ENGINE_NETWORK" || attempt === 2) throw error;
       }
     }
     throw new Error("PDF worker preparation exhausted retries");
   }
 
-  /** @param {PdfModule} pdfjs @param {number} attempt @param {boolean} firstPage @param {AbortSignal | null} signal */
-  async function preparePdfWorkerAttempt(pdfjs, attempt, firstPage = false, signal = null) {
-    readerContext.assertReaderActive();
-    if (signal?.aborted) throw readerContext.readerAbortError();
-    if (readerContext.capability.mode !== "pdf" && !readerContext.pdfPrimarySource()) return pdfjs;
-    const query = new URLSearchParams();
-    if (firstPage && attempt === 0) query.set("reader-first-page", "1");
-    if (attempt) query.set("reader-worker-retry", String(attempt));
-    pdfjs.GlobalWorkerOptions.workerSrc = readerContext.PDFJS_WORKER_URL + (query.size ? `?${query}` : "");
+  /** @param {PdfModule} pdfjs */
+  function createPdfWorker(pdfjs) {
     // PDF.js 6.5.438 does not expose or terminate its native Worker until the
     // ready handshake completes. Capture that synchronously-created Worker so
     // cancellation can also release a stalled handshake. Restore the global
@@ -148,7 +147,26 @@ export function createReaderPdfEngine(readerContext) {
     }
     try { worker = new pdfjs.PDFWorker(); }
     finally { if (typeof NativeWorker === "function") globalThis.Worker = NativeWorker; }
-    worker.readerFirstPageWorker = firstPage && attempt === 0;
+    return {
+      worker,
+      /** @param {Worker | null} port */
+      terminateNativeWorker(port) {
+        if (nativeWorker && nativeWorker !== port) nativeWorker.terminate();
+      }
+    };
+  }
+
+  /** @param {PdfModule} pdfjs @param {number} attempt @param {boolean} firstPage @param {AbortSignal | null} signal */
+  async function preparePdfWorkerAttempt(pdfjs, attempt, firstPage = false, signal = null) {
+    assertPdfWorkerActive(signal);
+    if (readerContext.capability.mode !== "pdf" && !readerContext.pdfPrimarySource()) return pdfjs;
+    const query = new URLSearchParams();
+    const staged = firstPage && attempt === 0;
+    if (staged) query.set("reader-first-page", "1");
+    if (attempt) query.set("reader-worker-retry", String(attempt));
+    pdfjs.GlobalWorkerOptions.workerSrc = readerContext.PDFJS_WORKER_URL + (query.size ? `?${query}` : "");
+    const {worker, terminateNativeWorker} = createPdfWorker(pdfjs);
+    worker.readerFirstPageWorker = staged;
     pdfWorker = worker;
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer;
@@ -159,7 +177,7 @@ export function createReaderPdfEngine(readerContext) {
       clearTimeout(timer);
       const port = worker.port;
       try { worker.destroy(); }
-      finally { if (nativeWorker && nativeWorker !== port) nativeWorker.terminate(); }
+      finally { terminateNativeWorker(port); }
       if (pdfWorker === worker) {
         pdfWorker = null;
         readerContext.releasePdfWorker = null;
@@ -179,8 +197,7 @@ export function createReaderPdfEngine(readerContext) {
     } catch (error) {
       untrack();
       destroy();
-      readerContext.assertReaderActive();
-      if (signal?.aborted) throw readerContext.readerAbortError();
+      assertPdfWorkerActive(signal);
       throw Object.assign(new Error("PDF 阅读组件下载失败，请检查网络后重试加载，或下载原文件。"),
         { code: "READER_ENGINE_NETWORK", cause: error });
     } finally {
@@ -230,6 +247,28 @@ export function createReaderPdfEngine(readerContext) {
     }
   }
 
+  /** @param {Promise<Restoration | null>} restoration */
+  function waitForOpeningHistory(restoration) {
+    let releaseHistoryWait = () => {};
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
+    const history = Promise.resolve(restoration).then(value => ({value}));
+    const wait = readerContext.awaitReader(new Promise(/** @type {(resolve: (value: {value: Restoration | null} | null) => void, reject: (error: unknown) => void) => void} */ ((resolve, reject) => {
+      timer = setTimeout(() => resolve(null), 5000);
+      releaseHistoryWait = () => resolve(null);
+      Promise.resolve(history).then(resolve, reject);
+    }))).finally(() => clearTimeout(timer));
+    wait.catch(() => {});
+    return {wait, releaseHistoryWait};
+  }
+
+  /** @param {InitialRange | null} first @returns {first is InitialRange & {total: number}} */
+  function canStageInitialRange(first) {
+    return !!first && !first.complete && typeof first.total === "number" && first.total >= 8 * 1024 * 1024 &&
+      first.bytes instanceof Uint8Array && first.bytes[0] === 0x25 && first.bytes[1] === 0x50 &&
+      first.bytes[2] === 0x44 && first.bytes[3] === 0x46 && first.bytes[4] === 0x2d;
+  }
+
   function loadPdfDocument(target = readerContext.sourceUrl) {
     readerContext.assertReaderActive();
     const proxyUrl = readerContext.readerContentUrl(target);
@@ -244,7 +283,7 @@ export function createReaderPdfEngine(readerContext) {
     const navigation = readerContext.readerRuntime?.currentGeneration("navigation");
     // Keep the actual restoration outcome independently of the short opening
     // timeout. It can settle while the initial range is still being retried.
-    /** @type {{value: import("../../../typings/reader-pdf-engine-strict").Restoration | null} | null} */
+    /** @type {{value: Restoration | null} | null} */
     let settledRestoration = null;
     readerContext.readerRestorationPromise?.then(entry => {
       settledRestoration = {value:entry};
@@ -283,61 +322,61 @@ export function createReaderPdfEngine(readerContext) {
     const workerFailure = new Promise((_, reject) => workerPreload.catch(error => {
       if (!workerPreloadOwner?.signal.aborted || (/** @type {{name?: string} | null | undefined} */ (error))?.name !== "AbortError") reject(error);
     }));
+    async function initialRange() {
+      // Retry transient failures while the engine prepares so a recovered
+      // strong-ETag range can still use the staged worker.
+      for (let attempt = 0; attempt < 3 && initial; attempt++) {
+        const pending = initial;
+        try { return await readerContext.awaitReader(pending); }
+        catch (error) {
+          readerContext.assertReaderActive();
+          if ((/** @type {{name?: string} | null | undefined} */ (error))?.name === "AbortError" || (/** @type {{code?: string} | null | undefined} */ (error))?.code === "READER_PDF_RATE_LIMIT" || !readerContext.retryableReaderProxyError(error) || attempt === 2) throw error;
+          await readerContext.waitForReader(350 * (attempt + 1));
+          readerContext.assertReaderActive();
+          if (initial !== pending) return null;
+          initial = prepareInitial();
+        }
+      }
+      return null;
+    }
+    /** @param {Promise<Restoration | null> | null} restoration @returns {restoration is Promise<Restoration | null>} */
+    function canUseFirstPageWorker(restoration) {
+      return rangeTransportAvailable && readerContext.capability?.mode === "pdf" &&
+        readerContext.extension === "pdf" && !!restoration && !readerContext.ocrManifestUrl &&
+        !readerContext.pdfV3Manifest;
+    }
+    function canUseRestoration() {
+      return !readerContext.restorationFailed &&
+        navigation === readerContext.readerRuntime?.currentGeneration("navigation");
+    }
+    /** @param {InitialRange & {total: number}} first @param {{value: Restoration | null} | null} saved */
+    function canSelectStagedWorker(first, saved) {
+      // Fresh page-one opens use the staged parser and the worker's page tree.
+      // Saved deep pages still need to qualify through the existing range hints.
+      const entry = saved?.value;
+      const freshPageOne = saved && (!entry || (Number(entry.page) === 1 &&
+        Number(entry.pageOffset || 0) === 0 && !entry.id));
+      const stagedCandidate = freshPageOne ||
+        readerContext.isFirstPageCandidate(first.bytes, first.total, first.rangeChunkSize);
+      return stagedCandidate && !!saved && canUseRestoration();
+    }
     const selectingEngine = (pdfModulePreload || workerPreload).then(async pdfjs => {
       readerContext.assertReaderActive();
       rangeTransportAvailable = typeof pdfjs.PDFDataRangeTransport === "function";
       const restoration = readerContext.readerRestorationPromise;
-      const eligible = rangeTransportAvailable && readerContext.capability?.mode === "pdf" &&
-        readerContext.extension === "pdf" && restoration && !readerContext.ocrManifestUrl &&
-        !readerContext.pdfV3Manifest;
-      if (eligible) {
-        let releaseHistoryWait = () => {};
-        /** @template T @param {Promise<T>} promise @returns {Promise<T | null>} */
-        const optional = promise => {
-          /** @type {ReturnType<typeof setTimeout> | undefined} */
-          let timer;
-          return readerContext.awaitReader(new Promise(/** @type {(resolve: (value: T | null) => void, reject: (error: unknown) => void) => void} */ ((resolve, reject) => {
-            timer = setTimeout(() => resolve(null), 5000);
-            releaseHistoryWait = () => resolve(null);
-            Promise.resolve(promise).then(resolve, reject);
-          }))).finally(() => clearTimeout(timer));
-        };
-        const initialRange = async () => {
-          // If the initial strong-ETag range times out or fails transiently,
-          // retry it while the engine is preparing. The old fallback could
-          // permanently select the serial stock worker on a slow connection,
-          // even if the next range attempt recovered moments later.
-          for (let attempt = 0; attempt < 3 && initial; attempt++) {
-            const pending = initial;
-            try { return await readerContext.awaitReader(pending); }
-            catch (error) {
-              readerContext.assertReaderActive();
-              if ((/** @type {{name?: string} | null | undefined} */ (error))?.name === "AbortError" || (/** @type {{code?: string} | null | undefined} */ (error))?.code === "READER_PDF_RATE_LIMIT" || !readerContext.retryableReaderProxyError(error) || attempt === 2) throw error;
-              await readerContext.waitForReader(350 * (attempt + 1));
-              readerContext.assertReaderActive();
-              if (initial !== pending) return null;
-              initial = prepareInitial();
-            }
-          }
-          return null;
-        };
-        // Start the same bounded history window in parallel with the range.
-        // Only wait for it when the response can actually use staging.
-        const historyWait = optional(Promise.resolve(restoration).then(value => ({value})));
-        historyWait.catch(() => {});
+      if (canUseFirstPageWorker(restoration)) {
+        // Start the bounded history window in parallel with the range.
+        const {wait: historyWait, releaseHistoryWait} = waitForOpeningHistory(restoration);
         let first = null;
         try { first = initial ? await initialRange() : null; }
         catch (_) { readerContext.assertReaderActive(); }
-        if (!first || first.complete || typeof first.total !== "number" || !(first.total >= 8 * 1024 * 1024) ||
-            !(first.bytes instanceof Uint8Array) || first.bytes[0] !== 0x25 || first.bytes[1] !== 0x50 ||
-            first.bytes[2] !== 0x44 || first.bytes[3] !== 0x46 || first.bytes[4] !== 0x2d) {
+        if (!canStageInitialRange(first)) {
           releaseHistoryWait();
           return await workerPreload;
         }
         let saved = await historyWait.catch(() => { readerContext.assertReaderActive(); return null; });
         saved ||= settledRestoration;
-        if (first && !saved && !readerContext.restorationFailed &&
-            navigation === readerContext.readerRuntime?.currentGeneration("navigation")) {
+        if (!saved && canUseRestoration()) {
           // If the bounded history wait elapsed while the ordinary preloader
           // is still initializing, either can finish first. A settled history
           // can still authorize the staged path; a ready or failed ordinary
@@ -349,19 +388,7 @@ export function createReaderPdfEngine(readerContext) {
           ]));
           saved = outcome.saved || settledRestoration;
         }
-        // All sufficiently large, strongly versioned native PDFs can use the
-        // same staged parser on a fresh page-one open. Object numbers, xref
-        // offsets, catalog layout and producer strings are not evidence of
-        // page identity: the worker traverses the current PDF.js tree.
-        // Keep the existing targeted path for saved deep pages; broadening
-        // that path needs a separate restoration performance evaluation.
-        const entry = saved?.value;
-        const freshPageOne = saved && (!entry || (Number(entry.page) === 1 &&
-          Number(entry.pageOffset || 0) === 0 && !entry.id));
-        const stagedCandidate = freshPageOne ||
-          readerContext.isFirstPageCandidate(first.bytes, first.total, first.rangeChunkSize);
-        if (stagedCandidate && saved && !readerContext.restorationFailed &&
-            navigation === readerContext.readerRuntime?.currentGeneration("navigation")) {
+        if (canSelectStagedWorker(first, saved)) {
           workerPreloadOwner?.abort();
           await workerPreload.catch(error => { if ((/** @type {{name?: string} | null | undefined} */ (error))?.name !== "AbortError") throw error; });
           readerContext.releasePdfWorker?.();

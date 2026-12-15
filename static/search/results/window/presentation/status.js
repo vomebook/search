@@ -1,11 +1,16 @@
 // Owns result-window feedback markup. Layout values and retry actions come
 // from the host, so this view does not read scroll state or commit results.
 (function () {
+  /** @param {VoiceOfMLWindowStatusOptions["window"]} window */
+  function needsStatus(window) {
+    return window && (window.invalid || window.failures.size);
+  }
+
   /** @param {VoiceOfMLWindowStatusOptions} options */
   function update(options) {
     const window = options.window;
     let status = document.getElementById("search-window-status");
-    if (!status && window && (window.invalid || window.failures.size)) {
+    if (!status && needsStatus(window)) {
       status = document.createElement("div");
       status.id = "search-window-status";
       status.setAttribute("role", "status");

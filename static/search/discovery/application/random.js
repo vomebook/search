@@ -6,6 +6,17 @@
     /** @param {number} id @param {string} returnUrl */
     const current = (id, returnUrl) => id === deps.requests.id && location.href === returnUrl;
 
+    /** @param {{mode: string; repo: string | null}} view @returns {string} */
+    function randomStatusUrl(view) {
+      const repo = view.mode === "repo" && view.repo ? view.repo : "";
+      return repo ? deps.apiBase + "/api/random-reader/status?repo=" + encodeURIComponent(repo) : deps.apiBase + "/api/random-reader/status";
+    }
+
+    /** @param {{available?: boolean} | null} data @returns {string} */
+    function randomStatusDisplay(data) {
+      return data && data.available ? "" : "none";
+    }
+
     async function updateRandomTxtVisibility() {
       const button = deps.button();
       if (!button) return;
@@ -27,13 +38,11 @@
         button.style.display = count > 0 ? "" : "none";
         return;
       }
-      const view = deps.readView();
-      const repo = view.mode === "repo" && view.repo ? view.repo : "";
-      const url = repo ? deps.apiBase + "/api/random-reader/status?repo=" + encodeURIComponent(repo) : deps.apiBase + "/api/random-reader/status";
+      const url = randomStatusUrl(deps.readView());
       try {
         const data = await deps.fetchStatus(url, 4000);
         if (!active()) return;
-        button.style.display = data && data.available ? "" : "none";
+        button.style.display = randomStatusDisplay(data);
       } catch (e) {
         if (active()) button.style.display = "none";
       }
@@ -43,6 +52,16 @@
     async function getRandomLocal(readerOnly) {
       const data = await deps.localRecord(deps.readView().repoFull || "", !!readerOnly);
       return data && data.record || null;
+    }
+
+    /** @param {{repoFull: string | null; repo: string | null}} view @returns {string} */
+    function randomBookUrl(view) {
+      return view.repoFull ? deps.apiBase + "/api/random?repo=" + encodeURIComponent(String(view.repo)) : deps.apiBase + "/api/random";
+    }
+
+    /** @param {VoiceOfMLDiscoveryRecord} rec @returns {string} */
+    function downloadFilename(rec) {
+      return (rec.File || "file") + (rec.Extension ? "." + rec.Extension : "");
     }
 
     async function randomBook() {
@@ -55,7 +74,7 @@
         if (view.dataLoaded) {
           rec = await deps.getRandomLocal(false);
         } else {
-          const url = view.repoFull ? deps.apiBase + "/api/random?repo=" + encodeURIComponent(String(view.repo)) : deps.apiBase + "/api/random";
+          const url = randomBookUrl(view);
           try {
             const response = await fetch(url);
             if (!response.ok) throw new Error("HTTP " + response.status);
@@ -69,7 +88,7 @@
         }
         if (!onClickRoute()) return;
         if (!rec) throw new Error("NO_RECORD");
-        const filename = (rec.File || "file") + (rec.Extension ? "." + rec.Extension : "");
+        const filename = downloadFilename(rec);
         await deps.downloadFile(filename, deps.getRecordLink(rec), { skipCheck: true });
       } catch (error) {
         if (onClickRoute()) deps.showToast("暂无可下载书籍");
