@@ -288,6 +288,72 @@ def remove_foliate_setup(steps, *, hf=False, records=False):
 
 FULL_SUITE = 'Run full Reader refactor suite'
 CHAPTER_SUITE = 'Run chapter-search browser gate'
+PARALLEL_STEP_NAMES = {
+    'github-search': {
+        'Run search accessibility keyboard gates',
+        'Check search and Reader history ownership',
+        'Check search position persistence and pagination recovery',
+        'Check random reader pools and UI responsiveness',
+        'Check initial payload routing in both browsers',
+        'Run remaining Reader and search browser regressions',
+        FULL_SUITE,
+        'Run Reader request and PDF loading regressions',
+        'Check DjVu-only streams and image memory eviction',
+        'Run multi-format preparation and navigation gates',
+        'Check compact mobile panel and high-density pages',
+    },
+    'huggingface-search': {
+        'Run search accessibility keyboard gates',
+        'Check search and Reader history ownership',
+        'Run remaining Reader and search browser regressions',
+        FULL_SUITE,
+        'Run Reader request and PDF loading regressions',
+        'Check DjVu-only streams and image memory eviction',
+        'Run multi-format preparation and navigation gates',
+        'Run additional Hugging Face search and Reader regressions',
+        'Check compact mobile panel and high-density pages',
+    },
+}
+
+
+def parallel_wrapper(job, commands):
+    """Wrap reviewed argv commands in the bounded parallel command runner."""
+    script = '../scripts/ci/run_parallel_commands.py' if job == 'huggingface-search' else 'scripts/ci/run_parallel_commands.py'
+    lines = ['set -euo pipefail', f"python3 -B {script} --workers 4 <<'EOF'"]
+    lines.extend(' '.join(command) for command in commands)
+    lines.append('EOF')
+    return '\n'.join(lines) + '\n'
+
+
+def wrap_hf_static_gate_commands(run):
+    line = 'python -B scripts/ci/run_static_gate_shards.py --project hf\n'
+    require(run.count(line) == 1, 'unexpected Hugging Face static gate command')
+    wrapped = ("python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'\n"
+               + line + "EOF\n")
+    return run.replace(line, wrapped, 1)
+
+
+def wrap_mutation_commands(run):
+    """Run quality gate tests and mutation module invocations through the reviewed parallel runner."""
+    lines = run.splitlines(keepends=True)
+    gate = ('python -B -m unittest -v tests.gates.test_quality_inventory '
+            'tests.gates.test_mutation_gate_hardening tests.gates.test_mutation_gate_main\n')
+    require(lines.count(gate) == 1, 'unexpected quality gate test command')
+    gate_index = lines.index(gate)
+    lines[gate_index:gate_index + 1] = [
+        "python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'\n",
+        gate,
+        'EOF\n',
+    ]
+    prefix = 'python -B scripts/check_search_words_mutation.py'
+    indexes = [index for index, line in enumerate(lines) if line.startswith(prefix)]
+    require(indexes and indexes == list(range(indexes[0], len(lines))), 'unexpected mutation command layout')
+    for line in lines[indexes[0]:]:
+        require(re.fullmatch(r'python -B scripts/check_search_words_mutation\.py(?: --module [a-z_]+)?\n', line) is not None,
+                'unexpected mutation command')
+    body = ''.join(lines[indexes[0]:])
+    header = "python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'\n"
+    return ''.join(lines[:indexes[0]]) + header + body + 'EOF\n'
 
 
 def verify_chapter_subset(job, by_name, original):
@@ -355,12 +421,21 @@ def business_execution(job, name, record, by_name, original):
     if job == 'github-search' and name == 'Run Reader flow and cleanup regressions':
         return {**record, 'argv': reader_flow_commands(original[name]['run'], record, by_name, original)}
     if name == FULL_SUITE:
-        return {**record, 'argv': (unittest_command(('tests.reader.browser.test_reader_refactor',), (),
-                                                    hf=job == 'huggingface-search'),)}
+        commands = (unittest_command(('tests.reader.browser.test_reader_refactor',), (),
+                                     hf=job == 'huggingface-search'),)
+        if name in PARALLEL_STEP_NAMES.get(job, ()):
+            return {**record, 'parallel_run': parallel_wrapper(job, commands)}
+        return {**record, 'argv': commands}
     if name in UNITTEST_RUNS:
+        if name in PARALLEL_STEP_NAMES.get(job, ()):
+            return {**record, 'parallel_run': parallel_wrapper(job, UNITTEST_RUNS[name])}
         return {**record, 'argv': UNITTEST_RUNS[name]}
     if job == 'huggingface-search' and name == 'Check backend coverage and quality inventory':
-        return {**record, 'backend_selection': coverage_recipe(original[name]['run'])}
+        return {**record, 'backend_selection': coverage_recipe(wrap_mutation_commands(original[name]['run']))}
+    if job == 'huggingface-search' and name == 'Check source and exercise static gates':
+        return {**record, 'parallel_run': wrap_hf_static_gate_commands(original[name]['run'])}
+    if name in PARALLEL_STEP_NAMES.get(job, ()):
+        return {**record, 'parallel_run': parallel_wrapper(job, simple_commands(original[name]['run']))}
     if job == 'github-search' and name == 'Check warmed Reader shell reuse':
         return {**record, 'argv': warmed_shell_commands(original[name]['run'])}
     return record
@@ -464,6 +539,9 @@ def business_shard(job, condition, step):
 
 
 def business_matches(actual, expected, run):
+    if 'parallel_run' in expected:
+        return (all(actual[key] == expected[key] for key in ('fields', 'shard'))
+                and run == expected['parallel_run'])
     if 'argv' in expected:
         return (all(actual[key] == expected[key] for key in ('fields', 'shard'))
                 and simple_commands(run) == expected['argv'])
