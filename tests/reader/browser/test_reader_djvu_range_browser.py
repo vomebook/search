@@ -163,7 +163,7 @@ class DjvuRangeBrowserTests(unittest.TestCase):
               };
             }'''))
         page.goto(state['url'], wait_until='domcontentloaded')
-        page.wait_for_function('window.djvuFirstDrawStarted === true')
+        page.wait_for_function('() => window.djvuFirstDrawStarted === true')
         self.assertEqual(page.locator('.reader-page').count(), 32)
         self.assertEqual(page.locator('.reader-page canvas.ready').count(), 0)
         page.locator('#viewport').press('End')
