@@ -422,7 +422,8 @@ export function createReaderChapterFormat(readerContext) {
             readerContext.trustedChapterReferenceUrl(value, url, base)) continue;
         const resolved = resourceUrl(value, url);
         if (resolved) element.setAttribute(name, resolved);
-        else if (!(name === "href" && value.startsWith("#"))) element.removeAttribute(name);
+        else if (!((name === "href" || name === "xlink:href") && value.trim().startsWith("#")))
+          element.removeAttribute(name);
       }
       if (element.hasAttribute("srcset")) element.removeAttribute("srcset");
     }

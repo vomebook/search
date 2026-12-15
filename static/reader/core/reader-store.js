@@ -368,8 +368,7 @@
         }
         const value = cursor.value;
         if (value && (value.schemaVersion == null || value.schemaVersion === SCHEMA_VERSION)
-            && normalizeHistoryEntry(value) && typeof value.lastReadAt === "number"
-            && Number.isFinite(value.lastReadAt)) cursor.delete();
+            && normalizeHistoryEntry(value) && value.lastReadAt != null) cursor.delete();
         cursor.continue();
       };
       tx.oncomplete = () => { notify({ type: "history-clear" }); resolve(); };

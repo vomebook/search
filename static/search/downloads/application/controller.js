@@ -108,10 +108,15 @@
           (response.ok ? "下载检查失败，请重试" : `下载检查失败（HTTP ${response.status}），请重试`);
       }
 
+      /** @param {unknown} failure @param {"name" | "message"} field @returns {unknown} */
+      function failureField(failure, field) {
+        try { return /** @type {any} */ (failure)?.[field]; } catch (_) { return undefined; }
+      }
+
       /** @param {unknown} error @returns {unknown} */
       function checkFailureResult(error) {
-        const failure = /** @type {{name?: unknown, message?: unknown} | null | undefined} */ (error);
-        return failure?.name === "AbortError" ? "下载检查超时，请重试" : failure?.message || "下载失败，请稍后重试";
+        const name = failureField(error, "name"), message = failureField(error, "message");
+        return name === "AbortError" ? "下载检查超时，请重试" : message || "下载失败，请稍后重试";
       }
 
       /** @param {DownloadQueueItem} item */
@@ -151,7 +156,7 @@
             continue;
           }
           activeDownloadChecks++;
-          runDownloadCheck(item);
+          runDownloadCheck(item).catch(() => item.resolve("下载失败，请稍后重试"));
         }
       }
 
