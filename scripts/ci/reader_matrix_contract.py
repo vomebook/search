@@ -325,10 +325,13 @@ PARALLEL_STEP_NAMES = {
 }
 
 
-def parallel_wrapper(job, commands):
+PARALLEL_WORKERS = {'Check DjVu-only streams and image memory eviction': 1}
+
+
+def parallel_wrapper(job, commands, workers=4):
     """Wrap reviewed argv commands in the bounded parallel command runner."""
     script = '../scripts/ci/run_parallel_commands.py' if job == 'huggingface-search' else 'scripts/ci/run_parallel_commands.py'
-    lines = ['set -euo pipefail', f"python3 -B {script} --workers 4 <<'EOF'"]
+    lines = ['set -euo pipefail', f"python3 -B {script} --workers {workers} <<'EOF'"]
     lines.extend(' '.join(command) for command in commands)
     lines.append('EOF')
     return '\n'.join(lines) + '\n'
@@ -459,11 +462,12 @@ def business_execution(job, name, record, by_name, original):
                                   hf=job == 'huggingface-search'),)
                 if name == FULL_SUITE else UNITTEST_RUNS.get(name))
     parallel = name in PARALLEL_STEP_NAMES.get(job, ())
+    workers = PARALLEL_WORKERS.get(name, 4)
     if commands:
-        return ({**record, 'parallel_run': parallel_wrapper(job, commands)} if parallel
+        return ({**record, 'parallel_run': parallel_wrapper(job, commands, workers)} if parallel
                 else {**record, 'argv': commands})
     if parallel:
-        return {**record, 'parallel_run': parallel_wrapper(job, simple_commands(original[name]['run']))}
+        return {**record, 'parallel_run': parallel_wrapper(job, simple_commands(original[name]['run']), workers)}
     return record
 
 
