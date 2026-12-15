@@ -405,6 +405,21 @@ class ReaderSpeechTest(unittest.TestCase):
         finally:
             context.close()
 
+    def test_double_click_requires_speech_to_be_enabled(self):
+        context, page, posts, errors = self.open("txt", TEXT.encode(), "text/plain; charset=utf-8")
+        try:
+            button = page.locator(".reader-actions [data-speech-toggle]")
+            button.wait_for(timeout=10000)
+            page.locator(".reader-text-block").first.dblclick(position={"x": 16, "y": 10})
+            page.wait_for_timeout(300)
+            self.assertFalse(posts)
+            self.assertFalse(page.evaluate("() => CCRDSpeech.state().playing"))
+            self.assertTrue(page.locator("#speech-panel").is_hidden())
+            self.play(page, posts)
+            self.assertFalse(errors, errors)
+        finally:
+            context.close()
+
     def test_double_click_rebases_to_the_clicked_chapter_and_rejects_old_clip(self):
         context, page, posts, errors = self.open("txt", TEXT.encode(), "text/plain; charset=utf-8", inline=True)
         try:
@@ -721,7 +736,7 @@ class ReaderSpeechTest(unittest.TestCase):
         finally:
             context.close()
 
-    def test_double_click_takes_over_background_speech(self):
+    def test_double_click_requires_enabled_speech_before_background_takeover(self):
         context, page, posts, errors, frame = self.open("txt", TEXT.encode(), "text/plain; charset=utf-8", host=True)
         try:
             self.play(frame, posts)
@@ -730,8 +745,15 @@ class ReaderSpeechTest(unittest.TestCase):
             next_frame = page.wait_for_selector("iframe.reader-overlay:not(.reader-overlay-parked)").content_frame()
             next_frame.locator("[data-speech-toggle]").wait_for()
             next_frame.locator(".reader-text-block").first.dblclick(position={"x": 16, "y": 10})
-            wait(next_frame, "() => CCRDSpeech.state().playing", 5000)
+            next_frame.wait_for_timeout(300)
+            self.assertFalse(next_frame.evaluate("() => CCRDSpeech.state().playing"))
+            self.assertTrue(next_frame.locator("#speech-panel").is_hidden())
+            self.assertTrue(page.evaluate("() => !!__nav.backgroundReader"))
+            # Explicitly starting speech enables takeover; double-click then seeks it.
+            self.play(next_frame, posts)
             wait(page, "() => !__reader.isConnected && !__nav.backgroundReader", 5000)
+            next_frame.locator(".reader-text-block").first.dblclick(position={"x": 16, "y": 10})
+            wait(next_frame, "() => CCRDSpeech.state().playing", 5000)
             self.assertFalse(errors, errors)
         finally:
             context.close()
