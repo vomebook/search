@@ -483,7 +483,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         # Exercise the rendered action and its click-time enrichment. Stop at
         # navigation: OCR decoding/source integrity has separate Reader tests.
         result = self.page.evaluate(r'''() => {
-          cancelReaderWarmup();
+          readerIntentWarming.cancelReaderWarmup();
           const savedAssets=readerAssetController.state.assets, savedNavigate=navigateToReader;
           const record={Repo:'VoiceOfML/Test',Folder:['docs'],File:'scan.djvu',Extension:'DjVu'};
           const original=getRecordLink(record);
@@ -814,7 +814,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
 
     def test_reader_intent_preempts_a_stalled_hover_without_stale_cache(self):
         result = self.page.evaluate(r'''async () => {
-          cancelReaderWarmup();
+          readerIntentWarming.cancelReaderWarmup();
           const originalFetch=window.fetch, savedUrl=location.href;
           const calls=[], errors=[];
           const handler=event=>errors.push(String(event.reason));
@@ -841,7 +841,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             releaseBody({url:'https://source.test/stale'});
             await new Promise(resolve=>setTimeout(resolve,0));
             const stale=sessionStorage.getItem('reader-resolve:warm-hover');
-            const slot=Number(!!readerWarmupPending);
+            const slot=Number(!!readerIntentWarming.readerWarmupPending);
             calls[1].resolve({ok:true,json:async()=>({url:'https://source.test/click'})});
             await new Promise(resolve=>setTimeout(resolve,0));
             const cached=JSON.parse(sessionStorage.getItem('reader-resolve:warm-click') || 'null');
@@ -853,9 +853,9 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             await new Promise(resolve=>setTimeout(resolve,0));
             return {before,replaced,stale,slot,cached:cached?.url,keyboardReplaced,
               keyboard:JSON.parse(sessionStorage.getItem('reader-resolve:warm-keyboard') || 'null')?.url,
-              active:Number(!!readerWarmupPending),errors};
+              active:Number(!!readerIntentWarming.readerWarmupPending),errors};
           } finally {
-            cancelReaderWarmup();window.fetch=originalFetch;window.removeEventListener('unhandledrejection',handler);
+            readerIntentWarming.cancelReaderWarmup();window.fetch=originalFetch;window.removeEventListener('unhandledrejection',handler);
             hover.remove();click.remove();keyboard.remove();history.replaceState(null,'',savedUrl);
           }
         }''')
@@ -874,7 +874,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.route('**/api/reader-content?**', lambda route: route.fulfill(
             content_type='text/plain', body='Priority handoff document', headers={'Access-Control-Allow-Origin':'*'}))
         self.page.evaluate(r'''() => {
-          cancelReaderWarmup();
+          readerIntentWarming.cancelReaderWarmup();
           window.__priorityFetch=window.fetch;
           window.__priorityCalls=[];
           window.fetch=(url,options={})=>{
@@ -917,7 +917,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             self.page.evaluate('''() => {
               if(readerHost.overlay) { readerNavigation.dismiss();closeReaderOverlay(); }
               document.querySelector('#priority-reader-test')?.remove();
-              window.fetch=window.__priorityFetch;cancelReaderWarmup();
+              window.fetch=window.__priorityFetch;readerIntentWarming.cancelReaderWarmup();
             }''')
 
     def test_late_priority_metadata_never_disrupts_an_open_reader(self):
@@ -930,7 +930,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.route('**/api/reader-content?**', lambda route: route.fulfill(
             content_type='text/plain',body='Reader independent of delayed warmup',headers={'Access-Control-Allow-Origin':'*'}))
         self.page.evaluate(r'''() => {
-          cancelReaderWarmup();window.__lateOriginalFetch=fetch;window.__lateCalls=[];
+          readerIntentWarming.cancelReaderWarmup();window.__lateOriginalFetch=fetch;window.__lateCalls=[];
           window.fetch=(url,options={})=>{
             if(!String(url).includes('/api/reader-resolve?id='))return __lateOriginalFetch(url,options);
             return new Promise((resolve,reject)=>{
@@ -954,17 +954,17 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             text.wait_for(state='visible',timeout=12000)
             self.assertEqual(len(lookups),1)
             self.page.evaluate('''url=>__lateCalls[1].resolve({ok:true,json:async()=>({url,extension:'txt'})})''', source)
-            self.page.wait_for_function('!readerWarmupPending')
+            self.page.wait_for_function('!readerIntentWarming.readerWarmupPending')
             self.assertIn('Reader independent of delayed warmup',frame.locator('.reader-text').inner_text())
             self.assertEqual(len(lookups),1)
         finally:
             self.page.evaluate('''() => {
               if(readerHost.overlay){readerNavigation.dismiss();closeReaderOverlay();}
-              __lateButtons.forEach(button=>button.remove());window.fetch=__lateOriginalFetch;cancelReaderWarmup();
+              __lateButtons.forEach(button=>button.remove());window.fetch=__lateOriginalFetch;readerIntentWarming.cancelReaderWarmup();
             }''')
 
     def test_shell_is_warmed_without_pointer_intent_or_reader_execution(self):
-        self.page.wait_for_function('warmedReaderAssets.has("/search/static/reader.html")')
+        self.page.wait_for_function('readerIntentWarming.warmedReaderAssets.has("/search/static/reader.html")')
         # Under SW control the link follows the cached shell fetch.
         self.page.locator('link[rel="modulepreload"][href="/search/static/reader.js"]').wait_for(state='attached')
         self.assertEqual(self.page.locator('.reader-overlay').count(), 0)

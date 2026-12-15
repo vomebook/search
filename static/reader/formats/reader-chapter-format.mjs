@@ -65,6 +65,8 @@ export function createChapterProgress(chapters) {
 }
 
 /** @typedef {import("../../../typings/reader-chapter-format-strict").TocEntry} ChapterTocEntry */
+/** @typedef {import("../../../typings/reader-chapter-format-strict").Chapter} Chapter */
+/** @typedef {import("../../../typings/reader-chapter-format-strict").ChapterArticle} ChapterArticle */
 
 /** @param {unknown} entry @returns {entry is ChapterTocEntry} */
 function isChapterTocEntry(entry) {
@@ -96,6 +98,28 @@ export function createReaderChapterFormat(readerContext) {
     // scroll limit. Otherwise seeking near the end clamps to the same position.
     const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     return Math.max(0, Math.min(rect.height, marker - rect.top + remaining));
+  }
+
+  /** @param {string} path @param {string} manifestBase */
+  function chapterSearchIndexUrl(path, manifestBase) {
+    const resolved = readerContext.trustedChapterUrl(path, manifestBase);
+    if (!resolved) return "";
+    const target = new URL(resolved, location.href);
+    const bucketUrl = target.origin === "https://voiceofml-search.hf.space" &&
+      target.pathname === "/api/reader-bucket-resource"
+      ? target.pathname + target.search : resolved;
+    return readerContext.readerContentUrl(bucketUrl);
+  }
+
+  /** @param {import("../../../typings/reader-chapter-format-strict").ChapterManifest} manifest @param {string} manifestBase */
+  function configureChapterSearch(manifest, manifestBase) {
+    const searchIndex = manifest.search_index;
+    readerContext.chapterSearchConfiguration = isChapterSearchIndex(searchIndex)
+      ? {
+        chapters: manifest.chapters,
+        index: { ...searchIndex, url: chapterSearchIndexUrl(searchIndex.path, manifestBase) }
+      }
+      : null;
   }
 
   /** @param {Response | Promise<Response>} prepared */
@@ -155,25 +179,7 @@ export function createReaderChapterFormat(readerContext) {
     let chapterPreviousObserver = null;
     const chapterBudget = VoiceOfMLReaderSecurity.createByteBudget();
     if (!manifestBase) throw new Error("EPUB_INVALID_MANIFEST_PATH");
-    const searchIndex = manifest.search_index;
-    readerContext.chapterSearchConfiguration =
-      isChapterSearchIndex(searchIndex)
-        ? {
-          chapters: manifest.chapters,
-          index: {
-            ...searchIndex,
-            url: (() => {
-              const resolved = readerContext.trustedChapterUrl(searchIndex.path, manifestBase);
-              if (!resolved) return "";
-              const target = new URL(resolved, location.href);
-              const bucketUrl = target.origin === "https://voiceofml-search.hf.space" &&
-                target.pathname === "/api/reader-bucket-resource"
-                ? target.pathname + target.search : resolved;
-              return readerContext.readerContentUrl(bucketUrl);
-            })()
-          }
-          }
-        : null;
+    configureChapterSearch(manifest, manifestBase);
     /** @type {Map<string, string | null>} */
     const resolvedChapterUrls = new Map();
     /** @param {import("../../../typings/reader-chapter-format-strict").Chapter} chapter */
@@ -277,6 +283,25 @@ export function createReaderChapterFormat(readerContext) {
     const chapterTarget = (article, fragment) =>
       !fragment || article.id === fragment ? article :
         article.querySelector(`[id="${CSS.escape(fragment)}"], [name="${CSS.escape(fragment)}"]`);
+    /** @param {HTMLElement} article @param {Map<string, Element | null>} targets @param {number} batchThreshold */
+    function resolveChapterTocTargets(article, targets, batchThreshold) {
+      if (targets.size < batchThreshold) {
+        for (const fragment of targets.keys()) targets.set(fragment, chapterTarget(article, fragment));
+        return;
+      }
+      // Like the selector list, the first exact ID or name in document
+      // order wins, even when a name precedes a matching ID.
+      let remaining = targets.size;
+      for (const node of article.querySelectorAll("[id], [name]")) {
+        for (const value of [node.getAttribute("id"), node.getAttribute("name")]) {
+          if (value !== null && targets.get(value) === null) {
+            targets.set(value, node);
+            remaining--;
+          }
+        }
+        if (!remaining) break;
+      }
+    }
     /** @param {HTMLElement} article @param {ChapterTocEntry[]} entries */
     const bindChapterTocTargets = (article, entries) => {
       const batchThreshold = 16;
@@ -296,22 +321,7 @@ export function createReaderChapterFormat(readerContext) {
         else targets.set(fragment, null);
       }
       if (!targets.size) return;
-      if (targets.size < batchThreshold) {
-        for (const fragment of targets.keys()) targets.set(fragment, chapterTarget(article, fragment));
-      } else {
-        // Like the selector list, the first exact ID or name in document
-        // order wins, even when a name precedes a matching ID.
-        let remaining = targets.size;
-        for (const node of article.querySelectorAll("[id], [name]")) {
-          for (const value of [node.getAttribute("id"), node.getAttribute("name")]) {
-            if (value !== null && targets.get(value) === null) {
-              targets.set(value, node);
-              remaining--;
-            }
-          }
-          if (!remaining) break;
-        }
-      }
+      resolveChapterTocTargets(article, targets, batchThreshold);
       for (const [index, entry] of entries.entries()) {
         const target = targets.get(fragments[index] || "");
         if (target !== undefined) entry.target = target;
@@ -319,16 +329,22 @@ export function createReaderChapterFormat(readerContext) {
     };
     /** @param {string | null} value */
     const normalizeTocLabel = value => String(value || "").replace(/\s+/gu, "").toLowerCase();
+    /** @param {HTMLElement} article */
+    function countChapterAnchorIds(article) {
+      /** @type {Map<string, number>} */
+      const idCounts = new Map();
+      for (const node of article.querySelectorAll("[id], [name]"))
+        for (const id of new Set([node.id, node.getAttribute("name")]))
+          if (id) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+      return idCounts;
+    }
     // Old merged CHM bundles can contain missing or stale TOC fragments.
     // Repair only a unique exact label pointing to an unambiguous generated
     // page in the same chapter, and never replace a working explicit anchor.
     /** @param {HTMLElement} article @param {ChapterTocEntry[]} entries */
     const repairMergedChmToc = (article, entries) => {
       if (!entries.length) return;
-      const idCounts = new Map();
-      for (const node of article.querySelectorAll("[id], [name]"))
-        for (const id of new Set([node.id, node.getAttribute("name")]))
-          if (id) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+      const idCounts = countChapterAnchorIds(article);
       const missing = entries.filter(entry => {
         if (!normalizeTocLabel(entry.label)) return false;
         const fragment = decodeChapterFragment(entry.fragment);
@@ -392,19 +408,70 @@ export function createReaderChapterFormat(readerContext) {
       }
       if (byChapter) chapterTocIndex.set(current, byChapter);
     };
+    /** @param {Response} response */
+    function readChapterBytes(response) {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return VoiceOfMLReaderSecurity.readBytes(response, VoiceOfMLReaderSecurity.LIMITS.chapterBytes, chapterBudget);
+    }
+    /** @param {Element} element @param {string} url @param {string} base */
+    function rewriteChapterElementUrls(element, url, base) {
+      for (const name of ["src", "href", "poster", "xlink:href"]) {
+        if (!element.hasAttribute(name)) continue;
+        const value = element.getAttribute(name) || "";
+        if (name === "href" && element.localName === "a" &&
+            readerContext.trustedChapterReferenceUrl(value, url, base)) continue;
+        const resolved = resourceUrl(value, url);
+        if (resolved) element.setAttribute(name, resolved);
+        else if (!(name === "href" && value.startsWith("#"))) element.removeAttribute(name);
+      }
+      if (element.hasAttribute("srcset")) element.removeAttribute("srcset");
+    }
+    /** @param {number} count @param {NodeList} nodes @param {number} deadline */
+    function chapterWorkNeedsYield(count, nodes, deadline) {
+      return count % 256 === 0 && count < nodes.length && performance.now() >= deadline;
+    }
+    /** @param {Document} doc @param {number} index */
+    function createChapterArticle(doc, index) {
+      const article = /** @type {ChapterArticle} */ (document.createElement("article"));
+      article.className = "reader-markdown reader-epub-chapter";
+      article.dataset.chapter = String(index);
+      if (doc.body?.id) article.id = doc.body.id;
+      return article;
+    }
+    /** @param {HTMLImageElement} image @param {"high" | "low"} priority */
+    function prepareChapterImage(image, priority) {
+      image.loading = priority === "high" ? "eager" : "lazy";
+      image.fetchPriority = priority;
+      image.decoding = "async";
+    }
+    /** @param {ChapterArticle} article @param {Document} doc @param {AbortSignal} signal */
+    function insertChapterDocument(article, doc, signal) {
+      // The generated text index includes head text (e.g. the chapter title).
+      article._chapterSearchHead = doc.head ? document.importNode(doc.head, true) : null;
+      signal.throwIfAborted();
+      readerContext.assertReaderActive();
+      insertChapter(article);
+    }
+    /** @param {ChapterArticle} article @param {Chapter} chapter */
+    function finishChapterLoad(article, chapter) {
+      const toc = chapterTocEntries(chapter.index);
+      if ("source_path" in chapter && /(?:^|\/)chm-fallback\.html$/.test(String(chapter.source_path)))
+        repairMergedChmToc(article, toc);
+      bindChapterTocTargets(article, toc);
+      const next = chapterAt(chapter.index + 1);
+      if (next) ensureSentinel(next);
+      const previous = chapterAt(chapter.index - 1);
+      if (previous) ensureSentinel(previous, true);
+      scheduleChapterWindow();
+    }
     const chapterScheduler = VoiceOfMLReaderChapters.createChapterScheduler({
       create: async (index, signal, priority) => {
-        const chapter = /** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (chapterAt(index));
+        const chapter = /** @type {Chapter} */ (chapterAt(index));
         readerContext.assertReaderActive();
         const url = chapterUrl(chapter);
         if (!url) throw new Error("EPUB_INVALID_PATH");
         const result = await readerContext.fetchReaderUrl(url, { signal, priority }, {retryBucket:true});
-        if (!result.ok) throw new Error(`HTTP ${result.status}`);
-        const bytes = await VoiceOfMLReaderSecurity.readBytes(
-          result,
-          VoiceOfMLReaderSecurity.LIMITS.chapterBytes,
-          chapterBudget
-        );
+        const bytes = await readChapterBytes(result);
         let inserted = false;
         try {
           readerContext.assertReaderActive();
@@ -426,61 +493,32 @@ export function createReaderChapterFormat(readerContext) {
             deadline = performance.now() + 8;
           };
           for (const element of elements) {
-            for (const name of ["src", "href", "poster", "xlink:href"])
-              if (element.hasAttribute(name)) {
-                const value = element.getAttribute(name) || "";
-                if (name === "href" && element.localName === "a" &&
-                    readerContext.trustedChapterReferenceUrl(value, url, manifestBase)) continue;
-                const resolved = resourceUrl(value, url);
-                if (resolved) element.setAttribute(name, resolved);
-                else if (!(name === "href" && value.startsWith("#"))) element.removeAttribute(name);
-              }
-            if (element.hasAttribute("srcset")) element.removeAttribute("srcset");
-            if (++rewritten % 256 === 0 && rewritten < elements.length && performance.now() >= deadline)
-              await yieldChapterWork();
+            rewriteChapterElementUrls(element, url, manifestBase);
+            if (chapterWorkNeedsYield(++rewritten, elements, deadline)) await yieldChapterWork();
           }
           signal.throwIfAborted();
           readerContext.assertReaderActive();
-          const article = /** @type {HTMLElement & {_chapterSearchHead?: Node | null}} */ (document.createElement("article"));
-          article.className = "reader-markdown reader-epub-chapter";
-          article.dataset.chapter = String(chapter.index);
-          if (doc.body?.id) article.id = doc.body.id;
+          const article = createChapterArticle(doc, chapter.index);
           // The parser has already normalized and sanitized this HTML document.
           // Import nodes directly rather than serializing and parsing the body again.
           const children = doc.body?.childNodes;
           let imported = 0;
           if (children) for (const child of children) {
             article.appendChild(document.importNode(child, true));
-            if (++imported % 256 === 0 && imported < children.length && performance.now() >= deadline)
-              await yieldChapterWork();
+            if (chapterWorkNeedsYield(++imported, children, deadline)) await yieldChapterWork();
           }
           wrapEbookTables(article);
           const images = article.querySelectorAll("img");
           let prepared = 0;
           for (const image of images) {
-            image.loading = priority === "high" ? "eager" : "lazy";
-            image.fetchPriority = priority;
-            image.decoding = "async";
-            if (++prepared % 256 === 0 && prepared < images.length && performance.now() >= deadline)
-              await yieldChapterWork();
+            prepareChapterImage(image, priority);
+            if (chapterWorkNeedsYield(++prepared, images, deadline)) await yieldChapterWork();
           }
-          // The generated text index includes head text (e.g. the chapter title).
-          article._chapterSearchHead = doc.head ? document.importNode(doc.head, true) : null;
-          signal.throwIfAborted();
-          readerContext.assertReaderActive();
-          insertChapter(article);
+          insertChapterDocument(article, doc, signal);
           loaded.add(chapter.index);
           retainedBytes.set(chapter.index, bytes.byteLength);
           inserted = true;
-          const toc = chapterTocEntries(chapter.index);
-          if ("source_path" in chapter && /(?:^|\/)chm-fallback\.html$/.test(String(chapter.source_path)))
-            repairMergedChmToc(article, toc);
-          bindChapterTocTargets(article, toc);
-          const next = chapterAt(chapter.index + 1);
-          if (next) ensureSentinel(next);
-          const previous = chapterAt(chapter.index - 1);
-          if (previous) ensureSentinel(previous, true);
-          scheduleChapterWindow();
+          finishChapterLoad(article, chapter);
         } catch (error) {
           if (!inserted) chapterBudget.release(bytes.byteLength);
           throw error;
@@ -555,7 +593,8 @@ export function createReaderChapterFormat(readerContext) {
         scheduleChapterWindow();
       }
     };
-    frame.addEventListener("click", async (event) => {
+    /** @param {MouseEvent} event */
+    function chapterLinkClickTarget(event) {
       const link = /** @type {Element} */ (event.target).closest?.("a[href]");
       const article = /** @type {HTMLElement | null | undefined} */ (link?.closest(".reader-epub-chapter"));
       if (
@@ -566,7 +605,13 @@ export function createReaderChapterFormat(readerContext) {
         event.shiftKey ||
         event.altKey
       )
-        return;
+        return null;
+      return { link, article };
+    }
+    frame.addEventListener("click", async (event) => {
+      const target = chapterLinkClickTarget(event);
+      if (!target) return;
+      const { link, article } = target;
       const current = chapterAt(Number(article.dataset.chapter));
       const destination = readerContext.trustedChapterReferenceUrl(link.getAttribute("href"), chapterUrl(/** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (current)), manifestBase);
       const fragment = destination?.fragment || "";
@@ -777,14 +822,27 @@ export function createReaderChapterFormat(readerContext) {
     };
     trackOpeningSeek = trackOpeningJump;
     readerContext.chapterManifestLoader = chapterManifestLoader;
+    function selectOpeningChapter() {
+      const savedChapter = readerContext.readerRestorationEntry?.chapterIndex;
+      const hasSavedChapter = chapterIndexInRange(savedChapter, manifest.chapters.length);
+      const initialChapter = hasSavedChapter ? savedChapter - 1 : 0;
+      const initial = /** @type {Chapter} */ (manifest.chapters[initialChapter]);
+      chapterFocusIndex = initial.index;
+      if (initialChapter > 0) ensureSentinel(/** @type {Chapter} */ (manifest.chapters[initialChapter - 1]), true);
+      return { initial, hasSavedChapter };
+    }
+    function startChapterWindow() {
+      chapterWindowReady = true;
+      trackOpeningSeek = null;
+      cancelOpeningJump();
+      if (readerContext.isReaderGenerationCurrent("navigation", openingGeneration)) readerContext.chapterScrollAnchors.invalidate();
+      for (const row of frame.children)
+        if (row.classList.contains("reader-epub-chapter")) readerContext.chapterScrollAnchors.observe(row);
+      scheduleChapterWindow();
+    }
     setChapterToc();
     await readerContext.getInitialReaderRestoration();
-    const savedChapter = readerContext.readerRestorationEntry?.chapterIndex;
-    const hasSavedChapter = chapterIndexInRange(savedChapter, manifest.chapters.length);
-    const initialChapter = hasSavedChapter ? savedChapter - 1 : 0;
-    const initial = /** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (manifest.chapters[initialChapter]);
-    chapterFocusIndex = initial.index;
-    if (initialChapter > 0) ensureSentinel(/** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (manifest.chapters[initialChapter - 1]), true);
+    const { initial, hasSavedChapter } = selectOpeningChapter();
     try {
       const firstChapter = fetchChapter(initial).catch(async error => {
         // If an explicit destination is still resolving, give it the chance
@@ -800,13 +858,7 @@ export function createReaderChapterFormat(readerContext) {
         code: "READER_RESTORE"
       });
     }
-    chapterWindowReady = true;
-    trackOpeningSeek = null;
-    cancelOpeningJump();
-    if (readerContext.isReaderGenerationCurrent("navigation", openingGeneration)) readerContext.chapterScrollAnchors.invalidate();
-    for (const row of frame.children)
-      if (row.classList.contains("reader-epub-chapter")) readerContext.chapterScrollAnchors.observe(row);
-    scheduleChapterWindow();
+    startChapterWindow();
     readerContext.assertReaderActive();
     readerContext.markReaderContentReady();
     readerContext.status.textContent = `EPUB · ${manifest.chapters.length} 章`;
@@ -838,6 +890,25 @@ export function createReaderChapterFormat(readerContext) {
     return readChapterPosition()?.position ?? null;
   }
 
+  /** @param {ChapterArticle} chapter @param {import("../../../typings/reader-progress-strict").ProgressState} entry
+   * @param {number} generation @param {import("../../../typings/reader-chapter-format-strict").ChapterLoader} loader
+   * @param {number} [progressFraction] */
+  function scrollToChapterPosition(chapter, entry, generation, loader, progressFraction) {
+    const viewport = readerContext.viewport, last = entry.chapterIndex === loader.count;
+    releaseProgressEnd();
+    if (progressFraction === 0 && entry.chapterIndex === 1) viewport.scrollTop = 0;
+    else if (progressFraction === 1 && last) {
+      const limit = viewport.scrollHeight - viewport.clientHeight;
+      progressEnd = { generation, limit };
+      viewport.scrollTop = limit;
+    } else {
+      const rect = chapter.getBoundingClientRect(), marker = viewport.getBoundingClientRect().top + markerInset;
+      const offset = progressFraction === undefined ? Number(entry.chapterOffset) || 0
+        : chapterProgressHeight(rect, marker, last) * progressFraction;
+      viewport.scrollTop += rect.top - marker + offset;
+    }
+  }
+
   /** @param {import("../../../typings/reader-progress-strict").ProgressState} entry @param {number} generation
    * @param {number} [progressFraction] A transient slider target, never stored in a bookmark or history entry. */
   async function restoreChapterPosition(entry, generation, progressFraction) {
@@ -852,19 +923,7 @@ export function createReaderChapterFormat(readerContext) {
     try {
       const chapter = await loader(entry.chapterIndex);
       if (!chapter?.isConnected || !readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
-      const viewport = readerContext.viewport, last = entry.chapterIndex === loader.count;
-      releaseProgressEnd();
-      if (progressFraction === 0 && entry.chapterIndex === 1) viewport.scrollTop = 0;
-      else if (progressFraction === 1 && last) {
-        const limit = viewport.scrollHeight - viewport.clientHeight;
-        progressEnd = { generation, limit };
-        viewport.scrollTop = limit;
-      } else {
-        const rect = chapter.getBoundingClientRect(), marker = viewport.getBoundingClientRect().top + markerInset;
-        const offset = progressFraction === undefined ? Number(entry.chapterOffset) || 0
-          : chapterProgressHeight(rect, marker, last) * progressFraction;
-        viewport.scrollTop += rect.top - marker + offset;
-      }
+      scrollToChapterPosition(chapter, entry, generation, loader, progressFraction);
       readerContext.chapterScrollAnchors.remember();
       readerContext.syncHeadingLocation();
       readerContext.updateProgressTools();

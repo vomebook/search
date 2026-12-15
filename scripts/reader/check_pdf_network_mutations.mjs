@@ -28,37 +28,61 @@ const probes = [{name:"post-admission cancellation", test:backpressure, before:
   after:"  const stop = head.length;\n  let object;", diagnostic:"fake sparse tree in stream"},
 {name:"small-file fallback", test:hintContracts, hints:true, before:"!Number.isSafeInteger(total) || total < 8 * 1024 * 1024 ||",
   after:"!Number.isSafeInteger(total) || total < 0 ||", diagnostic:"small files must retain fallback"}];
-let killed = 0, survived = 0, errors = 0;
-for (const probe of probes) {
-  const pieces = (probe.hints ? hintsSource : probe.cache ? cacheSource : source).split(probe.before);
-  if (pieces.length !== 2) {
-    console.error(`${probe.name}: expected exactly one mutation target`);errors++;continue;
+const modules = {network: source, "range-cache": cacheSource, "range-hints": hintsSource};
+
+function localTest(probe) {
+  const imports = probe.hints ? ["range-hints"] : probe.test === contracts ? ["network", "range-cache"] : ["network"];
+  let test = probe.test;
+  for (const name of imports) {
+    const file = `reader-pdf-${name}.mjs`;
+    const imported = `../../../static/reader/pdf/${file}`;
+    if (test.split(imported).length !== 2) throw new Error(`expected exactly one ${file} import`);
+    test = test.replace(imported, `./${file}`);
   }
+  return test;
+}
+
+function runIsolatedProbe(probe, target, mutant) {
   const directory = mkdtempSync(join(tmpdir(), "reader-pdf-mutation-"));
   try {
-    const module = join(directory, "reader-pdf-network.mjs"), runner = join(directory, "test.mjs");
-    writeFileSync(module, probe.cache || probe.hints ? source : pieces.join(probe.after));
-    writeFileSync(join(directory, "reader-pdf-range-cache.mjs"), probe.cache ? pieces.join(probe.after) : cacheSource);
-    writeFileSync(join(directory, "reader-pdf-range-hints.mjs"), probe.hints ? pieces.join(probe.after) : hintsSource);
-    const imports = probe.hints ? ["range-hints"] : probe.test === contracts ? ["network", "range-cache"] : ["network"];
-    let test = probe.test;
-    for (const name of imports) {
-      const file = `reader-pdf-${name}.mjs`;
-      const imported = `../../../static/reader/pdf/${file}`;
-      if (test.split(imported).length !== 2) throw new Error(`expected exactly one ${file} import`);
-      test = test.replace(imported, `./${file}`);
+    for (const [name, content] of Object.entries(modules)) {
+      writeFileSync(join(directory, `reader-pdf-${name}.mjs`), name === target ? mutant : content);
     }
-    writeFileSync(runner, test);
-    const result = spawnSync(process.execPath, [runner], {encoding:"utf8", timeout:15000});
-    if (result.error || result.signal || result.status === null) {
-      errors++;console.error(`${probe.name}: execution failed or timed out`);continue;
-    }
-    if (result.status === 0) {survived++;console.error(`${probe.name} mutant survived`);continue;}
-    if (!(result.stderr || "").includes(probe.diagnostic)) {
-      errors++;console.error(`${probe.name}: unexpected failure, not a killed mutant`);continue;
-    }
-    killed++;
-  } finally { rmSync(directory,{recursive:true,force:true}); }
+    const runner = join(directory, "test.mjs");
+    writeFileSync(runner, localTest(probe));
+    return spawnSync(process.execPath, [runner], {encoding:"utf8", timeout:15000});
+  } finally {
+    rmSync(directory,{recursive:true,force:true});
+  }
 }
-console.log(JSON.stringify({scope:"targeted PDF network safety mutations",total:probes.length,killed,survived,errors}));
-if (killed !== probes.length || survived || errors) process.exitCode = 1;
+
+function classifyProbe(probe, result) {
+  if (result.error || result.signal || result.status === null) {
+    console.error(`${probe.name}: execution failed or timed out`);
+    return "errors";
+  }
+  if (result.status === 0) {
+    console.error(`${probe.name} mutant survived`);
+    return "survived";
+  }
+  if (!(result.stderr || "").includes(probe.diagnostic)) {
+    console.error(`${probe.name}: unexpected failure, not a killed mutant`);
+    return "errors";
+  }
+  return "killed";
+}
+
+function checkProbe(probe) {
+  const target = probe.hints ? "range-hints" : probe.cache ? "range-cache" : "network";
+  const pieces = modules[target].split(probe.before);
+  if (pieces.length !== 2) {
+    console.error(`${probe.name}: expected exactly one mutation target`);
+    return "errors";
+  }
+  return classifyProbe(probe, runIsolatedProbe(probe, target, pieces.join(probe.after)));
+}
+
+const counts = {killed: 0, survived: 0, errors: 0};
+for (const probe of probes) counts[checkProbe(probe)]++;
+console.log(JSON.stringify({scope:"targeted PDF network safety mutations",total:probes.length,...counts}));
+if (counts.killed !== probes.length || counts.survived || counts.errors) process.exitCode = 1;

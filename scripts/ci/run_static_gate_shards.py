@@ -22,34 +22,51 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
-def validate(module_name, groups):
-    """Validate before starting workers; also usable by isolated fixture tests."""
+def frozen_ids(module_name, groups):
     if not isinstance(groups, list) or len(groups) != 3 or any(not isinstance(g, list) or not g for g in groups):
         raise ValueError('expected three nonempty ID lists')
     frozen = [x for group in groups for x in group]
     if any(not isinstance(x, str) or not x.startswith(module_name + '.') for x in frozen) or len(set(frozen)) != len(frozen):
         raise ValueError('invalid or duplicate IDs')
-    module = importlib.import_module(module_name)
-    if any(hasattr(module, n) for n in ('load_tests', 'setUpModule', 'tearDownModule')):
-        raise ValueError('module hooks unsupported')
-    loader = unittest.TestLoader()
+    return frozen
+
+
+def suite_cases(item):
+    if type(item) is unittest.TestSuite:
+        for child in item:
+            yield from suite_cases(child)
+    else:
+        yield item
+
+
+def loaded_case_class(loader, module, frozen):
     suite = loader.loadTestsFromModule(module)
     if loader.errors:
         raise ValueError(str(loader.errors))
     ids, classes = [], set()
-    def visit(item):
-        if type(item) is unittest.TestSuite:
-            for child in item:
-                visit(child)
-        elif isinstance(item, unittest.TestSuite) or not isinstance(item, unittest.TestCase):
+    for case in suite_cases(suite):
+        if isinstance(case, unittest.TestSuite) or not isinstance(case, unittest.TestCase):
             raise ValueError('unsupported suite or case')
-        else:
-            classes.add(type(item))
-            ids.append(item.id())
-    visit(suite)
+        classes.add(type(case))
+        ids.append(case.id())
     if len(classes) != 1 or len(ids) != len(set(ids)) or set(ids) != set(frozen):
         raise ValueError('case class or ID mismatch')
-    cls = next(iter(classes))
+    return next(iter(classes))
+
+
+def validate(module_name, groups):
+    """Validate before starting workers; also usable by isolated fixture tests."""
+    frozen = frozen_ids(module_name, groups)
+    module = importlib.import_module(module_name)
+    if any(hasattr(module, n) for n in ('load_tests', 'setUpModule', 'tearDownModule')):
+        raise ValueError('module hooks unsupported')
+    loader = unittest.TestLoader()
+    cls = loaded_case_class(loader, module, frozen)
+    validate_case_class(cls, module_name)
+    validate_names(loader, frozen, cls)
+
+
+def validate_case_class(cls, module_name):
     if cls.__module__ != module_name:
         raise ValueError('foreign case class')
     # Check all custom bases, including mixins after TestCase in the MRO.
@@ -61,19 +78,17 @@ def validate(module_name, groups):
             continue
         if any(n in base.__dict__ for n in hooks):
             raise ValueError('custom case or class hook unsupported')
+
+
+def validate_names(loader, frozen, cls):
     # Validate each fully qualified name using the same loader used by workers.
     for name in frozen:
         loaded = loader.loadTestsFromName(name)
         found = []
-        def collect(item):
-            if type(item) is unittest.TestSuite:
-                for child in item:
-                    collect(child)
-            elif type(item) is cls:
-                found.append(item.id())
-            else:
+        for case in suite_cases(loaded):
+            if type(case) is not cls:
                 raise ValueError('name resolves to unsupported object')
-        collect(loaded)
+            found.append(case.id())
         if found != [name] or loader.errors:
             raise ValueError('name does not resolve uniquely: ' + name)
 
@@ -118,7 +133,15 @@ def check_result(path, group, allowed_skips):
         ids = data.get(key)
         if not isinstance(ids, list) or any(not isinstance(x, str) for x in ids) or sorted(ids) != sorted(group):
             raise ValueError('invalid ' + key)
-    skips = data.get('skips')
+    check_skips(data.get('skips'), group, allowed_skips)
+    for key in ('failures', 'errors', 'expectedFailures', 'unexpectedSuccess'):
+        if type(data.get(key)) is not int or data[key] != 0:
+            raise ValueError('invalid ' + key)
+    if data.get('wasSuccessful') is not True:
+        raise ValueError('unsuccessful result')
+
+
+def check_skips(skips, group, allowed_skips):
     if not isinstance(skips, list):
         raise ValueError('invalid skips')
     seen = set()
@@ -130,11 +153,93 @@ def check_result(path, group, allowed_skips):
                 or skip['reason'] != allowed_skips[skip['id']]):
             raise ValueError('invalid skips')
         seen.add(skip['id'])
-    for key in ('failures', 'errors', 'expectedFailures', 'unexpectedSuccess'):
-        if type(data.get(key)) is not int or data[key] != 0:
-            raise ValueError('invalid ' + key)
-    if data.get('wasSuccessful') is not True:
-        raise ValueError('unsuccessful result')
+
+
+def launch_shard(tmp, groups, index):
+    out = open(pathlib.Path(tmp) / f'{index}.out', 'w+')
+    try:
+        err = open(pathlib.Path(tmp) / f'{index}.err', 'w+')
+    except BaseException:
+        out.close()
+        raise
+    result_path = str(pathlib.Path(tmp) / f'{index}.json')
+    try:
+        module = groups[index][0].rsplit('.', 2)[0]
+        process = subprocess.Popen([sys.executable, '-B', str(ROOT / 'scripts/ci/run_static_gate_shards.py'),  # noqa: S603 - fixed interpreter and validated test IDs
+                                    '--worker', module, json.dumps(groups), str(index), result_path],
+                                   stdout=out, stderr=err, start_new_session=True, env=os.environ.copy())
+    except BaseException:
+        out.close()
+        err.close()
+        raise
+    return process, out, err, result_path, time.monotonic()
+
+
+def check_finished_shards(processes, finished, groups, allowed_skips, note):
+    for i, (process, _, _, result_path, _) in enumerate(processes):
+        if i in finished:
+            continue
+        # WNOWAIT keeps the leader PID reserved until group cleanup.
+        info = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        if info is None:
+            continue
+        finished.add(i)
+        if info.si_code != os.CLD_EXITED or info.si_status != 0:
+            note(f'shard {i + 1} exited abnormally: {info.si_status}')
+            continue
+        try:
+            check_result(result_path, groups[i], allowed_skips)
+        except (OSError, ValueError, TypeError) as exc:
+            note(f'shard {i + 1} invalid result: {exc}')
+
+
+def wait_for_shards(processes, groups, allowed_skips, deadline, interrupted, note, failed):
+    finished = set()
+    while not failed() and len(finished) < len(processes):
+        check_finished_shards(processes, finished, groups, allowed_skips, note)
+        if interrupted:
+            note(f'interrupted by signal {interrupted[0]}')
+        if time.monotonic() > deadline:
+            note('timeout')
+        if not failed() and len(finished) < len(processes):
+            time.sleep(0.05)
+
+
+def signal_shards(processes, note):
+    # Never reap before signalling: even a zombie reserves the leader PID,
+    # preventing a recycled PGID from identifying an unrelated group.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for process, _, _, _, _ in processes:
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                pass
+            except Exception as exc:
+                note(f'cleanup signal failed for {process.pid}: {exc}')
+        if sig == signal.SIGTERM and processes:
+            time.sleep(0.2)
+
+
+def collect_output(processes, note):
+    for i, (process, out, err, _, start) in enumerate(processes):
+        try:
+            process.wait()
+        except Exception as exc:
+            note(f'wait failed for {process.pid}: {exc}')
+        try:
+            print(f'\n=== shard {i + 1}: exit {process.returncode}, elapsed {time.monotonic()-start:.2f}s ===', flush=True)
+            for stream, dest in ((out, sys.stdout), (err, sys.stderr)):
+                stream.seek(0)
+                while chunk := stream.read(65536):
+                    print(chunk, file=dest, end='', flush=True)
+        except Exception as exc:
+            note(f'output failed for {process.pid}: {exc}')
+        finally:
+            for stream in (out, err):
+                try:
+                    stream.close()
+                except Exception as exc:
+                    note(f'close failed: {exc}')
 
 
 def run_groups(groups, timeout=1800, allowed_skips=None):
@@ -154,83 +259,16 @@ def run_groups(groups, timeout=1800, allowed_skips=None):
             old[sig] = signal.signal(sig, handle)
         with tempfile.TemporaryDirectory(prefix='static-shards-') as tmp:
             try:
-                for i, group in enumerate(groups):
+                for i in range(len(groups)):
                     if interrupted:
                         note(f'interrupted by signal {interrupted[0]}')
                         break
-                    out = open(pathlib.Path(tmp) / f'{i}.out', 'w+')
-                    try:
-                        err = open(pathlib.Path(tmp) / f'{i}.err', 'w+')
-                    except BaseException:
-                        out.close()
-                        raise
-                    result_path = str(pathlib.Path(tmp) / f'{i}.json')
-                    try:
-                        module = group[0].rsplit('.', 2)[0]
-                        p = subprocess.Popen([sys.executable, '-B', str(ROOT / 'scripts/ci/run_static_gate_shards.py'),  # noqa: S603 - fixed interpreter and validated test IDs
-                                              '--worker', module, json.dumps(groups), str(i), result_path],
-                                             stdout=out, stderr=err, start_new_session=True, env=os.environ.copy())
-                    except BaseException:
-                        out.close(); err.close()
-                        raise
-                    processes.append((p, out, err, result_path, time.monotonic()))
-                finished = set()
-                while not failure and len(finished) < len(processes):
-                    for i, (p, _, _, result_path, _) in enumerate(processes):
-                        if i in finished:
-                            continue
-                        # WNOWAIT keeps the leader PID reserved until group cleanup.
-                        info = os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-                        if info is not None:
-                            finished.add(i)
-                            if info.si_code != os.CLD_EXITED or info.si_status != 0:
-                                note(f'shard {i + 1} exited abnormally: {info.si_status}')
-                            else:
-                                try:
-                                    check_result(result_path, groups[i], allowed_skips)
-                                except (OSError, ValueError, TypeError) as exc:
-                                    note(f'shard {i + 1} invalid result: {exc}')
-                    if interrupted:
-                        note(f'interrupted by signal {interrupted[0]}')
-                    if time.monotonic() - started > timeout:
-                        note('timeout')
-                    if not failure and len(finished) < len(processes):
-                        time.sleep(0.05)
+                    processes.append(launch_shard(tmp, groups, i))
+                wait_for_shards(processes, groups, allowed_skips, started + timeout, interrupted, note,
+                                lambda: failure is not None)
             finally:
-                # Never reap before signalling: even a zombie reserves the leader PID,
-                # preventing a recycled PGID from identifying an unrelated group.
-                for sig in (signal.SIGTERM, signal.SIGKILL):
-                    for p, _, _, _, _ in processes:
-                        try:
-                            os.killpg(p.pid, sig)
-                        except ProcessLookupError:
-                            pass
-                        except Exception as exc:
-                            note(f'cleanup signal failed for {p.pid}: {exc}')
-                    if sig == signal.SIGTERM and processes:
-                        time.sleep(0.2)
-                for i, (p, out, err, _, start) in enumerate(processes):
-                    try:
-                        p.wait()
-                    except Exception as exc:
-                        note(f'wait failed for {p.pid}: {exc}')
-                    try:
-                        print(f'\n=== shard {i + 1}: exit {p.returncode}, elapsed {time.monotonic()-start:.2f}s ===', flush=True)
-                        for f, dest in ((out, sys.stdout), (err, sys.stderr)):
-                            f.seek(0)
-                            while True:
-                                chunk = f.read(65536)
-                                if not chunk:
-                                    break
-                                print(chunk, file=dest, end='', flush=True)
-                    except Exception as exc:
-                        note(f'output failed for {p.pid}: {exc}')
-                    finally:
-                        for f in (out, err):
-                            try:
-                                f.close()
-                            except Exception as exc:
-                                note(f'close failed: {exc}')
+                signal_shards(processes, note)
+                collect_output(processes, note)
             if interrupted:
                 note(f'interrupted by signal {interrupted[0]}')
             return 1 if failure else 0

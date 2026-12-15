@@ -109,8 +109,30 @@ assertCode(reader, 'await restoreInitialPosition(entry, generation)')
 assertCode(reader, 'const restored = await formatAdapters.active?.restore(entry, generation)')
 assertCode(reader, 'if (!restored && isReaderGenerationCurrent("navigation", generation)) throw Object.assign(new Error("阅读位置恢复失败，原进度已保留，请重试加载。"), { code: "READER_RESTORE" })')
 assert.match(reader, /const restorationPromise = loadReaderRestoration\(\)/)
-assert.match(reader, /await renderer\.render\(prepared\)[\s\S]*?const lookup = restorationPromise\.then[\s\S]*?await awaitReader\(Promise\.race/)
-assert.match(reader, /if \(history\) await restore\(history\.entry\)[\s\S]*?setReaderPhase\("ready"\)[\s\S]*?awaitReader\(lookup\)\.then/)
+assertCode(reader, `await renderer.render(prepared);
+  } catch (error) {
+    assertReaderActive();
+    pagedImageFallback = activateOriginalImageFallback(error, prepareResources);
+    await renderImageDocument(await loadImageDocument(downloadUrl));
+  }
+  assertReaderActive();
+  markReaderContentReady();
+  await finishStartupRestoration(restorationPromise, generation, pagedImageFallback);`)
+assertCode(reader, `async function finishStartupRestoration(restorationPromise, generation, pagedImageFallback) {
+  const lookup = restorationPromise.then(entry => ({ entry }));
+  const history = pagedImageFallback ? null : await awaitReader(Promise.race([
+    lookup, waitForReader(150).then(() => null)
+  ]));
+  if (history) await restoreStartupEntry(history.entry, generation);
+  if (!setReaderPhase("ready")) return;
+  if (history) enableSaving();
+  else if (pagedImageFallback) updateDocumentState({ restorationReady: false });`)
+assertCode(reader, `void awaitReader(lookup).then(async ({ entry }) => {
+  await restoreStartupEntry(entry, generation);
+  enableSaving();
+}).catch(error => {
+  if (!readerAbortController.signal.aborted) reportNavigationError(error, generation);
+});`)
 assert.doesNotMatch(reader, /Promise\.all\(\[loadReaderRestoration\(\)/)
 assert.strictEqual((reader.match(/function loadPdfDocument\(/g) || []).length, 1)
 for (const renderer of ['renderImageDocument', 'renderMedia']) assert.strictEqual((reader.match(new RegExp(`function ${renderer}\\s*\\(`,'g')) || []).length, 1)
@@ -159,8 +181,10 @@ assert.doesNotMatch(css, /\.foliate-continuous/)
 const vm = require('vm')
 const priorityFunctions = reader.match(/function pdfPagePriority\(shell\) \{[\s\S]*?\n\}(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*)+function normalizePdfPriority\(priority\) \{[\s\S]*?\n\}/)
 assert.ok(priorityFunctions, 'PDF page priority functions')
+const priorityHelper = reader.match(/function pdfPageIntersectsViewport\([^)]*\) \{[\s\S]*?\n\}/)
+assert.ok(priorityHelper, 'PDF page viewport helper')
 const priorityContext = { viewport: { getBoundingClientRect: () => ({ top: 0, bottom: 100 }) }, PDF_PREFETCH_MARGIN: 2400 }
-vm.runInNewContext(priorityFunctions[0], priorityContext)
+vm.runInNewContext(priorityHelper[0] + '\n' + priorityFunctions[0], priorityContext)
 for (const [top, bottom, expected] of [[10, 90, 3], [70, 160, 2], [110, 190, 1], [2600, 2800, 0]])
   assert.strictEqual(priorityContext.pdfPagePriority({ getBoundingClientRect: () => ({ top, bottom }) }), expected)
 assert.strictEqual(priorityContext.normalizePdfPriority(true), 3)

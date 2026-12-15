@@ -207,20 +207,23 @@ const PRECACHE_URLS = [
 ];
 const READER_RUNTIME_PATHS = new Set(VoiceOfMLReaderResources.runtimePaths("/search/static/"));
 const READER_SHELL_ASSETS = VoiceOfMLReaderResources.shellAssets("/search/static/");
-if (READER_SHELL_INTEGRITY === "development") {
-  // The production Search app bundles these classic scripts.
-  PRECACHE_URLS.push(...VoiceOfMLReaderResources.searchHostFiles.map(file => "/search/static/" + file));
-  // The production Reader entry bundles these static imports.
-  READER_SHELL_ASSETS.push("/search/static/reader/reader-components.mjs",
-    ...VoiceOfMLReaderResources.readerComponentFiles.map(file => "/search/static/" + file));
+function addReaderPrecacheUrls() {
+  if (READER_SHELL_INTEGRITY === "development") {
+    // The production Search app bundles these classic scripts.
+    PRECACHE_URLS.push(...VoiceOfMLReaderResources.searchHostFiles.map(file => "/search/static/" + file));
+    // The production Reader entry bundles these static imports.
+    READER_SHELL_ASSETS.push("/search/static/reader/reader-components.mjs",
+      ...VoiceOfMLReaderResources.readerComponentFiles.map(file => "/search/static/" + file));
+  }
+  for (const url of READER_SHELL_ASSETS) if (!PRECACHE_URLS.includes(url)) PRECACHE_URLS.push(url);
+  // Keep the chapter search graph across updates without warming or importing
+  // these lazy modules when a document opens.
+  if (READER_SHELL_INTEGRITY !== "development") for (const url of READER_RUNTIME_PATHS) {
+    if (/\/reader\/search\/(?:workers\/)?reader-chapter-search(?:[.-]).*\.mjs$/.test(url) && !PRECACHE_URLS.includes(url))
+      PRECACHE_URLS.push(url);
+  }
 }
-for (const url of READER_SHELL_ASSETS) if (!PRECACHE_URLS.includes(url)) PRECACHE_URLS.push(url);
-// Keep the chapter search graph across updates without warming or importing
-// these lazy modules when a document opens.
-if (READER_SHELL_INTEGRITY !== "development") for (const url of READER_RUNTIME_PATHS) {
-  if (/\/reader\/search\/(?:workers\/)?reader-chapter-search(?:[.-]).*\.mjs$/.test(url) && !PRECACHE_URLS.includes(url))
-    PRECACHE_URLS.push(url);
-}
+addReaderPrecacheUrls();
 
 readerWorkerScope.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -288,6 +291,11 @@ readerWorkerScope.addEventListener("fetch", (event) => {
       error => retained().then(cached => { if (cached) return cached; throw error; })));
     return;
   }
+  handleCacheFetch(event, url);
+});
+
+/** @param {FetchEvent} event @param {URL} url */
+function handleCacheFetch(event, url) {
   const readerShell = url.pathname === "/search/static/reader.html";
   const searchNavigation = event.request.mode === "navigate" && ["/search/", "/search/index.html"].includes(url.pathname);
   // Catalog HTML and its manifest/sitemap must not inherit the SPA shell cache.
@@ -296,6 +304,11 @@ readerWorkerScope.addEventListener("fetch", (event) => {
   const generatedData = url.pathname.startsWith("/search/data/");
   const networkFirst = !readerShell && (searchNavigation || generatedData || READER_RUNTIME_PATHS.has(url.pathname));
   const cacheKey = readerShell ? "/search/static/reader.html" : searchNavigation ? "/search/" : event.request;
+  respondWithCacheStrategy(event, url, networkFirst, cacheKey);
+}
+
+/** @param {FetchEvent} event @param {URL} url @param {boolean} networkFirst @param {Request | string} cacheKey */
+function respondWithCacheStrategy(event, url, networkFirst, cacheKey) {
   const immutable = isImmutableAssetPath(url.pathname);
   // Assign order before any asynchronous work, using the actual normalized key.
   const mutableKey = new URL(typeof cacheKey === "string" ? cacheKey : cacheKey.url, self.location.origin).href;
@@ -346,4 +359,4 @@ readerWorkerScope.addEventListener("fetch", (event) => {
     if (!response) throw new TypeError("Network unavailable and no cached response");
     return response;
   }));
-});
+}

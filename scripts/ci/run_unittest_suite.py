@@ -47,7 +47,7 @@ class RecordingResult(unittest.TextTestResult):
         self.stopped[test.id()] += 1
 
 
-def run(selection, required, stream=None):
+def discover(selection, required):
     if not selection or len(set(selection)) != len(selection):
         raise SuiteError('expected unique nonempty selectors')
     if len(set(required)) != len(required):
@@ -71,8 +71,10 @@ def run(selection, required, stream=None):
     if missing:
         raise SuiteError(f'missing required test IDs: {missing}')
 
-    suite = unittest.TestSuite(groups)
-    result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=RecordingResult).run(suite)
+    return unittest.TestSuite(groups), discovered
+
+
+def verify_completion(result, discovered):
     if (not result.wasSuccessful() or result.skipped or result.expectedFailures or result.unexpectedSuccesses
             or result.testsRun != len(discovered)):
         raise SuiteError('test failure, skip, expected failure, or incomplete run')
@@ -81,6 +83,12 @@ def run(selection, required, stream=None):
         if observed != discovered:
             raise SuiteError(f'{label} test IDs differ: missing={list((discovered - observed).elements())}, '
                              f'extra={list((observed - discovered).elements())}')
+
+
+def run(selection, required, stream=None):
+    suite, discovered = discover(selection, required)
+    result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=RecordingResult).run(suite)
+    verify_completion(result, discovered)
     return len(discovered)
 
 

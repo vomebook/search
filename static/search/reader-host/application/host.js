@@ -50,6 +50,16 @@
         return readerUrl.href;
       } catch (_) { return rawUrl; }
     }
+    /** @param {ReaderReturnPosition | null} saved */
+    function restoreOverlayScroll(saved) {
+      if (saved && snapshot && deps.snapshotChanged(snapshot, saved.viewKey)) {
+        position.setScroll(null);
+        deps.restoreSnapshot(saved.viewKey);
+        position.setScroll({ ...saved, route: location.href });
+      }
+      deps.restoreScroll();
+      snapshot = null;
+    }
     function closeReaderOverlay(restoreFocus = true, restoreScroll = true) {
       if (deps.hashRoute) { restoreFocus = restoreFocus !== false; restoreScroll = restoreScroll !== false; }
       if (!overlay) return false;
@@ -60,15 +70,7 @@
       const returnFocus = navigation.unmount();
       if (overlay) return true;
       const saved = position.scroll;
-      if (restoreScroll) {
-        if (saved && snapshot && deps.snapshotChanged(snapshot, saved.viewKey)) {
-          position.setScroll(null);
-          deps.restoreSnapshot(saved.viewKey);
-          position.setScroll({ ...saved, route: location.href });
-        }
-        deps.restoreScroll();
-        snapshot = null;
-      }
+      if (restoreScroll) restoreOverlayScroll(saved);
       if (restoreFocus) {
         if (saved?.resultFocus) position.restoreFocus(saved);
         else if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
@@ -114,42 +116,56 @@
         deps.openOverlay(url, false);
       } catch (_) {}
     }
+    /** @param {URL} target */
+    function isReaderReturnTarget(target) {
+      return target.origin === location.origin && !target.username && !target.password &&
+        (deps.hashRoute || target.pathname.split("/").filter(Boolean).length <= 1) &&
+        (!deps.hashRoute || ["/search/", "/search/index.html"].includes(target.pathname));
+    }
+    /** @param {string} fallback */
+    function resolveReaderCloseUrl(fallback) {
+      try {
+        const current = new URL(navigation.readerUrl || /** @type {HTMLIFrameElement} */ (overlay).src, location.origin);
+        // The actual prior entry wins over a stale iframe return hint.
+        const state = history.state;
+        const share = new URL(current.href);
+        share.searchParams.delete("nav"); share.searchParams.delete("return");
+        const prior = navigation.reusedMount && state?.voiceReaderOverlay && state.readerUrl === current.href && share.href === location.href ? state.searchUrl : null;
+        const target = new URL(prior || current.searchParams.get("return") || fallback, location.origin);
+        if (isReaderReturnTarget(target)) return target.href;
+        if (deps.hashRoute) return new URL("/search/", location.origin).href;
+      } catch (_) {}
+      return fallback;
+    }
+    /** @param {ReaderHostMessage['data']} message */
+    function closeFromReader(message) {
+      if (closing) return;
+      navigation.persistProgress(message.progress);
+      closing = true;
+      navigation.dismiss();
+      const returnUrl = resolveReaderCloseUrl(deps.hashRoute ? "/search/" : "/");
+      if (!history.state?.voiceReaderOverlay) {
+        const returnFocus = navigation.returnFocus;
+        history.replaceState(history.state, "", returnUrl);
+        deps.reconcile();
+        if (deps.hashRoute && returnFocus && returnFocus.isConnected) returnFocus.focus();
+        return;
+      }
+      const previous = overlay, owner = revision;
+      history.back();
+      // A delayed Back still owns its Reader entry for Forward. Reopening the
+      // parked iframe advances the revision for the next close.
+      setTimeout(() => {
+        if (!closing || overlay !== previous || revision !== owner) return;
+        navigation.showCloseRecovery(returnUrl);
+      }, 1000);
+    }
     /** @param {ReaderHostMessage} event */
     function handleReaderMessage(event) {
       if (!navigation.accepts(/** @type {MessageEvent} */ (event))) return;
       const message = event.data || {};
       if (message.type === "voice-reader-close") {
-        if (closing) return;
-        navigation.persistProgress(message.progress);
-        closing = true;
-        navigation.dismiss();
-        let returnUrl = deps.hashRoute ? "/search/" : "/";
-        try {
-          const current = new URL(navigation.readerUrl || /** @type {HTMLIFrameElement} */ (overlay).src, location.origin);
-          // The actual prior entry wins over a stale iframe return hint.
-          const state = history.state;
-          const share = new URL(current.href);
-          share.searchParams.delete("nav"); share.searchParams.delete("return");
-          const prior = navigation.reusedMount && state?.voiceReaderOverlay && state.readerUrl === current.href && share.href === location.href ? state.searchUrl : null;
-          const target = new URL(prior || current.searchParams.get("return") || returnUrl, location.origin);
-          if (target.origin === location.origin && !target.username && !target.password && (deps.hashRoute || target.pathname.split("/").filter(Boolean).length <= 1) && (!deps.hashRoute || ["/search/", "/search/index.html"].includes(target.pathname))) returnUrl = target.href;
-          else if (deps.hashRoute) returnUrl = new URL("/search/", location.origin).href;
-        } catch (_) {}
-        if (!history.state?.voiceReaderOverlay) {
-          const returnFocus = navigation.returnFocus;
-          history.replaceState(history.state, "", returnUrl);
-          deps.reconcile();
-          if (deps.hashRoute && returnFocus && returnFocus.isConnected) returnFocus.focus();
-          return;
-        }
-        const previous = overlay, owner = revision;
-        history.back();
-        // A delayed Back still owns its Reader entry for Forward, but not a
-        // later close of the same iframe after it was parked and reopened.
-        setTimeout(() => {
-          if (!closing || overlay !== previous || revision !== owner) return;
-          navigation.showCloseRecovery(returnUrl);
-        }, 1000);
+        closeFromReader(message);
         return;
       }
       if (message.type === "voice-reader-theme") {
@@ -162,7 +178,10 @@
         try { overlay = navigation.replace(/** @type {string} */ (message.url), /** @type {object} */ (position.scroll)); } catch (_) {}
         return;
       }
-      if (message.type !== "voice-reader-navigate") return;
+      if (message.type === "voice-reader-navigate") navigateFromReader(message);
+    }
+    /** @param {ReaderHostMessage['data']} message */
+    function navigateFromReader(message) {
       try {
         const target = new URL(/** @type {string} */ (message.url), location.origin);
         if (target.origin !== location.origin || (deps.hashRoute ? target.pathname !== "/search/" : target.pathname.split("/").filter(Boolean).length !== 1)) return;

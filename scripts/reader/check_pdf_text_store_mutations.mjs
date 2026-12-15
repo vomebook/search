@@ -53,25 +53,48 @@ function validTap(text,target,passing,diagnostic){
   const active=results.filter(line=>!/# SKIP(?: |$)/.test(line));
   const skipped=results.length-active.length;
   const summary={tests:results.length,pass:passing?1:0,fail:passing?0:1,skipped,cancelled:0,todo:0,suites:0};
-  const start=lines.indexOf(`not ok 1 - ${target}`);
-  const end=lines.findIndex((line,i)=>i>start && (/^# Subtest: /.test(line)||/^1\.\.\d+$/.test(line)));
-  const failure=lines.slice(start,end<0?undefined:end).join('\n');
-  return lines[0]==='TAP version 13' && active.length===1 && active[0]===`${passing?'ok':'not ok'} 1 - ${target}` &&
-    lines.filter(line=>line===`# Subtest: ${target}`).length===1 &&
-    lines.filter(line=>/^# Subtest: /.test(line)).length===results.length &&
-    lines.filter(line=>/^1\.\.\d+$/.test(line)).length===1 && lines.includes(`1..${results.length}`) &&
-    Object.entries(summary).every(([k,v])=>lines.filter(line=>line.startsWith(`# ${k} `)).length===1 && lines.includes(`# ${k} ${v}`)) &&
-    (passing || ((failure.includes(`  error: '${diagnostic}'`) || failure.includes(`  error: |-\n    ${diagnostic}\n`)) && /^  code: 'ERR_ASSERTION'$/m.test(failure) && /^  name: 'AssertionError'$/m.test(failure)));
+  return lines[0] === 'TAP version 13' && active.length === 1 && active[0] === `${passing ? 'ok' : 'not ok'} 1 - ${target}` &&
+    lines.filter(line => line === `# Subtest: ${target}`).length === 1 && hasExpectedTapPlan(lines, summary) &&
+    (passing || hasExpectedAssertion(lines, target, diagnostic));
 }
+
+function hasExpectedTapPlan(lines, summary) {
+  return lines.filter(line => /^# Subtest: /.test(line)).length === summary.tests &&
+    lines.filter(line => /^1\.\.\d+$/.test(line)).length === 1 && lines.includes(`1..${summary.tests}`) &&
+    Object.entries(summary).every(([key, value]) =>
+      lines.filter(line => line.startsWith(`# ${key} `)).length === 1 && lines.includes(`# ${key} ${value}`));
+}
+
+function hasExpectedAssertion(lines, target, diagnostic) {
+  const start = lines.indexOf(`not ok 1 - ${target}`);
+  const end = lines.findIndex((line, i) => i > start && (/^# Subtest: /.test(line) || /^1\.\.\d+$/.test(line)));
+  const failure = lines.slice(start, end < 0 ? undefined : end).join('\n');
+  return (failure.includes(`  error: '${diagnostic}'`) || failure.includes(`  error: |-\n    ${diagnostic}\n`)) &&
+    /^  code: 'ERR_ASSERTION'$/m.test(failure) && /^  name: 'AssertionError'$/m.test(failure);
+}
+
+function classifyMutant(probe, result) {
+  if (result.error || result.signal || result.stderr || result.status === null) {
+    console.error(`${probe.name}: timed out or failed to execute`);
+    return 'halt';
+  }
+  if (result.status === 0) {
+    if (!validTap(result.stdout, probe.test, true)) {
+      console.error(`${probe.name}: unexpected passing output`);
+      return 'errors';
+    }
+    console.error(`${probe.name} mutant survived`);
+    return 'survived';
+  }
+  if (!validTap(result.stdout, probe.test, false, probe.diagnostic)) {
+    console.error(`${probe.name}: unexpected failure\n${result.stdout || ''}`);
+    return 'errors';
+  }
+  return 'killed';
+}
+
 const originalImport='../../../static/reader/pdf/reader-pdf-text-store.mjs';
-let killed=0,survived=0,errors=0;
-const mutants=new Set();
-for(const probe of probes){
-  const pieces=source.split(probe.before);
-  if(pieces.length!==2){errors++;console.error(`${probe.name}: expected exactly one target`);continue;}
-  const mutant=pieces.join(probe.after);
-  if(mutant===source || mutants.has(mutant)){errors++;console.error(`${probe.name}: unchanged or duplicate mutant`);continue;}
-  mutants.add(mutant);
+function runMutant(probe, mutant) {
   const temp=mkdtempSync(join(tmpdir(),'pdf-text-store-mutant-'));
   try{
     symlinkSync(resolve('node_modules'),join(temp,'node_modules'),'dir');
@@ -86,23 +109,45 @@ for(const probe of probes){
     // a test-runner worker. SIGKILL also handles a blocked event loop or handler.
     const args=['--test','--test-isolation=none','--test-reporter=tap',`--test-name-pattern=^${probe.test.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}$`,runner];
     const run=()=>spawnSync(process.execPath,args,{encoding:'utf8',timeout:15000,killSignal:'SIGKILL'});
-    {
-      writeFileSync(target,source);
-      const baseline=run();
-      if(baseline.error||baseline.signal||baseline.stderr||baseline.status!==0||!validTap(baseline.stdout,probe.test,true)){
-        errors++;console.error(`${probe.name}: baseline failed`);break;
-      }
+    writeFileSync(target,source);
+    const baseline=run();
+    if (baseline.error || baseline.signal || baseline.stderr || baseline.status !== 0 || !validTap(baseline.stdout, probe.test, true)) {
+      console.error(`${probe.name}: baseline failed`);
+      return 'halt';
     }
     writeFileSync(target,mutant);
     const result=run();
-    if(result.error||result.signal||result.stderr||result.status===null){errors++;console.error(`${probe.name}: timed out or failed to execute`);break;}
-    if(result.status===0){
-      if(!validTap(result.stdout,probe.test,true)){errors++;console.error(`${probe.name}: unexpected passing output`);continue;}
-      survived++;console.error(`${probe.name} mutant survived`);continue;
-    }
-    if(!validTap(result.stdout,probe.test,false,probe.diagnostic)){errors++;console.error(`${probe.name}: unexpected failure\n${result.stdout||''}`);continue;}
-    killed++;
+    return classifyMutant(probe, result);
   } finally {rmSync(temp,{recursive:true,force:true});}
 }
-console.log(JSON.stringify({scope:'targeted PDF text-store safety mutations',total:probes.length,killed,survived,errors}));
-if(killed!==probes.length||survived||errors)process.exitCode=1;
+
+function countMutantResults(probes) {
+  const counts = {killed: 0, survived: 0, errors: 0};
+  const mutants = new Set();
+  for(const probe of probes){
+    const pieces = source.split(probe.before);
+    if (pieces.length !== 2) {
+      console.error(`${probe.name}: expected exactly one target`);
+      counts.errors++;
+      continue;
+    }
+    const mutant = pieces.join(probe.after);
+    if (mutant === source || mutants.has(mutant)) {
+      console.error(`${probe.name}: unchanged or duplicate mutant`);
+      counts.errors++;
+      continue;
+    }
+    mutants.add(mutant);
+    const outcome = runMutant(probe, mutant);
+    if (outcome === 'halt') {
+      counts.errors++;
+      break;
+    }
+    counts[outcome]++;
+  }
+  return counts;
+}
+
+const counts = countMutantResults(probes);
+console.log(JSON.stringify({scope:'targeted PDF text-store safety mutations',total:probes.length,...counts}));
+if (counts.killed !== probes.length || counts.survived || counts.errors) process.exitCode = 1;

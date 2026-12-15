@@ -75,6 +75,10 @@ async function downloadWithRetry(url, signal) {
 
 // Both checksum-pinned npm archives use the same tar layout. Select only
 // the promised package files before constructing any output paths.
+function hasInvalidEntry(header, file, files) {
+  return (header[156] !== 0 && header[156] !== 48) || files.has(file) ||
+    file.split("/").some(part => !part || part === "." || part === "..");
+}
 function extractArchive(compressed, label, select) {
   const tar = gunzipSync(compressed, { maxOutputLength: MAX_ARCHIVE_BYTES });
   const files = new Map();
@@ -90,8 +94,7 @@ function extractArchive(compressed, label, select) {
     if (!Number.isSafeInteger(size) || next > tar.length) throw new Error(`Truncated ${label} archive`);
     const file = name.startsWith("package/") ? name.slice(8) : "";
     if (select(file)) {
-      if ((header[156] !== 0 && header[156] !== 48) || files.has(file) ||
-          file.split("/").some(part => !part || part === "." || part === ".."))
+      if (hasInvalidEntry(header, file, files))
         throw new Error(`Invalid ${label} archive entry`);
       files.set(file, tar.subarray(offset + 512, offset + 512 + size));
     }

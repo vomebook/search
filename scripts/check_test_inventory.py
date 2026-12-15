@@ -59,7 +59,7 @@ def referenced(path, text):
                for name in (path, dotted) if name)
 
 
-def validate(root, inventory=INVENTORY, project=PROJECT, external_workflow=None):
+def read_inventory(root, inventory, project):
     doc = json.loads(inventory.read_text(encoding='utf-8'))
     if not isinstance(doc, dict) or set(doc) != {'version', 'project', 'tests'}:
         raise ValueError('invalid inventory structure')
@@ -73,7 +73,51 @@ def validate(root, inventory=INVENTORY, project=PROJECT, external_workflow=None)
     listed = set(doc['tests'])
     if actual != listed:
         raise ValueError(f'test inventory mismatch: missing={sorted(actual-listed)}, stale={sorted(listed-actual)}')
-    external_sources = sum(entry.get('source') == '@reader-workflow' for entry in doc['tests'].values()
+    return doc['tests']
+
+
+def entry_kind(path, entry, project):
+    clean_path(path, 'tests')
+    if not isinstance(entry, dict) or entry.get('kind') not in KINDS:
+        raise ValueError(f'invalid entry: {path}')
+    kind = entry['kind']
+    self_test = path in {'tests/gates/test_package_resolution.py', 'tests/gates/test_test_inventory.py'}
+    if self_test and (kind != 'direct' or (project == 'hf' and entry.get('source') != '@reader-workflow')):
+        raise ValueError(f'inventory self-test must be a CI requirement: {path}')
+    if kind == 'excluded':
+        if set(entry) != {'kind', 'reason'} or not isinstance(entry['reason'], str) or len(entry['reason'].strip()) < 15:
+            raise ValueError(f'exclusion needs a reason: {path}')
+    return kind
+
+
+def validate_local_evidence(root, path, entry, kind, read_evidence, literal_evidence, helper_sources):
+    if set(entry) != {'kind', 'source'}:
+        raise ValueError(f'invalid evidence: {path}')
+    source = entry['source']
+    clean_path(source)
+    evidence = root / source
+    if not evidence.is_file() or evidence.is_symlink():
+        raise ValueError(f'missing evidence file for {path}: {source}')
+    if kind == 'manifest':
+        validate_manifest_evidence(path, read_evidence(evidence))
+    elif kind == 'helper':
+        read_evidence(evidence)  # A declared importer still has to be readable UTF-8.
+        if not source.startswith('tests/') or not referenced(source, refs_for_helper(path, helper_sources())):
+            raise ValueError(f'helper importer missing: {path}')
+    elif not referenced(path, literal_evidence(evidence)):
+        raise ValueError(f'evidence does not reference {path}: {source}')
+
+
+def validate_manifest_evidence(path, text):
+    data = json.loads(text)
+    module = path[:-3].replace('/', '.') if path.endswith('.py') else None
+    if not module or data.get('module') != module or not data.get('groups'):
+        raise ValueError(f'invalid frozen-manifest evidence for {path}')
+
+
+def validate(root, inventory=INVENTORY, project=PROJECT, external_workflow=None):
+    entries = read_inventory(root, inventory, project)
+    external_sources = sum(entry.get('source') == '@reader-workflow' for entry in entries.values()
                            if isinstance(entry, dict))
     if project == 'hf' and external_workflow is not None and external_sources == 0:
         raise ValueError('HF inventory has no external workflow evidence')
@@ -92,54 +136,32 @@ def validate(root, inventory=INVENTORY, project=PROJECT, external_workflow=None)
                      for file in (root / 'tests').rglob('*')
                      if file.is_file() and file.suffix in {'.js', '.mjs'})
 
-    hf_job = None
-    for path, entry in doc['tests'].items():
-        clean_path(path, 'tests')
-        if not isinstance(entry, dict) or entry.get('kind') not in KINDS:
-            raise ValueError(f'invalid entry: {path}')
-        kind = entry['kind']
-        self_test = path in {'tests/gates/test_package_resolution.py', 'tests/gates/test_test_inventory.py'}
-        if self_test and (kind != 'direct' or (project == 'hf' and entry.get('source') != '@reader-workflow')):
-            raise ValueError(f'inventory self-test must be a CI requirement: {path}')
+    @cache
+    def hf_job():
+        workflow = read_evidence(external_workflow)
+        if workflow.count('  huggingface-search:\n') != 1:
+            raise ValueError('external workflow missing HF job')
+        job = workflow.split('  huggingface-search:\n', 1)[1]
+        return uncomment(re.split(r'\n  [A-Za-z0-9_-]+:\s*\n', job, maxsplit=1)[0])
+
+    def validate_external_evidence(path, entry):
+        if project != 'hf' or set(entry) != {'kind', 'source'}:
+            raise ValueError(f'invalid external workflow evidence: {path}')
+        # CI supplies the GitHub workflow to the HF checkout.
+        if external_workflow is not None and not referenced(path, hf_job()):
+            raise ValueError(f'external workflow HF job does not reference {path}')
+
+    for path, entry in entries.items():
+        kind = entry_kind(path, entry, project)
         if kind == 'excluded':
-            if set(entry) != {'kind', 'reason'} or not isinstance(entry['reason'], str) or len(entry['reason'].strip()) < 15:
-                raise ValueError(f'exclusion needs a reason: {path}')
             continue
         if kind == 'direct' and entry.get('source') == '@reader-workflow':
-            if project != 'hf' or set(entry) != {'kind', 'source'}:
-                raise ValueError(f'invalid external workflow evidence: {path}')
-            if external_workflow is None:
-                continue  # Local HF checkout has no GitHub workflow; CI supplies it.
-            if hf_job is None:
-                workflow = read_evidence(external_workflow)
-                if workflow.count('  huggingface-search:\n') != 1:
-                    raise ValueError('external workflow missing HF job')
-                hf_job = workflow.split('  huggingface-search:\n', 1)[1]
-                hf_job = uncomment(re.split(r'\n  [A-Za-z0-9_-]+:\s*\n', hf_job, maxsplit=1)[0])
-            if not referenced(path, hf_job):
-                raise ValueError(f'external workflow HF job does not reference {path}')
-            continue
-        if set(entry) != {'kind', 'source'}:
-            raise ValueError(f'invalid evidence: {path}')
-        source = entry['source']
-        clean_path(source)
-        evidence = root / source
-        if not evidence.is_file() or evidence.is_symlink():
-            raise ValueError(f'missing evidence file for {path}: {source}')
-        if kind == 'manifest':
-            data = json.loads(read_evidence(evidence))
-            module = path[:-3].replace('/', '.') if path.endswith('.py') else None
-            if not module or data.get('module') != module or not data.get('groups'):
-                raise ValueError(f'invalid frozen-manifest evidence for {path}')
-        elif kind == 'helper':
-            read_evidence(evidence)  # A declared importer still has to be readable UTF-8.
-            if not source.startswith('tests/') or not referenced(source, refs_for_helper(path, helper_sources())):
-                raise ValueError(f'helper importer missing: {path}')
-        elif not referenced(path, literal_evidence(evidence)):
-            raise ValueError(f'evidence does not reference {path}: {source}')
+            validate_external_evidence(path, entry)
+        else:
+            validate_local_evidence(root, path, entry, kind, read_evidence, literal_evidence, helper_sources)
     evidence = ('external workflow references unchecked' if external_sources and external_workflow is None
                 else 'references checked')
-    print(f'{project} CI test inventory: {len(actual)} files accounted for; {evidence}; not proof of execution')
+    print(f'{project} CI test inventory: {len(entries)} files accounted for; {evidence}; not proof of execution')
 
 
 def refs_for_helper(path, sources):

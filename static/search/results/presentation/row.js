@@ -8,6 +8,19 @@
     function recordFileName(rec) {
       return rec.File + (rec.Extension ? '.' + rec.Extension : '');
     }
+    /** @param {string[]} folders @param {string | undefined} repoShort @param {ReturnType<VoiceOfMLResultRowDependencies["readView"]>} view @param {string} pathSeparator */
+    function buildBreadcrumb(folders, repoShort, view, pathSeparator) {
+      let prefix = "", breadcrumb = "";
+      for (const [index, folder] of folders.entries()) {
+        prefix += (index ? "/" : "") + (folder ?? "");
+        if (!(index in folders)) continue;
+        const path = escapeHTML(prefix);
+        const folderDisplay = view.searchFolders ? highlightText(folder, view.query) : escapeHTML(folder);
+        const separator = index < folders.length - 1 ? pathSeparator : "";
+        breadcrumb += `<span role="button" tabindex="0" class="path-folder" aria-label="筛选路径：${path}" data-folder="${path}" data-repo="${repoShort}">${folderDisplay}${separator}</span>`;
+      }
+      return breadcrumb;
+    }
     /** @param {VoiceOfMLResultRecord} rec @param {number} idx */
     function buildHTML(rec, idx) {
       const view = deps.readView();
@@ -20,15 +33,7 @@
       const action = readerAction(rec, recordLink);
       const readerActionUrl = action.url;
       const folders = rec.Folder || [], pathSeparator = '<span class="path-sep">/</span>';
-      let prefix = "", breadcrumb = "";
-      for (const [index, folder] of folders.entries()) {
-        prefix += (index ? "/" : "") + (folder ?? "");
-        if (!(index in folders)) continue;
-        const path = escapeHTML(prefix);
-        const folderDisplay = view.searchFolders ? highlightText(folder, view.query) : escapeHTML(folder);
-        const separator = index < folders.length - 1 ? pathSeparator : "";
-        breadcrumb += `<span role="button" tabindex="0" class="path-folder" aria-label="筛选路径：${path}" data-folder="${path}" data-repo="${repoShort}">${folderDisplay}${separator}</span>`;
-      }
+      const breadcrumb = buildBreadcrumb(folders, repoShort, view, pathSeparator);
       const repoSeparator = folders.length ? pathSeparator : "";
       return (
         '<input type="checkbox" class="result-checkbox" aria-label="选择文件：' + fileName + '" data-index="' + idx + '">' +

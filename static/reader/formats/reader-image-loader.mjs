@@ -36,6 +36,23 @@ export function createReaderImageLoader({assertActive, abortError, trackResource
     }));
   }
 
+  /** @param {unknown} error */
+  function isImageLoadError(error) {
+    return typeof error === "object" && error !== null && "code" in error &&
+      error.code === "READER_IMAGE_LOAD";
+  }
+
+  /** @param {unknown} error @param {boolean} network @param {number} deadline */
+  function shouldRetryImageLoad(error, network, deadline) {
+    return network && isImageLoadError(error) && performance.now() < deadline && navigator.onLine;
+  }
+
+  /** @param {unknown} error */
+  function isImageLoadTimeout(error) {
+    return typeof error === "object" && error !== null && "name" in error &&
+      error.name === "TimeoutError";
+  }
+
   /** @param {HTMLImageElement} image @param {string} target @param {AbortSignal | undefined} signal @param {number} [deadline] */
   async function load(image, target, signal, deadline = performance.now() + timeoutMs) {
     const remaining = () => Math.max(1, deadline - performance.now());
@@ -47,12 +64,16 @@ export function createReaderImageLoader({assertActive, abortError, trackResource
       signal?.throwIfAborted();
       // Retry the same proxied image once after a load error, including converted
       // TIFF pages. Never retry local blobs or aborted reader sessions.
-      if (network && typeof error === "object" && error !== null && "code" in error &&
-          error.code === "READER_IMAGE_LOAD" && performance.now() < deadline && navigator.onLine)
+      if (shouldRetryImageLoad(error, network, deadline))
         return wait(image, target, Math.min(15000, remaining()), signal);
-      if (!network || typeof error !== "object" || error === null || !("name" in error) ||
-          error.name !== "TimeoutError" || !navigator.onLine) throw error;
+      if (!network || !isImageLoadTimeout(error) || !navigator.onLine) throw error;
     }
+    return loadImageFallback(image, target, signal, remaining);
+  }
+
+  /** @param {HTMLImageElement} image @param {string} target @param {AbortSignal | undefined} signal
+   * @param {() => number} remaining */
+  async function loadImageFallback(image, target, signal, remaining) {
     const response = await request(target, remaining(),
       { signal, priority: image.fetchPriority || "auto" });
     if (!response.ok) {

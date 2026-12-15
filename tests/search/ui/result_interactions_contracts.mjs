@@ -37,11 +37,12 @@ function fixture() {
     window: {location: {hash: ''}}, history: {pushState(_a, _b, url) { navigated.push(url); }},
     navigator: {clipboard: {writeText(value) { copied.push(value); return Promise.resolve(); }}, onLine: true},
     showToast: value => toasts.push(value), getCopyableLink: link => 'copy:' + link,
-    getRecordLink: rec => 'link:' + rec.File, getReaderLink: rec => 'reader:' + rec.File + ':' + rec.asset,
+    getRecordLink: rec => 'link:' + rec.File, getReaderLink: rec => 'reader:' + rec.File + ':' + c.asset,
     getResultStableId: rec => `${rec.Repo || ''}\0${rec.File}.${rec.Extension}`,
-    applyReaderAsset: rec => ({...rec, asset: c.asset}), buildRecordRelativePath: rec => rec.File,
-    isReadableRecord: () => true, isDefaultReadableRecord: () => true,
-    VoiceOfMLReader: {capability: () => ({mode: 'text'})}, asset: 'old',
+    buildRecordRelativePath: rec => rec.File,
+    isReadableRecord: rec => !!rec.ReaderLink, isDefaultReadableRecord: rec => ['txt', 'pdf'].includes(rec.Extension),
+    VoiceOfMLReader: {capability: () => ({mode: 'text'}), assetFields: asset => asset?.fields, shortSourceId: link => `id:${link}`},
+    URLSearchParams, API_BASE: 'https://space.test', ORDERED_EXTENSIONS: ['txt', 'pdf', 'docx'], asset: 'old',
     getFileIconType: () => 'file', ICONS: {file: '<svg></svg>'}, formatSize: () => '',
     escapeHTML: text => String(text ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch])),
     highlightText: text => c.escapeHTML(text), getRecordPath: rec => rec.File, getPreviewLink: path => 'preview:' + path,
@@ -58,7 +59,9 @@ function fixture() {
     }, applySnapshotCloneHeights() { c.heightsApplied++; }, heightsApplied: 0,
   });
   for (const name of names) vm.runInContext(fs.readFileSync('static/' + name, 'utf8'), c);
-  installHost(c, ['getResultRows', 'selectResultReaderAction', 'readerActionForRefresh', 'getResultInteractions', 'setupResultDelegation', 'updateSelectionUI', 'updateVisibleSelection', 'getSelectedFiles']);
+  installHost(c, ['getResultRows', 'resultReaderRecord', 'selectResultReaderRecord', 'resultReaderLabel',
+    'getResultReaderAction', 'getResultReaderLink', 'getResultInteractions', 'setupResultDelegation', 'updateSelectionUI', 'updateVisibleSelection', 'getSelectedFiles']);
+  if (!space) installHost(c, ['updateMobileSelectedCount']);
   c.getResultInteractions().installSelection(); c.setupResultDelegation();
   async function click(host, target, shiftKey = false) {
     const event = {target, shiftKey, preventDefault() {}, stopPropagation() { this.stopped = true; }};
@@ -107,29 +110,29 @@ test('row clone identity, live hooks, escaping, cache LRU and placeholders retai
 
 test('initial markup and asset refresh agree on the playable, native fallback and unavailable Reader actions', () => {
   const {c} = fixture(), rows = c.getResultRows(), links = [];
-  const converted = {File: 'book', ReaderExtension: 'audio'};
+  const converted = {ReaderExtension: 'audio', ReaderLink: 'converted.mp3'};
+  const catalog = {'\0book': {fields: converted}};
   c.VoiceOfMLReader.capability = extension => ({mode: extension === 'audio' ? 'audio' : 'text'});
-  c.isReadableRecord = rec => rec === converted;
-  c.isDefaultReadableRecord = rec => rec.Extension === 'txt';
   c.getReaderLink = (...args) => { links.push(args); return 'reader.html'; };
-  for (const [extension, enriched, label] of [
-    ['bin', true, '在线播放'], ['txt', false, '在线阅读'], ['bin', false, ''],
+  for (const [extension, assets, label, pending = false] of [
+    ['DOCX', null, '在线阅读', true], ['txt', {}, '在线阅读'], ['bin', null, ''],
+    ['bin', catalog, '在线播放'], ['docx', {}, ''], ['docx', {'\0book': {s:4}}, ''],
   ]) {
     const original = {File: 'book', Extension: extension};
-    c.applyReaderAsset = (_rec, _repo, _path, link) => {
-      assert.equal(link, 'link:book');
-      return enriched ? converted : original;
-    };
-    const expected = enriched ? converted : label ? original : null;
+    c.readerAssetController.state.assets = assets;
     links.length = 0;
-    const refreshed = c.readerActionForRefresh(original);
-    assert.equal(refreshed.record, expected);
-    assert.equal(refreshed.label, label);
-    assert.deepEqual(links, []); // Geometry checks must not build URLs.
+    const action = c.getResultReaderAction(original);
+    assert.equal(action.label, label, extension);
+    assert.equal(action.pending, pending, extension);
+    assert.equal(action.record?.ReaderLink, assets === catalog ? converted.ReaderLink : undefined);
+    assert.deepEqual(links, []);
     const html = rows.buildHTML(original, 0);
-    if (label) {
+    if (pending) {
+      assert.match(html, /reader\.html\?id=id%3Alink%3Abook&amp;title=book\.DOCX&amp;ext=DOCX/);
+      assert.deepEqual(links, []);
+    } else if (label) {
       assert.ok(html.includes(`data-action="read" data-reader-url="reader.html">${label}</button>`));
-      assert.deepEqual(links, [[expected, undefined, false]]);
+      assert.deepEqual(links, [[action.record, undefined, false]]);
     } else {
       assert.doesNotMatch(html, /data-action="read"/);
       assert.deepEqual(links, []);
@@ -157,7 +160,7 @@ test('deep breadcrumb builds each escaped path prefix once without slicing folde
 
 test('result actions retain current Reader asset, clipboard failures and shared download button identity', async () => {
   const f = fixture(), {c, DOM, click} = f;
-  const row = node(), record = {File: 'fresh'}; c.resultRowRecords.set(row, record);
+  const row = node(), record = {File: 'fresh', Extension: 'txt'}; c.resultRowRecords.set(row, record);
   const button = node({action: 'read', readerUrl: 'stale'}, {'.result-item': row});
   button.focus = options => { assert.equal(options.preventScroll, true); button.focused = true; };
   button.closest = selector => selector === '[data-action]' ? button : selector === '.result-item' ? row : null;

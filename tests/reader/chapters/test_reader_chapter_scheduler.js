@@ -3,19 +3,58 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
+function loadScheduler(sandbox) {
+  const filename = path.join(__dirname, "../../../static/reader/formats/reader-chapter-repository.js");
+  vm.runInNewContext(fs.readFileSync(filename, "utf8"), sandbox, { filename });
+  return sandbox.VoiceOfMLReaderChapters.createChapterScheduler;
+}
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+async function testReentrantPrefetchCancellation(createChapterScheduler) {
+  const starts = [];
+  let replacement;
+  const scheduler = createChapterScheduler({
+    create(index, signal, priority) {
+      starts.push({ index, priority });
+      if (priority === "high") return index;
+      return new Promise((_, reject) => {
+        signal.addEventListener("abort", () => {
+          if (index === 1) {
+            scheduler.prefetch([]);
+            replacement = scheduler.load(2);
+          }
+          reject(signal.reason);
+        }, { once: true });
+      });
+    }
+  });
+  scheduler.prefetch([1, 2]);
+  await tick();
+  assert.deepStrictEqual(starts, [{ index: 1, priority: "low" }, { index: 2, priority: "low" }]);
+  scheduler.prefetch([]);
+  assert.ok(replacement, "the abort listener requested a replacement chapter");
+  assert.strictEqual(scheduler.pendingCount, 1, "the replacement retains its place in the queue");
+  assert.strictEqual(scheduler.load(2), replacement);
+  assert.strictEqual(await replacement, 2);
+  await tick();
+  assert.deepStrictEqual(starts.slice(2), [{ index: 2, priority: "high" }]);
+  assert.strictEqual(scheduler.activeCount, 0);
+  assert.strictEqual(scheduler.pendingCount, 0);
+  scheduler.dispose();
+}
+
 async function main() {
   const sandbox = { DOMException, AbortController };
   sandbox.self = sandbox;
-  const filename = path.join(__dirname, "../../../static/reader/formats/reader-chapter-repository.js");
-  vm.runInNewContext(fs.readFileSync(filename, "utf8"), sandbox, { filename });
+  const createChapterScheduler = loadScheduler(sandbox);
   const starts = [], held = new Map();
-  const scheduler = sandbox.VoiceOfMLReaderChapters.createChapterScheduler({
+  const scheduler = createChapterScheduler({
     create(index, signal, priority) {
       starts.push({ index, signal, priority });
       return new Promise(resolve => held.set(index, resolve));
     }
   });
-  const tick = () => new Promise(resolve => setImmediate(resolve));
   scheduler.prefetch([1, 2, 3, 4, 5, 6]);
   await tick();
   assert.deepStrictEqual(starts.map(item => item.index), [1, 2]);
@@ -66,6 +105,14 @@ async function main() {
   assert.strictEqual(scheduler.activeCount, 0);
   assert.strictEqual(scheduler.pendingCount, 0);
   await assert.rejects(scheduler.load(1), error => error.name === "AbortError");
+
+  await testReentrantPrefetchCancellation(createChapterScheduler);
+  // A snapshot iterator can hand cancellation a record replaced by an abort listener.
+  class SnapshotMap extends Map {
+    values() { return [...super.values()].values(); }
+  }
+  const fallbackScheduler = loadScheduler({ DOMException, AbortController, Map: SnapshotMap });
+  await testReentrantPrefetchCancellation(fallbackScheduler);
   console.log("reader chapter scheduler contracts passed");
 }
 

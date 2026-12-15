@@ -46,17 +46,22 @@ const required = [
   ["tests/reader/pdf-network/test_pdf_range_hints_contract.mjs", "PDF range hints: bounded scheduling and malformed inputs passed"],
   ["tests/reader/pdf-network/test_reader_pdf_sparse_ranges.mjs", "Sparse PDF detection, exact demand ranges, bounded concurrency and disposal passed"]
 ];
-if (result.status !== 0 || aggregateRows.length !== 1 || aggregateRows[0].some((value,index)=>value < aggregateMinimum[index]) ||
-    rows.length !== 1 || rows[0].some((value,index)=>value < minimum[index]) ||
-    cacheRows.length !== 1 || cacheRows[0].some((value,index)=>value < cacheMinimum[index]) ||
-    hintsRows.length !== 1 || hintsRows[0].some((value,index)=>value < hintsMinimum[index]) ||
-    skipped.length !== 1 || skipped[0] !== "# skipped 0" || todo.length !== 1 || todo[0] !== "# todo 0" ||
-    required.some(([name, marker]) => {
-      const index = lines.indexOf(`# Subtest: ${name}`);
-      return index < 0 || lines.lastIndexOf(`# Subtest: ${name}`) !== index ||
-        lines[index - 1] !== `# ${marker}` ||
-        !new RegExp(`^ok \\d+ - ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).test(lines[index + 1] || "");
-    })) {
+function meetsFloor(reportRows, floor) {
+  return reportRows.length === 1 && reportRows[0].every((value, index) => value >= floor[index]);
+}
+
+function hasPassingNetworkContracts() {
+  if (skipped.length !== 1 || skipped[0] !== "# skipped 0" || todo.length !== 1 || todo[0] !== "# todo 0") return false;
+  return required.every(([name, marker]) => {
+    const index = lines.indexOf(`# Subtest: ${name}`);
+    return index >= 0 && lines.lastIndexOf(`# Subtest: ${name}`) === index &&
+      lines[index - 1] === `# ${marker}` &&
+      new RegExp(`^ok \\d+ - ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).test(lines[index + 1] || "");
+  });
+}
+
+const reports = [[aggregateRows, aggregateMinimum], [rows, minimum], [cacheRows, cacheMinimum], [hintsRows, hintsMinimum]];
+if (result.status !== 0 || !reports.every(([reportRows, floor]) => meetsFloor(reportRows, floor)) || !hasPassingNetworkContracts()) {
   console.error("PDF network coverage gate requires passing named tests and exactly one source coverage row per module");
   process.exitCode = 1;
 }

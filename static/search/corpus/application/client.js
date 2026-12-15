@@ -137,6 +137,43 @@
       return corpusWorkerStartPromise;
     }
 
+    /** @param {Worker | null} worker */
+    function ensureCurrentCorpusWorker(worker) {
+      if (worker !== corpusWorker) throw makeWorkerError("WORKER_TERMINATED", "Search Worker terminated");
+    }
+
+    /** @param {unknown} error @param {VoiceOfMLCorpusEpoch} epoch */
+    function prepareCorpusRecovery(error, epoch) {
+      const failure = /** @type {{name?: string, code?: string} | null} */ (error);
+      if (failure?.name === "AbortError" || failure?.code === "PROTOCOL_MISMATCH") throw error;
+      // All failed waiters on an epoch join one recovery, including late catch callbacks.
+      if (!epoch.recovery) {
+        if (corpusWorkerConsecutiveRestarts >= CORPUS_WORKER_MAX_CONSECUTIVE_RESTARTS) throw error;
+        corpusWorkerConsecutiveRestarts++;
+        corpusWorkerRestartCount++;
+        epoch.recovery = Promise.resolve().then(async function() {
+          terminateCorpusWorker(error, epoch.worker);
+          const ready = ensureCorpusWorker();
+          const replacement = /** @type {VoiceOfMLCorpusEpoch} */ (corpusWorkerEpoch);
+          if (!replacement.bootstrap) {
+            replacement.bootstrap = ready.then(worker => postCorpusWorkerRequest("load-corpus", {
+              url: deps.corpusURL(),
+            }, WORKER_LOAD_TIMEOUT, null, worker));
+          }
+          const bootstrap = replacement.bootstrap;
+          try {
+            const metadata = await bootstrap;
+            return { worker: replacement.worker, metadata };
+          } finally {
+            // A rejected load must not poison this live instance permanently.
+            // Release only our bootstrap; retain the exhausted automatic retry
+            // budget until a later explicit request actually succeeds.
+            if (replacement.bootstrap === bootstrap) replacement.bootstrap = null;
+          }
+        });
+      }
+    }
+
     /** @type {VoiceOfMLCorpusClient['request']} */
     async function corpusWorkerRequest(type, payload, timeoutMs, signal) {
       const checkCancelled = () => {
@@ -153,51 +190,25 @@
         const result = metadata && type === "load-corpus" && payload?.url === deps.corpusURL()
           ? metadata : await postCorpusWorkerRequest(type, payload, timeoutMs, signal, worker);
         checkCancelled();
-        if (worker !== corpusWorker) throw makeWorkerError("WORKER_TERMINATED", "Search Worker terminated");
+        ensureCurrentCorpusWorker(worker);
         corpusWorkerConsecutiveRestarts = 0;
         return result;
       } catch (error) {
         checkCancelled();
-        const failure = /** @type {{name?: string, code?: string} | null} */ (error);
-        if (failure?.name === "AbortError" || failure?.code === "PROTOCOL_MISMATCH") throw error;
-        // All failed waiters on an epoch join one recovery, including late catch callbacks.
-        if (!epoch.recovery) {
-          if (corpusWorkerConsecutiveRestarts >= CORPUS_WORKER_MAX_CONSECUTIVE_RESTARTS) throw error;
-          corpusWorkerConsecutiveRestarts++;
-          corpusWorkerRestartCount++;
-          epoch.recovery = Promise.resolve().then(async function() {
-            terminateCorpusWorker(error, epoch.worker);
-            const ready = ensureCorpusWorker();
-            const replacement = /** @type {VoiceOfMLCorpusEpoch} */ (corpusWorkerEpoch);
-            if (!replacement.bootstrap) {
-              replacement.bootstrap = ready.then(worker => postCorpusWorkerRequest("load-corpus", {
-                url: deps.corpusURL(),
-              }, WORKER_LOAD_TIMEOUT, null, worker));
-            }
-            const bootstrap = replacement.bootstrap;
-            try {
-              const metadata = await bootstrap;
-              return { worker: replacement.worker, metadata };
-            } finally {
-              // A rejected load must not poison this live instance permanently.
-              // Release only our bootstrap; retain the exhausted automatic retry
-              // budget until a later explicit request actually succeeds.
-              if (replacement.bootstrap === bootstrap) replacement.bootstrap = null;
-            }
-          });
-        }
+        prepareCorpusRecovery(error, epoch);
         // Bootstrap belongs to the shared replacement; cancelling one waiter must
         // not cancel it for the remaining callers.
-        const { worker, metadata } = await epoch.recovery.catch(function(recoveryError) {
+        const recovery = /** @type {Promise<{worker: Worker, metadata: unknown}>} */ (epoch.recovery);
+        const { worker, metadata } = await recovery.catch(function(recoveryError) {
           checkCancelled();
           throw recoveryError;
         });
         checkCancelled();
-        if (worker !== corpusWorker) throw makeWorkerError("WORKER_TERMINATED", "Search Worker terminated");
+        ensureCurrentCorpusWorker(worker);
         const result = type === "load-corpus" && payload?.url === deps.corpusURL()
           ? metadata : await postCorpusWorkerRequest(type, payload, timeoutMs, signal, worker);
         checkCancelled();
-        if (worker !== corpusWorker) throw makeWorkerError("WORKER_TERMINATED", "Search Worker terminated");
+        ensureCurrentCorpusWorker(worker);
         corpusWorkerConsecutiveRestarts = 0;
         return result;
       }

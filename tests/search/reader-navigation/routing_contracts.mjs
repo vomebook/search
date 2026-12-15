@@ -43,7 +43,8 @@ function fixture(route = '', overrides = {}) {
     persistSearchSession:()=>events.push(['persist']),
   });
   for (const file of modules) vm.runInContext(fs.readFileSync('static/'+file,'utf8'),c);
-  for (const name of ['normalizeSearchSort','buildSearchURLParams','readRouteState','getRouteNavigation','syncStateToURL','syncURLToState']) {
+  for (const name of ['normalizeSearchSort','buildSearchURLParams','readRouteState','getRouteNavigation','syncStateToURL','syncURLToState',
+    'applyRouteScope','applyRouteToggles','applyRouteSearchParams','applyRouteSidebarVisibility','syncAppliedRouteInput','reconcileAppliedRouteSearch']) {
     const match=source.match(new RegExp('^function '+name+'\\([^]*?^}', 'm'));
     // syncStateToURL is intentionally a one-line host adapter after extraction.
     const line=source.match(new RegExp('^function '+name+'\\([^\\n]*\\}$','m'));

@@ -9,6 +9,9 @@ importScripts("./worker/domain/intersection.js");
 /** @typedef {{count: number, repos: CountEntry[], extensions: CountEntry[], extensionsByRepo: Record<string, CountEntry[]>, reader: {available: boolean, count: number, byRepo: Record<string, number>}}} SearchMetadata */
 /** @typedef {number[] | Uint32Array} Posting */
 /** @typedef {Record<string, Posting>} PostingIndex */
+/** @typedef {{posting: Posting, repoMatches: CountEntry[]}} ExactSeed */
+/** @typedef {{test(text: string): boolean}} WildcardMatcher */
+/** @typedef {(index: number) => boolean} RecordFilter */
 /** @typedef {Map<number, string[]>} VocabularyByLength */
 /** @typedef {{keys: string[], next: number, byLength: VocabularyByLength}} VocabularyBuild */
 /** @typedef {{keys: string[], next: number}} PostingCompaction */
@@ -197,7 +200,7 @@ function escapeWildcardLiteral(literal) {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** @param {string} pattern @returns {{test(text: string): boolean}} */
+/** @param {string} pattern @returns {WildcardMatcher} */
 function compileFixedQuestionMatcher(pattern) {
   const tokens = Array.from(pattern);
   const fixed = new RegExp(tokens.map(char => char === "?" ? "." : escapeWildcardLiteral(char)).join(""), "i");
@@ -223,76 +226,108 @@ function compileFixedQuestionMatcher(pattern) {
   }};
 }
 
-/** @param {string} pattern @returns {{test(text: string): boolean}} */
-function compileWildcardMatcher(pattern) {
-  const normalized = String(pattern || "");
-  // Python's Unicode case-insensitive matcher equates Kelvin sign and long s
-  // with ASCII k and s. JS non-unicode regex deliberately does not. Handle
-  // these one-literal edge patterns without changing other /i rules.
-  const special = normalized.replace(/^\*+|\*+$/g, "");
-  if (normalized.includes("*") && /^[Kſ]$/.test(special)) {
-    return new RegExp(special === "K" ? "[kK]" : "[sſ]", "i");
-  }
-  const questions = normalized.includes("?");
-  if (questions && /^[*?]+$/.test(normalized)) {
-    // Stars may match nothing; questions require adjacent non-newline code points.
-    const requiredLength = normalized.replace(/\*/g, "").length;
-    return {test(text) {
-      if (text.length < requiredLength) return false;
-      let run = 0;
-      for (let i = 0; i < text.length; i++) {
-        const code = text.codePointAt(i) ?? 0;
-        if (code > 0xffff) i++;
-        if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029) run = 0;
-        else if (++run >= requiredLength) return true;
+/** @param {string} pattern @returns {WildcardMatcher} */
+function compileQuestionRunMatcher(pattern) {
+  // Stars may match nothing; questions require adjacent non-newline code points.
+  const requiredLength = pattern.replace(/\*/g, "").length;
+  return {test(text) {
+    if (text.length < requiredLength) return false;
+    let run = 0;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.codePointAt(i) ?? 0;
+      if (code > 0xffff) i++;
+      if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029) run = 0;
+      else if (++run >= requiredLength) return true;
+    }
+    return false;
+  }};
+}
+
+/** @param {string} core @returns {WildcardMatcher} */
+function compileOrderedStarMatcher(core) {
+  // Match literal chunks in leftmost order within a single regex-dot line.
+  // Searching each escaped chunk separately avoids wildcard backtracking.
+  const chunks = core.split(/\*+/).map(part => new RegExp(escapeWildcardLiteral(part), "ig"));
+  return {test(text) {
+    for (const chunk of chunks) {
+      chunk.lastIndex = 0;
+      if (!chunk.test(text)) return false;
+    }
+    let start = 0;
+    while (true) {
+      const term = /[\n\r\u2028\u2029]/g;
+      term.lastIndex = start;
+      const foundTerm = term.exec(text);
+      const end = foundTerm ? foundTerm.index : text.length;
+      const line = text.slice(start, end);
+      let position = 0;
+      let matched = true;
+      for (const chunk of chunks) {
+        chunk.lastIndex = position;
+        if (!chunk.exec(line)) { matched = false; break; }
+        position = chunk.lastIndex;
       }
-      return false;
-    }};
-  }
-  if (questions && !normalized.includes("*")) return compileFixedQuestionMatcher(normalized);
+      if (matched) return true;
+      if (!foundTerm) return false;
+      start = end + 1;
+    }
+  }};
+}
+
+/** @param {string} pattern @param {string} core */
+function compileStarMatcher(pattern, core) {
   // Boundary stars may match zero characters in substring matching. Escaping
   // every remaining literal keeps regex work bounded and preserves /i rules.
-  const core = normalized.replace(/^\*+|\*+$/g, "");
-  if (core && !core.includes("*") && !core.includes("?")) {
-    return new RegExp(escapeWildcardLiteral(core), "i");
-  }
-  if (core.includes("*") && !core.includes("?") && /^[\x00-\x7f]+$/.test(core) && !/[\n\r]/.test(core)) {
-    // Match literal chunks in leftmost order within a single regex-dot line.
-    // Searching each escaped chunk separately avoids wildcard backtracking.
-    const chunks = core.split(/\*+/).map(part => new RegExp(escapeWildcardLiteral(part), "ig"));
-    return {test(text) {
-      for (const chunk of chunks) {
-        chunk.lastIndex = 0;
-        if (!chunk.test(text)) return false;
-      }
-      let start = 0;
-      while (true) {
-        const term = /[\n\r\u2028\u2029]/g;
-        term.lastIndex = start;
-        const foundTerm = term.exec(text);
-        const end = foundTerm ? foundTerm.index : text.length;
-        const line = text.slice(start, end);
-        let position = 0;
-        let matched = true;
-        for (const chunk of chunks) {
-          chunk.lastIndex = position;
-          if (!chunk.exec(line)) { matched = false; break; }
-          position = chunk.lastIndex;
-        }
-        if (matched) return true;
-        if (!foundTerm) return false;
-        start = end + 1;
-      }
-    }};
-  }
+  const interiorStar = core.includes("*");
+  if (core && !interiorStar) return new RegExp(escapeWildcardLiteral(core), "i");
+  if (interiorStar && !/[\n\r\u2028\u2029]/.test(core)) return compileOrderedStarMatcher(core);
+  return compileGlobMatcher(pattern, false);
+}
+
+/** @param {string} core */
+function fixedBoundaryQuestionPattern(core) {
   // One star separating a boundary run of questions from fixed literals is
   // equivalent to fixed-width dots in an unanchored search.
   const parts = core.split(/\*+/);
-  if (parts.length === 2 && ((/^\?+$/.test(/** @type {string} */ (parts[0])) && !/** @type {string} */ (parts[1]).includes("?"))
-      || (/^\?+$/.test(/** @type {string} */ (parts[1])) && !/** @type {string} */ (parts[0]).includes("?")))) {
-    return compileFixedQuestionMatcher(parts.join(""));
+  if (parts.length !== 2) return null;
+  const [left, right] = /** @type {[string, string]} */ (parts);
+  if ((/^\?+$/.test(left) && !right.includes("?")) || (/^\?+$/.test(right) && !left.includes("?"))) return left + right;
+  return null;
+}
+
+/** @param {string} pattern @returns {WildcardMatcher} */
+function compileWildcardMatcher(pattern) {
+  const normalized = String(pattern || "");
+  const core = normalized.replace(/^\*+|\*+$/g, "");
+  const stars = normalized.includes("*");
+  // Python's Unicode case-insensitive matcher equates Kelvin sign and long s
+  // with ASCII k and s. JS non-unicode regex deliberately does not. Handle
+  // these one-literal edge patterns without changing other /i rules.
+  if (stars && /^[Kſ]$/.test(core)) return new RegExp(core === "K" ? "[kK]" : "[sſ]", "i");
+  if (!normalized.includes("?")) return compileStarMatcher(normalized, core);
+  if (/^[*?]+$/.test(normalized)) return compileQuestionRunMatcher(normalized);
+  if (!stars) return compileFixedQuestionMatcher(normalized);
+  const fixed = fixedBoundaryQuestionPattern(core);
+  return fixed === null ? compileGlobMatcher(normalized, true) : compileFixedQuestionMatcher(fixed);
+}
+
+/** @param {string[]} tokens @param {(boolean | null)[]} mask @param {string} char @param {Uint8Array} previous @param {Uint8Array} current */
+function advanceWildcardRow(tokens, mask, char, previous, current) {
+  const dot = char !== "\n" && char !== "\r" && char !== "\u2028" && char !== "\u2029";
+  const toNumber = Number; // One global lookup per row, not per token.
+  current[0] = 1;
+  for (let j = 0; j < tokens.length; j++) {
+    if (tokens[j] === "*") {
+      current[j + 1] = toNumber(current[j] || (dot && previous[j + 1]));
+    } else {
+      current[j + 1] = toNumber(previous[j] && (tokens[j] === "?" ? dot : mask[j]));
+    }
   }
-  const collapsed = normalized.replace(/\*+/g, "*");
+}
+
+/** @param {string} pattern @param {boolean} questions @returns {WildcardMatcher} */
+function compileGlobMatcher(pattern, questions) {
+  const collapsed = pattern.replace(/\*+/g, "*");
   // Star-only patterns keep their legacy UTF-16 literal matching.
   const tokens = questions ? Array.from(collapsed) : collapsed.split("");
   const literals = tokens.map(char => char === "*" || char === "?" ? null
@@ -325,16 +360,7 @@ function compileWildcardMatcher(pattern) {
       const width = questions && (text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
       const char = width === 2 ? text.slice(i, i + 2) : text.charAt(i);
       i += width;
-      const dot = char !== "\n" && char !== "\r" && char !== "\u2028" && char !== "\u2029";
-      const mask = literalMask(char);
-      current[0] = 1;
-      for (let j = 0; j < tokens.length; j++) {
-        if (tokens[j] === "*") {
-          current[j + 1] = Number(current[j] || (dot && previous[j + 1]));
-        } else {
-          current[j + 1] = Number(previous[j] && (tokens[j] === "?" ? dot : mask[j]));
-        }
-      }
+      advanceWildcardRow(tokens, literalMask(char), char, previous, current);
       if (current[tokens.length]) return true;
       [previous, current] = [current, previous];
     }
@@ -544,8 +570,36 @@ function stableJSONRecordId(record, folderPath, occurrence) {
   return [record.Repo || "", path, String(occurrence)].join("\u001f");
 }
 
-/** @param {SearchRecord[]} nextRecords @param {boolean} [fromJSON] @param {string | null} [fingerprint] */
-function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
+/** @param {SearchRecord} record */
+function hasOrdinarySearchFields(record) {
+  return typeof record.Repo === "string" && typeof record.File === "string"
+    && Array.isArray(record.Folder) && !Array.prototype.some.call(record.Folder, part => typeof part !== "string");
+}
+
+/** @param {Record<string, number[]>} buckets @param {string} key @param {number} index */
+function appendIndexByKey(buckets, key, index) {
+  if (!buckets[key]) buckets[key] = [];
+  /** @type {number[]} */ (buckets[key]).push(index);
+}
+
+/** @param {Record<string, number>} totals @param {Record<string, Record<string, number>>} byRepo @param {string} repo @param {string} extension */
+function countCorpusExtension(totals, byRepo, repo, extension) {
+  totals[extension] = (totals[extension] || 0) + 1;
+  if (!byRepo[repo]) byRepo[repo] = Object.create(null);
+  /** @type {Record<string, number>} */ (byRepo[repo])[extension] = (/** @type {Record<string, number>} */ (byRepo[repo])[extension] || 0) + 1;
+}
+
+/** @param {SearchRecord} record @param {string} repo @param {Record<string, number>} idOccurrences @param {boolean} fromJSON */
+function assignStableRecordId(record, repo, idOccurrences, fromJSON) {
+  const folderPath = (record.Folder || []).join("/");
+  const base = [repo, folderPath, record.File || "", record.Extension || ""].join("\u001f");
+  const occurrence = idOccurrences[base] || 0;
+  idOccurrences[base] = occurrence + 1;
+  return fromJSON ? stableJSONRecordId(record, folderPath, occurrence) : stableRecordId(record, occurrence);
+}
+
+/** @param {SearchRecord[]} nextRecords @param {boolean} fromJSON */
+function prepareCorpus(nextRecords, fromJSON) {
   // Build all fallible metadata off to the side. A rejected corpus must never
   // expose its records under the previous generation or damage old indexes.
   /** @type {Record<string, number>} */
@@ -573,34 +627,21 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   for (let i = 0; i < nextRecords.length; i++) {
     // Decoding constructs one record for each populated compact row.
     const record = /** @type {SearchRecord} */ (nextRecords[i]);
-    if (typeof record.Repo !== "string" || typeof record.File !== "string"
-        || !Array.isArray(record.Folder) || Array.prototype.some.call(record.Folder, part => typeof part !== "string")) {
-      nextRepoWildcardProofSafe = false;
-    }
+    if (!hasOrdinarySearchFields(record)) nextRepoWildcardProofSafe = false;
     // Bracket access performs the legacy property-key coercion, including errors.
     const repo = /** @type {string} */ (record.Repo || "");
     nextRecordIndices[i] = i;
-    if (!nextRepoRecordIndices[repo]) nextRepoRecordIndices[repo] = [];
-    nextRepoRecordIndices[repo].push(i);
+    appendIndexByKey(nextRepoRecordIndices, repo, i);
     if (typeof record.Extension !== "string") nextExtensionSearchProofSafe = false;
     const extension = String(record.Extension || "").toLowerCase();
     repoCounts[repo] = (repoCounts[repo] || 0) + 1;
-    if (extension) {
-      extensionCounts[extension] = (extensionCounts[extension] || 0) + 1;
-      if (!extensionsByRepo[repo]) extensionsByRepo[repo] = Object.create(null);
-      /** @type {Record<string, number>} */ (extensionsByRepo[repo])[extension] = (/** @type {Record<string, number>} */ (extensionsByRepo[repo])[extension] || 0) + 1;
-    }
+    if (extension) countCorpusExtension(extensionCounts, extensionsByRepo, repo, extension);
     if (NATIVE_READER_EXTENSIONS.has(extension)) {
       nextReaderRecordIndices.push(i);
       readerByRepo[repo] = (readerByRepo[repo] || 0) + 1;
-      if (!nextRepoReaderRecordIndices[repo]) nextRepoReaderRecordIndices[repo] = [];
-      nextRepoReaderRecordIndices[repo].push(i);
+      appendIndexByKey(nextRepoReaderRecordIndices, repo, i);
     }
-    const folderPath = (record.Folder || []).join("/");
-    const base = [repo, folderPath, record.File || "", record.Extension || ""].join("\u001f");
-    const occurrence = idOccurrences[base] || 0;
-    idOccurrences[base] = occurrence + 1;
-    nextRecordIds[i] = fromJSON ? stableJSONRecordId(record, folderPath, occurrence) : stableRecordId(record, occurrence);
+    nextRecordIds[i] = assignStableRecordId(record, repo, idOccurrences, fromJSON);
   }
   /** @type {SearchMetadata} */
   const nextMetadata = {
@@ -614,6 +655,18 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
     const counts = /** @type {Record<string, number>} */ (extensionsByRepo[repo]);
     nextMetadata.extensionsByRepo[repo] = Object.keys(counts).sort().map((name) => ({ name, count: /** @type {number} */ (counts[name]) }));
   }
+  return {
+    nextRecordIds, nextRecordIndices, nextRepoRecordIndices, nextReaderRecordIndices, nextRepoReaderRecordIndices,
+    nextMetadata, nextRepoWildcardProofSafe, nextExtensionSearchProofSafe,
+  };
+}
+
+/** @param {SearchRecord[]} nextRecords @param {boolean} [fromJSON] @param {string | null} [fingerprint] */
+function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
+  const {
+    nextRecordIds, nextRecordIndices, nextRepoRecordIndices, nextReaderRecordIndices, nextRepoReaderRecordIndices,
+    nextMetadata, nextRepoWildcardProofSafe, nextExtensionSearchProofSafe,
+  } = prepareCorpus(nextRecords, fromJSON);
   // Commit synchronously, in preparation-completion order. Neither the epoch
   // nor the snapshot stamp changes before all fallible corpus preparation ends.
   if (sortBuildTimer !== null && typeof clearTimeout === "function") clearTimeout(sortBuildTimer);
@@ -651,10 +704,8 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   return Object.assign({ state: "corpus-ready", generation }, metadata);
 }
 
-/** @param {number} limit @param {number} deadline */
-function advanceFulltext(limit, deadline) {
-  if (!fulltextBuild) fulltextBuild = { next: 0, all: Object.create(null), files: Object.create(null), folderTokens: new Map(), folderUnits: 0 };
-  const build = fulltextBuild;
+/** @param {FulltextBuild} build @param {number} limit @param {number} deadline */
+function appendFulltextRecords(build, limit, deadline) {
   const end = Math.min(records.length, build.next + limit);
   while (build.next < end) {
     const i = build.next++;
@@ -674,6 +725,13 @@ function advanceFulltext(limit, deadline) {
     }
     if (Date.now() >= deadline) break;
   }
+}
+
+/** @param {number} limit @param {number} deadline */
+function advanceFulltext(limit, deadline) {
+  if (!fulltextBuild) fulltextBuild = { next: 0, all: Object.create(null), files: Object.create(null), folderTokens: new Map(), folderUnits: 0 };
+  const build = fulltextBuild;
+  appendFulltextRecords(build, limit, deadline);
   if (build.next < records.length) return;
   // Build vocabulary in bounded slices; reuse its keys for compaction.
   if (!build.allVocab) build.allVocab = createVocabularyBuild(build.all);
@@ -800,6 +858,13 @@ async function prepareSearchIndex(params, job) {
   }
 }
 
+/** @param {unknown[] | null} extensions */
+function buildExtensionSet(extensions) {
+  return extensions && extensions.length
+    ? new Set(extensions.map(extension => String(extension || "").toLowerCase()))
+    : null;
+}
+
 /** @param {SearchParams} params */
 function buildFilterSets(params) {
   const repos = /** @type {string[] | null} */ (params.repos || null);
@@ -809,9 +874,7 @@ function buildFilterSets(params) {
   const singleFolder = folders?.size === 1 ? folders.values().next().value : "";
   return {
     repoSet: repos && repos.length ? new Set(repos) : null,
-    extensionSet: extensions && extensions.length
-      ? new Set(extensions.map((extension) => String(extension || "").toLowerCase()))
-      : null,
+    extensionSet: buildExtensionSet(extensions),
     folders,
     folderPrefix: singleFolder ? singleFolder + "/" : null,
     selfFolders: new Set((/** @type {unknown[]} */ (params.folderSelfs || [])).map(cleanPath).filter((path) => typeof path === "string")),
@@ -819,16 +882,20 @@ function buildFilterSets(params) {
   };
 }
 
+/** @param {unknown[]} recordFolders @param {string} folderPath @param {ReturnType<typeof buildFilterSets>} filters */
+function matchesMixedFolders(recordFolders, folderPath, {selfFolders, subtreeFolders}) {
+  if (selfFolders.has(folderPath)) return true;
+  // Direct-only selections do not need any ancestor prefixes.
+  if (!subtreeFolders.size) return !selfFolders.size;
+  for (let depth = 1; depth <= recordFolders.length; depth++) {
+    if (subtreeFolders.has(recordFolders.slice(0, depth).join("/"))) return true;
+  }
+  return false;
+}
+
 /** @param {unknown[]} recordFolders @param {string} folderPath @param {SearchParams} params @param {ReturnType<typeof buildFilterSets>} filters */
 function matchesFolderFilters(recordFolders, folderPath, params, filters) {
-  if (params.folderMatchMode === "mixed") {
-    let matched = filters.selfFolders.has(folderPath);
-    // Direct-only selections do not need any ancestor prefixes.
-    if (matched || !filters.subtreeFolders.size) return !(filters.selfFolders.size || filters.subtreeFolders.size) || matched;
-    for (let depth = 1; !matched && depth <= recordFolders.length; depth++)
-      matched = filters.subtreeFolders.has(recordFolders.slice(0, depth).join("/"));
-    return matched;
-  }
+  if (params.folderMatchMode === "mixed") return matchesMixedFolders(recordFolders, folderPath, filters);
   if (!filters.folders) return true;
   if (params.folderMatchMode === "exact") return filters.folders.has(folderPath);
   // The API's root prefix denotes the entire selected repository scope.
@@ -842,7 +909,16 @@ function matchesFolderFilters(recordFolders, folderPath, params, filters) {
   return false;
 }
 
-/** @param {SearchParams} params @returns {((index: number) => boolean) | null} */
+/** @param {Partial<SearchRecord>} record @param {SearchParams} params */
+function matchesSizeBounds(record, params) {
+  if (typeof record.Size === "number" && record.Size >= 0) {
+    if (params.minSize !== null && record.Size < /** @type {number} */ (params.minSize)) return false;
+    if (params.maxSize !== null && record.Size > /** @type {number} */ (params.maxSize)) return false;
+  }
+  return true;
+}
+
+/** @param {SearchParams} params @returns {RecordFilter | null} */
 function buildRecordFilter(params, filters = buildFilterSets(params)) {
   const hasFolderFilters = params.folderMatchMode === "mixed"
     ? filters.selfFolders.size || filters.subtreeFolders.size
@@ -859,11 +935,7 @@ function buildRecordFilter(params, filters = buildFilterSets(params)) {
       const folderPath = recordFolders.join("/");
       if (!matchesFolderFilters(recordFolders, folderPath, params, filters)) return false;
     }
-    if (typeof record.Size === "number" && record.Size >= 0) {
-      if (params.minSize !== null && record.Size < /** @type {number} */ (params.minSize)) return false;
-      if (params.maxSize !== null && record.Size > /** @type {number} */ (params.maxSize)) return false;
-    }
-    return true;
+    return matchesSizeBounds(record, params);
   };
 }
 
@@ -949,15 +1021,20 @@ function exactSearchScope(input) {
   return indices.sort((a, b) => a - b);
 }
 
-/** @param {string} term @param {SearchParams} params @param {number} scopeSize @param {number} [maxIndices] */
-function indexedExactCandidates(term, params, scopeSize, maxIndices = EXACT_INDEX_MAX_INDICES) {
-  if (!wordIndex || !repoWildcardProofSafe || !extensionSearchProofSafe || !scopeSize) return null;
-  const repos = /** @type {unknown[] | null | undefined} */ (params.repos);
-  if (repos?.length && (!Array.isArray(repos) || repos.some(repo => typeof repo !== "string"))) return null;
-  const selected = repos?.length ? new Set(repos) : null;
-  const index = /** @type {PostingIndex} */ (params.searchFolders === false ? wordIndexFilesOnly : wordIndex);
+/** @param {unknown} input */
+function exactSeedRepoSelection(input) {
+  const repos = /** @type {unknown[] | null | undefined} */ (input);
+  // null represents global scope. undefined rejects index use for this selection.
+  if (!repos?.length) return null;
+  if (!Array.isArray(repos) || repos.some(repo => typeof repo !== "string")) return undefined;
+  return new Set(repos);
+}
+
+/** @param {string} term @param {PostingIndex} index @param {Set<unknown> | null} selected @param {number} limit */
+function chooseExactSeed(term, index, selected, limit) {
+  /** @type {ExactSeed | null} */
   let best = null;
-  let bestSize = Math.min(maxIndices, Math.floor(scopeSize / 2));
+  let bestSize = limit;
   const runs = term.match(/[\u3400-\u4dbf\u4e00-\u9fff]{2,}/g) || [];
   for (const run of runs) for (let offset = 0; offset < run.length - 1; offset++) {
     const gram = run.slice(offset, offset + 2);
@@ -968,34 +1045,57 @@ function indexedExactCandidates(term, params, scopeSize, maxIndices = EXACT_INDE
     const size = posting.length + repoMatches.reduce((total, repo) => total + repo.count, 0);
     if (size < bestSize) { best = {posting, repoMatches}; bestSize = size; }
   }
-  if (best === null) return null;
+  return best;
+}
+
+/** @param {ExactSeed} seed @param {Set<unknown> | null} selected */
+function collectExactSeed({posting, repoMatches}, selected) {
   const candidates = new Set();
   // Postings and metadata are published from the same corpus generation.
-  for (const id of best.posting) if (!selected || selected.has(/** @type {string} */ (/** @type {SearchRecord} */ (records[id]).Repo))) candidates.add(id);
-  for (const repo of best.repoMatches) for (const id of /** @type {number[]} */ (repoRecordIndices[repo.name])) candidates.add(id);
+  for (const id of posting) if (!selected || selected.has(/** @type {SearchRecord} */ (records[id]).Repo)) candidates.add(id);
+  for (const repo of repoMatches) for (const id of /** @type {number[]} */ (repoRecordIndices[repo.name])) candidates.add(id);
   return Array.from(candidates).sort((a, b) => a - b);
+}
+
+/** @param {string} term @param {SearchParams} params @param {number} scopeSize @param {number} [maxIndices] */
+function indexedExactCandidates(term, params, scopeSize, maxIndices = EXACT_INDEX_MAX_INDICES) {
+  if (!wordIndex || !repoWildcardProofSafe || !extensionSearchProofSafe || !scopeSize) return null;
+  const selected = exactSeedRepoSelection(params.repos);
+  if (selected === undefined) return null;
+  const index = /** @type {PostingIndex} */ (params.searchFolders === false ? wordIndexFilesOnly : wordIndex);
+  const best = chooseExactSeed(term, index, selected, Math.min(maxIndices, Math.floor(scopeSize / 2)));
+  return best === null ? null : collectExactSeed(best, selected);
+}
+
+/** @param {SearchParams} params */
+function hasBrowseFilters(params) {
+  return !!((params.extensions && /** @type {unknown[]} */ (params.extensions).length)
+    || (params.folders && /** @type {unknown[]} */ (params.folders).length)
+    || (params.folderSelfs && /** @type {unknown[]} */ (params.folderSelfs).length)
+    || (params.folderSubtrees && /** @type {unknown[]} */ (params.folderSubtrees).length)
+    || params.minSize != null
+    || params.maxSize != null);
+}
+
+/** @param {string | null | undefined} repo @param {number[]} globalOrder @param {Record<string, number[]>} byRepo */
+function scopedBrowseOrder(repo, globalOrder, byRepo) {
+  return repo ? (byRepo[repo] || []) : globalOrder;
 }
 
 /** @param {SearchParams} params */
 function emptySearchOrder(params) {
   const repos = /** @type {string[]} */ (params.repos || []);
-  if (repos.length > 1) return null;
-  if ((params.extensions && /** @type {unknown[]} */ (params.extensions).length)
-      || (params.folders && /** @type {unknown[]} */ (params.folders).length)
-      || (params.folderSelfs && /** @type {unknown[]} */ (params.folderSelfs).length)
-      || (params.folderSubtrees && /** @type {unknown[]} */ (params.folderSubtrees).length)
-      || params.minSize != null
-      || params.maxSize != null) return null;
+  if (repos.length > 1 || hasBrowseFilters(params)) return null;
   const repo = repos.length === 1 ? repos[0] : null;
   if (params.sort === "name") {
     buildNameOrders();
-    return repo ? (repoSortedByName[repo] || []) : sortedByName;
+    return scopedBrowseOrder(repo, sortedByName, repoSortedByName);
   }
   if (params.sort === "size") {
     buildSizeOrders();
-    return repo ? (repoSortedBySize[repo] || []) : sortedBySize;
+    return scopedBrowseOrder(repo, sortedBySize, repoSortedBySize);
   }
-  return repo ? (repoRecordIndices[repo] || []) : recordIndices;
+  return scopedBrowseOrder(repo, recordIndices, repoRecordIndices);
 }
 
 /** @param {number[]} indices @param {string} anchorId */
@@ -1095,9 +1195,19 @@ function matchesLiteralFields(fields, lower, searchFolders) {
   return fields.file.includes(lower) || fields.repo.includes(lower) || (searchFolders && fields.folder.includes(lower));
 }
 
-/** @param {ReturnType<typeof getRecordSearchFields>} fields @param {{test(text: string): boolean}} pattern @param {boolean} searchFolders */
+/** @param {ReturnType<typeof getRecordSearchFields>} fields @param {WildcardMatcher} pattern @param {boolean} searchFolders */
 function matchesWildcardFields(fields, pattern, searchFolders) {
   return pattern.test(fields.file) || pattern.test(fields.repo) || (searchFolders && pattern.test(fields.folder));
+}
+
+/** @param {number[]} scope @param {string} term @param {WildcardMatcher | null} pattern */
+function isUniversalRepoWildcard(scope, term, pattern) {
+  // Every indexed Repo is a complete field in every candidate. If the
+  // matcher accepts all of them, this AND term cannot remove a record.
+  // For a small scope, the existing scan is cheaper than proving all repos.
+  return repoWildcardProofSafe && scope.length >= metadata.repos.length
+    && pattern && term.includes("*") && term.includes("?") && /^[*?]+$/.test(term)
+    && Object.keys(repoRecordIndices).every(repo => pattern.test(repo.toLowerCase()));
 }
 
 /** @param {string} query @param {SearchParams} params @param {boolean} searchFolders */
@@ -1116,12 +1226,7 @@ function exactSearchMatches(query, params, searchFolders) {
     if (termIndex === 0) matched = seedExactSearch(term, terms, query, params, matched);
     // Avoid proving universal terms against all repos when nothing can match.
     if (!matched.length) break;
-    // Every indexed Repo is a complete field in every candidate. If the
-    // matcher accepts all of them, this AND term cannot remove a record.
-    // For a small scope, the existing scan is cheaper than proving all repos.
-    if (repoWildcardProofSafe && matched.length >= metadata.repos.length
-        && pattern && term.includes("*") && term.includes("?") && /^[*?]+$/.test(term)
-        && Object.keys(repoRecordIndices).every(repo => pattern.test(repo.toLowerCase()))) continue;
+    if (isUniversalRepoWildcard(matched, term, pattern)) continue;
     matched = matched.filter(index => {
       const fields = getRecordSearchFields(records[index] || {});
       return pattern ? matchesWildcardFields(fields, pattern, searchFolders) : matchesLiteralFields(fields, lower, searchFolders);
@@ -1149,6 +1254,85 @@ function seedExactSearch(term, terms, query, params, scope) {
   return scope;
 }
 
+/** @param {number[]} scope @param {string} term @param {boolean} searchFolders @param {RecordFilter | null} inScope */
+function collectLiteralHits(scope, term, searchFolders, inScope) {
+  const seen = new Set();
+  for (const index of scope) {
+    const fields = getRecordSearchFields(/** @type {SearchRecord} */ (records[index]));
+    if (matchesLiteralFields(fields, term, searchFolders) && (!inScope || inScope(index))) seen.add(index);
+  }
+  return seen;
+}
+
+/** @param {string} token @param {PostingIndex} index @param {VocabularyByLength} vocab */
+function fuzzyTokenCandidates(token, index, vocab) {
+  const maxDist = fuzzyDistanceBudget(token);
+  if (!maxDist) return [];
+  // Match editDistance's UTF-16 lengths. Chinese bigrams only
+  // compare with equal-length words; single units have no budget.
+  const radius = isChineseToken(token) ? 0 : maxDist;
+  const fuzzy = new Set();
+  for (let length = token.length - radius; length <= token.length + radius; length++) {
+    const words = vocab.get(length);
+    if (!words) continue;
+    for (const word of words) {
+      if (couldBeFuzzy(token, word, maxDist) && editDistance(token, word, maxDist) <= maxDist) {
+        for (const id of index[word] || []) fuzzy.add(id);
+      }
+    }
+  }
+  return Array.from(fuzzy);
+}
+
+/** @param {string} term @param {PostingIndex} index @param {VocabularyByLength} vocab @param {RecordFilter | null} inScope @param {boolean} suppressFuzzy */
+function intersectTermPostings(term, index, vocab, inScope, suppressFuzzy) {
+  const tokenCandidates = [];
+  let sortedCandidates = true;
+  for (const token of tokenize(term)) {
+    let candidates = index[token] || [];
+    // Only an exact posting in the selected scope can block expansion.
+    // Probe lazily: one eligible posting is enough, and the intersection
+    // can still use the original sorted list before final filtering.
+    if (!(candidates.length && (!inScope || candidates.some(inScope))) && !suppressFuzzy) {
+      sortedCandidates = false;
+      candidates = fuzzyTokenCandidates(token, index, vocab);
+    }
+    if (!candidates.length) {
+      tokenCandidates.length = 0;
+      break;
+    }
+    tokenCandidates.push(candidates);
+  }
+  return intersectCandidateLists(tokenCandidates, sortedCandidates);
+}
+
+/** @param {string} query @param {SearchParams} params @param {boolean} searchFolders */
+function fuzzySearchMatches(query, params, searchFolders) {
+  buildFulltext();
+  const index = /** @type {PostingIndex} */ (searchFolders ? wordIndex : wordIndexFilesOnly);
+  const vocab = searchFolders ? vocabByLength : vocabByLengthFilesOnly;
+  const scope = exactSearchScope(params.repos);
+  const inScope = buildRecordFilter(params);
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const termCandidates = [];
+  // Repeated AND terms share candidates; retain the original term count
+  // below because single-term literal hits suppress fuzzy expansion.
+  for (const term of new Set(terms)) {
+    // A literal hit may come from Repo or an unindexed substring while
+    // another term needs fuzzy postings. Union within each term before AND.
+    const literalScope = indexedExactCandidates(term, params, scope.length) ?? scope;
+    const seen = collectLiteralHits(literalScope, term, searchFolders, inScope);
+    for (const id of intersectTermPostings(term, index, vocab, inScope, terms.length === 1 && seen.size > 0)) seen.add(id);
+    // Intersection and union above only determine membership. Restore
+    // record order before AND and scoring, so vocabulary order cannot affect ties.
+    termCandidates.push(Array.from(seen).sort((a, b) => a - b));
+    if (!seen.size) break;
+  }
+  // Sorted intersections always return a plain array, even for typed postings.
+  const matched = /** @type {number[]} */ (intersectCandidateLists(termCandidates, true));
+  return inScope ? matched.filter(inScope) : matched;
+}
+
 /** @param {SearchParams} params @param {number[] | null} preparedExact */
 function searchLocal(params, preparedExact = null) {
   const query = String(params.q || "").trim();
@@ -1170,78 +1354,39 @@ function searchLocal(params, preparedExact = null) {
     // Copy a borrowed scope before any in-place result sort.
     filtered = applyFilters(preparedExact ?? exactSearchMatches(query, params, searchFolders), params);
   } else {
-    buildFulltext();
-    const activeIndex = /** @type {PostingIndex} */ (searchFolders ? wordIndex : wordIndexFilesOnly);
-    const activeVocab = searchFolders ? vocabByLength : vocabByLengthFilesOnly;
-    const scope = exactSearchScope(params.repos);
-    const inScope = buildRecordFilter(params);
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const termCandidates = [];
-    // Repeated AND terms share candidates; retain the original term count
-    // below because single-term literal hits suppress fuzzy expansion.
-    for (const term of new Set(terms)) {
-      // A literal hit may come from Repo or an unindexed substring while
-      // another term needs fuzzy postings. Union within each term before AND.
-      const literalScope = indexedExactCandidates(term, params, scope.length) ?? scope;
-      const seen = new Set();
-      for (const index of literalScope) {
-        const fields = getRecordSearchFields(/** @type {SearchRecord} */ (records[index]));
-        if (matchesLiteralFields(fields, term, searchFolders) && (!inScope || inScope(index))) seen.add(index);
-      }
-      const tokenCandidates = [];
-      let sortedCandidates = true;
-      for (const token of tokenize(term)) {
-        let candidates = activeIndex[token] || [];
-        // Only an exact posting in the selected scope can block expansion.
-        // Probe lazily: one eligible posting is enough, and the intersection
-        // can still use the original sorted list before final filtering.
-        if (!(candidates.length && (!inScope || candidates.some(inScope)))
-            && !(terms.length === 1 && seen.size)) {
-          sortedCandidates = false;
-          const fuzzy = new Set();
-          const maxDist = fuzzyDistanceBudget(token);
-          if (maxDist) {
-            // Match editDistance's UTF-16 lengths. Chinese bigrams only
-            // compare with equal-length words; single units have no budget.
-            const radius = isChineseToken(token) ? 0 : maxDist;
-            for (let length = token.length - radius; length <= token.length + radius; length++) {
-              const words = activeVocab.get(length);
-              if (!words) continue;
-              for (const word of words) {
-                if (couldBeFuzzy(token, word, maxDist) && editDistance(token, word, maxDist) <= maxDist) {
-                  for (const index of activeIndex[word] || []) fuzzy.add(index);
-                }
-              }
-            }
-          }
-          candidates = Array.from(fuzzy);
-        }
-        if (!candidates.length) {
-          tokenCandidates.length = 0;
-          break;
-        }
-        tokenCandidates.push(candidates);
-      }
-      for (const index of intersectCandidateLists(tokenCandidates, sortedCandidates)) seen.add(index);
-      // Intersection and union above only determine membership. Restore
-      // record order before AND and scoring, so vocabulary order cannot affect ties.
-      termCandidates.push(Array.from(seen).sort((a, b) => a - b));
-      if (!seen.size) break;
-    }
-    const matched = intersectCandidateLists(termCandidates, true);
-    filtered = inScope ? matched.filter(inScope) : matched;
+    filtered = fuzzySearchMatches(query, params, searchFolders);
   }
-  if (params.sort === "name" || params.sort === "size") {
-    ordered = orderByNameOrSize(filtered, query, params, exact);
-  } else if (!query || /^[*?]+$/.test(query)) {
-    // These queries have no score tokens, so stable relevance keeps this order.
-    ordered = filtered;
-  } else {
-    ordered = orderByRelevance(filtered, tokenize(query), searchFolders);
-  }
+  ordered = orderSearchMatches(filtered, query, params, searchFolders, exact);
   searchOrderCache.set(cacheKey, ordered);
   while (searchOrderCache.size > SEARCH_ORDER_CACHE_MAX) searchOrderCache.delete(/** @type {string} */ (searchOrderCache.keys().next().value));
   return pageResult(ordered, params);
+}
+
+/** @param {number[]} filtered @param {string} query @param {SearchParams} params @param {boolean} searchFolders @param {boolean | undefined} exact */
+function orderSearchMatches(filtered, query, params, searchFolders, exact) {
+  if (params.sort === "name" || params.sort === "size") return orderByNameOrSize(filtered, query, params, exact);
+  // These queries have no score tokens, so stable relevance keeps this order.
+  if (!query || /^[*?]+$/.test(query)) return filtered;
+  return orderByRelevance(filtered, tokenize(query), searchFolders);
+}
+
+/** @param {string} query @param {SearchParams} params @param {boolean | undefined} exact @param {string[]} repos */
+function canReuseExactNameOrder(query, params, exact, repos) {
+  // Exact single-repo matches retain source order, so stable name ties match
+  // the prepared repository order. Fuzzy, unusual and cold paths still sort.
+  // A prepared single character skipped classification. Punctuation can
+  // still qualify as implicit exact, but an ordinary letter cannot.
+  return (exact ?? isExactSearch(query, params)) && repoWildcardProofSafe
+    && Array.isArray(repos) && repos.length === 1 && typeof repos[0] === "string" && !!repos[0];
+}
+
+/** @param {number[]} filtered @param {number[] | null} order @param {boolean} ready */
+function reuseDenseOrder(filtered, order, ready) {
+  if (ready && order && filtered.length <= SORT_REUSE_MAX_INDICES && filtered.length * 3 > order.length * 2) {
+    const keep = new Set(filtered);
+    return order.filter(index => keep.has(index));
+  }
+  return null;
 }
 
 /** @param {number[]} filtered @param {string} query @param {SearchParams} params @param {boolean | undefined} exact */
@@ -1253,17 +1398,9 @@ function orderByNameOrSize(filtered, query, params, exact) {
   // Keep the bucket lookup before the reuse proof: raw repo keys can throw
   // during coercion, even when the order is cold or not eligible for reuse.
   const order = repos.length === 1 ? (byRepo[/** @type {string} */ (repos[0])] || []) : null;
-  // Exact single-repo matches retain source order, so stable name ties match
-  // the prepared repository order. Fuzzy, unusual and cold paths still sort.
-  // A prepared single character skipped classification. Punctuation can
-  // still qualify as implicit exact, but an ordinary letter cannot.
-  const exactSingleRepoName = query && byName && (exact ?? isExactSearch(query, params))
-    && repoWildcardProofSafe && Array.isArray(repos) && repos.length === 1
-    && typeof repos[0] === "string" && repos[0];
-  if ((!query || exactSingleRepoName) && ready && order && filtered.length <= SORT_REUSE_MAX_INDICES
-      && filtered.length * 3 > order.length * 2) {
-    const keep = new Set(filtered);
-    return order.filter(index => keep.has(index));
+  if (!query || (byName && canReuseExactNameOrder(query, params, exact, repos))) {
+    const reused = reuseDenseOrder(filtered, order, ready);
+    if (reused !== null) return reused;
   }
   return filtered.sort(byName ? compareRecordName : compareRecordSize);
 }
@@ -1354,14 +1491,18 @@ function canonicalDirectoryPath(folders) {
   return true;
 }
 
-/** @param {string} repo */
-function getDirectoryIndex(repo) {
-  const cached = directoryIndexes.get(repo);
-  if (cached) {
-    directoryIndexes.delete(repo);
-    directoryIndexes.set(repo, cached);
-    return cached;
+/** @param {Record<string, DirectoryNode>} nodes */
+function finalizeDirectoryNodes(nodes) {
+  for (const path of Object.keys(nodes)) {
+    const node = /** @type {DirectoryNode} */ (nodes[path]);
+    node.children.sort((a, b) => a.name.localeCompare(b.name));
+    node.hasChildren = node.children.length > 0;
+    node.showSelfToggle = node.hasDirectFiles && node.hasChildren;
   }
+}
+
+/** @param {string} repo @returns {DirectoryIndex} */
+function buildDirectoryIndex(repo) {
   /** @type {DirectoryNode} */
   const root = { name: /** @type {string} */ (repo.split("/").pop()), path: "", children: [], count: 0, isRoot: true, hasDirectFiles: false };
   /** @type {Record<string, DirectoryNode>} */
@@ -1395,19 +1536,24 @@ function getDirectoryIndex(repo) {
       /** @type {DirectoryNode} */ (nodes[path]).count++;
     }
     /** @type {DirectoryNode} */ (nodes[path]).hasDirectFiles = true;
-    if (!directFiles[path]) directFiles[path] = [];
-    /** @type {number[]} */ (directFiles[path]).push(index);
+    appendIndexByKey(directFiles, path, index);
   }
-  for (const path of Object.keys(nodes)) {
-    const node = /** @type {DirectoryNode} */ (nodes[path]);
-    node.children.sort((a, b) => a.name.localeCompare(b.name));
-    node.hasChildren = node.children.length > 0;
-    node.showSelfToggle = node.hasDirectFiles && node.hasChildren;
+  finalizeDirectoryNodes(nodes);
+  return { tree: root.count ? [root] : [], nodes, files: directFiles, canonicalPaths };
+}
+
+/** @param {string} repo */
+function getDirectoryIndex(repo) {
+  const cached = directoryIndexes.get(repo);
+  if (cached) {
+    directoryIndexes.delete(repo);
+    directoryIndexes.set(repo, cached);
+    return cached;
   }
-  const directory = { tree: root.count ? [root] : [], nodes, files: directFiles, canonicalPaths };
+  const directory = buildDirectoryIndex(repo);
   // Unknown repositories do not consume cache capacity. Stored file indices are
   // disjoint across repositories and therefore bounded by the loaded corpus.
-  if (root.count) {
+  if (directory.tree.length) {
     directoryIndexes.set(repo, directory);
     while (directoryIndexes.size > DIRECTORY_INDEX_MAX) directoryIndexes.delete(/** @type {string} */ (directoryIndexes.keys().next().value));
   }
@@ -1424,17 +1570,36 @@ function protocolError(code, message) {
   return Object.assign(new Error(message), {code});
 }
 
+/** @param {unknown} id */
+function cancelSearch(id) {
+  const pending = searchJobs.get(id);
+  if (pending) pending.cancelled = true;
+  return {cancelled: !!pending};
+}
+
+/** @param {unknown} type @param {SearchParams} payload @param {number} generation */
+function readCorpusView(type, payload, generation) {
+  if (type === "metadata") return Object.assign({ generation }, metadata);
+  if (type === "random-record") return randomRecord(payload || {});
+  if (type === "folder-contents") return folderContents(payload || {});
+  if (type === "folder-tree") return folderTree(payload || {});
+  throw protocolError("UNKNOWN_REQUEST", "Unknown Worker request: " + /** @type {string} */ (type));
+}
+
+/** @param {SearchParams} params */
+function assertQueryLength(params) {
+  if (Array.from(String(params.q || "")).length > 256) {
+    throw protocolError("QUERY_TOO_LONG", "Search query exceeds 256 characters");
+  }
+}
+
 /** @param {unknown} type @param {unknown} input @param {SearchJob} job */
 async function dispatch(type, input, job) {
   // Property access on primitives is intentional; replacing it with validation
   // would change legacy errors and the order in which they are reported.
   const payload = /** @type {Record<string, unknown>} */ (input);
   if (type === "handshake") return { protocol: WORKER_PROTOCOL_VERSION };
-  if (type === "cancel-search") {
-    const pending = searchJobs.get(payload.requestId);
-    if (pending) pending.cancelled = true;
-    return {cancelled: !!pending};
-  }
+  if (type === "cancel-search") return cancelSearch(payload.requestId);
   if (type === "load-corpus") {
     const {data, fingerprint} = await fetchGzipJSON(/** @type {string} */ (payload.url));
     return installCorpus(data, fingerprint, true);
@@ -1443,29 +1608,28 @@ async function dispatch(type, input, job) {
   // A successfully installed compact corpus can contain zero records.
   const {generation} = corpusVersion;
   if (generation === 0) throw protocolError("CORPUS_NOT_READY", "Search corpus is not ready");
-  if (type === "metadata") return Object.assign({ generation }, metadata);
-  if (type === "local-search") {
-    // The protocol historically forwards raw options, including unusual values.
-    // Keep that behavior, with the assertion isolated to this operation.
-    const params = /** @type {SearchParams} */ (payload);
-    if (Array.from(String(params.q || "")).length > 256)
-      throw protocolError("QUERY_TOO_LONG", "Search query exceeds 256 characters");
-    // A complete cached order already includes filtering and sorting. Serve it
-    // before a cooperative single-character scan can revisit the whole corpus.
-    if (searchOrderCache.has(searchOrderKey(params))) {
-      assertCurrentSearch(job);
-      return searchLocal(params);
-    }
-    await prepareSearchIndex(params || {}, job);
-    const prepared = await prepareLiteralScan(params || {}, job, "character")
-      ?? await prepareLiteralScan(params || {}, job, "wildcard");
+  // The protocol historically forwards raw options, including unusual values.
+  const params = /** @type {SearchParams} */ (payload);
+  if (type !== "local-search") return readCorpusView(type, params, generation);
+  assertQueryLength(params);
+  // A complete cached order already includes filtering and sorting. Serve it
+  // before a cooperative single-character scan can revisit the whole corpus.
+  if (searchOrderCache.has(searchOrderKey(params))) {
     assertCurrentSearch(job);
-    return searchLocal(params || {}, prepared);
+    return searchLocal(params);
   }
-  if (type === "random-record") return randomRecord(/** @type {SearchParams} */ (payload) || {});
-  if (type === "folder-contents") return folderContents(/** @type {SearchParams} */ (payload) || {});
-  if (type === "folder-tree") return folderTree(/** @type {SearchParams} */ (payload) || {});
-  throw protocolError("UNKNOWN_REQUEST", "Unknown Worker request: " + /** @type {string} */ (type));
+  const searchParams = params || {};
+  await prepareSearchIndex(searchParams, job);
+  const prepared = await prepareLiteralScan(searchParams, job, "character")
+    ?? await prepareLiteralScan(searchParams, job, "wildcard");
+  assertCurrentSearch(job);
+  return searchLocal(searchParams, prepared);
+}
+
+/** @param {unknown} caught */
+function workerErrorDetails(caught) {
+  const error = /** @type {{code?: string, message?: string} | null} */ (caught);
+  return { code: error && error.code || "WORKER_ERROR", message: String(error && error.message || error) };
 }
 
 self.addEventListener("message", async function(event) {
@@ -1485,13 +1649,12 @@ self.addEventListener("message", async function(event) {
     const result = await dispatch(message.type, message.payload || {}, job);
     self.postMessage({ protocol: WORKER_PROTOCOL_VERSION, type: "response", id, ok: true, result });
   } catch (caught) {
-    const error = /** @type {{code?: string, message?: string} | null} */ (caught);
     self.postMessage({
       protocol: WORKER_PROTOCOL_VERSION,
       type: "response",
       id,
       ok: false,
-      error: { code: error && error.code || "WORKER_ERROR", message: String(error && error.message || error) },
+      error: workerErrorDetails(caught),
     });
   } finally {
     if (searching && searchJobs.get(id) === job) searchJobs.delete(id);

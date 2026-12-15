@@ -14,14 +14,17 @@ HISTORIES = {
 }
 
 
+def history_environment() -> dict[str, str]:
+    # Do not let ambient Git environment redirect repository/object lookup.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+    return env
+
+
 def select(repo: Path, revision: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("captured revision must be a full commit SHA")
-    env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
-    # Do not let ambient Git environment redirect repository/object lookup.
-    for key in list(env):
-        if key.startswith("GIT_") and key not in {"GIT_NO_REPLACE_OBJECTS", "GIT_NO_LAZY_FETCH"}:
-            del env[key]
+    env = history_environment()
 
     def git(*args: str) -> str:
         result = subprocess.run(["git", "-C", str(repo), *args], env=env,

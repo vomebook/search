@@ -96,24 +96,26 @@ def decode_corpus(payload: object) -> list[CatalogRecord]:
     if not (isinstance(repos, list) and isinstance(folders, list) and isinstance(rows, list)):
         raise ValueError("Invalid compact tables")
     repos, folders, rows = cast(list[object], repos), cast(list[object], folders), cast(list[object], rows)
-    result: list[CatalogRecord] = []
-    for raw_row in rows:
-        if not isinstance(raw_row, list):
-            raise ValueError("Invalid compact record reference")
-        row = cast(list[object], raw_row)
-        if (len(row) < 6 or type(row[0]) is not int
-                or not 0 <= row[0] < len(repos) or type(row[3]) is not int or not 0 <= row[3] < len(folders)):
-            raise ValueError("Invalid compact record reference")
-        repo, filename, extension, folder = repos[row[0]], row[1], row[2], folders[row[3]]
-        if (not isinstance(repo, str) or not re.fullmatch(r"VoiceOfML/[A-Za-z0-9._-]+", repo)
-                or not isinstance(filename, str) or not isinstance(extension, str)
-                or not isinstance(folder, list)
-                or not all(isinstance(part, str) for part in cast(list[object], folder))):
-            raise ValueError("Invalid compact record fields")
-        record: CatalogRecord = {"Repo": repo, "File": filename, "Extension": extension,
-                                 "Folder": cast(list[str], folder), "Size": row[4]}
-        result.append(record)
-    return result
+    return [decode_record(row, repos, folders) for row in rows]
+
+
+def decode_record(raw_row: object, repos: list[object], folders: list[object]) -> CatalogRecord:
+    if not isinstance(raw_row, list):
+        raise ValueError("Invalid compact record reference")
+    row = cast(list[object], raw_row)
+    if (len(row) < 6 or type(row[0]) is not int
+            or not 0 <= row[0] < len(repos) or type(row[3]) is not int or not 0 <= row[3] < len(folders)):
+        raise ValueError("Invalid compact record reference")
+    return decode_record_fields(repos[row[0]], row[1], row[2], folders[row[3]], row[4])
+
+
+def decode_record_fields(repo: object, filename: object, extension: object, folder: object, size: object) -> CatalogRecord:
+    if (not isinstance(repo, str) or not re.fullmatch(r"VoiceOfML/[A-Za-z0-9._-]+", repo)
+            or not isinstance(filename, str) or not isinstance(extension, str)
+            or not isinstance(folder, list)
+            or not all(isinstance(part, str) for part in cast(list[object], folder))):
+        raise ValueError("Invalid compact record fields")
+    return {"Repo": repo, "File": filename, "Extension": extension, "Folder": cast(list[str], folder), "Size": size}
 
 
 def relative_path(record: CatalogRecord) -> str:
@@ -148,15 +150,8 @@ def mirror_repo_routes(catalog: str, repositories: Iterable[str]) -> set[str]:
     return {catalog + repo.split("/")[-1] + "/" for repo in repositories}
 
 
-def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity: str, pilot: Pilot | None = None) -> CatalogResult:
-    if project not in ("pages", "hf"):
-        raise ValueError("Unknown project")
-    pilot = PILOT if pilot is None else pilot
-    primary = project == "pages"
-    origin = PAGES if primary else HF
-    catalog = "catalog/"
-    repo_prefix = "" if primary else catalog
-    book_prefix = "book/" if primary else catalog + "book/"
+def index_records(records: list[CatalogRecord]) -> tuple[
+        dict[str, list[CatalogRecord]], dict[tuple[str, str], CatalogRecord]]:
     grouped: defaultdict[str, list[CatalogRecord]] = defaultdict(list)
     by_key: dict[tuple[str, str], CatalogRecord] = {}
     for record in records:
@@ -168,6 +163,11 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         if key in by_key and any(by_key[key].get(field) != record.get(field) for field in ("File", "Extension", "Folder", "Size")):
             raise ValueError("Conflicting source identity")
         by_key[key] = record
+    return grouped, by_key
+
+
+def select_pilot_records(pilot: Pilot, grouped: dict[str, list[CatalogRecord]],
+                         by_key: dict[tuple[str, str], CatalogRecord]) -> tuple[list[CatalogRecord], list[CatalogRecord]]:
     selected: dict[tuple[str, str], CatalogRecord] = {}
     for repo, path in pilot["samples"]:
         record = by_key.get((repo, path))
@@ -183,6 +183,28 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
     for record in folder_records:
         selected[(record["Repo"], relative_path(record))] = record
     selected_records = sorted(selected.values(), key=lambda record: (record["Repo"], relative_path(record)))
+    return selected_records, folder_records
+
+
+def add_sitemap(primary: bool, page_urls: list[str], pages: dict[str, str]) -> list[str]:
+    sitemap_urls = [PAGES, *page_urls] if primary else []
+    if primary:
+        pages['sitemap.xml'] = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ''.join('<url><loc>' + escape(url) + '</loc></url>' for url in sitemap_urls) + '</urlset>'
+    return sitemap_urls
+
+
+def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity: str, pilot: Pilot | None = None) -> CatalogResult:
+    if project not in ("pages", "hf"):
+        raise ValueError("Unknown project")
+    pilot = PILOT if pilot is None else pilot
+    primary = project == "pages"
+    origin = PAGES if primary else HF
+    catalog = "catalog/"
+    repo_prefix = "" if primary else catalog
+    book_prefix = "book/" if primary else catalog + "book/"
+    grouped, by_key = index_records(records)
+    selected_records, folder_records = select_pilot_records(pilot, grouped, by_key)
+    folder_repo, folder_path = pilot["folder"]
     ids = [source_id(record) for record in selected_records]
     if len(set(ids)) != len(ids):
         raise ValueError("SEO source-ID collision")
@@ -230,14 +252,16 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         pages[route + "index.html"] = html
         page_urls.append(url)
 
-    repo_links = '<ul>' + ''.join('<li>' + anchor(repo_prefix + repo.split('/')[-1] + '/', repo.split('/')[-1])
-                 + f' — {len(grouped[repo]):,} 条记录</li>' for repo in sorted(grouped)) + '</ul>'
-    page(catalog, "VoiceOfML 文库目录", DESCRIPTION,
-         '<p>按来源仓库浏览公开资料。下列数量是文件元数据记录数，不是去重后的书籍数。</p>' + repo_links
-         + f'<h2>目录试点</h2><p>本批提供 {len(selected_records)} 个资源详情' + ('和一个完整叶目录' if folder_records else '') + '；其余资料仍可通过站内搜索查找。</p>'
-         + ('<p>' + anchor(folder_route, folder_repo.split('/')[-1] + '/' + folder_path) + '</p>' if folder_records else '') + entries(selected_records),
-         {"@type": "ItemList", "numberOfItems": len(grouped)})
-    for repo in sorted(grouped):
+    def render_catalog() -> None:
+        repo_links = '<ul>' + ''.join('<li>' + anchor(repo_prefix + repo.split('/')[-1] + '/', repo.split('/')[-1])
+                     + f' — {len(grouped[repo]):,} 条记录</li>' for repo in sorted(grouped)) + '</ul>'
+        page(catalog, "VoiceOfML 文库目录", DESCRIPTION,
+             '<p>按来源仓库浏览公开资料。下列数量是文件元数据记录数，不是去重后的书籍数。</p>' + repo_links
+             + f'<h2>目录试点</h2><p>本批提供 {len(selected_records)} 个资源详情' + ('和一个完整叶目录' if folder_records else '') + '；其余资料仍可通过站内搜索查找。</p>'
+             + ('<p>' + anchor(folder_route, folder_repo.split('/')[-1] + '/' + folder_path) + '</p>' if folder_records else '') + entries(selected_records),
+             {"@type": "ItemList", "numberOfItems": len(grouped)})
+
+    def render_repository(repo: str) -> None:
         formats = Counter(record["Extension"] for record in grouped[repo])
         top = Counter(record["Folder"][0] if record["Folder"] else "（根目录）" for record in grouped[repo])
         sample = [record for record in selected_records if record["Repo"] == repo]
@@ -252,13 +276,8 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         page(repo_prefix + repo.split('/')[-1] + '/', repo.split('/')[-1] + ' 资料目录 — VoiceOfML',
              f'{repo} 的文件目录、格式分布与来源路径；共 {len(grouped[repo]):,} 条元数据记录，支持在线检索、阅读和原始文件下载。',
              body, {"@type": "CollectionPage", "name": repo})
-    if folder_records:
-        page(folder_route, folder_path + ' — ' + folder_repo.split('/')[-1],
-             f'{folder_repo}/{folder_path} 的完整叶目录，包含 {len(folder_records)} 个文件。',
-             '<p>' + anchor(repo_prefix + folder_repo.split('/')[-1] + '/', folder_repo) + '</p><p>原始目录：<code>'
-             + escape(folder_path) + f'</code>；本页完整列出该叶目录的 {len(folder_records)} 个文件。</p>'
-             + entries(sorted(folder_records, key=relative_path)), {"@type": "ItemList", "numberOfItems": len(folder_records)})
-    for record in selected_records:
+
+    def render_book(record: CatalogRecord) -> None:
         repo, path, identifier = record['Repo'], relative_path(record), source_id(record)
         size = str(record.get('Size', '未知')) + (' bytes' if type(record.get('Size')) in (int, float) else '')
         body = '<p>' + anchor(repo_prefix + repo.split('/')[-1] + '/', repo) + '</p><dl>'
@@ -272,9 +291,22 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
              f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {repo}；查看路径、在线阅读与原始下载入口。', body,
              {"@type": "DigitalDocument", "name": record['File'], "encodingFormat": record['Extension'],
               "isBasedOn": source_url(record, 'blob')})
-    sitemap_urls = [PAGES, *page_urls] if primary else []
-    if primary:
-        pages['sitemap.xml'] = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ''.join('<url><loc>' + escape(url) + '</loc></url>' for url in sitemap_urls) + '</urlset>'
+
+    def render_pages() -> None:
+        render_catalog()
+        for repo in sorted(grouped):
+            render_repository(repo)
+        if folder_records:
+            page(folder_route, folder_path + ' — ' + folder_repo.split('/')[-1],
+                 f'{folder_repo}/{folder_path} 的完整叶目录，包含 {len(folder_records)} 个文件。',
+                 '<p>' + anchor(repo_prefix + folder_repo.split('/')[-1] + '/', folder_repo) + '</p><p>原始目录：<code>'
+                 + escape(folder_path) + f'</code>；本页完整列出该叶目录的 {len(folder_records)} 个文件。</p>'
+                 + entries(sorted(folder_records, key=relative_path)), {"@type": "ItemList", "numberOfItems": len(folder_records)})
+        for record in selected_records:
+            render_book(record)
+
+    render_pages()
+    sitemap_urls = add_sitemap(primary, page_urls, pages)
     manifest: dict[str, object] = {'version': 1, 'profile': 'metadata-catalog-pilot-v1', 'project': project,
                 'corpus_identity': corpus_identity, 'record_count': len(records),
                 'repo_counts': {repo: len(grouped[repo]) for repo in sorted(grouped)},

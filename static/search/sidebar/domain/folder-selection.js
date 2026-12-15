@@ -18,6 +18,35 @@
   }
 
   /**
+   * @param {VoiceOfMLFolderSelectionNode} node
+   * @param {readonly VoiceOfMLFolderSelectionNode[]} children
+   * @param {boolean} direct
+   * @param {ReadonlySet<string>} subtreeSet
+   * @param {(child: VoiceOfMLFolderSelectionNode) => VoiceOfMLFolderSelectionState} stateOf
+   */
+  function isUncoveredFolderFullySelected(node, children, direct, subtreeSet, stateOf) {
+    if (node.isRoot) return (!node.hasDirectFiles || direct) && (children.length ? children.every(child => stateOf(child).full) : !!node.hasDirectFiles);
+    if (node.showSelfToggle && !direct) return false;
+    if (!node.hasChildren) return !!node.hasDirectFiles && direct || subtreeSet.has(node.path);
+    return children.every(child => stateOf(child).full) && (!node.hasDirectFiles || direct);
+  }
+
+  /**
+   * @param {VoiceOfMLFolderSelectionNode} node
+   * @param {boolean} covered
+   * @param {ReadonlySet<string>} subtreeSet
+   * @param {ReadonlySet<string>} selfSet
+   * @param {(child: VoiceOfMLFolderSelectionNode) => VoiceOfMLFolderSelectionState} stateOf
+   */
+  function projectFolderSelection(node, covered, subtreeSet, selfSet, stateOf) {
+    const direct = selfSet.has(node.path), children = node.children || [];
+    const full = covered || isUncoveredFolderFullySelected(node, children, direct, subtreeSet, stateOf);
+    return { full, partial: !full && (direct || subtreeSet.has(node.path) || children.some(child => {
+      const state = stateOf(child); return state.full || state.partial;
+    })) };
+  }
+
+  /**
    * @param {readonly VoiceOfMLFolderSelectionNode[] | null | undefined} nodes
    * @param {ReadonlySet<string>} subtreeSet
    * @param {ReadonlySet<string>} selfSet
@@ -40,16 +69,7 @@
         }
         continue;
       }
-      const direct = selfSet.has(node.path), children = node.children || [];
-      let full;
-      if (entry.covered) full = true;
-      else if (node.isRoot) full = (!node.hasDirectFiles || direct) && (children.length ? children.every(child => stateOf(child).full) : !!node.hasDirectFiles);
-      else if (node.showSelfToggle && !direct) full = false;
-      else if (!node.hasChildren) full = !!node.hasDirectFiles && direct || subtreeSet.has(node.path);
-      else full = children.every(child => stateOf(child).full) && (!node.hasDirectFiles || direct);
-      lookup.set(node, { full, partial: !full && (direct || subtreeSet.has(node.path) || children.some(child => {
-        const state = stateOf(child); return state.full || state.partial;
-      })) });
+      lookup.set(node, projectFolderSelection(node, entry.covered, subtreeSet, selfSet, stateOf));
     }
     return lookup;
   }
