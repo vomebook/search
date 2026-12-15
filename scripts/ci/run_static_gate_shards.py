@@ -23,8 +23,8 @@ if str(ROOT) not in sys.path:
 
 
 def frozen_ids(module_name, groups):
-    if not isinstance(groups, list) or len(groups) != 3 or any(not isinstance(g, list) or not g for g in groups):
-        raise ValueError('expected three nonempty ID lists')
+    if not isinstance(groups, list) or not (1 <= len(groups) <= 32) or any(not isinstance(g, list) or not g for g in groups):
+        raise ValueError('expected nonempty ID lists')
     frozen = [x for group in groups for x in group]
     if any(not isinstance(x, str) or not x.startswith(module_name + '.') for x in frozen) or len(set(frozen)) != len(frozen):
         raise ValueError('invalid or duplicate IDs')

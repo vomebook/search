@@ -221,6 +221,8 @@ jobs:
       - name: Run Reader request and PDF loading regressions
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'loading' }}
         run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           node scripts/reader/check_request_manager_coverage.mjs
           node scripts/reader/check_pdf_network_coverage.mjs
           node scripts/reader/check_pdf_network_mutations.mjs
@@ -228,9 +230,12 @@ jobs:
           node scripts/reader/check_document_loader_coverage.mjs
           node tests/reader/pdf-network/test_reader_pdf_first_page_worker.mjs
           python3 -B -m unittest -v tests.reader.browser.test_reader_pdf_first_page tests.reader.browser.test_reader_pdf_history_race tests.reader.browser.test_reader_engine_preload tests.reader.browser.test_reader_pdf_loading tests.reader.browser.test_reader_pdf_followup tests.reader.browser.test_reader_close_traffic tests.reader.browser.test_reader_navigation_host
+          EOF
       - name: Check DjVu-only streams and image memory eviction
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'loading' }}
         run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           node tests/reader/djvu/test_reader_djvu_only.mjs
           node tests/reader/djvu/test_reader_djvu_png.mjs
           node tests/reader/pdf-v3/test_reader_v3_ocr_retained.mjs
@@ -242,9 +247,14 @@ jobs:
           node scripts/reader/check_reader_djvu_contracts.mjs
           python3 -B -m unittest -v tests.performance.test_reader_djvu_benchmark tests.reader.browser.test_reader_djvu_range_browser
           node tests/reader/images/test_reader_image_memory.mjs
+          EOF
       - name: Run multi-format preparation and navigation gates
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
-        run: python3 -B -m unittest -v tests.reader.browser.test_reader_format_pipeline tests.performance.test_reader_toc_latency tests.reader.browser.test_reader_close_responsiveness tests.reader.browser.test_reader_accessibility_browser tests.reader.browser.test_reader_formats tests.reader.browser.test_reader_conversions tests.reader.browser.test_reader_navigation
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.reader.browser.test_reader_format_pipeline tests.performance.test_reader_toc_latency tests.reader.browser.test_reader_close_responsiveness tests.reader.browser.test_reader_accessibility_browser tests.reader.browser.test_reader_formats tests.reader.browser.test_reader_conversions tests.reader.browser.test_reader_navigation
+          EOF
       - name: Check TOC landing ownership and cancellation
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
         run: |
@@ -257,31 +267,48 @@ jobs:
             tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_merged_chm_missing_toc_anchors_use_unique_in_book_links
       - name: Run search accessibility keyboard gates
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
-        run: python3 -B -m unittest -v tests.search.browser.test_search_accessibility_browser tests.search.browser.test_sidebar_keyboard tests.search.browser.test_search_session_browser
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.search.browser.test_search_accessibility_browser tests.search.browser.test_sidebar_keyboard tests.search.browser.test_search_session_browser
+          EOF
       - name: Check search and Reader history ownership
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           node --test tests/search/session/test_search_session_contract.js tests/search/reader-navigation/test_search_history_races.mjs
           python3 -B -m unittest -v tests.reader.browser.test_reader_reload_search_document
           SEARCH_POSITION_BROWSER=chromium python3 -B -m unittest -v tests.reader.browser.test_reader_host_history_races
           SEARCH_POSITION_BROWSER=firefox python3 -B -m unittest -v tests.reader.browser.test_reader_host_history_races
           SEARCH_SESSION_BROWSER=chromium python3 -B -m unittest -v tests.search.browser.test_session_transaction_browser
           SEARCH_SESSION_BROWSER=firefox python3 -B -m unittest -v tests.search.browser.test_session_transaction_browser
+          EOF
       - name: Check search position persistence and pagination recovery
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
-        run: python3 -B -m unittest -v tests.search.browser.test_prefetch_pipeline tests.search.browser.test_search_positions
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.search.browser.test_prefetch_pipeline tests.search.browser.test_search_positions
+          EOF
       - name: Check random reader pools and UI responsiveness
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           node tests/search/worker/test_worker_text.js
           node tests/search/worker/test_worker_contract.js
           node --test tests/search/worker/test_app_legacy_worker_boundary.mjs
           python3 -B -m unittest -v tests.reader.browser.test_converted_reader_responsiveness tests.search.browser.test_browser_smoke tests.search.browser.test_browser_sidebar_reorder tests.search.browser.test_browser_sidebar_reorder_discovery
+          EOF
       - name: Check initial payload routing in both browsers
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           SIDEBAR_PAYLOAD_TEST_BROWSER=chromium python3 -B scripts/check_sidebar_payload_regressions.py
           SIDEBAR_PAYLOAD_TEST_BROWSER=firefox python3 -B scripts/check_sidebar_payload_regressions.py
+          EOF
       - name: Check static dependency contracts
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
         run: node tests/gates/test_static_contract.js
@@ -329,24 +356,10 @@ jobs:
       - name: Check compact mobile panel and high-density pages
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
         run: |
-          python3 -B -m unittest -v \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_panel_is_compact_and_folder_scrolls_with_directory \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_folder_action_and_title_follow_breakpoint \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_title_and_controls_fit_all_formats \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_overflowing_toolbar_supports_touch_swipe \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_file_info_works_without_a_folder_target \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_accounts_for_scrolling_folder_and_search \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_searches_all_entries_and_clears \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_small_directory_search_shows_empty_state_and_resets \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_multiple_virtual_results_remain_after_successful_chapter_jump \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_search_handles_groups_replacements_and_repeated_matches \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_composition_end_with_unchanged_query_keeps_directory_scroll \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_toc_search_keyboard_only_navigation \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_renders_results_when_list_starts_at_viewport_bottom \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_covers_bottom_after_fractional_scroll \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_directory_filter_keeps_rendering_bounded_for_large_books \
-            tests.performance.test_reader_performance.ReaderPerformanceTest.test_late_pdf_outline_reconciles_reading_panel_without_losing_selected_tab \
-            tests.performance.test_reader_performance.ReaderPerformanceTest.test_high_density_mobile_pdf_uses_backing_scale_without_distortion
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_panel_is_compact_and_folder_scrolls_with_directory tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_folder_action_and_title_follow_breakpoint tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_title_and_controls_fit_all_formats tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_overflowing_toolbar_supports_touch_swipe tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_file_info_works_without_a_folder_target tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_accounts_for_scrolling_folder_and_search tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_searches_all_entries_and_clears tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_small_directory_search_shows_empty_state_and_resets tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_multiple_virtual_results_remain_after_successful_chapter_jump tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_search_handles_groups_replacements_and_repeated_matches tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_composition_end_with_unchanged_query_keeps_directory_scroll tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_toc_search_keyboard_only_navigation tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_renders_results_when_list_starts_at_viewport_bottom tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_covers_bottom_after_fractional_scroll tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_directory_filter_keeps_rendering_bounded_for_large_books tests.performance.test_reader_performance.ReaderPerformanceTest.test_late_pdf_outline_reconciles_reading_panel_without_losing_selected_tab tests.performance.test_reader_performance.ReaderPerformanceTest.test_high_density_mobile_pdf_uses_backing_scale_without_distortion
+          EOF
       - name: Run Reader core, security and search data unit tests
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'core' }}
         run: |
@@ -386,10 +399,18 @@ jobs:
           node tests/performance/test_next_page_latency.js
       - name: Run remaining Reader and search browser regressions
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
-        run: python3 -B -m unittest -v tests.reader.browser.test_reader_layout tests.reader.browser.test_reader_lifecycle tests.reader.browser.test_reader_djvu_engine_bootstrap tests.reader.browser.test_reader_speech tests.search.browser.test_recent_search_pages tests.search.browser.test_segmented_scroll tests.search.browser.test_download_lifecycle tests.search.browser.test_api_integration tests.search.browser.test_paging_recovery tests.search.browser.test_position_window tests.search.browser.test_scroll_stability
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.reader.browser.test_reader_layout tests.reader.browser.test_reader_lifecycle tests.reader.browser.test_reader_djvu_engine_bootstrap tests.reader.browser.test_reader_speech tests.search.browser.test_recent_search_pages tests.search.browser.test_segmented_scroll tests.search.browser.test_download_lifecycle tests.search.browser.test_api_integration tests.search.browser.test_paging_recovery tests.search.browser.test_position_window tests.search.browser.test_scroll_stability
+          EOF
       - name: Run full Reader refactor suite
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
-        run: python3 -B scripts/ci/run_unittest_suite.py tests.reader.browser.test_reader_refactor
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B scripts/ci/run_unittest_suite.py tests.reader.browser.test_reader_refactor
+          EOF
       - name: Check Reader JavaScript syntax
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
         run: |
@@ -665,7 +686,9 @@ jobs:
           python -B scripts/check_python_static.py
           python -B -m unittest -v tests.gates.test_static_shards_runner tests.gates.test_package_resolution tests.gates.test_test_inventory
           python -B scripts/check_test_inventory.py --project hf --reader-workflow ../.github/workflows/reader-refactor.yml
+          python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           python -B scripts/ci/run_static_gate_shards.py --project hf
+          EOF
       - name: Check backend coverage and quality inventory
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
         working-directory: huggingface-search
@@ -685,7 +708,9 @@ jobs:
           assert indexes._native_decode_postings is native.decode_postings
           assert native.decode_postings(b'\x01\x02') == {1, 3}
           PY
+          python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           python -B -m unittest -v tests.gates.test_quality_inventory tests.gates.test_mutation_gate_hardening tests.gates.test_mutation_gate_main
+          EOF
           coverage_python="$RUNNER_TEMP/hf-coverage-venv/bin/python"
           native_dir="$RUNNER_TEMP/hf-coverage-native"
           mkdir -p "$native_dir"
@@ -728,6 +753,7 @@ jobs:
           COVERAGE_FILE="$RUNNER_TEMP/backend-coverage" "$coverage_python" -B -m coverage json -o "$RUNNER_TEMP/backend-coverage.json"
           )
           python -B ../scripts/run_hf_quality_with_verified_baseline.py "$PWD" "$RUNNER_TEMP/hf-quality-baseline" "$CAPTURED_HF_REVISION" "$RUNNER_TEMP/backend-coverage.json"
+          python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           python -B scripts/check_search_words_mutation.py
           python -B scripts/check_search_words_mutation.py --module search_matching
           python -B scripts/check_search_words_mutation.py --module data_formats
@@ -746,6 +772,7 @@ jobs:
           python -B scripts/check_search_words_mutation.py --module search_bootstrap
           python -B scripts/check_search_words_mutation.py --module search_browse
           python -B scripts/check_search_words_mutation.py --module reader_archive
+          EOF
       - name: Reader v3 gates
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'core' }}
         working-directory: huggingface-search
@@ -826,6 +853,8 @@ jobs:
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'loading' }}
         working-directory: huggingface-search
         run: |
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           node scripts/reader/check_request_manager_coverage.mjs
           node scripts/reader/check_pdf_network_coverage.mjs
           node scripts/reader/check_pdf_network_mutations.mjs
@@ -834,10 +863,13 @@ jobs:
           node tests/reader/pdf-network/test_reader_pdf_first_page_worker.mjs
           python3 -B -m unittest -v tests.reader.browser.test_reader_timeout
           python3 -B -m unittest -v tests.reader.browser.test_reader_pdf_first_page tests.reader.browser.test_reader_pdf_history_race tests.reader.browser.test_reader_engine_preload tests.reader.browser.test_reader_pdf_loading tests.reader.browser.test_reader_pdf_followup tests.reader.browser.test_reader_close_traffic tests.reader.browser.test_reader_navigation_host
+          EOF
       - name: Check DjVu-only streams and image memory eviction
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'loading' }}
         working-directory: huggingface-search
         run: |
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           node tests/reader/djvu/test_reader_djvu_only.mjs
           node tests/reader/djvu/test_reader_djvu_png.mjs
           node tests/reader/pdf-v3/test_reader_v3_ocr_retained.mjs
@@ -850,10 +882,15 @@ jobs:
           python3 -B -m unittest -v tests.performance.test_reader_djvu_benchmark tests.reader.browser.test_reader_djvu_range_browser
           node tests/reader/images/test_reader_image_memory.mjs
           python3 -B -m unittest -v tests.reader.browser.test_reader_pdf_hybrid
+          EOF
       - name: Run multi-format preparation and navigation gates
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
         working-directory: huggingface-search
-        run: python3 -B -m unittest -v tests.reader.browser.test_reader_format_pipeline tests.performance.test_reader_toc_latency tests.reader.browser.test_reader_close_responsiveness tests.reader.browser.test_reader_accessibility_browser tests.reader.browser.test_reader_formats tests.reader.browser.test_reader_conversions tests.reader.browser.test_reader_navigation
+        run: |
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.reader.browser.test_reader_format_pipeline tests.performance.test_reader_toc_latency tests.reader.browser.test_reader_close_responsiveness tests.reader.browser.test_reader_accessibility_browser tests.reader.browser.test_reader_formats tests.reader.browser.test_reader_conversions tests.reader.browser.test_reader_navigation
+          EOF
       - name: Check TOC landing ownership and cancellation
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
         working-directory: huggingface-search
@@ -867,11 +904,17 @@ jobs:
       - name: Run search accessibility keyboard gates
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         working-directory: huggingface-search
-        run: python3 -B -m unittest -v tests.search.browser.test_search_accessibility_browser tests.search.browser.test_sidebar_keyboard tests.search.browser.test_search_session_browser
+        run: |
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.search.browser.test_search_accessibility_browser tests.search.browser.test_sidebar_keyboard tests.search.browser.test_search_session_browser
+          EOF
       - name: Check search and Reader history ownership
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         working-directory: huggingface-search
         run: |
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
           node --test tests/search/session/test_search_session_contract.js tests/search/reader-navigation/test_search_history_races.mjs
           node --test tests/search/app/test_dom_contract.mjs tests/search/app/test_null_projection_rows.mjs tests/search/app/test_page_cache.mjs
           python3 -B -m unittest -v tests.reader.browser.test_reader_reload_search_document
@@ -879,6 +922,7 @@ jobs:
           SEARCH_POSITION_BROWSER=firefox python3 -B -m unittest -v tests.reader.browser.test_reader_host_history_races
           SEARCH_SESSION_BROWSER=chromium python3 -B -m unittest -v tests.search.browser.test_session_transaction_browser
           SEARCH_SESSION_BROWSER=firefox python3 -B -m unittest -v tests.search.browser.test_session_transaction_browser
+          EOF
       - name: Check static dependency contracts
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
         working-directory: huggingface-search
@@ -914,24 +958,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
         working-directory: huggingface-search
         run: |
-          python3 -B -m unittest -v \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_panel_is_compact_and_folder_scrolls_with_directory \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_folder_action_and_title_follow_breakpoint \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_title_and_controls_fit_all_formats \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_overflowing_toolbar_supports_touch_swipe \
-            tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_file_info_works_without_a_folder_target \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_accounts_for_scrolling_folder_and_search \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_searches_all_entries_and_clears \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_small_directory_search_shows_empty_state_and_resets \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_multiple_virtual_results_remain_after_successful_chapter_jump \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_search_handles_groups_replacements_and_repeated_matches \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_composition_end_with_unchanged_query_keeps_directory_scroll \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_toc_search_keyboard_only_navigation \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_renders_results_when_list_starts_at_viewport_bottom \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_covers_bottom_after_fractional_scroll \
-            tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_directory_filter_keeps_rendering_bounded_for_large_books \
-            tests.performance.test_reader_performance.ReaderPerformanceTest.test_late_pdf_outline_reconciles_reading_panel_without_losing_selected_tab \
-            tests.performance.test_reader_performance.ReaderPerformanceTest.test_high_density_mobile_pdf_uses_backing_scale_without_distortion
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_panel_is_compact_and_folder_scrolls_with_directory tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_folder_action_and_title_follow_breakpoint tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_title_and_controls_fit_all_formats tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_overflowing_toolbar_supports_touch_swipe tests.reader.browser.test_reader_style.ReaderStyleTests.test_mobile_file_info_works_without_a_folder_target tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_accounts_for_scrolling_folder_and_search tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_searches_all_entries_and_clears tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_small_directory_search_shows_empty_state_and_resets tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_multiple_virtual_results_remain_after_successful_chapter_jump tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtualized_directory_search_handles_groups_replacements_and_repeated_matches tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_composition_end_with_unchanged_query_keeps_directory_scroll tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_toc_search_keyboard_only_navigation tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_renders_results_when_list_starts_at_viewport_bottom tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_search_covers_bottom_after_fractional_scroll tests.reader.browser.test_reader_toc_navigation.TocNavigationTests.test_virtual_directory_filter_keeps_rendering_bounded_for_large_books tests.performance.test_reader_performance.ReaderPerformanceTest.test_late_pdf_outline_reconciles_reading_panel_without_losing_selected_tab tests.performance.test_reader_performance.ReaderPerformanceTest.test_high_density_mobile_pdf_uses_backing_scale_without_distortion
+          EOF
       - name: Run Reader proxy cancellation and cached-range gate
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'loading' }}
         working-directory: huggingface-search
@@ -985,31 +1015,27 @@ jobs:
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
         working-directory: huggingface-search
         run: |
-          python3 -B ../scripts/ci/run_unittest_suite.py \
-            --require tests.reader.browser.test_reader_ebook_flow.EbookFlowTests.test_chapter_xhtml_packaged_css_cascade \
-            --require tests.reader.browser.test_reader_store_preservation.ReaderStorePreservationTests.test_v1_and_v2_upgrade_preserves_raw_history_bookmarks_and_unknown_store \
-            --require tests.search.browser.test_prefetch_pipeline.PrefetchPipelineTests.test_three_page_lookahead_joins_foreground_and_retains_later_pages \
-            --require tests.search.backend.test_wildcard_index_oracle.WildcardIndexOracleTests.test_generated_index_is_exact_for_metadata_fields \
-            tests.performance.test_folder_projection_performance \
-            tests.performance.test_random_reader_performance \
-            tests.reader.browser.test_reader_accessibility \
-            tests.reader.browser.test_reader_ebook_flow \
-            tests.reader.browser.test_reader_store_preservation \
-            tests.search.browser.test_prefetch_pipeline \
-            tests.search.browser.test_search_positions \
-            tests.search.backend.test_wildcard_index_oracle
-          READER_STORE_TEST_BROWSER=firefox python3 -B ../scripts/ci/run_unittest_suite.py \
-            --require tests.reader.browser.test_reader_store_preservation.ReaderStorePreservationTests.test_v1_and_v2_upgrade_preserves_raw_history_bookmarks_and_unknown_store \
-            --require tests.reader.browser.test_reader_store_preservation.ReaderStorePreservationTests.test_incompatible_upgrade_rolls_back_all_new_indexes_and_bookmark_store \
-            tests.reader.browser.test_reader_store_preservation
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B ../scripts/ci/run_unittest_suite.py --require tests.reader.browser.test_reader_ebook_flow.EbookFlowTests.test_chapter_xhtml_packaged_css_cascade --require tests.reader.browser.test_reader_store_preservation.ReaderStorePreservationTests.test_v1_and_v2_upgrade_preserves_raw_history_bookmarks_and_unknown_store --require tests.search.browser.test_prefetch_pipeline.PrefetchPipelineTests.test_three_page_lookahead_joins_foreground_and_retains_later_pages --require tests.search.backend.test_wildcard_index_oracle.WildcardIndexOracleTests.test_generated_index_is_exact_for_metadata_fields tests.performance.test_folder_projection_performance tests.performance.test_random_reader_performance tests.reader.browser.test_reader_accessibility tests.reader.browser.test_reader_ebook_flow tests.reader.browser.test_reader_store_preservation tests.search.browser.test_prefetch_pipeline tests.search.browser.test_search_positions tests.search.backend.test_wildcard_index_oracle
+          READER_STORE_TEST_BROWSER=firefox python3 -B ../scripts/ci/run_unittest_suite.py --require tests.reader.browser.test_reader_store_preservation.ReaderStorePreservationTests.test_v1_and_v2_upgrade_preserves_raw_history_bookmarks_and_unknown_store --require tests.reader.browser.test_reader_store_preservation.ReaderStorePreservationTests.test_incompatible_upgrade_rolls_back_all_new_indexes_and_bookmark_store tests.reader.browser.test_reader_store_preservation
+          EOF
       - name: Run remaining Reader and search browser regressions
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         working-directory: huggingface-search
-        run: python3 -B -m unittest -v tests.search.backend.test_search_filters_mutation_contract tests.data.test_generated_data_oracle tests.reader.browser.test_reader_layout tests.reader.browser.test_reader_lifecycle tests.reader.browser.test_reader_djvu_engine_bootstrap tests.reader.browser.test_reader_speech tests.search.browser.test_download_lifecycle tests.search.browser.test_mixed_folder_browser tests.search.browser.test_recent_search_pages tests.search.browser.test_scroll_stability tests.search.browser.test_paging_recovery tests.search.browser.test_position_window
+        run: |
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B -m unittest -v tests.search.backend.test_search_filters_mutation_contract tests.data.test_generated_data_oracle tests.reader.browser.test_reader_layout tests.reader.browser.test_reader_lifecycle tests.reader.browser.test_reader_djvu_engine_bootstrap tests.reader.browser.test_reader_speech tests.search.browser.test_download_lifecycle tests.search.browser.test_mixed_folder_browser tests.search.browser.test_recent_search_pages tests.search.browser.test_scroll_stability tests.search.browser.test_paging_recovery tests.search.browser.test_position_window
+          EOF
       - name: Run full Reader refactor suite
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'navigation' }}
         working-directory: huggingface-search
-        run: python3 -B ../scripts/ci/run_unittest_suite.py tests.reader.browser.test_reader_refactor
+        run: |
+          set -euo pipefail
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B ../scripts/ci/run_unittest_suite.py tests.reader.browser.test_reader_refactor
+          EOF
       - name: Check Reader JavaScript syntax
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
         working-directory: huggingface-search

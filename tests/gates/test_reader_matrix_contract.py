@@ -211,22 +211,27 @@ class ReaderMatrixContractTests(unittest.TestCase):
         def step():
             return next(s for s in self.workflow['jobs']['huggingface-search']['steps'] if s.get('name') == name)
         original = step()['run']
-        commands = gate.simple_commands(original)
-        step()['run'] = '\n'.join('  '.join(command) for command in commands) + '\n'
         self.check()
+        commands = original.splitlines()[2:-1]
+        self.assertTrue(commands)
+        self.assertTrue(original.startswith("set -euo pipefail\npython3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'\n"))
         for command in (
             original.replace('READER_STORE_TEST_BROWSER=firefox ', ''),
             original.replace('scripts/ci/run_unittest_suite.py', 'scripts/ci/other.py', 1),
             original.replace(' --require ', ' ', 1),
+            original.replace(' --workers 4', ' --workers 8', 1),
+            original.replace(" <<'EOF'", ' <<EOF', 1),
             original + 'true\n',
-            original + 'true || :\n',
-            original.replace('python3 -B', 'python3\\\n-B', 1),
+            original.replace('\nEOF\n', '\ntrue\nEOF\n', 1),
             '# disabled\n' + original,
         ):
             with self.subTest(command=command[:80]):
                 step()['run'] = command
                 with self.assertRaises(gate.ContractError):
                     self.check()
+        step()['run'] = original.replace('\n'.join(commands), '\n'.join('  '.join(command.split()) for command in commands), 1)
+        with self.assertRaises(gate.ContractError):
+            self.check()
 
     def test_backend_selection_can_grow_without_changing_coverage_policy(self):
         step = next(s for s in self.workflow['jobs']['huggingface-search']['steps']

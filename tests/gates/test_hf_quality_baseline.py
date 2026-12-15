@@ -928,7 +928,7 @@ class HfSearchProjectionCiTests(unittest.TestCase):
         # Require the skip-rejecting runner on both sites, not merely an
         # invocation that can go green without launching a browser.
         for script in ('scripts/ci/run_unittest_suite.py', '../scripts/ci/run_unittest_suite.py'):
-            self.assertEqual(workflow.count(f'run: python3 -B {script} tests.reader.browser.test_reader_refactor'), 1)
+            self.assertEqual(workflow.count(f'          python3 -B {script} tests.reader.browser.test_reader_refactor\n'), 1)
 
     def test_both_sites_run_all_djvu_scripts_and_named_contract_gate(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/reader-refactor.yml').read_text()
