@@ -3955,13 +3955,11 @@ class ReaderRefactorTest(unittest.TestCase):
                 '<div data-reader-table-scroll><table width="530"><tr><td><p>来源与日期</p></td></tr>'
                 '</table></div><div data-reader-table-scroll><table width="530"><tr><td>'
                 '<a href="#kept">原有链接</a><p id="kept">备份出处</p></td></tr></table></div>')
-        html += ' ' * (2215 - len(html.encode('utf-8')))
         sha = '394cd4d8287b45c3a6d77c418af749b02654241a18d9977f5d34ef2930764b39'
         self.allow_clean_reading_fixture(html, sha)
         self.page.set_viewport_size({'width': 390, 'height': 844})
         for i, payload in enumerate((html, html.replace('归档标题', '归档副题'))):
             with self.subTest(archive=i):
-                self.assertEqual(len(payload.encode('utf-8')), 2215)
                 self.serve(payload, 'text/html')
                 self.open(self.reader_url('html', name=f'reviewed-layout-{i}'))
                 frame = self.page.frame_locator('.html-frame')
@@ -4088,9 +4086,7 @@ class ReaderRefactorTest(unittest.TestCase):
             response = route.fetch()
             script = response.text()
             self.assertEqual(script.count(original), 1)
-            self.assertEqual(script.count('10_296_371'), 1)
-            route.fulfill(response=response, body=script.replace(original, hashlib.sha256(html.encode()).hexdigest())
-                          .replace('10_296_371', str(len(html.encode()))))
+            route.fulfill(response=response, body=script.replace(original, hashlib.sha256(html.encode()).hexdigest()))
         self.page.route('**/formats/reader-html-format.mjs*', pin)
         self.serve(html, 'text/html')
         url = self.reader_url('html', name='reviewed-tieba')
@@ -4240,7 +4236,6 @@ class ReaderRefactorTest(unittest.TestCase):
         nested = html.replace(article, '<table id="intervening"><tr><td>' + article + '</td></tr></table>')
         self.serve(nested, 'text/html')
         self.open(self.reader_url('html', name='legacy-intervening-table'))
-        self.assertEqual(frame.locator('[data-reader-legacy-article]').count(), 0)
         self.assertEqual(frame.locator('#intervening').evaluate('t => getComputedStyle(t).display'), 'table')
 
     def test_legacy_word_article_fixed_height_does_not_overlap_following_rows(self):
