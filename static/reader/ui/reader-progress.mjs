@@ -48,40 +48,45 @@ export function createReaderProgress(readerContext) {
   /** @type {ReadonlySet<string | null | undefined>} */
   const mediaModes = new Set(["audio", "video"]);
 
-  /** @param {Event} [event] */
-  function captureProgressEntry(event) {
-    if (
-      readerContext.readerLifecycle.disposed ||
+  function progressCaptureBlocked() {
+    return readerContext.readerLifecycle.disposed ||
       !readerContext.documentState.restorationReady ||
       !readerContext.validSource(readerContext.sourceUrl) ||
       readerContext.historySuppressed ||
       readerContext.pdfDocument?._pdfInfo?.readerPageCountPending ||
-      readerContext.mediaElement?._readerSourceRetry
-    )
-      return;
-    const hiding = event?.type === "pagehide" || document.visibilityState === "hidden";
-    if (!hiding) readerContext.syncCurrentPageFromMarker();
-    let page = readerContext.documentState.page;
-    let shell = null;
-    if (readerContext.documentState.pageCount) {
-      // A final scroll may not have reached the marker frame. Snapshot the
-      // live marker without publishing UI during pagehide, but respect jumps
-      // and ignore collapsed or offscreen shells if layout is already gone.
-      if (hiding && !(performance.now() < readerContext.pageNavigationLockUntil)) {
-        const marked = readerContext.pageAtMarker();
-        if (marked) {
-          const next = Number(marked.dataset.page);
-          if (next > 0 && next <= readerContext.documentState.pageCount) {
-            const rect = marked.getBoundingClientRect(), view = readerContext.viewport.getBoundingClientRect();
-            if (rect.height > 0 && view.height > 0 && rect.bottom > view.top && rect.top < view.bottom) {
-              page = next;
-              shell = marked;
-            }
-          }
-        }
-      }
+      readerContext.mediaElement?._readerSourceRetry;
+  }
+
+  /** @param {boolean} hiding @param {number} pageCount */
+  function captureMarkerPage(hiding, pageCount) {
+    if (!hiding || performance.now() < readerContext.pageNavigationLockUntil) return null;
+    const marked = readerContext.pageAtMarker();
+    if (!marked) return null;
+    const next = Number(marked.dataset.page);
+    if (!(next > 0 && next <= pageCount)) return null;
+    const rect = marked.getBoundingClientRect(), view = readerContext.viewport.getBoundingClientRect();
+    if (!(rect.height > 0 && view.height > 0 && rect.bottom > view.top && rect.top < view.bottom)) return null;
+    return { page: next, shell: marked };
+  }
+
+  /** @param {boolean} hiding */
+  function captureProgressPage(hiding) {
+    let page = readerContext.documentState.page, shell = null;
+    const totalPages = readerContext.documentState.pageCount;
+    if (totalPages) {
+      const marked = captureMarkerPage(hiding, totalPages);
+      if (marked) ({ page, shell } = marked);
       shell ??= readerContext.content.querySelector(`.reader-page[data-page="${page}"]`);
     }
+    return { page, shell };
+  }
+
+  /** @param {Event} [event] */
+  function captureProgressEntry(event) {
+    if (progressCaptureBlocked()) return;
+    const hiding = event?.type === "pagehide" || document.visibilityState === "hidden";
+    if (!hiding) readerContext.syncCurrentPageFromMarker();
+    const { page, shell } = captureProgressPage(hiding);
     const pageOffset = shell ? Math.max(0, readerContext.viewport.scrollTop - readerContext.readerPageScrollTop(shell)) : 0;
     const htmlScrollTop = readerContext.htmlFrame?.contentWindow?.scrollY ?? 0;
     const readerUrl = readerContext.currentReaderUrl();
@@ -298,6 +303,44 @@ export function createReaderProgress(readerContext) {
     });
   }
 
+  /** @param {string} mode @param {import('../../../typings/reader-progress-strict').ProgressState} entry
+   * @param {number} generation */
+  async function restorePageFormat(mode, entry, generation) {
+    if (
+      !(await readerContext.goToPage(/** @type {number} */ (entry.page), generation)) ||
+      !readerContext.isReaderGenerationCurrent("navigation", generation)
+    )
+      return false;
+    restorePageOffset(mode, entry);
+    readerContext.updateProgressTools();
+    readerContext.scheduleSave();
+    return true;
+  }
+
+  /** @param {string} mode @param {import('../../../typings/reader-progress-strict').ProgressState} entry */
+  function restorePageOffset(mode, entry) {
+    const shell = readerContext.content.querySelector(
+      `.reader-page[data-page="${readerContext.documentState.page}"]`
+    );
+    if (!shell) return;
+    const fraction = entry.pageOffsetFraction;
+    const pdf = ["pdf", "pdf-pages"].includes(mode);
+    const height = pdf ? shell.getBoundingClientRect().height : 0;
+    // The inclusive range already excludes NaN and infinities.
+    const offset = pdf && typeof fraction === "number" && fraction >= 0 && fraction <= 1
+      ? fraction * height : entry.pageOffset;
+    if (!Number.isFinite(offset)) return;
+    // Older bookmarks lack a capture scale. Keep their pixel offset
+    // when possible, but never let it carry the marker into another page.
+    let pixels = /** @type {number} */ (offset);
+    if (pdf) {
+      const marker = readerContext.bookmarkRibbon.getBoundingClientRect().bottom -
+        readerContext.viewport.getBoundingClientRect().top;
+      pixels = Math.min(Math.max(0, pixels), Math.max(0, height - Math.max(0, marker) - 2));
+    }
+    readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(shell) + pixels;
+  }
+
   /** @param {string} mode
    * @param {import('../../../typings/reader-progress-strict').ProgressState | null} entry
    * @param {number} [generation] */
@@ -305,39 +348,15 @@ export function createReaderProgress(readerContext) {
     try {
       if (!entry || !readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
       const chapters = mode === "epub-chapters";
+      let restored;
       if (chapters && Number.isInteger(entry.chapterIndex)) {
-        if (!(await readerContext.restoreChapterPosition(entry, generation))) return false;
+        restored = await readerContext.restoreChapterPosition(entry, generation);
       } else if (!chapters && readerContext.documentState.pageCount && entry.page) {
-        if (
-          !(await readerContext.goToPage(entry.page, generation)) ||
-          !readerContext.isReaderGenerationCurrent("navigation", generation)
-        )
-          return false;
-        const shell = readerContext.content.querySelector(
-          `.reader-page[data-page="${readerContext.documentState.page}"]`
-        );
-        if (shell) {
-          const fraction = entry.pageOffsetFraction;
-          const pdf = ["pdf", "pdf-pages"].includes(mode);
-          const height = pdf ? shell.getBoundingClientRect().height : 0;
-          // The inclusive range already excludes NaN and infinities.
-          const offset = pdf && typeof fraction === "number" && fraction >= 0 && fraction <= 1
-            ? fraction * height : entry.pageOffset;
-          if (Number.isFinite(offset)) {
-            // Older bookmarks lack a capture scale. Keep their pixel offset
-            // when possible, but never let it carry the marker into another page.
-            let pixels = /** @type {number} */ (offset);
-            if (pdf) {
-              const marker = readerContext.bookmarkRibbon.getBoundingClientRect().bottom -
-                readerContext.viewport.getBoundingClientRect().top;
-              pixels = Math.min(Math.max(0, pixels), Math.max(0, height - Math.max(0, marker) - 2));
-            }
-            readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(shell) + pixels;
-          }
-        }
-        readerContext.updateProgressTools();
-        readerContext.scheduleSave();
-      } else if (!(await readerContext.restoreProgressState(entry, generation))) return false;
+        restored = await restorePageFormat(mode, entry, generation);
+      } else {
+        restored = await readerContext.restoreProgressState(entry, generation);
+      }
+      if (!restored) return false;
       if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
       readerContext.consumeBookmarkHandoff(entry);
       return true;
@@ -358,27 +377,41 @@ export function createReaderProgress(readerContext) {
       });
   }
 
+  /** @param {import('../../../typings/reader-progress-strict').ProgressState | null} entry */
+  function currentChapterPosition(entry) {
+    // Ignore stale indices, not failures to load a chapter that still exists.
+    const loader = readerContext.chapterManifestLoader, index = entry?.chapterIndex;
+    return readerContext.capability.mode === "epub-chapters" && loader && Number.isInteger(index) &&
+      !chapterIndexInRange(index, loader.count) ? null : entry;
+  }
+
+  function hasSavedHtmlZoomPreference() {
+    // Reflowable HTML follows the last explicit Reader zoom across documents.
+    // Older entries can still restore a zoom if no preference was ever saved.
+    if (readerContext.capability.mode !== "html") return false;
+    try {
+      const saved = Number(localStorage.getItem("reader-zoom"));
+      return saved >= 25 && saved <= 400;
+    } catch (_) { return false; }
+  }
+
+  /** @param {import('../../../typings/reader-progress-strict').ProgressState | null} entry
+   * @param {number} generation @param {boolean} hasHtmlZoomPreference */
+  function restoreInitialZoom(entry, generation, hasHtmlZoomPreference) {
+    // Reapplying an identical value needlessly invalidates PDF canvases.
+    if (!entry?.zoom || hasHtmlZoomPreference || readerContext.zoomChangedByUser ||
+        !readerContext.isReaderGenerationCurrent("navigation", generation)) return;
+    if (VoiceOfMLReader.clampNumber(entry.zoom, 25, 400, 100) / 100 !== readerContext.documentState.zoom)
+      readerContext.setZoom(entry.zoom, false);
+  }
+
   /** @param {import('../../../typings/reader-progress-strict').ProgressState | null} entry
    * @param {number} generation */
   async function applyInitialRestoration(entry, generation) {
-    // Ignore stale indices, not failures to load a chapter that still exists.
-    const loader = readerContext.chapterManifestLoader, index = entry?.chapterIndex;
-    if (readerContext.capability.mode === "epub-chapters" && loader && Number.isInteger(index) &&
-        !chapterIndexInRange(index, loader.count)) entry = null;
+    entry = currentChapterPosition(entry);
     readerContext.updateDocumentState({ restoredEntry: entry });
-    // Reflowable HTML follows the last explicit Reader zoom across documents.
-    // Older entries can still restore a zoom if no preference was ever saved.
-    let hasHtmlZoomPreference = false;
-    if (readerContext.capability.mode === "html") {
-      try {
-        const saved = Number(localStorage.getItem("reader-zoom"));
-        hasHtmlZoomPreference = saved >= 25 && saved <= 400;
-      } catch (_) {}
-    }
-    // Reapplying an identical value needlessly invalidates PDF canvases.
-    if (entry?.zoom && !hasHtmlZoomPreference && !readerContext.zoomChangedByUser && readerContext.isReaderGenerationCurrent("navigation", generation) &&
-        VoiceOfMLReader.clampNumber(entry.zoom, 25, 400, 100) / 100 !== readerContext.documentState.zoom)
-      readerContext.setZoom(entry.zoom, false);
+    const hasHtmlZoomPreference = hasSavedHtmlZoomPreference();
+    restoreInitialZoom(entry, generation, hasHtmlZoomPreference);
     await restoreInitialPosition(entry, generation);
   }
 
@@ -393,18 +426,22 @@ export function createReaderProgress(readerContext) {
     }
   }
 
-  function updateProgressTools() {
+  function progressSeekingDisabled() {
     const mode = readerContext.capability.mode;
-    const disabled = (mode === "epub-chapters" && !readerContext.chapterManifestLoader) ||
+    return (mode === "epub-chapters" && !readerContext.chapterManifestLoader) ||
       ((mediaModes.has(mode) || !!readerContext.mediaElement) && !mediaSeekDuration());
-    if (readerContext.progressRange.disabled !== disabled) readerContext.progressRange.disabled = disabled;
-    if (readerContext.progressSeeking && !disabled) return;
-    const percent = readerContext.readerProgressPercent(),
-      value = String(percent), label = `${percent.toFixed(1)}%`;
+  }
+
+  /** @param {number} percent */
+  function updateProgressRange(percent) {
+    const value = String(percent), label = `${percent.toFixed(1)}%`;
     if (readerContext.progressRange.value !== value) readerContext.progressRange.value = value;
     if (readerContext.progressPercent.textContent !== label) readerContext.progressPercent.textContent = label;
     if (readerContext.progressRange.getAttribute("aria-valuetext") !== label)
       readerContext.progressRange.setAttribute("aria-valuetext", label);
+  }
+
+  function updateChapterProgressButtons() {
     const hasChapters = readerContext.navigationState.tocEntries.some(isChapterDestination),
       hasPreviousChapter = readerContext.adjacentTocIndex(-1) >= 0,
       hasNextChapter = readerContext.adjacentTocIndex(1) >= 0;
@@ -412,6 +449,15 @@ export function createReaderProgress(readerContext) {
     if (readerContext.chapterNext.hidden !== !hasChapters) readerContext.chapterNext.hidden = !hasChapters;
     if (readerContext.chapterPrev.disabled !== !hasPreviousChapter) readerContext.chapterPrev.disabled = !hasPreviousChapter;
     if (readerContext.chapterNext.disabled !== !hasNextChapter) readerContext.chapterNext.disabled = !hasNextChapter;
+  }
+
+  function updateProgressTools() {
+    const disabled = progressSeekingDisabled();
+    if (readerContext.progressRange.disabled !== disabled) readerContext.progressRange.disabled = disabled;
+    if (readerContext.progressSeeking && !disabled) return;
+    const percent = readerContext.readerProgressPercent();
+    updateProgressRange(percent);
+    updateChapterProgressButtons();
     if (readerContext.progressUndo.hidden !== !readerContext.previousProgressState)
       readerContext.progressUndo.hidden = !readerContext.previousProgressState;
     updateReadingProgressSummary(percent);
@@ -428,6 +474,104 @@ export function createReaderProgress(readerContext) {
             : { scrollTop: readerContext.viewport.scrollTop };
   }
 
+  /** @param {NonNullable<import('../../../typings/reader-progress-strict').ProgressContext['mediaElement']>} media */
+  function waitForMediaMetadata(media) {
+    return /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
+      /** @param {Error} [error] */
+      const finish = (error) => {
+        media.removeEventListener("loadedmetadata", loaded);
+        media.removeEventListener("error", failed);
+        untrack();
+        if (error) reject(error);
+        else resolve();
+      };
+      const loaded = () => finish(),
+        failed = () => {
+          if (!media._readerSourceRetry) finish(new Error("Media metadata unavailable"));
+        };
+      const untrack = readerContext.trackReaderResource(() => finish(readerContext.readerAbortError()));
+      media.addEventListener("loadedmetadata", loaded, { once: true });
+      media.addEventListener("error", failed);
+    }));
+  }
+
+  /** @param {NonNullable<import('../../../typings/reader-progress-strict').ProgressContext['mediaElement']>} media
+   * @param {import('../../../typings/reader-progress-strict').ProgressState} state @param {number} generation */
+  function applyMediaProgress(media, state, generation) {
+    if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
+    media.currentTime = /** @type {number} */ (state.mediaTime);
+    return true;
+  }
+
+  /** @param {NonNullable<import('../../../typings/reader-progress-strict').ProgressContext['mediaElement']>} media
+   * @param {import('../../../typings/reader-progress-strict').ProgressState} state @param {number} generation */
+  async function restoreMediaAfterMetadata(media, state, generation) {
+    await waitForMediaMetadata(media);
+    return applyMediaProgress(media, state, generation);
+  }
+
+  /** @param {import('../../../typings/reader-progress-strict').ProgressState} state
+   * @param {number} generation */
+  function restoreMediaProgress(state, generation) {
+    const media = readerContext.mediaElement;
+    if (!media || !Number.isFinite(state.mediaTime)) return;
+    if (!media.readyState) return restoreMediaAfterMetadata(media, state, generation);
+    return applyMediaProgress(media, state, generation);
+  }
+
+  /** @param {import('../../../typings/reader-progress-strict').ProgressState} state */
+  function restoreHtmlProgress(state) {
+    const htmlFrame = readerContext.htmlFrame;
+    if (!htmlFrame || !htmlFrame.contentWindow || !Number.isFinite(state.htmlScrollTop)) return;
+    const thread = htmlFrame.contentDocument?.querySelector("article[data-reader-reviewed-thread]");
+    if (thread && thread.getAttribute("data-reader-reviewed-thread") === state.htmlReplySource &&
+        Array.isArray(state.htmlOpenReplies) && state.htmlOpenReplies.length <= 256) {
+      // Membership uses strict identity against positive integer indices.
+      // Invalid stored values cannot match and need not be copied first.
+      const open = new Set(state.htmlOpenReplies);
+      thread.querySelectorAll("details.reader-clean-web-reply")
+        .forEach((reply, i) => reply.toggleAttribute("open", open.has(i + 1)));
+    }
+    htmlFrame.contentWindow.scrollTo(0, /** @type {number} */ (state.htmlScrollTop));
+    return true;
+  }
+
+  /** @param {import('../../../typings/reader-progress-strict').ProgressState} state
+   * @param {number} generation */
+  async function restoreScrollProgress(state, generation) {
+    if (!Number.isFinite(state.scrollTop)) return;
+    if (readerContext.capability.mode === "text") {
+      let measured = 0, batch = 0, started = performance.now();
+      for (const block of /** @type {NodeListOf<HTMLElement>} */ (readerContext.content.querySelectorAll(".reader-text-block"))) {
+        if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
+        block.style.contentVisibility = "visible";
+        const height = block.getBoundingClientRect().height;
+        block.style.containIntrinsicBlockSize = `auto ${height}px`;
+        block.style.contentVisibility = "auto";
+        measured += height;
+        if (measured > /** @type {number} */ (state.scrollTop) + readerContext.viewport.clientHeight) break;
+        if (++batch >= 8 || performance.now() - started >= 8) {
+          await readerContext.waitForReader();
+          batch = 0;
+          started = performance.now();
+        }
+      }
+    }
+    if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
+    readerContext.viewport.scrollTop = /** @type {number} */ (state.scrollTop);
+    return true;
+  }
+
+  /** @param {import('../../../typings/reader-progress-strict').ProgressState} state
+   * @param {number} generation */
+  async function restoreProgressTarget(state, generation) {
+    const media = restoreMediaProgress(state, generation);
+    if (media !== undefined) return media;
+    const html = restoreHtmlProgress(state);
+    if (html !== undefined) return html;
+    return restoreScrollProgress(state, generation);
+  }
+
   /** @param {import('../../../typings/reader-progress-strict').ProgressState | null} state
    * @param {number} [generation] */
   async function restoreProgressState(state, generation = readerContext.beginReaderNavigation()) {
@@ -435,61 +579,7 @@ export function createReaderProgress(readerContext) {
     if (readerContext.capability.mode === "epub-chapters" && Number.isInteger(state.chapterIndex))
       return readerContext.restoreChapterPosition(state, generation);
     try {
-      if (readerContext.mediaElement && Number.isFinite(state.mediaTime)) {
-        const media = readerContext.mediaElement;
-        if (!media.readyState)
-          await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
-            /** @param {Error} [error] */
-            const finish = (error) => {
-              media.removeEventListener("loadedmetadata", loaded);
-              media.removeEventListener("error", failed);
-              untrack();
-              if (error) reject(error);
-              else resolve();
-            };
-            const loaded = () => finish(),
-              failed = () => {
-                if (!media._readerSourceRetry) finish(new Error("Media metadata unavailable"));
-              };
-            const untrack = readerContext.trackReaderResource(() => finish(readerContext.readerAbortError()));
-            media.addEventListener("loadedmetadata", loaded, { once: true });
-            media.addEventListener("error", failed);
-          }));
-        if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
-        media.currentTime = /** @type {number} */ (state.mediaTime);
-      } else if (readerContext.htmlFrame?.contentWindow && Number.isFinite(state.htmlScrollTop)) {
-        const { htmlFrame } = readerContext;
-        const thread = htmlFrame.contentDocument?.querySelector("article[data-reader-reviewed-thread]");
-        if (thread && thread.getAttribute("data-reader-reviewed-thread") === state.htmlReplySource &&
-            Array.isArray(state.htmlOpenReplies) && state.htmlOpenReplies.length <= 256) {
-          // Membership uses strict identity against positive integer indices.
-          // Invalid stored values cannot match and need not be copied first.
-          const open = new Set(state.htmlOpenReplies);
-          thread.querySelectorAll("details.reader-clean-web-reply")
-            .forEach((reply, i) => reply.toggleAttribute("open", open.has(i + 1)));
-        }
-        htmlFrame.contentWindow?.scrollTo(0, /** @type {number} */ (state.htmlScrollTop));
-      } else if (Number.isFinite(state.scrollTop)) {
-        if (readerContext.capability.mode === "text") {
-          let measured = 0, batch = 0, started = performance.now();
-          for (const block of /** @type {NodeListOf<HTMLElement>} */ (readerContext.content.querySelectorAll(".reader-text-block"))) {
-            if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
-            block.style.contentVisibility = "visible";
-            const height = block.getBoundingClientRect().height;
-            block.style.containIntrinsicBlockSize = `auto ${height}px`;
-            block.style.contentVisibility = "auto";
-            measured += height;
-            if (measured > /** @type {number} */ (state.scrollTop) + readerContext.viewport.clientHeight) break;
-            if (++batch >= 8 || performance.now() - started >= 8) {
-              await readerContext.waitForReader();
-              batch = 0;
-              started = performance.now();
-            }
-          }
-        }
-        if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
-        readerContext.viewport.scrollTop = /** @type {number} */ (state.scrollTop);
-      }
+      if ((await restoreProgressTarget(state, generation)) === false) return false;
       readerContext.updateProgressTools();
       readerContext.scheduleSave();
       return true;
@@ -503,44 +593,61 @@ export function createReaderProgress(readerContext) {
     return readerContext.epubSeekPromise;
   }
 
-  /** @param {string | number} value
-   * @param {boolean} [preserve] */
-  function seekProgress(value, preserve = false) {
+  /** @param {string | number} value */
+  function progressSeekTarget(value) {
     const numeric = Number(value), media = readerContext.mediaElement, duration = mediaSeekDuration();
     // Duration can only be positive when there is a media element. A pending
     // media seek must not turn into a viewport scroll or a history write.
-    if (!Number.isFinite(numeric) || ((media || mediaModes.has(readerContext.capability.mode)) && !duration)) return false;
+    if (!Number.isFinite(numeric) || ((media || mediaModes.has(readerContext.capability.mode)) && !duration)) return null;
     const percent = Math.max(0, Math.min(100, numeric));
-    let target;
+    let chapter;
     if (!media && readerContext.capability.mode === "epub-chapters") {
       // A seek without a chapter target must not supersede initial restoration.
-      target = readerContext.chapterManifestLoader?.progressTarget(percent / 100);
-      if (!target) return false;
+      chapter = readerContext.chapterManifestLoader?.progressTarget(percent / 100);
+      if (!chapter) return null;
     }
-    if (!preserve || !readerContext.previousProgressState) readerContext.previousProgressState = readerContext.captureProgressState();
-    const generation = readerContext.beginReaderNavigation();
-    if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
-    if (media) media.currentTime = (duration * percent) / 100;
-    else if (target) {
+    return { media, duration, percent, chapter };
+  }
+
+  /** @param {HTMLIFrameElement} frame @param {number} percent */
+  function seekHtmlProgress(frame, percent) {
+    const doc = /** @type {Document} */ (frame.contentDocument);
+    const win = /** @type {Window} */ (frame.contentWindow);
+    win.scrollTo(0, (Math.max(0, doc.documentElement.scrollHeight - win.innerHeight) * percent) / 100);
+  }
+
+  /** @param {number} percent */
+  function seekViewportProgress(percent) {
+    readerContext.viewport.scrollTop =
+      (Math.max(0, readerContext.viewport.scrollHeight - readerContext.viewport.clientHeight) * percent) / 100;
+  }
+
+  /** @param {NonNullable<ReturnType<typeof progressSeekTarget>>} target @param {number} generation */
+  function applyProgressSeek(target, generation) {
+    if (target.media) target.media.currentTime = (target.duration * target.percent) / 100;
+    else if (target.chapter) {
       readerContext.epubSeekPromise = readerContext.restoreChapterPosition({
-        chapterIndex: target.chapterIndex, chapterManifest: readerContext.chapterManifestUrl || readerContext.sourceUrl
-      }, generation, target.fraction).catch(error => {
+        chapterIndex: target.chapter.chapterIndex,
+        chapterManifest: readerContext.chapterManifestUrl || readerContext.sourceUrl
+      }, generation, target.chapter.fraction).catch(error => {
         readerContext.reportNavigationError(error, generation);
         return false;
       });
     } else if (readerContext.htmlFrame && readerContext.htmlFrame.contentWindow)
-      readerContext.htmlFrame.contentWindow.scrollTo(
-        0,
-        (Math.max(
-          0,
-          (/** @type {Document} */ (readerContext.htmlFrame.contentDocument)).documentElement.scrollHeight - readerContext.htmlFrame.contentWindow.innerHeight
-        ) *
-          percent) /
-          100
-      );
-    else
-      readerContext.viewport.scrollTop =
-        (Math.max(0, readerContext.viewport.scrollHeight - readerContext.viewport.clientHeight) * percent) / 100;
+      seekHtmlProgress(/** @type {HTMLIFrameElement} */ (readerContext.htmlFrame), target.percent);
+    else seekViewportProgress(target.percent);
+  }
+
+  /** @param {string | number} value
+   * @param {boolean} [preserve] */
+  function seekProgress(value, preserve = false) {
+    const target = progressSeekTarget(value);
+    if (!target) return false;
+    if (!preserve || readerContext.previousProgressState == null)
+      readerContext.previousProgressState = readerContext.captureProgressState();
+    const generation = readerContext.beginReaderNavigation();
+    if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
+    applyProgressSeek(target, generation);
     readerContext.updateProgressTools();
     readerContext.scheduleSave();
     return true;

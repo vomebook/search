@@ -19,14 +19,17 @@ def check(env, fetch):
         raise ValueError('Pages run is stale; rerun on current main')
 
 
+def matching_runs(runs, sha):
+    return [run for run in runs if run.get('head_sha') == sha
+            and run.get('head_branch') == 'main' and run.get('event') in ('push', 'workflow_dispatch')]
+
+
 def wait_for_matrix(sha, fetch_runs, check_main, *, clock, sleep, timeout=2700):
     """Require a completed exact-SHA launch; unrelated scheduled runs do not count."""
     deadline = clock() + timeout
     while True:
         check_main()
-        runs = fetch_runs()
-        matching = [run for run in runs if run.get('head_sha') == sha
-                    and run.get('head_branch') == 'main' and run.get('event') in ('push', 'workflow_dispatch')]
+        matching = matching_runs(fetch_runs(), sha)
         if any(run.get('status') == 'completed' and run.get('conclusion') == 'success' for run in matching):
             return
         if matching and all(run.get('status') == 'completed' for run in matching):

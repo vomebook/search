@@ -33,3 +33,19 @@ interface ReaderAssetController {
 declare var VoiceOfMLReaderAssetScheduling: { create(deps: ReaderAssetPaintDependencies): ReaderAssetScheduling };
 declare var VoiceOfMLReaderAssetTransport: { create(deps: ReaderAssetPaintDependencies, scheduling: ReaderAssetScheduling): ReaderAssetTransport };
 declare var VoiceOfMLReaderAssets: { create(deps: ReaderAssetDependencies): ReaderAssetController };
+
+interface ReaderIntentWarmingDependencies {
+  apiBase: string; warmConnection(): void;
+}
+interface ReaderIntentWarming {
+  setup(): void;
+  warmReaderIntent(url: string, urgent?: boolean): void;
+  cancelReaderWarmup(): void;
+  cacheReaderMetadata(id: string, data: unknown, source?: boolean): void;
+  readonly warmedReaderAssets: ReadonlySet<string>;
+  readonly readerAssetWarmups: ReadonlyMap<string, AbortController>;
+  readonly warmedReaderSources: ReadonlyMap<string, {expiresAt: number; metadataStored: boolean}>;
+  readonly readerWarmupRetryAt: ReadonlyMap<string, number>;
+  readonly readerWarmupPending: Readonly<{key: string; cancel(superseded?: boolean): void}> | null;
+}
+declare var VoiceOfMLReaderIntentWarming: { create(deps: ReaderIntentWarmingDependencies): ReaderIntentWarming };

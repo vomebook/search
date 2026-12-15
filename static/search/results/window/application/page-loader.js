@@ -40,21 +40,30 @@
     }
   }
 
+  /** @param {VoiceOfMLWindowRequest | Promise<VoiceOfMLSearchWindowPageData | null>} pending
+   * @param {boolean} prefetch */
+  function promotePendingRequest(pending, prefetch) {
+    // A preview only reads disk; it has no transport or retry to promote.
+    if (!prefetch && "demanded" in pending && !pending.demanded) {
+      pending.demanded = true;
+      pending.diskWait.abort();
+    }
+    return pending;
+  }
+
+  /** @param {VoiceOfMLResultWindow} window @param {number} page @param {boolean} prefetch */
+  function pageRequestBlocked(window, page, prefetch) {
+    if (prefetch && window.prefetchFailures?.has(page)) return true;
+    return window.pending.size >= MAX_PENDING || window.failures.has(page) || window.invalid;
+  }
+
   /** @param {VoiceOfMLWindowRequestDependencies} deps @param {VoiceOfMLResultWindow} window
    * @param {number} page @param {boolean} prefetch */
   function requestPage(deps, window, page, prefetch = false) {
     if (window.prefetched?.has(page)) return Promise.resolve(window.prefetched.get(page));
     const pending = window.pending.get(page);
-    if (pending) {
-      // A preview only reads disk; it has no transport or retry to promote.
-      if (!prefetch && "demanded" in pending && !pending.demanded) {
-        pending.demanded = true;
-        pending.diskWait.abort();
-      }
-      return pending;
-    }
-    if (prefetch && window.prefetchFailures?.has(page)) return Promise.resolve(null);
-    if (window.pending.size >= MAX_PENDING || window.failures.has(page) || window.invalid) return Promise.resolve(null);
+    if (pending) return promotePendingRequest(pending, prefetch);
+    if (pageRequestBlocked(window, page, prefetch)) return Promise.resolve(null);
     const diskWait = new AbortController();
     const releaseDisk = () => diskWait.abort();
     window.controller.signal.addEventListener("abort", releaseDisk, { once: true });
@@ -158,9 +167,19 @@
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page */
+    function canPreviewPage(owner, page) {
+      return canRequest(owner, page) && owner.generation && !owner.pending.has(page) &&
+        owner.pending.size < MAX_PENDING && !owner.missingPages?.has(page);
+    }
+
+    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} first @param {number} last */
+    function loadPreviewRange(owner, first, last) {
+      for (let page = first; page <= last; page++) void loadPreview(owner, page);
+    }
+
+    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page */
     async function loadPreview(owner, page) {
-      if (!canRequest(owner, page) || !owner.generation || owner.pending.has(page) ||
-          owner.pending.size >= MAX_PENDING || owner.missingPages?.has(page)) return;
+      if (!canPreviewPage(owner, page)) return;
       const request = host.readRecent(owner.key, page, owner, 150, owner.controller.signal);
       owner.pending.set(page, request);
       try {
@@ -174,6 +193,30 @@
       }
     }
 
+    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page
+     * @param {unknown} error @param {boolean} prefetch */
+    function recordLoadFailure(owner, page, error, prefetch) {
+      const changed = error != null && Reflect.get(Object(error), "message") === "RESTORE_PAGE_CHANGED";
+      if (prefetch && !changed) {
+        const failures = owner.prefetchFailures ||= new Set();
+        failures.add(page);
+        for (const oldest of failures) { if (failures.size <= 64) break; failures.delete(oldest); }
+        return false;
+      }
+      owner.failures.set(page, error);
+      if (changed) owner.invalid = true;
+      host.failed(owner.key, changed);
+      return false;
+    }
+
+    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page
+     * @param {VoiceOfMLSearchWindowPageData} data */
+    function storePrefetchedPage(owner, page, data) {
+      const prefetched = owner.prefetched ||= new Map();
+      prefetched.set(page, data);
+      for (const oldest of prefetched.keys()) { if (prefetched.size <= 3) break; prefetched.delete(oldest); }
+    }
+
     /** @param {number} page @param {boolean} [prefetch] */
     async function load(page, prefetch = false) {
       const owner = current;
@@ -184,23 +227,11 @@
         data = await requestPage(requestHost, owner, page, prefetch);
       } catch (error) {
         if (!canRequest(owner, page)) return false;
-        const changed = error != null && Reflect.get(Object(error), "message") === "RESTORE_PAGE_CHANGED";
-        if (prefetch && !changed) {
-          const failures = owner.prefetchFailures ||= new Set();
-          failures.add(page);
-          for (const oldest of failures) { if (failures.size <= 64) break; failures.delete(oldest); }
-          return false;
-        }
-        owner.failures.set(page, error);
-        if (changed) owner.invalid = true;
-        host.failed(owner.key, changed);
-        return false;
+        return recordLoadFailure(owner, page, error, prefetch);
       }
       if (!data || !canRequest(owner, page)) return false;
       if (prefetch || host.isDragging()) {
-        const prefetched = owner.prefetched ||= new Map();
-        prefetched.set(page, data);
-        for (const oldest of prefetched.keys()) { if (prefetched.size <= 3) break; prefetched.delete(oldest); }
+        storePrefetchedPage(owner, page, data);
         return true;
       }
       acceptPage(owner, page, data.results);
@@ -214,7 +245,7 @@
       const size = owner.query.pageSize;
       const first = Math.floor(start / size) + 1, last = Math.ceil(end / size);
       if (host.isRestoring()) {
-        if (host.isPreview()) for (let page = first; page <= last; page++) void loadPreview(owner, page);
+        if (host.isPreview()) loadPreviewRange(owner, first, last);
         return;
       }
       const visibleFirst = Math.floor(visibleStart / size) + 1;

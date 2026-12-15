@@ -6,6 +6,33 @@ function originalImageFallbackExtension(original) {
 
 /** @param {import('../../../typings/reader-controller-strict').ReaderFormatControllerContext} readerContext */
 export function createReaderFormatController(readerContext) {
+  function disposePagedFormat() {
+    readerContext.fullSearchController.resetAvailability();
+    readerContext.pdfDocument = null;
+    readerContext.pdfPageManifest = null;
+    readerContext.pdfOcrManifest = null;
+    readerContext.pdfOcrManifestPromise = null;
+    readerContext.pdfV3Repository?.dispose(); readerContext.pdfTextLayerRepository?.dispose();
+    readerContext.pdfV3Repository = readerContext.pdfTextLayerRepository = null;
+    readerContext.pdfV3Manifest = readerContext.pdfV3Map = null;
+    readerContext.pdfTextContentCache.clear();
+    readerContext.pdfTextContentPromises.clear();
+    readerContext.pdfTextContentCacheBytes = 0;
+    readerContext.pdfOcrPageCache.clear();
+    readerContext.pdfOcrPageCacheBytes = 0;
+    readerContext.clearPdfManifestPrefetches();
+    readerContext.pdfBookSearchClient?.dispose();
+    readerContext.pdfBookSearchClient = null;
+    readerContext.pdfShellWindow?.dispose();
+    readerContext.pdfFirstPagePreload?.removeAttribute("src");
+    readerContext.pdfFirstPagePreload = null;
+    for (const canvas of /** @type {NodeListOf<HTMLCanvasElement>} */ (readerContext.content.querySelectorAll(".reader-page canvas"))) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    for (const image of readerContext.content.querySelectorAll(".reader-page img")) image.removeAttribute("src");
+  }
+
   /** @param {string} mode */
   function disposeFormatResources(mode) {
     if (mode === "epub-chapters") {
@@ -16,32 +43,7 @@ export function createReaderFormatController(readerContext) {
       readerContext.swfPlayer?.remove();
       readerContext.swfPlayer = null;
     }
-    if (["pdf", "pdf-pages", "image-pages"].includes(mode)) {
-      readerContext.fullSearchController.resetAvailability();
-      readerContext.pdfDocument = null;
-      readerContext.pdfPageManifest = null;
-      readerContext.pdfOcrManifest = null;
-      readerContext.pdfOcrManifestPromise = null;
-      readerContext.pdfV3Repository?.dispose(); readerContext.pdfTextLayerRepository?.dispose();
-      readerContext.pdfV3Repository = readerContext.pdfTextLayerRepository = null;
-      readerContext.pdfV3Manifest = readerContext.pdfV3Map = null;
-      readerContext.pdfTextContentCache.clear();
-      readerContext.pdfTextContentPromises.clear();
-      readerContext.pdfTextContentCacheBytes = 0;
-      readerContext.pdfOcrPageCache.clear();
-      readerContext.pdfOcrPageCacheBytes = 0;
-      readerContext.clearPdfManifestPrefetches();
-      readerContext.pdfBookSearchClient?.dispose();
-      readerContext.pdfBookSearchClient = null;
-      readerContext.pdfShellWindow?.dispose();
-      readerContext.pdfFirstPagePreload?.removeAttribute("src");
-      readerContext.pdfFirstPagePreload = null;
-      for (const canvas of /** @type {NodeListOf<HTMLCanvasElement>} */ (readerContext.content.querySelectorAll(".reader-page canvas"))) {
-        canvas.width = 0;
-        canvas.height = 0;
-      }
-      for (const image of readerContext.content.querySelectorAll(".reader-page img")) image.removeAttribute("src");
-    }
+    if (["pdf", "pdf-pages", "image-pages"].includes(mode)) disposePagedFormat();
     if (mode === "html") {
       readerContext.htmlFrame?.remove();
       readerContext.htmlFrame = null;
@@ -105,14 +107,24 @@ export function createReaderFormatController(readerContext) {
     }
     readerContext.assertReaderActive();
     if (!resolved) throw new Error("Invalid reader metadata");
+    applyResolvedSource(normalizeLegacyDjvuSource(resolved));
+  }
+
+  /** @param {import('../../../typings/reader-controller-strict').ReaderMetadata} resolved */
+  function normalizeLegacyDjvuSource(resolved) {
     if (typeof resolved.original_extension === "string" && resolved.original_extension.toLowerCase().replace(/^\./,'') === 'djvu' &&
         typeof resolved.extension === "string" && resolved.extension.toLowerCase() === 'pdf-pages') {
       // Links saved before the direct reader may still resolve to an old page
       // stream. Use their original download URL, never the legacy page images.
       if (typeof resolved.download !== "string" || !readerContext.validSource(resolved.download) || !/\.djvu$/i.test(new URL(resolved.download).pathname))
         throw new Error('DJVU_ORIGINAL_SOURCE_REQUIRED');
-      resolved = {...resolved,url:resolved.download,extension:'djvu'};
+      return {...resolved,url:resolved.download,extension:'djvu'};
     }
+    return resolved;
+  }
+
+  /** @param {import('../../../typings/reader-controller-strict').ReaderMetadata} resolved */
+  function applyResolvedSource(resolved) {
     readerContext.sourceUrl = readerContext.normalizeSourceUrl(typeof resolved.url === "string" ? resolved.url : "");
     readerContext.contentUrl = readerContext.readerContentUrl(readerContext.sourceUrl);
     readerContext.downloadUrl = typeof resolved.download === "string" && resolved.download || readerContext.sourceUrl;
@@ -140,7 +152,7 @@ export function createReaderFormatController(readerContext) {
     readerContext.syncCapabilityControls();
     readerContext.downloadButton.href = readerContext.readerDownloadUrl(readerContext.documentState.title, readerContext.downloadUrl);
     if (
-      (!readerContext.validSource(readerContext.sourceUrl) && !readerContext.validSource(readerContext.chapterManifestUrl) && !readerContext.readerId) ||
+      !hasReaderSource() ||
       readerContext.capability.readerMode === VoiceOfMLReader.ReaderMode.UNSUPPORTED ||
       !readerContext.capability.mode
     )
@@ -163,88 +175,118 @@ export function createReaderFormatController(readerContext) {
         await renderer.render(prepared);
       } catch (error) {
         readerContext.assertReaderActive();
-        const originalExtension = originalImageFallbackExtension(readerContext.resolvedReaderData?.original_extension);
-        const mode = readerContext.capability.mode;
-        if ((mode !== "image-pages" && (mode !== "image" || readerContext.sourceUrl === readerContext.downloadUrl)) ||
-            !readerContext.validSource(readerContext.downloadUrl) || !originalExtension) throw error;
-        for (const cleanup of [...readerContext.readerResources]) {
-          if (prepareResources.has(cleanup)) continue;
-          cleanup();
-          readerContext.readerResources.delete(cleanup);
-        }
-        // The original can be viewed, but its single-image coordinates cannot
-        // replace the converted document's history or consume its bookmark.
-        pagedImageFallback = mode === "image-pages";
-        readerContext.formatAdapters.dispose();
-        readerContext.content.replaceChildren();
-        readerContext.extension = originalExtension;
-        readerContext.capability = readerContext.readerRuntime.negotiate(VoiceOfMLReader.capability(readerContext.extension));
-        readerContext.readerRuntime.update("source", { extension: readerContext.extension });
-        readerContext.updateDocumentState({ page: 1, pageCount: 0 });
-        if (!readerContext.capability.mode) throw new Error("READER_ADAPTER_MISSING");
-        readerContext.formatAdapters.activate(readerContext.capability.mode);
-        readerContext.syncCapabilityControls();
+        pagedImageFallback = activateOriginalImageFallback(error, prepareResources);
         await readerContext.renderImageDocument(await readerContext.loadImageDocument(readerContext.downloadUrl));
       }
       readerContext.assertReaderActive();
       readerContext.markReaderContentReady();
-      const lookup = restorationPromise.then(entry => ({ entry }));
-      const history = pagedImageFallback ? null : await readerContext.awaitReader(Promise.race([
-        lookup, readerContext.waitForReader(150).then(() => null)
-      ]));
-      /** @param {Awaited<typeof restorationPromise>} restored */
-      const restore = async restored => {
-        // Capture the match before restoration consumes the bookmark parameters.
-        const explicitBookmark = readerContext.capability.mode === "markdown" && restored?.id && restored.id === readerContext.params.get("bookmark") &&
-          restored.url === readerContext.params.get("bookmark_source");
-        await readerContext.applyInitialRestoration(restored, generation);
-        readerContext.assertReaderActive();
-        // A Markdown anchor overrides ordinary progress, but not a matched bookmark.
-        if (readerContext.capability.mode === "markdown" && !explicitBookmark && location.hash &&
-            readerContext.isReaderGenerationCurrent("navigation", generation)) {
-          try {
-            const id = decodeURIComponent(location.hash.slice(1));
-            const article = readerContext.content.querySelector(".reader-markdown");
-            const target = [...(article?.querySelectorAll("[id], [name]") || [])]
-              .find(element => element.id === id || element.getAttribute("name") === id);
-            target?.scrollIntoView({ block: "start" });
-          } catch (_) {}
-        }
-      };
-      if (history) await restore(history.entry);
-      if (!readerContext.setReaderPhase("ready")) return;
-      const enableSaving = () => {
-        readerContext.updateDocumentState({ restorationReady: !readerContext.restorationFailed });
-        readerContext.syncHeadingLocation();
-        readerContext.updateProgressTools();
-        readerContext.scheduleSave();
-      };
-      if (history) enableSaving();
-      else if (pagedImageFallback) readerContext.updateDocumentState({ restorationReady: false });
-      else {
-        // Keep the UI usable even if IndexedDB never responds. The old
-        // position is protected until the read is known to have succeeded.
-        void readerContext.awaitReader(lookup).then(async ({ entry }) => {
-          await restore(entry);
-          enableSaving();
-        }).catch(error => {
-          if (!readerContext.readerAbortController.signal.aborted)
-            readerContext.reportNavigationError(error, generation);
-        });
-      }
-      readerContext.schedulePdfBookSearchPrefetch();
-      readerContext.updateProgressTools();
-      if (readerContext.fullSearchInput.value.trim()) readerContext.runFullSearch();
+      await finishStartupRestoration(restorationPromise, generation, pagedImageFallback);
     } catch (error) {
-      const detail = error !== null && (typeof error === "object" || typeof error === "function") ? error : null;
-      if (readerContext.readerAbortController.signal.aborted || (detail && "name" in detail && detail.name === "AbortError")) return;
-      console.error(error);
-      const message = detail && "code" in detail && detail.code === "READER_PDF_RATE_LIMIT" ? "请求过于频繁，请稍后重试加载。" :
-        detail && "message" in detail && typeof detail.message === "string" && detail.message ? detail.message : "原文件加载失败";
-      const fallback = "READER_PARSE";
-      const code = readerContext.classifyReaderError(error, fallback);
-      readerContext.fail(message, typeof code === "string" ? code : fallback);
+      reportStartupError(error);
     }
+  }
+
+  function hasReaderSource() {
+    return readerContext.validSource(readerContext.sourceUrl) ||
+      readerContext.validSource(readerContext.chapterManifestUrl) || readerContext.readerId;
+  }
+
+  /** @param {unknown} error @param {Set<() => void>} prepareResources */
+  function activateOriginalImageFallback(error, prepareResources) {
+    const originalExtension = originalImageFallbackExtension(readerContext.resolvedReaderData?.original_extension);
+    const mode = readerContext.capability.mode;
+    if ((mode !== "image-pages" && (mode !== "image" || readerContext.sourceUrl === readerContext.downloadUrl)) ||
+        !readerContext.validSource(readerContext.downloadUrl) || !originalExtension) throw error;
+    for (const cleanup of [...readerContext.readerResources]) {
+      if (prepareResources.has(cleanup)) continue;
+      cleanup();
+      readerContext.readerResources.delete(cleanup);
+    }
+    readerContext.formatAdapters.dispose();
+    readerContext.content.replaceChildren();
+    readerContext.extension = originalExtension;
+    readerContext.capability = readerContext.readerRuntime.negotiate(VoiceOfMLReader.capability(readerContext.extension));
+    readerContext.readerRuntime.update("source", { extension: readerContext.extension });
+    readerContext.updateDocumentState({ page: 1, pageCount: 0 });
+    if (!readerContext.capability.mode) throw new Error("READER_ADAPTER_MISSING");
+    readerContext.formatAdapters.activate(readerContext.capability.mode);
+    readerContext.syncCapabilityControls();
+    // Single-image coordinates must not replace the converted document's history or consume its bookmark.
+    return mode === "image-pages";
+  }
+
+  /** @typedef {ReturnType<typeof readerContext.loadReaderRestoration>} RestorationPromise */
+
+  /** @param {RestorationPromise} restorationPromise @param {number} generation @param {boolean} pagedImageFallback */
+  async function finishStartupRestoration(restorationPromise, generation, pagedImageFallback) {
+    const lookup = restorationPromise.then(entry => ({ entry }));
+    const history = pagedImageFallback ? null : await readerContext.awaitReader(Promise.race([
+      lookup, readerContext.waitForReader(150).then(() => null)
+    ]));
+    if (history) await restoreStartupEntry(history.entry, generation);
+    if (!readerContext.setReaderPhase("ready")) return;
+    if (history) enableSaving();
+    else if (pagedImageFallback) readerContext.updateDocumentState({ restorationReady: false });
+    else {
+      // Keep the UI usable even if IndexedDB never responds. The old
+      // position is protected until the read is known to have succeeded.
+      void readerContext.awaitReader(lookup).then(async ({ entry }) => {
+        await restoreStartupEntry(entry, generation);
+        enableSaving();
+      }).catch(error => {
+        if (!readerContext.readerAbortController.signal.aborted)
+          readerContext.reportNavigationError(error, generation);
+      });
+    }
+    readerContext.schedulePdfBookSearchPrefetch();
+    readerContext.updateProgressTools();
+    if (readerContext.fullSearchInput.value.trim()) readerContext.runFullSearch();
+  }
+
+  function enableSaving() {
+    readerContext.updateDocumentState({ restorationReady: !readerContext.restorationFailed });
+    readerContext.syncHeadingLocation();
+    readerContext.updateProgressTools();
+    readerContext.scheduleSave();
+  }
+
+  /** @param {Awaited<RestorationPromise>} restored @param {number} generation */
+  async function restoreStartupEntry(restored, generation) {
+    // Capture the match before restoration consumes the bookmark parameters.
+    const explicitBookmark = readerContext.capability.mode === "markdown" && restored?.id && restored.id === readerContext.params.get("bookmark") &&
+      restored.url === readerContext.params.get("bookmark_source");
+    await readerContext.applyInitialRestoration(restored, generation);
+    readerContext.assertReaderActive();
+    // A Markdown anchor overrides ordinary progress, but not a matched bookmark.
+    if (readerContext.capability.mode === "markdown" && !explicitBookmark && location.hash &&
+        readerContext.isReaderGenerationCurrent("navigation", generation)) scrollToMarkdownFragment();
+  }
+
+  function scrollToMarkdownFragment() {
+    try {
+      const id = decodeURIComponent(location.hash.slice(1));
+      const article = readerContext.content.querySelector(".reader-markdown");
+      const target = [...(article?.querySelectorAll("[id], [name]") || [])]
+        .find(element => element.id === id || element.getAttribute("name") === id);
+      target?.scrollIntoView({ block: "start" });
+    } catch (_) {}
+  }
+
+  /** @param {unknown} error */
+  function reportStartupError(error) {
+    const detail = error !== null && (typeof error === "object" || typeof error === "function") ? error : null;
+    if (readerContext.readerAbortController.signal.aborted || (detail && "name" in detail && detail.name === "AbortError")) return;
+    console.error(error);
+    const message = startupErrorMessage(detail);
+    const fallback = "READER_PARSE";
+    const code = readerContext.classifyReaderError(error, fallback);
+    readerContext.fail(message, typeof code === "string" ? code : fallback);
+  }
+
+  /** @param {object | null} detail */
+  function startupErrorMessage(detail) {
+    if (detail && "code" in detail && detail.code === "READER_PDF_RATE_LIMIT") return "请求过于频繁，请稍后重试加载。";
+    return detail && "message" in detail && typeof detail.message === "string" && detail.message ? detail.message : "原文件加载失败";
   }
 
   function syncCapabilityControls() {
@@ -253,14 +295,22 @@ export function createReaderFormatController(readerContext) {
     /** @type {HTMLElement} */ (document.querySelector(".page-controls")).hidden = !readerContext.capability.features.pagination;
     /** @type {HTMLElement} */ (document.querySelector(".zoom-controls")).hidden = !readerContext.capability.features.zoom;
     readerContext.mediaTab.hidden = !readerContext.capability.features.media;
+    syncSearchControl();
+    readerContext.bookmarkRibbon.hidden = !readerContext.capability.features.bookmarks;
+    /** @type {HTMLElement} */ (readerContext.readingProgressSummary.querySelector(".reader-progress-bookmark")).hidden =
+      !readerContext.capability.features.bookmarks;
+    closeUnavailablePanel();
+  }
+
+  function syncSearchControl() {
     const noNativeText = !!readerContext.pdfDocument?.readerNoSearchableText && !readerContext.ocrManifestUrl;
     const searchOpen = readerContext.panelState.selected === "full-search";
     if (noNativeText && !searchOpen && document.activeElement === readerContext.fullSearchButton)
       /** @type {HTMLElement} */ (document.querySelector("#history")).focus({ preventScroll: true });
     readerContext.fullSearchButton.hidden = !readerContext.capability.features.search || (noNativeText && !searchOpen);
-    readerContext.bookmarkRibbon.hidden = !readerContext.capability.features.bookmarks;
-    /** @type {HTMLElement} */ (readerContext.readingProgressSummary.querySelector(".reader-progress-bookmark")).hidden =
-      !readerContext.capability.features.bookmarks;
+  }
+
+  function closeUnavailablePanel() {
     if (readerContext.panelState.selected === "full-search" && readerContext.fullSearchButton.hidden)
       readerContext.closeFullSearchView();
     if (

@@ -26,27 +26,45 @@ export function validateResource(ref, source = "") {
   if (!ref || typeof ref.path !== "string" || !["vomebook/pdf-pages-v2", "vomebook/reader-assets-v2"].includes(ref.bucket) ||
       ref.role !== "runtime" || !sha(ref.sha256) || !integer(ref.bytes) ||
       !(/** @type {typeof globalThis & {VoiceOfMLReader: {isBucketPath(path: string, runtime: boolean, bucket: string): boolean}}} */ (globalThis)).VoiceOfMLReader.isBucketPath(ref.path, true, ref.bucket)) invalid();
+  validateV3ResourcePath(ref, source);
+  return ref;
+}
+/** @param {Resource} ref @param {string} source */
+function validateV3ResourcePath(ref, source) {
   if (isV3Path(ref.path) && (ref.bucket !== "vomebook/pdf-pages-v2" ||
       (source && !ref.path.startsWith(`objects/${source.slice(0, 2)}/${source}/`)))) invalid();
-  return ref;
+}
+/** @param {DatasetPrimary} ref */
+function validDatasetPrimaryShape(ref) {
+  const keys = ["kind", "repo", "path", "revision", "sha256", "bytes", "role"];
+  return !!ref && typeof ref === "object" && !Array.isArray(ref) &&
+    Object.keys(ref).length === keys.length && keys.every(key => Object.hasOwn(ref, key)) &&
+    ref.kind === "dataset-source" && ref.role === "runtime" &&
+    typeof ref.repo === "string" && /^VoiceOfML\/[A-Za-z0-9._-]+$/.test(ref.repo) &&
+    ![".", ".."].includes(ref.repo.slice("VoiceOfML/".length));
+}
+/** @param {DatasetPrimary} ref */
+function validDatasetPrimaryPath(ref) {
+  return typeof ref.path === "string" && !!ref.path && !ref.path.startsWith("/") &&
+    ref.path.split("/").every(part => part && part !== "." && part !== "..") &&
+    !/[\\%?#\x00-\x1f\x7f\p{Cs}]/u.test(ref.path) && /\.(?:pdf|djvu)$/i.test(ref.path);
+}
+/** @param {DatasetPrimary} ref */
+function validDatasetPrimaryPins(ref) {
+  return typeof ref.revision === "string" && /^[0-9a-f]{40}$/.test(ref.revision) &&
+    sha(ref.sha256) && integer(ref.bytes) &&
+    ref.bytes <= (/\.pdf$/i.test(ref.path) ? 2 * 1024 * 1024 * 1024 : 512 * 1024 * 1024);
+}
+/** @param {DatasetPrimary} ref @param {string | undefined} sourceKey @param {string | undefined} sourceSha @param {string | undefined} expectedKind */
+function matchesDatasetPrimary(ref, sourceKey, sourceSha, expectedKind) {
+  return (sourceKey === undefined || sourceKey === ref.repo + "\0" + ref.path) &&
+    (sourceSha === undefined || sourceSha === ref.sha256) &&
+    (expectedKind === undefined || ref.path.toLowerCase().endsWith("." + expectedKind));
 }
 /** @param {DatasetPrimary} ref @param {string} [sourceKey] @param {string} [sourceSha] @param {string} [expectedKind] */
 function validateDatasetPrimary(ref, sourceKey, sourceSha, expectedKind) {
-  const keys = ["kind", "repo", "path", "revision", "sha256", "bytes", "role"];
-  if (!ref || typeof ref !== "object" || Array.isArray(ref) ||
-      Object.keys(ref).length !== keys.length || keys.some(key => !Object.hasOwn(ref, key)) ||
-      ref.kind !== "dataset-source" || ref.role !== "runtime" ||
-      typeof ref.repo !== "string" || !/^VoiceOfML\/[A-Za-z0-9._-]+$/.test(ref.repo) ||
-      [".", ".."].includes(ref.repo.slice("VoiceOfML/".length)) ||
-      typeof ref.path !== "string" || !ref.path || ref.path.startsWith("/") ||
-      ref.path.split("/").some(part => !part || part === "." || part === "..") ||
-      /[\\%?#\x00-\x1f\x7f\p{Cs}]/u.test(ref.path) || !/\.(?:pdf|djvu)$/i.test(ref.path) ||
-      typeof ref.revision !== "string" || !/^[0-9a-f]{40}$/.test(ref.revision) ||
-      !sha(ref.sha256) || !integer(ref.bytes) ||
-      ref.bytes > (/\.pdf$/i.test(ref.path) ? 2 * 1024 * 1024 * 1024 : 512 * 1024 * 1024) ||
-      (sourceKey !== undefined && sourceKey !== ref.repo + "\0" + ref.path) ||
-      (sourceSha !== undefined && sourceSha !== ref.sha256) ||
-      (expectedKind !== undefined && !ref.path.toLowerCase().endsWith("." + expectedKind))) invalid();
+  if (!validDatasetPrimaryShape(ref) || !validDatasetPrimaryPath(ref) ||
+      !validDatasetPrimaryPins(ref) || !matchesDatasetPrimary(ref, sourceKey, sourceSha, expectedKind)) invalid();
 }
 /** @param {DatasetPrimary} ref */
 export function datasetPrimaryUrl(ref) {
@@ -68,20 +86,43 @@ function validQuad(quad) {
   return Math.abs(area) > 2e-9;
 }
 /** @param {TextLayer} layer @param {TextEntry} entry @param {string} source */
-export function validateTextLayer(layer, entry, source) {
+function validateTextLayerIdentity(layer, entry, source) {
   if (!entry || !layer || layer.version !== 1 || layer.kind !== "pdf-text-layer" || layer.source_sha256 !== source ||
       layer.page !== entry.page || !sha(layer.generation) || layer.generation !== entry.generation ||
-      !sha(layer.raw_sha256) || !sha(layer.page_identity) || layer.page_identity !== entry.page_identity ||
-      layer.offset_unit !== "unicode-codepoint" || typeof layer.text !== "string" ||
-      !["raw", "accepted"].includes(layer.revision) || !["unreviewed", "partially-reviewed"].includes(layer.quality) ||
-      !["processed", "processed-empty"].includes(layer.processing) ||
-      layer.quality !== entry.quality || layer.processing !== entry.processing ||
-      !positive(layer.geometry?.width) || !positive(layer.geometry?.height) ||
-      layer.geometry.coordinate_space !== "normalized-page" || !Array.isArray(layer.regions) ||
-      layer.regions.length > 10000) invalid();
-  if ((layer.revision === "raw" && layer.quality !== "unreviewed") ||
-      (layer.revision === "accepted" && (layer.quality !== "partially-reviewed" ||
-        !sha(layer.parent_generation) || !Array.isArray(layer.acceptances) || !layer.acceptances.length))) invalid();
+      !sha(layer.raw_sha256) || !sha(layer.page_identity) || layer.page_identity !== entry.page_identity) invalid();
+}
+/** @param {TextLayer} layer @param {TextEntry} entry */
+function validTextLayerMetadata(layer, entry) {
+  return ["raw", "accepted"].includes(layer.revision) &&
+    ["unreviewed", "partially-reviewed"].includes(layer.quality) &&
+    ["processed", "processed-empty"].includes(layer.processing) &&
+    layer.quality === entry.quality && layer.processing === entry.processing &&
+    positive(layer.geometry?.width) && positive(layer.geometry?.height) &&
+    layer.geometry.coordinate_space === "normalized-page" &&
+    Array.isArray(layer.regions) && layer.regions.length <= 10000;
+}
+/** @param {TextLayer} layer */
+function validTextLayerRevision(layer) {
+  return (layer.revision !== "raw" || layer.quality === "unreviewed") &&
+    (layer.revision !== "accepted" || (layer.quality === "partially-reviewed" &&
+      sha(layer.parent_generation) && Array.isArray(layer.acceptances) && layer.acceptances.length > 0));
+}
+/** @param {TextLayer['regions'][number]} region @param {number} order @param {number} end @param {Set<string>} ids */
+function validTextRegionIdentity(region, order, end, ids) {
+  return !!region && typeof region.id === "string" && !ids.has(region.id) && region.order === order &&
+    Number.isSafeInteger(region.start) && Number.isSafeInteger(region.end) && region.start >= end &&
+    region.end > region.start && typeof region.text === "string";
+}
+/** @param {TextLayer['regions'][number]} region */
+function validTextRegionGeometry(region) {
+  return validBox(region.box) && validQuad(region.quad) && modes.has(region.writing_mode) &&
+    ["ltr", "rtl", "mixed", "neutral"].includes(region.direction);
+}
+/** @param {TextLayer} layer @param {TextEntry} entry @param {string} source */
+export function validateTextLayer(layer, entry, source) {
+  validateTextLayerIdentity(layer, entry, source);
+  if (layer.offset_unit !== "unicode-codepoint" || typeof layer.text !== "string") invalid();
+  if (!validTextLayerMetadata(layer, entry) || !validTextLayerRevision(layer)) invalid();
   const ids = new Set(), text = layer.text;
   // Regions are ordered and non-overlapping in code points. Keep one forward
   // UTF-16 cursor instead of allocating an array for every point on the page.
@@ -99,11 +140,7 @@ export function validateTextLayer(layer, entry, source) {
     return end === target;
   };
   for (const [order, region] of layer.regions.entries()) {
-    if (!region || typeof region.id !== "string" || ids.has(region.id) || region.order !== order ||
-        !Number.isSafeInteger(region.start) || !Number.isSafeInteger(region.end) || region.start < end ||
-        region.end <= region.start || typeof region.text !== "string" || !validBox(region.box) ||
-        !validQuad(region.quad) ||
-        !modes.has(region.writing_mode) || !["ltr", "rtl", "mixed", "neutral"].includes(region.direction)) invalid();
+    if (!validTextRegionIdentity(region, order, end, ids) || !validTextRegionGeometry(region)) invalid();
     if (!advance(region.start)) invalid();
     const begin = unit;
     if (!advance(region.end) || text.slice(begin, unit) !== region.text) invalid();
@@ -123,17 +160,46 @@ export function partitionFor(partitions, page) {
   const part = partitions[low - 1];
   return part && page <= part.end ? part : null;
 }
+/** @param {Partition} part @param {number} end @param {number} count @param {boolean} complete */
+function validatePartitionRange(part, end, count, complete) {
+  if (!part || !integer(part.start) || !integer(part.end) || part.start <= end || part.end < part.start ||
+      part.end > count || (complete && part.start !== end + 1)) invalid();
+}
 /** @param {Partition[]} values @param {number} count @param {boolean} complete @param {string} source */
 function partitions(values, count, complete, source) {
   if (!Array.isArray(values)) invalid();
   let end = 0;
   for (const part of values) {
-    if (!part || !integer(part.start) || !integer(part.end) || part.start <= end || part.end < part.start ||
-        part.end > count || (complete && part.start !== end + 1)) invalid();
+    validatePartitionRange(part, end, count, complete);
     validateResource(part.resource, source);
     end = part.end;
   }
   if (complete && end !== count) invalid();
+}
+/** @param {Partition[]} values @param {number} pageCount @param {string} sourceSha */
+function validateSearchPartitions(values, pageCount, sourceSha) {
+  partitions(values, pageCount, true, sourceSha);
+  for (const part of values) {
+    if (part.end - part.start >= 32 || !part.resource.path.endsWith(
+      `/text/search-${String(part.start).padStart(6, "0")}-${String(part.end).padStart(6, "0")}.json.gz`)) invalid();
+  }
+}
+/** @param {TextIndex} value @param {number} pageCount @param {string} sourceSha */
+function validateTextIndex(value, pageCount, sourceSha) {
+  if (!value || value.version !== 1 || value.kind !== "pdf-text-layer-index" || value.complete !== true ||
+      value.source_sha256 !== sourceSha || value.page_count !== pageCount || !sha(value.generation) ||
+      !["raw", "effective"].includes(value.revision) || value.offset_unit !== "unicode-codepoint") invalid();
+  partitions(value.partitions, pageCount, true, sourceSha);
+  validateResource(value.book_text, sourceSha);
+  if (!value.book_text.path.endsWith("/text/book-text.json.gz")) invalid();
+  if (value.search_partitions !== undefined) validateSearchPartitions(value.search_partitions, pageCount, sourceSha);
+}
+/** @param {TextPartition} value @param {Partition} part @param {TextIndex} root @param {string} sourceSha */
+function validateTextPartition(value, part, root, sourceSha) {
+  if (!value || value.version !== 1 || value.kind !== "pdf-text-partition" || value.source_sha256 !== sourceSha ||
+      value.generation !== root.generation || value.start !== part.start || value.end !== part.end ||
+      !Array.isArray(value.pages) || value.pages.length !== part.end - part.start + 1 ||
+      value.pages.some((p, i) => !p || p.page !== part.start + i)) invalid();
 }
 /** @param {import('../../../typings/reader-v3-strict').RepositoryOptions} options */
 export function createV3Repository({ readJson, resourceUrl, signal, pageCount, sourceSha }) {
@@ -184,19 +250,7 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
     if (index) return index;
     if (!textPending) textPending = read(ref).then(payload => {
       const value = /** @type {TextIndex} */ (payload);
-      if (!value || value.version !== 1 || value.kind !== "pdf-text-layer-index" || value.complete !== true ||
-          value.source_sha256 !== sourceSha || value.page_count !== pageCount || !sha(value.generation) ||
-          !["raw", "effective"].includes(value.revision) || value.offset_unit !== "unicode-codepoint") invalid();
-      partitions(value.partitions, pageCount, true, sourceSha);
-      validateResource(value.book_text, sourceSha);
-      if (!value.book_text.path.endsWith("/text/book-text.json.gz")) invalid();
-      if (value.search_partitions !== undefined) {
-        partitions(value.search_partitions, pageCount, true, sourceSha);
-        for (const part of value.search_partitions) {
-          if (part.end - part.start >= 32 || !part.resource.path.endsWith(
-            `/text/search-${String(part.start).padStart(6, "0")}-${String(part.end).padStart(6, "0")}.json.gz`)) invalid();
-        }
-      }
+      validateTextIndex(value, pageCount, sourceSha);
       active(); index = value; return value;
     }).catch(error => { textPending = null; throw error; });
     return textPending;
@@ -210,10 +264,7 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
       const root = await textIndex(ref), part = partitionFor(root.partitions, page);
       if (!part) invalid();
       const value = /** @type {TextPartition} */ (await read(part.resource));
-      if (!value || value.version !== 1 || value.kind !== "pdf-text-partition" || value.source_sha256 !== sourceSha ||
-          value.generation !== root.generation || value.start !== part.start || value.end !== part.end ||
-          !Array.isArray(value.pages) || value.pages.length !== part.end - part.start + 1 ||
-          value.pages.some((p, i) => !p || p.page !== part.start + i)) invalid();
+      validateTextPartition(value, part, root, sourceSha);
       const entry = value.pages[page - part.start];
       if (!entry) invalid();
       validateResource(entry.resource, sourceSha);
@@ -223,40 +274,71 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
     dispose() { disposed = true; cache.clear(); bytes = 0; index = null; }
   };
 }
+/** @param {ReadingManifest} manifest */
+function validManifestSectionHeaders(manifest) {
+  return ["pdf", "djvu"].includes(manifest.primary?.kind) && manifest.primary.status === "ready" &&
+    typeof manifest.preview?.complete === "boolean" && manifest.preview.page_count === manifest.page_count;
+}
 /** @param {ReadingManifest} manifest @param {number} maxPages */
-export function validateReadingManifest(manifest, maxPages) {
+function validateManifestHeader(manifest, maxPages) {
   if (!manifest || manifest.version !== 3 || manifest.kind !== "pdf-reading" ||
       !sha(manifest.source_sha256) || !sha(manifest.generation) || !integer(manifest.page_count) ||
       manifest.page_count > maxPages || typeof manifest.source_key !== "string" ||
-      !["pdf", "djvu"].includes(manifest.primary?.kind) || manifest.primary.status !== "ready" ||
-      typeof manifest.preview?.complete !== "boolean" || manifest.preview.page_count !== manifest.page_count) invalid();
+      !validManifestSectionHeaders(manifest)) invalid();
+}
+/** @param {Resource} primary @param {ReadingManifest} manifest */
+function validateBucketDjvu(primary, manifest) {
+  if (primary.bucket !== "vomebook/pdf-pages-v2" || primary.sha256 !== manifest.source_sha256 ||
+      primary.bytes > 512 * 1024 * 1024 ||
+      !primary.path.startsWith(`objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}/`) ||
+      !primary.path.endsWith("/document.djvu")) invalid();
+}
+/** @param {ReadingManifest} manifest */
+function validatePrimaryResource(manifest) {
   const primary = manifest.primary.resource;
   const dataset = primary?.kind === "dataset-source";
   if (dataset) validateDatasetPrimary(/** @type {DatasetPrimary} */ (primary), manifest.source_key, manifest.source_sha256, manifest.primary.kind);
   else validateResource(/** @type {Resource} */ (primary));
-  if (manifest.primary.kind === "djvu" && (manifest.page_count > 10000 ||
-      (!dataset && ((/** @type {Resource} */ (primary)).bucket !== "vomebook/pdf-pages-v2" || primary.sha256 !== manifest.source_sha256 ||
-        primary.bytes > 512 * 1024 * 1024 ||
-        !primary.path.startsWith(`objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}/`) ||
-        !primary.path.endsWith("/document.djvu"))))) invalid();
+  if (manifest.primary.kind === "djvu") {
+    if (manifest.page_count > 10000) invalid();
+    if (!dataset) validateBucketDjvu(/** @type {Resource} */ (primary), manifest);
+  }
   if (manifest.primary.kind === "pdf" && !dataset && !primary.path.endsWith(".pdf")) invalid();
-  validateResource(manifest.page_map, manifest.source_sha256);
-  if (!manifest.page_map.path.endsWith("/page-map.json.gz")) invalid();
+}
+/** @param {ReadingManifest} manifest */
+function validateManifestPreview(manifest) {
   partitions(manifest.preview.partitions, manifest.page_count, manifest.preview.complete, manifest.source_sha256);
   if (!Number.isSafeInteger(manifest.preview.ready_pages) || manifest.preview.ready_pages < 0 ||
       manifest.preview.ready_pages > manifest.page_count ||
       (manifest.preview.complete && manifest.preview.ready_pages !== manifest.page_count)) invalid();
   if (manifest.preview.complete && manifest.preview.partitions.some(p => p.complete !== true)) invalid();
-  if (manifest.text_layer) validateResource(manifest.text_layer, manifest.source_sha256);
-  if (manifest.text_layer && !manifest.text_layer.path.endsWith("/text-layer-manifest.json")) invalid();
+}
+/** @param {ReadingManifest} manifest */
+function validatePreviewStatus(manifest) {
   const skipped = manifest.preview.status === "skipped";
   if (manifest.preview.status !== undefined && !skipped) invalid();
   if (skipped && (manifest.preview.complete ||
       manifest.preview.ready_pages !== 0 || manifest.preview.partitions.length !== 0)) invalid();
+  return skipped;
+}
+/** @param {ReadingManifest} manifest */
+function validateManifestStatus(manifest) {
+  const skipped = validatePreviewStatus(manifest);
   if (manifest.primary.kind === "djvu" && !skipped) throw new Error("DJVU_LEGACY_READING_UNSUPPORTED");
   if (manifest.components?.document !== "ready" ||
       manifest.components.preview !== (skipped ? "skipped" : manifest.preview.complete ? "ready" : "pending") ||
       manifest.components.text !== (manifest.text_layer ? "ready" : "pending")) invalid();
+}
+/** @param {ReadingManifest} manifest @param {number} maxPages */
+export function validateReadingManifest(manifest, maxPages) {
+  validateManifestHeader(manifest, maxPages);
+  validatePrimaryResource(manifest);
+  validateResource(manifest.page_map, manifest.source_sha256);
+  if (!manifest.page_map.path.endsWith("/page-map.json.gz")) invalid();
+  validateManifestPreview(manifest);
+  if (manifest.text_layer) validateResource(manifest.text_layer, manifest.source_sha256);
+  if (manifest.text_layer && !manifest.text_layer.path.endsWith("/text-layer-manifest.json")) invalid();
+  validateManifestStatus(manifest);
   return manifest;
 }
 /** @param {PageMap} map @param {ReadingManifest} manifest */

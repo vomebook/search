@@ -7,10 +7,9 @@ import {hasPassingTapContracts} from "../check_tap_contracts.mjs";
 const gates = [
   { source:"reader-section-virtualizer.js", directory:"formats", lines:100, branches:100, functions:100,
     tests:["tests/reader/layout/test_reader_section_virtualizer.js"] },
-  // Scheduler-only branch baseline after retiring the repository (Node v26.13.1).
-  { source:"reader-chapter-repository.js", directory:"formats", lines:100, branches:95.92, functions:100,
+  { source:"reader-chapter-repository.js", directory:"formats", lines:100, branches:100, functions:100,
     tests:["tests/reader/chapters/test_reader_chapter_scheduler.js", "tests/reader/chapters/test_reader_chapter_preload.js"] },
-  { source:"reader-scroll-anchor.js", directory:"ui", lines:100, branches:89.61, functions:100,
+  { source:"reader-scroll-anchor.js", directory:"ui", lines:100, branches:100, functions:100,
     tests:["tests/reader/layout/test_reader_scroll_anchor.js"] }
 ];
 
@@ -45,47 +44,55 @@ const boundaryTests = [
     "lookup retries share the same delay and attempt budget after cleanup"]},
   {file: "tests/reader/security/test_reader_security_boundary.js", names: ["tests/reader/security/test_reader_security_boundary.js"]}
 ];
-for (const {file, names, marker} of boundaryTests) {
-  const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-reporter=tap", file], {encoding: "utf8"});
+function runTap(args) {
+  const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-reporter=tap", ...args], {encoding: "utf8"});
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   if (result.error) throw result.error;
-  const lines = (result.stdout || "").split(/\r?\n/);
+  return result;
+}
+
+function checkBoundary({file, names, marker}) {
+  const result = runTap([file]);
+  const text = result.stdout || "";
+  const lines = text.split(/\r?\n/);
   const summaries = [`1..${names.length}`, `# tests ${names.length}`, `# pass ${names.length}`,
     "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0"];
-  if (result.status !== 0 || !hasPassingTapContracts(result.stdout || "", names.map(name => marker ? {name, marker} : {name})) ||
+  if (result.status !== 0 || !hasPassingTapContracts(text, names.map(name => marker ? {name, marker} : {name})) ||
       !summaries.every(line => lines.filter(item => item === line).length === 1)) {
     console.error(`Reader boundary gate requires all named tests to pass: ${file}`);
     process.exitCode = 1;
   }
 }
 
-for (const gate of gates) {
-  const result = spawnSync(process.execPath, [
-    "--test", "--test-concurrency=1", "--test-reporter=tap", "--experimental-test-coverage",
+function hasCoverageFloor(text, gate) {
+  const rows = text.split(/\r?\n/).map(line => line.split("|").map(value => value.trim())).filter(columns =>
+    columns[0].replace(/^#\s*/, "") === gate.source && columns.length >= 4 &&
+    columns.slice(1, 4).every(value => /^\d+(?:\.\d+)?$/.test(value)));
+  const floor = [gate.lines, gate.branches, gate.functions];
+  return rows.length === 1 && rows[0].slice(1, 4).every((value, index) => Number(value) >= floor[index]);
+}
+
+const expected = {
+  "tests/reader/layout/test_reader_section_virtualizer.js": "reader section virtualizer contracts passed",
+  "tests/reader/chapters/test_reader_chapter_scheduler.js": "reader chapter scheduler contracts passed",
+  "tests/reader/chapters/test_reader_chapter_preload.js": "chapter manifest preload validation, reuse, body deadline and disposal passed",
+  "tests/reader/layout/test_reader_scroll_anchor.js": "reader scroll anchor contracts passed"
+};
+
+function checkCoverage(gate) {
+  const result = runTap(["--experimental-test-coverage",
     `--test-coverage-include=**/static/reader/${gate.directory}/${gate.source}`,
     `--test-coverage-lines=${gate.lines}`, `--test-coverage-branches=${gate.branches}`,
-    `--test-coverage-functions=${gate.functions}`, ...gate.tests
-  ], { encoding:"utf8" });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
-  if (result.error) throw result.error;
-  const rows = (result.stdout || "").split(/\r?\n/).filter(line => {
-    const columns = line.split("|").map(value => value.trim());
-    return columns[0].replace(/^#\s*/, "") === gate.source && columns.length >= 4 &&
-      columns.slice(1,4).every(value => /^\d+(?:\.\d+)?$/.test(value));
-  });
-  const values = rows.length === 1 ? rows[0].split("|").slice(1,4).map(value=>Number(value.trim())) : [];
+    `--test-coverage-functions=${gate.functions}`, ...gate.tests]);
   const text = result.stdout || "";
-  const expected = {"tests/reader/layout/test_reader_section_virtualizer.js": "reader section virtualizer contracts passed",
-    "tests/reader/chapters/test_reader_chapter_scheduler.js": "reader chapter scheduler contracts passed",
-    "tests/reader/chapters/test_reader_chapter_preload.js": "chapter manifest preload validation, reuse, body deadline and disposal passed",
-    "tests/reader/layout/test_reader_scroll_anchor.js": "reader scroll anchor contracts passed"};
-  const missingTests = gate.tests.some(name => typeof expected[name] !== "string") ||
-    !hasPassingTapContracts(text, gate.tests.map(name => ({name, marker: expected[name]})));
-  if (result.status !== 0 || rows.length !== 1 ||
-      values.some((value,index)=>value < [gate.lines,gate.branches,gate.functions][index]) || missingTests) {
+  const contracts = gate.tests.map(name => ({name, marker: expected[name]}));
+  if (result.status !== 0 || !hasCoverageFloor(text, gate) || contracts.some(({marker}) => typeof marker !== "string") ||
+      !hasPassingTapContracts(text, contracts)) {
     console.error(`Reader core coverage gate requires passing named tests and exactly one source coverage row: ${gate.source}`);
     process.exitCode = 1;
   }
 }
+
+for (const test of boundaryTests) checkBoundary(test);
+for (const gate of gates) checkCoverage(gate);

@@ -123,7 +123,14 @@ const readerAssetController = VoiceOfMLReaderAssets.create({
 });
 
 /** @param {boolean} [deferDecode] */
-function loadReaderAssets(deferDecode) { return readerAssetController.loadReaderAssets(deferDecode); }
+function loadReaderAssets(deferDecode) {
+  const pending = readerAssetController.state.pending;
+  const request = readerAssetController.loadReaderAssets(deferDecode);
+  if (request !== pending) void request.then(() => {
+    if (readerAssetController.state.assets !== refreshedReaderAssets) refreshResultReaderActions();
+  });
+  return request;
+}
 function loadReaderAssetsAfterFirstPaint() {
   return loadReaderAssets(readerAssetController.scheduling.state.delayUntilPaint);
 }
@@ -154,63 +161,32 @@ function getReaderFolderUrl(rec) {
   return target.href;
 }
 
-// Session handoff metadata is expendable; keep recent books within a fixed budget.
-const readerSessionEntries = new Map();
-let readerSessionInitialized = false;
-/** @param {string} id @param {unknown} data @param {boolean} [source] */
-function cacheReaderMetadata(id, data, source = false) {
-  if (!id) return;
-  const sourceKey = `reader-source:${id}`, resolveKey = `reader-resolve:${id}`;
-  /** @param {string} bookId */
-  const remove = (bookId) => {
-    sessionStorage.removeItem(`reader-source:${bookId}`);
-    sessionStorage.removeItem(`reader-resolve:${bookId}`);
-    readerSessionEntries.delete(bookId);
+const readerIntentWarming = VoiceOfMLReaderIntentWarming.create({
+  apiBase: API_BASE, warmConnection: () => warmConnection()
+});
+const { cacheReaderMetadata, setup: setupReaderIntentWarming } = readerIntentWarming;
+
+/** @param {PagesSearchRecord & {Link: string}} record */
+function buildReaderSourceMetadata(record) {
+  return {
+    url: record.ReaderLink || record.Link, download: record.Link,
+    title: record.File, filename: String(record.File || "") + (record.Extension ? "." + record.Extension : ""),
+    extension: record.ReaderExtension || record.Extension, original_extension: record.Extension,
+    repo: String(record.Repo || "").split("/").pop(), folder: record.Folder,
+    chapter_manifest: record.ReaderChapterManifest || "", pdf_document: record.ReaderPdfDocument || "",
+    ocr_manifest: record.ReaderOcrManifest || "", ocr_mode: record.ReaderOcrMode || "",
   };
-  try {
-    if (!readerSessionInitialized) {
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const key = sessionStorage.key(i);
-        const match = key === null ? null : /^reader-(?:source|resolve):(.+)$/.exec(key);
-        if (match && key !== null) readerSessionEntries.set(match[1], (readerSessionEntries.get(match[1]) || 0) +
-          2 * (key.length + (sessionStorage.getItem(key) || "").length));
-      }
-      readerSessionInitialized = true;
-    }
-    const encoded = JSON.stringify(data);
-    const sourceValue = source ? encoded : sessionStorage.getItem(sourceKey);
-    const bytes = (sourceValue ? 2 * (sourceKey.length + sourceValue.length) : 0) +
-      (encoded ? 2 * (resolveKey.length + encoded.length) : 0);
-    readerSessionEntries.delete(id);
-    readerSessionEntries.set(id, bytes);
-    let total = [...readerSessionEntries.values()].reduce((sum, size) => sum + size, 0);
-    while (readerSessionEntries.size > 128 || total > 512 * 1024) {
-      const oldest = readerSessionEntries.keys().next().value;
-      total -= readerSessionEntries.get(oldest);
-      remove(oldest);
-    }
-    if (!readerSessionEntries.has(id)) return;
-    for (;;) {
-      try {
-        if (source) sessionStorage.setItem(sourceKey, encoded);
-        sessionStorage.setItem(resolveKey, encoded);
-        return;
-      } catch (_) {
-        // A smaller browser quota or other session data may require more eviction.
-        const oldest = readerSessionEntries.keys().next().value;
-        remove(oldest);
-        if (oldest === id) return;
-      }
-    }
-  } catch (_) { /* Storage can be disabled; Reader can still resolve through the API. */ }
 }
 
 /** @param {PagesSearchRecord} rec @param {string} [returnUrl] @param {boolean} [cacheMetadata] */
 function getReaderLink(rec, returnUrl, cacheMetadata = true) {
   returnUrl = returnUrl || location.href;
   const readerRecord = Object.assign({}, rec, { Link: getRecordLink(rec), ReturnUrl: returnUrl, FolderUrl: getReaderFolderUrl(rec) });
-  var readerUrl = VoiceOfMLReader.readerUrl(readerRecord, "/search/static/reader.html");
-  if (cacheMetadata) try { var readerId = new URL(readerUrl, location.origin).searchParams.get("id"); if (readerId) { var sourceData = { url: readerRecord.ReaderLink || readerRecord.Link, download: readerRecord.Link, title: readerRecord.File, filename: String(readerRecord.File || "") + (readerRecord.Extension ? "." + readerRecord.Extension : ""), extension: readerRecord.ReaderExtension || readerRecord.Extension, original_extension: readerRecord.Extension, repo: String(readerRecord.Repo || "").split("/").pop(), folder: readerRecord.Folder, chapter_manifest: readerRecord.ReaderChapterManifest || "", pdf_document: readerRecord.ReaderPdfDocument || "", ocr_manifest: readerRecord.ReaderOcrManifest || "", ocr_mode: readerRecord.ReaderOcrMode || "" }; cacheReaderMetadata(readerId, sourceData, true); } } catch (_) {}
+  const readerUrl = VoiceOfMLReader.readerUrl(readerRecord, "/search/static/reader.html");
+  if (cacheMetadata) try {
+    const readerId = new URL(readerUrl, location.origin).searchParams.get("id");
+    if (readerId) cacheReaderMetadata(readerId, buildReaderSourceMetadata(readerRecord), true);
+  } catch (_) {}
   return readerUrl;
 }
 
@@ -310,223 +286,6 @@ function navigateToReader(rawUrl, returnUrl, fromSidebar = false) {
 }
 function restoreReaderFromSession() {
   readerHost.restoreReaderFromSession();
-}
-
-var warmedReaderAssets = new Set();
-const readerAssetWarmups = new Map();
-/** @param {string} href @param {RequestMode} mode */
-function warmReaderEngineBytes(href, mode) {
-  const controller = new AbortController();
-  const cancel = () => {
-    if (readerAssetWarmups.get(href) !== controller) return;
-    readerAssetWarmups.delete(href);
-    warmedReaderAssets.delete(href);
-    controller.abort();
-  };
-  const hidden = () => { if (document.hidden) cancel(); };
-  readerAssetWarmups.set(href, controller);
-  const timer = setTimeout(cancel, 8000);
-  window.addEventListener("pagehide", cancel);
-  window.addEventListener("offline", cancel);
-  document.addEventListener("visibilitychange", hidden);
-  (async () => {
-    try {
-      const response = await fetch(href, { mode, credentials: "same-origin", priority: "low", signal: controller.signal });
-      if (!response.ok || Number(response.headers.get("content-length")) > 1024 * 1024) {
-        await response.body?.cancel();
-        throw new Error("Reader engine warmup response");
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("Reader engine warmup body");
-      let size = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > 1024 * 1024 || controller.signal.aborted) {
-            await reader.cancel();
-            throw new Error("Reader engine warmup limit");
-          }
-        }
-      } finally { reader.releaseLock(); }
-    } catch (_) { cancel(); }
-    finally {
-      clearTimeout(timer);
-      window.removeEventListener("pagehide", cancel);
-      window.removeEventListener("offline", cancel);
-      document.removeEventListener("visibilitychange", hidden);
-      if (readerAssetWarmups.get(href) === controller) readerAssetWarmups.delete(href);
-    }
-  })();
-}
-/** @type {Map<string, {expiresAt: number, metadataStored: boolean}>} */
-var warmedReaderSources = new Map();
-// Match reader-resolve's metadata freshness without imposing a lifetime quota.
-const READER_WARMUP_TTL = 5 * 60 * 1000;
-const READER_WARMUP_MAX = 8;
-/** @type {{key: string, cancel(superseded?: boolean): void} | null} */
-let readerWarmupPending = null;
-/** @type {Map<string, number>} */
-const readerWarmupRetryAt = new Map();
-function cancelReaderWarmup() {
-  if (readerWarmupPending) readerWarmupPending.cancel();
-}
-/** @param {string} base @param {string} readerId @param {string} sourceUrl @param {boolean} [urgent] */
-function startReaderSourceWarmup(base, readerId, sourceUrl, urgent = false) {
-  const key = readerId ? "id:" + readerId : sourceUrl;
-  if (!key) return;
-  // A pointer press or keyboard focus on a different book supersedes the
-  // single speculative slot. Hover-only transitions keep the existing bound.
-  if (readerWarmupPending) {
-    if (!urgent || readerWarmupPending.key === key) return;
-    readerWarmupPending.cancel(true);
-    // Aborting can synchronously notify listeners. Never displace a newer task
-    // that such a listener may have started or leave its timeout unowned.
-    if (readerWarmupPending) return;
-  }
-  const now = Date.now();
-  for (const [sourceKey, entry] of warmedReaderSources) {
-    if (now >= entry.expiresAt) warmedReaderSources.delete(sourceKey);
-  }
-  const warmed = warmedReaderSources.get(key);
-  if (warmed) {
-    // Reader consumes this handoff. Only infer consumption after a confirmed
-    // write; disabled/quota-limited storage must still deduplicate in memory.
-    let consumed = false;
-    if (readerId && warmed.metadataStored) {
-      try { consumed = !sessionStorage.getItem(`reader-resolve:${readerId}`); } catch (_) {}
-    }
-    warmedReaderSources.delete(key);
-    if (!consumed) {
-      warmedReaderSources.set(key, warmed);
-      return;
-    }
-  }
-  if (now < (readerWarmupRetryAt.get(key) || 0)) return;
-  const controller = new AbortController();
-  const task = { key, cancel(superseded = false) { finish(false, superseded); } };
-  /** @param {boolean} success @param {boolean} [superseded] */
-  const finish = (success, superseded = false) => {
-    if (readerWarmupPending !== task) return;
-    clearTimeout(timer);
-    readerWarmupPending = null;
-    if (success) {
-      let metadataStored = false;
-      if (readerId) {
-        try { metadataStored = !!sessionStorage.getItem(`reader-resolve:${readerId}`); } catch (_) {}
-      }
-      warmedReaderSources.delete(key);
-      warmedReaderSources.set(key, { expiresAt: Date.now() + READER_WARMUP_TTL, metadataStored });
-      while (warmedReaderSources.size > READER_WARMUP_MAX) {
-        const oldest = warmedReaderSources.keys().next();
-        if (oldest.done) break;
-        warmedReaderSources.delete(oldest.value);
-      }
-      readerWarmupRetryAt.delete(key);
-    } else {
-      controller.abort();
-      if (!superseded) {
-        readerWarmupRetryAt.delete(key);
-        readerWarmupRetryAt.set(key, Date.now() + 5000);
-        if (readerWarmupRetryAt.size > 64) {
-          const oldest = readerWarmupRetryAt.keys().next();
-          if (!oldest.done) readerWarmupRetryAt.delete(oldest.value);
-        }
-      }
-    }
-  };
-  readerWarmupPending = task;
-  const timer = setTimeout(() => task.cancel(), 8000);
-  (async () => {
-    try {
-      const url = base + (readerId ? "/api/reader-resolve?id=" + encodeURIComponent(readerId)
-        : "/api/reader-content?url=" + encodeURIComponent(sourceUrl));
-      const response = await fetch(url, { method: readerId ? "GET" : "HEAD", cache: "no-store",
-        mode: "cors", signal: controller.signal });
-      if (!response.ok) throw new Error("Reader warmup HTTP " + response.status);
-      const data = readerId ? await response.json() : null;
-      if (readerId && (!data || typeof data.url !== "string" || !data.url)) throw new Error("Invalid reader metadata");
-      if (readerWarmupPending !== task || controller.signal.aborted) return;
-      if (readerId) cacheReaderMetadata(readerId, data);
-      finish(true);
-    } catch (_) { finish(false); }
-  })();
-}
-/** @param {string} rawUrl @param {boolean} [urgent] */
-function warmReaderIntent(rawUrl, urgent = false) {
-  if (!rawUrl || document.hidden || !navigator.onLine) return;
-  var extension = "", sourceUrl = "", readerId = "";
-  try {
-    var readerUrl = new URL(rawUrl, location.origin);
-    extension = (readerUrl.searchParams.get("ext") || "").toLowerCase();
-    sourceUrl = readerUrl.searchParams.get("url") || "";
-    readerId = readerUrl.searchParams.get("id") || "";
-  } catch (_) { return; }
-  var shellAssets = VoiceOfMLReaderResources.shellAssets("/search/static/");
-  var engineAssets = VoiceOfMLReaderResources.engineAssets(extension, "/search/static/");
-  var controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
-  /** @param {string} href */
-  var preload = function(href) {
-    var link = document.createElement("link");
-    var module = href.endsWith(".mjs") || (href.endsWith(".js") && !engineAssets.includes(href));
-    link.rel = module ? "modulepreload" : "preload";
-    if (!module) link.as = href.endsWith(".css") ? "style" : "script";
-    link.fetchPriority = "low";
-    link.href = href;
-    link.addEventListener("error", () => { warmedReaderAssets.delete(href); link.remove(); }, { once: true });
-    document.head.appendChild(link);
-  };
-  shellAssets.concat(engineAssets).forEach(function(href) {
-    if (warmedReaderAssets.has(href)) return;
-    warmedReaderAssets.add(href);
-    // ICC XHR and the PDF worker entry omit Origin; DjVu's WASM uses
-    // ordinary fetch. Preserve both identities, including HF Vary: Origin.
-    if (href.endsWith(".wasm") || /\/pdf-worker-wrapper(?:\.[a-f0-9]+)?\.mjs$/.test(href)) {
-      if (href.endsWith(".wasm") && navigator.connection?.saveData) { warmedReaderAssets.delete(href); return; }
-      warmReaderEngineBytes(href, href.includes("/djvu-rs-reader/") ? "cors" : "same-origin");
-      return;
-    }
-    var shellFile = href.endsWith("/reader.html");
-    // Under SW control, store shell files in its cache first. A repeated link
-    // preload is deduplicated after a pre-control warm, leaving classic shell
-    // scripts uncached and on the Reader's critical path. The link then reads
-    // the cached copy without a second download.
-    if (shellFile || (controlled && !engineAssets.includes(href))) {
-      fetch(href, { priority: "low", signal: AbortSignal.timeout(8000) })
-        .then(response => {
-          if (!response.ok) throw new Error("Reader shell HTTP " + response.status);
-          return response.arrayBuffer();
-        }).then(() => { if (!shellFile) preload(href); })
-        .catch(() => warmedReaderAssets.delete(href));
-      return;
-    }
-    preload(href);
-  });
-  startReaderSourceWarmup(API_BASE, readerId, sourceUrl, urgent);
-  warmConnection();
-}
-
-function setupReaderIntentWarming() {
-  window.addEventListener("pagehide", cancelReaderWarmup);
-  window.addEventListener("offline", cancelReaderWarmup);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) cancelReaderWarmup(); });
-  /** @param {Event} event */
-  var warm = function(event) {
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest('[data-action="download"], [data-download]')) return;
-    var target = event.target.closest("[data-reader-url], [data-read-url]");
-    if (target instanceof HTMLElement) warmReaderIntent(target.dataset.readerUrl || target.dataset.readUrl || "",
-      event.type === "pointerdown" || event.type === "focusin");
-  };
-  ["pointerover", "pointerdown", "focusin"].forEach(function(type) { document.addEventListener(type, warm, { passive: true }); });
-  var warmShell = () => warmReaderIntent("/search/static/reader.html");
-  navigator.serviceWorker?.addEventListener("controllerchange", () => {
-    for (const href of VoiceOfMLReaderResources.shellAssets("/search/static/")) warmedReaderAssets.delete(href);
-    warmShell();
-  });
-  setTimeout(warmShell, 1500);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) warmShell(); });
 }
 
 /** @param {PagesSearchRecord} rec */
@@ -686,10 +445,7 @@ function updateSelectionUI() {
   if (!DOM.multiSelectToggle || !DOM.multiActionBar) return;
   var count = Object.keys(selectedIndices).length;
   DOM.multiSelectedCount.textContent = count > 0 ? (STATE.isMobile ? "" : ("已选" + count + "项")) : "";
-  if (DOM.mobileSelectedCount) {
-    DOM.mobileSelectedCount.textContent = count > 0 ? ("已选" + count) : "";
-    DOM.mobileSelectedCount.style.display = (STATE.isMobile && DOM.multiSelectToggle.checked && count > 0) ? "inline-block" : "none";
-  }
+  updateMobileSelectedCount(count);
   DOM.multiActionBar.style.display = DOM.multiSelectToggle.checked ? "" : "none";
   if (DOM.multiSelectToggle.checked) {
     document.body.classList.add("multiselect");
@@ -699,6 +455,13 @@ function updateSelectionUI() {
     lastSelectedIndex = -1;
   }
   updateVisibleSelection();
+}
+
+/** @param {number} count */
+function updateMobileSelectedCount(count) {
+  if (!DOM.mobileSelectedCount) return;
+  DOM.mobileSelectedCount.textContent = count > 0 ? "已选" + count : "";
+  DOM.mobileSelectedCount.style.display = (STATE.isMobile && DOM.multiSelectToggle.checked && count > 0) ? "inline-block" : "none";
 }
 
 function updateVisibleSelection() {
@@ -717,19 +480,23 @@ async function loadData() {
   try {
     const rawMetadata = await corpusWorkerRequest("load-corpus", { url: new URL(DATA_URL, document.baseURI).href }, WORKER_LOAD_TIMEOUT);
     // Legacy Worker protocol assumes this metadata shape without validating it.
-    const metadata = /** @type {PagesCorpusMetadata} */ (rawMetadata);
-    repoList = Array.isArray(metadata.repos) ? metadata.repos : [];
-    extensionCounts = {};
-    for (const item of metadata.extensions || []) extensionCounts[item.name] = item.count || 0;
-    repoExtensionCounts = metadata.extensionsByRepo || {};
-    extensionList = (metadata.extensions || []).map(function(/** @type {VoiceOfMLFilterCount} */ item) { return item.name; });
-    readerMetadata = metadata.reader || { available: false, count: 0, byRepo: {} };
+    applyCorpusMetadata(/** @type {PagesCorpusMetadata} */ (rawMetadata));
     return true;
   } catch (e) {
     console.error("Data load failed:", e);
     if (e && typeof e === "object" && "code" in e && e.code === "PROTOCOL_MISMATCH" && intent === searchIntentId && key === getSearchViewKey()) showToast("本地搜索版本不匹配，请刷新页面");
     return false;
   }
+}
+
+/** @param {PagesCorpusMetadata} metadata */
+function applyCorpusMetadata(metadata) {
+  repoList = Array.isArray(metadata.repos) ? metadata.repos : [];
+  extensionCounts = {};
+  for (const item of metadata.extensions || []) extensionCounts[item.name] = item.count || 0;
+  repoExtensionCounts = metadata.extensionsByRepo || {};
+  extensionList = (metadata.extensions || []).map(function(/** @type {VoiceOfMLFilterCount} */ item) { return item.name; });
+  readerMetadata = metadata.reader || { available: false, count: 0, byRepo: {} };
 }
 
 /** @type {VoiceOfMLCorpusClient | undefined} */
@@ -831,9 +598,12 @@ async function doSearchAPI(params, append, requestId) {
   const cacheKey = base + "|" + stableSearchStringify(body);
   let data = getCachedSearchResponse(cacheKey);
   if (!data) {
-    try {
+    const requestPage = () => {
       const opening = append ? null : takeStartupSearchPage(cacheKey, params.signal);
-      data = await (opening || fetchSearchPage(cacheKey, base, body, params.signal, append ? APPEND_REQUEST_TIMEOUT : 10000));
+      return opening || fetchSearchPage(cacheKey, base, body, params.signal, append ? APPEND_REQUEST_TIMEOUT : 10000);
+    };
+    try {
+      data = await requestPage();
       if (!current()) return false;
       noteApiSuccess();
       setCachedSearchResponse(cacheKey, data, append);
@@ -877,8 +647,13 @@ function checkSearchPageAppend(data) {
   // Static initial pages may have no comparable generation. Reacquire the
   // anchor's window before appending; an unchanged total cannot prove identity.
   if (!expected?.unverifiedInitial && data.total === STATE.total && (!expected?.generation || generation === expected.generation)) return true;
+  recoverSearchPageAnchor();
+  return false;
+}
+
+function recoverSearchPageAnchor() {
   const key = getSearchViewKey(), scroll = captureReaderReturnScroll();
-  if (!scroll) return false;
+  if (!scroll) return;
   const record = STATE.results[scroll.index] || STATE.results[0];
   const position = { version: 1, key, index: scroll.index, offset: scroll.offset,
     anchorId: getResultStableId(record), loadedPage: STATE._loadedPage, savedAt: Date.now() };
@@ -891,7 +666,6 @@ function checkSearchPageAppend(data) {
   STATE._pageCache = {};
   tryRestoreSearchPosition(key, { position, viewport: null, backend });
   if (returnTarget) setReturnPositionTarget(returnTarget);
-  return false;
 }
 
 /** @param {{results: unknown[], total: number, page: number, page_size?: number, generation?: string | undefined}} data @param {boolean | undefined} append */
@@ -1000,16 +774,8 @@ function prefetchNextPage() {
 
 function prefetchLocalSearchPage() {
   if (!STATE.hasMore || document.hidden || readerHost.overlay) return Promise.resolve();
-  const key = getSearchViewKey(), groupKey = "local|" + key;
-  let controller = searchPrefetchAbortController;
-  if (!controller || controller.signal.aborted || controller.groupKey !== groupKey) {
-    controller?.abort();
-    controller = /** @type {PagesPrefetchGroup} */ (new AbortController());
-    controller.groupKey = groupKey;
-    controller.active = new Map();
-    controller.attempted = new Set();
-    searchPrefetchAbortController = controller;
-  }
+  const key = getSearchViewKey();
+  const controller = getPrefetchGroup();
   const page = STATE._loadedPage + 1;
   if (controller.active.has(page)) return controller.active.get(page);
   if (STATE._pageCache[page] || controller.active.size || controller.attempted.has(page)) return Promise.resolve();
@@ -1040,6 +806,20 @@ function prefetchLocalSearchPage() {
   };
   task.then(release, release);
   return task;
+
+  function getPrefetchGroup() {
+    const groupKey = "local|" + key;
+    let group = searchPrefetchAbortController;
+    if (!group || group.signal.aborted || group.groupKey !== groupKey) {
+      group?.abort();
+      group = /** @type {PagesPrefetchGroup} */ (new AbortController());
+      group.groupKey = groupKey;
+      group.active = new Map();
+      group.attempted = new Set();
+      searchPrefetchAbortController = group;
+    }
+    return group;
+  }
 }
 
 /** @type {number | null} */
@@ -1352,11 +1132,98 @@ function navigateSidebarParent() {
 function closeLeftSidebar() { getShell().closeLeftSidebar(); }
 function closeRightSidebar() { getShell().closeRightSidebar(); }
 
+/** @param {ReturnType<typeof VoiceOfMLRoute.parse>} route @param {string} previousMode @param {string | null} previousRepo */
+function applyRouteScope(route, previousMode, previousRepo) {
+  STATE.mode = route.mode;
+  STATE.repo = route.repo;
+  STATE.repoFull = route.repo ? "VoiceOfML/" + route.repo : null;
+  if (previousMode === STATE.mode && previousRepo === STATE.repo) return;
+  STATE.page = 1;
+  if (STATE.results.length === 0) STATE.total = 0;
+  prepareRouteTransitionResults();
+  STATE.browserPath = "";
+  STATE.filterFolderSubtrees = [];
+  STATE.filterFolderSelfs = [];
+  // Clear old rows and their selection targets before the deferred render.
+  STATE.folderTree = null;
+  STATE.folderTreeCollapsed = {};
+  sidebarFolderTree?.render();
+  folderContentsCache.clear();
+}
+
+/** @param {VoiceOfMLRouteProjection} projected */
+function applyRouteToggles(projected) {
+  STATE.searchFolders = projected.searchFolders;
+  if (DOM.searchFoldersToggle) DOM.searchFoldersToggle.checked = STATE.searchFolders;
+  STATE.exact = projected.exact;
+  if (DOM.exactSearchToggle) DOM.exactSearchToggle.checked = STATE.exact;
+  STATE.useLocalMode = projected.useLocalMode;
+  if (DOM.localModeToggle) DOM.localModeToggle.checked = STATE.useLocalMode;
+  // Exact mode is also implemented by the Worker.
+  setExactSearchSectionVisible(true, false);
+  STATE.recordHistory = projected.recordHistory;
+  if (DOM.historyToggle) DOM.historyToggle.checked = STATE.recordHistory;
+  STATE.useMirrorLinks = projected.useMirrorLinks;
+  if (DOM.mirrorLinksToggle) DOM.mirrorLinksToggle.checked = STATE.useMirrorLinks;
+}
+
+/** @param {VoiceOfMLRouteParams} params */
+function applyRouteSearchParams(params) {
+  const projected = VoiceOfMLRoute.project(params, STATE.mode, routeInitialized);
+  STATE.query = projected.query;
+  if (projected.queryTruncated) showToast("搜索内容已限制为 256 个字符");
+  STATE.filterRepos = projected.filterRepos;
+  if (projected.filterExtensions === null) {
+    STATE.filterExtensions = loadStoredExtensionFilters();
+  } else {
+    STATE.filterExtensions = projected.filterExtensions;
+    saveStoredExtensionFilters();
+  }
+  STATE.browserPath = projected.browserPath;
+  STATE.filterFolderSelfs = projected.filterFolderSelfs;
+  STATE.filterFolderSubtrees = projected.filterFolderSubtrees;
+  STATE.sort = projected.sort;
+  DOM.sortSelect.value = STATE.sort;
+  STATE.filterMinSize = parseSizeStr(params.min_size);
+  STATE.filterMaxSize = parseSizeStr(params.max_size);
+  applyRouteToggles(projected);
+  return projected;
+}
+
+/** @param {ReturnType<typeof VoiceOfMLRoute.parse>} route @param {VoiceOfMLRouteProjection} projected @param {string} prevMode */
+function applyRouteSidebarVisibility(route, projected, prevMode) {
+  const keepMobileSidebarOpen = STATE.isMobile && STATE.leftSidebarOpen
+    && prevMode === "repo" && route.mode === "global" && route.params.sidebar === "0";
+  STATE.leftSidebarOpen = keepMobileSidebarOpen || projected.leftSidebarOpen;
+  STATE.rightSidebarOpen = projected.rightSidebarOpen;
+}
+
+/** @param {boolean} sameSearchView @param {string} previousPath */
+function syncAppliedRouteInput(sameSearchView, previousPath) {
+  searchInputController?.syncSize(sameSearchView);
+  const directoryOnly = sameSearchView && STATE.mode === "repo" && previousPath !== STATE.browserPath;
+  if (directoryOnly && searchComposing) searchInputController?.invalidateVisit();
+  if (!directoryOnly && !searchComposing && !initialSearchDraft) setSearchInputValue(STATE.query);
+}
+
+/** @param {boolean} sameSearchView @param {string} previousPath @param {boolean} preserveSameView */
+function reconcileAppliedRouteSearch(sameSearchView, previousPath, preserveSameView) {
+  if (!sameSearchView) {
+    if (routeInitialized) searchInputController?.invalidateVisit();
+    searchInputController?.cancelPending();
+    readerReturnPosition.invalidate();
+    if (!cancelActiveSearch()) return false;
+  }
+  const owner = searchId;
+  if (!sameSearchView || (!preserveSameView && previousPath === STATE.browserPath)) cancelPositionRestore();
+  return owner === searchId;
+}
+
 const ROUTER = {
   parse: () => VoiceOfMLRoute.parse(window.location.hash),
   /** @param {string} mode @param {string | null} [repo] @param {string} [folder] */
   navigate: (mode, repo, folder) => getRouteNavigation().navigate(mode, repo, folder),
-  apply: function(preserveSameView = false) {
+  apply(preserveSameView = false) {
     appliedRouteHash = window.location.hash;
     appliedSearchPath = window.location.pathname;
     const route = this.parse();
@@ -1366,90 +1233,40 @@ const ROUTER = {
     const previousSearchKey = routeInitialized ? getSearchViewKey() : null;
     const wasSidebarExpanded = DOM.leftSidebar && DOM.leftSidebar.classList.contains("expanded-wide");
     saveSearchViewSnapshot();
-    STATE.mode = route.mode;
-    STATE.repo = route.repo;
-    STATE.repoFull = route.repo ? "VoiceOfML/" + route.repo : null;
-    if (prevMode !== STATE.mode || prevRepo !== STATE.repo) {
-      STATE.page = 1;
-      if (STATE.results.length === 0) STATE.total = 0;
-      prepareRouteTransitionResults();
-      STATE.browserPath = "";
-      STATE.filterFolderSubtrees = [];
-      STATE.filterFolderSelfs = [];
-      // Clear old rows and their selection targets before the deferred render.
-      STATE.folderTree = null;
-      STATE.folderTreeCollapsed = {};
-      sidebarFolderTree?.render();
-      folderContentsCache.clear();
-    }
-    const projected = VoiceOfMLRoute.project(route.params, STATE.mode, routeInitialized);
-    STATE.query = projected.query;
-    if (projected.queryTruncated) showToast("搜索内容已限制为 256 个字符");
-    STATE.filterRepos = projected.filterRepos;
-    STATE.filterExtensions = projected.filterExtensions === null ? loadStoredExtensionFilters() : projected.filterExtensions;
-    if (projected.filterExtensions !== null) saveStoredExtensionFilters();
-    STATE.browserPath = projected.browserPath;
-    STATE.filterFolderSelfs = projected.filterFolderSelfs;
-    STATE.filterFolderSubtrees = projected.filterFolderSubtrees;
-    STATE.sort = projected.sort;
-    DOM.sortSelect.value = STATE.sort;
-    STATE.filterMinSize = parseSizeStr(route.params.min_size);
-    STATE.filterMaxSize = parseSizeStr(route.params.max_size);
-    STATE.searchFolders = projected.searchFolders;
-    if (DOM.searchFoldersToggle) DOM.searchFoldersToggle.checked = STATE.searchFolders;
-    STATE.exact = projected.exact;
-    if (DOM.exactSearchToggle) DOM.exactSearchToggle.checked = STATE.exact;
-    STATE.useLocalMode = projected.useLocalMode;
-    if (DOM.localModeToggle) DOM.localModeToggle.checked = STATE.useLocalMode;
-    // Exact mode is implemented by the Worker as well, so the switch is always
-    // relevant. Hiding it made a keyboard-reachable control change semantics.
-    setExactSearchSectionVisible(true, false);
-    STATE.recordHistory = projected.recordHistory;
-    if (DOM.historyToggle) DOM.historyToggle.checked = STATE.recordHistory;
-    STATE.useMirrorLinks = projected.useMirrorLinks;
-    if (DOM.mirrorLinksToggle) DOM.mirrorLinksToggle.checked = STATE.useMirrorLinks;
-    const keepMobileSidebarOpen = STATE.isMobile && STATE.leftSidebarOpen
-      && prevMode === "repo" && route.mode === "global" && route.params.sidebar === "0";
-    STATE.leftSidebarOpen = keepMobileSidebarOpen || projected.leftSidebarOpen;
-    STATE.rightSidebarOpen = projected.rightSidebarOpen;
+    applyRouteScope(route, prevMode, prevRepo);
+    const projected = applyRouteSearchParams(route.params);
+    applyRouteSidebarVisibility(route, projected, prevMode);
     const sameSearchView = previousSearchKey === getSearchViewKey();
-    searchInputController?.syncSize(sameSearchView);
-    const directoryOnly = sameSearchView && STATE.mode === "repo" && previousPath !== STATE.browserPath;
-    if (directoryOnly && searchComposing) searchInputController?.invalidateVisit();
-    if (!directoryOnly && !searchComposing && !initialSearchDraft) setSearchInputValue(STATE.query);
-    if (!sameSearchView) {
-      if (routeInitialized) searchInputController?.invalidateVisit();
-      searchInputController?.cancelPending();
-      readerReturnPosition.invalidate();
-      if (!cancelActiveSearch()) return;
-    }
-    const owner = searchId;
-    if (!sameSearchView || (!preserveSameView && previousPath === STATE.browserPath)) cancelPositionRestore();
-    if (owner !== searchId) return;
+    syncAppliedRouteInput(sameSearchView, previousPath);
+    if (!reconcileAppliedRouteSearch(sameSearchView, previousPath, preserveSameView)) return;
     updateSidebarVisibility();
-    const keepSidebarExpanded = projected.wide
-      || (prevMode !== STATE.mode && wasSidebarExpanded);
+    const keepSidebarExpanded = projected.wide || (prevMode !== STATE.mode && wasSidebarExpanded);
     DOM.leftSidebar.classList.toggle("expanded-wide", keepSidebarExpanded);
     this.updateUI();
     updateRandomTxtVisibility();
-    if (sameSearchView && (preserveSameView || (prevMode === "repo" && previousPath !== STATE.browserPath))) {
-      const routeId = ++routeRenderId;
-      if (STATE.mode === "repo" && previousPath !== STATE.browserPath) renderBrowser(STATE.browserPath || "", routeId);
-      retainFilterRenderingForRoute(routeId);
-      routeInitialized = true;
-      persistSearchSession();
-      return;
-    }
-    if (prevMode !== STATE.mode || prevRepo !== STATE.repo) {
+    this.renderAppliedRoute({ prevMode, prevRepo, previousPath, sameSearchView, preserveSameView, wasSidebarExpanded, params: route.params });
+    routeInitialized = true;
+    persistSearchSession();
+  },
+  /** @param {{prevMode: string, prevRepo: string | null, previousPath: string, sameSearchView: boolean, preserveSameView: boolean, wasSidebarExpanded: boolean, params: VoiceOfMLRouteParams}} view */
+  renderAppliedRoute({ prevMode, prevRepo, previousPath, sameSearchView, preserveSameView, wasSidebarExpanded, params }) {
+    const directoryChanged = previousPath !== STATE.browserPath;
+    if (sameSearchView && (preserveSameView || (prevMode === "repo" && directoryChanged))) {
+      this.renderRetainedRoute(directoryChanged);
+    } else if (prevMode !== STATE.mode || prevRepo !== STATE.repo) {
       this.onModeChanged();
-      if (wasSidebarExpanded && !route.params.wide) syncStateToURL();
+      if (wasSidebarExpanded && !params.wide) syncStateToURL();
     } else {
       const routeId = ++routeRenderId;
       searchWithInitialFallback();
       renderSidebarAndFiltersDeferred(routeId);
     }
-    routeInitialized = true;
-    persistSearchSession();
+  },
+  /** @param {boolean} directoryChanged */
+  renderRetainedRoute(directoryChanged) {
+    const routeId = ++routeRenderId;
+    if (STATE.mode === "repo" && directoryChanged) renderBrowser(STATE.browserPath || "", routeId);
+    retainFilterRenderingForRoute(routeId);
   },
   updateUI: function() {
     DOM.headerLogo.href = "/search/";
@@ -1642,38 +1459,19 @@ const resultWindows = VoiceOfMLResultWindowLoader.create({
   validate: validatePositionWindowPage, isRecoverable: isRecoverableSearchError,
   accepted: presentResultWindowPage, failed: presentResultWindowFailure, scheduleRender: () => scheduleVirtualRender(),
 });
-/** @type {SearchPosition | null} */
-let returnPositionTarget = null;
-/** @type {{key: string, last: number, distance: number, until: number} | null} */
-let positionControlScroll = null;
+const searchPositionControls = VoiceOfMLSearchPositionControls.create({
+  elements: DOM, getSearchViewKey: () => getSearchViewKey(), getResultScrollTop: () => getResultScrollTop(),
+  getSavedPosition: key => positionPersistence.getPosition(key),
+  hasResults: () => STATE.results.length > 0, isRestoring: () => !!positionRestoration.current,
+  returnToSavedPosition, backToSearchTop, retryPosition: () => tryRestoreSearchPosition(getSearchViewKey()),
+  jumpToSearchResult: value => jumpToSearchResult(value), updateCurrentResultPosition: () => updateCurrentResultPosition()
+});
+const { setReturnPositionTarget, prepareReturnPosition, updateSearchPositionControls,
+  setup: setupSearchPositionControls } = searchPositionControls;
 
-function getReturnPositionTarget(key = getSearchViewKey()) {
-  return returnPositionTarget?.key === key ? returnPositionTarget : null;
-}
-
-/** @param {SearchPosition | null} [position] */
-function setReturnPositionTarget(position = null) {
-  // Pin a copy so ordinary position saves cannot move the offered destination.
-  returnPositionTarget = position ? { ...position } : null;
-}
-
-function resetPositionControlScroll() {
-  positionControlScroll = { key: getSearchViewKey(), last: getResultScrollTop(), distance: 0, until: 0 };
-}
-
-/** @param {string} key @param {boolean} [updateControls] */
-function prepareReturnPosition(key, updateControls = true) {
-  resetPositionControlScroll();
-  const saved = positionPersistence.getPosition(key);
-  setReturnPositionTarget(validSearchPosition(saved) && (saved.index > 0 || saved.offset > 0) ? saved : null);
-  if (updateControls) updateSearchPositionControls();
-}
-
-function updateSearchPositionControls() {
-  if (!getReturnPositionTarget()) setReturnPositionTarget();
-  if (DOM.returnToPositionBtn) DOM.returnToPositionBtn.hidden = !returnPositionTarget || !!positionRestoration.current;
-  if (DOM.backToTopBtn) DOM.backToTopBtn.hidden = !STATE.results.length || getResultScrollTop() <= 0;
-  if (DOM.positionRestoreStatus) DOM.positionRestoreStatus.hidden = !positionRestoration.current;
+/** @param {string} [key] */
+function getReturnPositionTarget(key) {
+  return searchPositionControls.getReturnPositionTarget(key);
 }
 
 /** @param {{fromStart: boolean, restorePosition: boolean}} options */
@@ -1710,32 +1508,18 @@ function backToSearchTop() {
   return doSearch(false, true);
 }
 
-/** @param {Event} event */
-function notePositionScrollIntent(event) {
-  if (event.type === "keydown" && event instanceof KeyboardEvent && (event.isComposing || event.defaultPrevented ||
-      !["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key) ||
-      (event.target instanceof Element && event.target.closest("input, textarea, select, button, a, [contenteditable]")))) return;
-  if (!positionControlScroll || positionControlScroll.key !== getSearchViewKey()) resetPositionControlScroll();
-  if (positionControlScroll) positionControlScroll.until = Date.now() + 1500;
-}
-
-function updateReturnPositionOnScroll() {
-  const progress = positionControlScroll;
-  if (progress?.key !== getSearchViewKey()) return;
-  const top = getResultScrollTop();
-  if (Date.now() <= progress.until) progress.distance += Math.abs(top - progress.last);
-  progress.last = top;
-  if (!positionRestoration.current && progress.distance > Math.max(1200, DOM.resultsContainer.clientHeight * 2)) {
-    setReturnPositionTarget();
-    updateSearchPositionControls();
-  }
-}
-
 /** @param {string} value */
 function jumpToSearchResult(value) {
-  if (!/^\d+$/.test(value)) { updateCurrentResultPosition(); return; }
-  const requested = Number(value);
-  if (!Number.isSafeInteger(requested) || requested < 1 || !STATE.total) { updateCurrentResultPosition(); return; }
+  if (/^\d+$/.test(value)) {
+    const requested = Number(value);
+    if (Number.isSafeInteger(requested) && requested >= 1) jumpToResult(requested);
+  }
+  updateCurrentResultPosition();
+}
+
+/** @param {number} requested */
+function jumpToResult(requested) {
+  if (!STATE.total) return;
   const index = Math.min(STATE.total - 1, Math.floor(requested) - 1);
   const key = getSearchViewKey();
   setReturnPositionTarget();
@@ -1746,58 +1530,8 @@ function jumpToSearchResult(value) {
     version: 1, key, index, offset: 0, anchorId: "",
     loadedPage: Math.floor(index / STATE.pageSize) + 1, savedAt: Date.now()
   }});
-  updateCurrentResultPosition();
 }
 
-function setupSearchPositionControls() {
-  // Also relocate the control when an existing client still has the older shell.
-  const positionActions = DOM.returnToPositionBtn?.parentElement;
-  if (positionActions && DOM.positionRestoreStatus) positionActions.append(DOM.positionRestoreStatus);
-  for (const type of ["wheel", "touchstart", "touchmove", "pointerdown"]) {
-    DOM.resultsContainer.addEventListener(type, notePositionScrollIntent, { passive: true });
-    DOM.scrollTrack.addEventListener(type, notePositionScrollIntent, { passive: true });
-  }
-  document.addEventListener("keydown", notePositionScrollIntent);
-  DOM.resultsContainer.addEventListener("scroll", updateReturnPositionOnScroll, { passive: true });
-  DOM.returnToPositionBtn?.addEventListener("click", returnToSavedPosition);
-  DOM.backToTopBtn.addEventListener("click", backToSearchTop);
-  DOM.retryPositionBtn.addEventListener("click", () => tryRestoreSearchPosition(getSearchViewKey()));
-
-  /** @type {{key: string, value: string} | null} */
-  let edit = null;
-  const editButton = document.getElementById('edit-result-position');
-  if (!editButton) return;
-  editButton.addEventListener('click', () => {
-    DOM.currentResultPosition.hidden = false;
-    editButton.hidden = true;
-    DOM.currentResultPosition.focus({ preventScroll: true });
-  });
-  DOM.currentResultPosition?.addEventListener("focus", event => {
-    const target = /** @type {HTMLInputElement} */ (event.target);
-    edit = { key: getSearchViewKey(), value: target.value };
-    target.select();
-  });
-  DOM.currentResultPosition?.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" || event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.key === "Escape") edit = null;
-      /** @type {HTMLInputElement} */ (event.target).blur();
-      editButton.focus({ preventScroll: true });
-    }
-  });
-  DOM.currentResultPosition?.addEventListener("blur", event => {
-    const previous = edit;
-    edit = null;
-    const target = /** @type {HTMLInputElement} */ (event.target);
-    target.hidden = true;
-    editButton.hidden = false;
-    if (previous && previous.key === getSearchViewKey() && previous.value !== target.value)
-      jumpToSearchResult(target.value.trim());
-    else updateCurrentResultPosition();
-  });
-}
 let measuredHeightRevision = 0;
 const resultRowRecords = new WeakMap();
 /** @type {WeakMap<object, {generation?: string, total: number, page: number, page_size?: number | undefined, unverifiedInitial?: boolean}>} */
@@ -1837,11 +1571,6 @@ function validSearchViewport(viewport, position) {
   return VoiceOfMLPositionPolicy.validViewport(viewport, position, getResultStableId);
 }
 
-/** @param {unknown} value @returns {value is SearchPosition} */
-function validSearchPosition(value) {
-  return VoiceOfMLPositionPolicy.validPosition(value);
-}
-
 async function initSearchPositions() {
   await positionPersistence.init();
 }
@@ -1854,12 +1583,17 @@ function rememberDisplayedSearchView() {
     window: resultWindows.current}, STATE.pageSize);
 }
 
+/** @param {SearchDisplayedView} view */
+function canCaptureSearchPosition(view) {
+  return !positionRestoration.current && !readerHost.overlay && !!view.results.length && !!VSCROLL.heights.length;
+}
+
 function saveSearchPosition() {
   positionPersistence.cancelSave();
   const view = resultSnapshots.displayed;
   const target = view && getReturnPositionTarget(view.key);
   if (target) return target;
-  if (!view || positionRestoration.current || readerHost.overlay || !view.results.length || !VSCROLL.heights.length) return null;
+  if (!view || !canCaptureSearchPosition(view)) return null;
   if (STATE.results !== view.results || (STATE.isLoading && view.key !== getSearchViewKey())) return positionPersistence.getPosition(view.key) || null;
   const index = Math.min(findVirtualIndex(getResultScrollTop()), view.results.length - 1);
   if (!view.results[index]) return positionPersistence.getPosition(view.key) || null;
@@ -1939,26 +1673,31 @@ const positionRestoration = VoiceOfMLPositionRestoration.create({
 });
 const { cancel: cancelPositionRestore, start: tryRestoreSearchPosition } = positionRestoration;
 
-/** @param {SearchResultSnapshot} snapshot */
-function applyValidatedSearchViewport(snapshot) {
-  if (!snapshot.window) return;
-  searchInputController?.cancelPending(true);
-  const anchor = snapshot.scroll;
+/** @param {SearchResultSnapshot["results"]} results */
+function reconcileValidatedSearchRows(results) {
   const previous = STATE.results;
   // Preview selections belong to records, not to slots replaced by validation.
   /** @param {number} index */
-  const sameIdentity = index => previous[index] && snapshot.results[index] &&
-    getResultStableId(previous[index]) === getResultStableId(snapshot.results[index]);
+  const sameIdentity = index => previous[index] && results[index] &&
+    getResultStableId(previous[index]) === getResultStableId(results[index]);
   for (const key of Object.keys(selectedIndices)) {
     const index = Number(key);
     if (!sameIdentity(index)) delete selectedIndices[index];
   }
   if (!sameIdentity(lastSelectedIndex)) lastSelectedIndex = -1;
-  for (const key of Object.keys(snapshot.results)) {
+  for (const key of Object.keys(results)) {
     const index = Number(key);
-    if (previous[index] && JSON.stringify(previous[index]) === JSON.stringify(snapshot.results[index])) snapshot.results[index] = previous[index];
+    if (previous[index] && JSON.stringify(previous[index]) === JSON.stringify(results[index])) results[index] = previous[index];
     else { VSCROLL.templateCache.delete(index); VSCROLL.measuredRowKeys[index] = null; }
   }
+}
+
+/** @param {SearchResultSnapshot} snapshot */
+function applyValidatedSearchViewport(snapshot) {
+  if (!snapshot.window) return;
+  searchInputController?.cancelPending(true);
+  const anchor = snapshot.scroll;
+  reconcileValidatedSearchRows(snapshot.results);
   // The displayed window adopts the snapshot's sparse array by identity.
   STATE.results = /** @type {(PagesSearchRecord | null | undefined)[]} */ (snapshot.results);
   if (!openResultWindow(snapshot)) return;
@@ -2123,10 +1862,10 @@ function createResultWindowPlaceholder(index) {
   });
 }
 
-/** @param {PagesWindowQuery} query @param {number} page @param {AbortSignal} signal @param {string | undefined} anchorId */
-async function fetchPositionPage(query, page, signal, anchorId) {
+/** @param {PagesWindowQuery} query @param {number} page @param {string | undefined} anchorId */
+function buildPositionPageParams(query, page, anchorId) {
   const mixed = query.folders.self.length || query.folders.subtree.length;
-  const params = { q: query.query, repos: query.mode === "repo" ? [query.repo] : query.repos,
+  return { q: query.query, repos: query.mode === "repo" ? [query.repo] : query.repos,
     extensions: query.extensions,
     folders: mergeFolderFilters(query.folders.self, query.folders.subtree),
     folderMatchMode: mixed ? "mixed" : "prefix",
@@ -2134,6 +1873,11 @@ async function fetchPositionPage(query, page, signal, anchorId) {
     minSize: query.minSize, maxSize: query.maxSize, sort: query.sort,
     searchFolders: query.searchFolders, exact: query.exact, page, pageSize: query.pageSize,
     ...(anchorId === undefined ? {} : { anchorId }) };
+}
+
+/** @param {PagesWindowQuery} query @param {number} page @param {AbortSignal} signal @param {string | undefined} anchorId */
+async function fetchPositionPage(query, page, signal, anchorId) {
+  const params = buildPositionPageParams(query, page, anchorId);
   if (query.resultBackend === "local") {
     const ok = STATE.dataLoaded || await ensureLocalDataLoaded(false, true);
     if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
@@ -2222,7 +1966,10 @@ function materializedSnapshotRow(task, index, measurementKey) {
     VSCROLL.renderStart = -1; VSCROLL.renderEnd = -1; scheduleVirtualRender();
   }
   const cached = VSCROLL.heightCache.get(getResultStableId(task.results[index]));
-  if (cached?.measurementKey === measurementKey && VSCROLL.heights[index] !== cached.height) {
+  if (cached?.measurementKey === measurementKey && VSCROLL.heights[index] !== cached.height) applyCachedHeight(cached);
+
+  /** @param {{height: number}} cached */
+  function applyCachedHeight(cached) {
     if (!task.heightAnchor) {
       const top = getResultScrollTop(), anchorIndex = findVirtualIndex(top);
       task.heightAnchor = { index: anchorIndex, offset: top - getVirtualOffset(anchorIndex) };
@@ -2248,16 +1995,32 @@ function applySnapshotCloneHeights(task) {
   VSCROLL.lastScrollTop = getResultScrollTop();
 }
 
-/** @param {string} key @param {boolean} [restoreScroll] @param {{preserveRestore?: boolean, preserveQueryDraft?: boolean}} [options] */
-function restoreSearchViewSnapshot(key, restoreScroll = true, { preserveRestore = false, preserveQueryDraft = false } = {}) {
-  const {snapshot, invalid} = resultSnapshots.selectRestore(key);
-  if (!snapshot) return restoreScroll && tryRestoreSearchPosition(key, invalid ? {backend: invalid.resultBackend} : undefined);
+/** @param {boolean} preserveRestore @param {boolean} preserveQueryDraft */
+function prepareSnapshotReplacement(preserveRestore, preserveQueryDraft) {
   searchIntentId++;
   if (!cancelActiveSearch()) return false;
   const owner = searchId;
   if (!preserveRestore) cancelPositionRestore();
   if (owner !== searchId) return false;
   if (!preserveRestore) searchInputController?.cancelPending(preserveQueryDraft);
+  return true;
+}
+
+/** @param {SearchResultSnapshot} snapshot @param {string} key @param {boolean} restoreScroll */
+function restoreSnapshotGeometry(snapshot, key, restoreScroll) {
+  VSCROLL.viewKey = key;
+  VSCROLL.estimatedHeight = snapshot.estimatedHeight || VSCROLL.estimatedHeight;
+  VSCROLL.heightCache = new Map(snapshot.heightCache || []);
+  for (const [id, value] of snapshot.heightRecords || []) VSCROLL.heightCache.set(id, value);
+  readerReturnPosition.setScroll(restoreScroll && snapshot.scroll ? /** @type {ReaderReturnPosition} */ (Object.assign({}, snapshot.scroll, { route: location.href, viewKey: key })) : null);
+  resetVirtualScrollState();
+}
+
+/** @param {string} key @param {boolean} [restoreScroll] @param {{preserveRestore?: boolean, preserveQueryDraft?: boolean}} [options] */
+function restoreSearchViewSnapshot(key, restoreScroll = true, { preserveRestore = false, preserveQueryDraft = false } = {}) {
+  const {snapshot, invalid} = resultSnapshots.selectRestore(key);
+  if (!snapshot) return restoreScroll && tryRestoreSearchPosition(key, invalid ? {backend: invalid.resultBackend} : undefined);
+  if (!prepareSnapshotReplacement(preserveRestore, preserveQueryDraft)) return false;
   // Cloning preserves sparse slots and existing records without validating their fields.
   const restored = resultSnapshots.prepareRestore(snapshot, STATE.pageSize, restoreScroll, preserveRestore);
   STATE.results = /** @type {(PagesSearchRecord | null | undefined)[]} */ (restored.results);
@@ -2272,16 +2035,9 @@ function restoreSearchViewSnapshot(key, restoreScroll = true, { preserveRestore 
   STATE._deferredAppendWhileDragging = false;
   STATE._initialActive = false;
   setSearchVisualLoading(false);
-  selectedIndices = {};
-  lastSelectedIndex = -1;
-  if (DOM.multiSelectToggle && DOM.multiSelectToggle.checked) updateSelectionUI();
+  clearSearchSelection();
   resetPagingRecovery();
-  VSCROLL.viewKey = key;
-  VSCROLL.estimatedHeight = snapshot.estimatedHeight || VSCROLL.estimatedHeight;
-  VSCROLL.heightCache = new Map(snapshot.heightCache || []);
-  (snapshot.heightRecords || []).forEach(function(record) { VSCROLL.heightCache.set(record[0], record[1]); });
-  readerReturnPosition.setScroll(restoreScroll && snapshot.scroll ? /** @type {ReaderReturnPosition} */ (Object.assign({}, snapshot.scroll, { route: location.href, viewKey: key })) : null);
-  resetVirtualScrollState();
+  restoreSnapshotGeometry(snapshot, key, restoreScroll);
   renderResults(false);
   updateStatusBar();
   updateLoadInfo();
@@ -2326,11 +2082,8 @@ function getSearchApiBase() {
   return STATE.repoFull ? API_BASE + "/api/search/" + STATE.repo : API_BASE + "/api/search";
 }
 
-/** @param {PagesSearchParams} params @param {boolean} [repoScoped] */
-function buildSearchApiBody(params, repoScoped = !!STATE.repoFull) {
-  /** @type {VoiceOfMLSearchRequestBody} */
-  const body = { page: params.page || 1, page_size: params.pageSize || STATE.pageSize };
-  if (params.q) body.q = params.q;
+/** @param {VoiceOfMLSearchRequestBody} body @param {PagesSearchParams} params @param {boolean} repoScoped */
+function applySearchBodyCollectionFilters(body, params, repoScoped) {
   if (!repoScoped && params.repos?.length) body.repos = params.repos;
   if (params.extensions?.length) body.extensions = params.extensions;
   if (params.folderMatchMode === "mixed") {
@@ -2339,6 +2092,14 @@ function buildSearchApiBody(params, repoScoped = !!STATE.repoFull) {
     body.folder_selfs = params.folderSelfs;
     body.folder_subtrees = params.folderSubtrees;
   }
+}
+
+/** @param {PagesSearchParams} params @param {boolean} [repoScoped] */
+function buildSearchApiBody(params, repoScoped = !!STATE.repoFull) {
+  /** @type {VoiceOfMLSearchRequestBody} */
+  const body = { page: params.page || 1, page_size: params.pageSize || STATE.pageSize };
+  if (params.q) body.q = params.q;
+  applySearchBodyCollectionFilters(body, params, repoScoped);
   if (params.anchorId !== undefined) body.anchor_id = params.anchorId;
   if (params.minSize !== null) body.min_size = params.minSize;
   if (params.maxSize !== null) body.max_size = params.maxSize;
@@ -2401,11 +2162,15 @@ function cancelStartupSearchPage() {
   entry?.controller.abort();
 }
 
-function startStartupSearchWork() {
+function canWarmStartupSearch() {
   const connection = navigator.connection;
-  if (location.pathname !== "/search/" || document.hidden || !navigator.onLine ||
-      connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "slow-2g" ||
-      history.state?.voiceReaderOverlay) return;
+  return location.pathname === "/search/" && !document.hidden && navigator.onLine &&
+    !connection?.saveData && connection?.effectiveType !== "2g" && connection?.effectiveType !== "slow-2g" &&
+    !history.state?.voiceReaderOverlay;
+}
+
+function startStartupSearchWork() {
+  if (!canWarmStartupSearch()) return;
   const route = ROUTER.parse();
   if (route.mode !== "global") return;
   const view = VoiceOfMLRoute.project(route.params, route.mode, false);
@@ -2638,6 +2403,17 @@ function submitSearchQuery(query, { restore = false, record = false, refreshHist
     showToast("搜索内容不能超过 256 个字符");
     return;
   }
+  applySubmittedQuery(query, { updateInput, clearResults, record, refreshHistory });
+  // Publish the current route before the request settles. Reader return URLs
+  // and browser session recovery must not capture the previous query.
+  syncStateToURL();
+  const result = doSearch(false, false, restore);
+  if (blur) DOM.searchInput.blur();
+  return result;
+}
+
+/** @param {string} query @param {{updateInput: boolean, clearResults: boolean, record: boolean, refreshHistory: boolean}} options */
+function applySubmittedQuery(query, { updateInput, clearResults, record, refreshHistory }) {
   // Another search can preempt the size debounce: include its visible input.
   searchInputController?.flushSize();
   searchInputController?.cancelPending();
@@ -2648,12 +2424,6 @@ function submitSearchQuery(query, { restore = false, record = false, refreshHist
   if (clearResults) { STATE.results = []; keyboardResultIndex = -1; }
   if (record) addHistoryItem(query);
   if (refreshHistory) getSearchHistoryController().refreshDropdown(query);
-  // Publish the current route before the request settles. Reader return URLs
-  // and browser session recovery must not capture the previous query.
-  syncStateToURL();
-  const result = doSearch(false, false, restore);
-  if (blur) DOM.searchInput.blur();
-  return result;
 }
 
 function prepareReaderSearch() {
@@ -2765,52 +2535,81 @@ function ownsDisplayedSearchResults() {
     resultSnapshots.owns(getSearchViewKey(), STATE.results);
 }
 
+/** @param {boolean} [append] */
+function classifySearchPage(append) {
+  if (!append) return "replace";
+  if (STATE._loadedPage && !ownsDisplayedSearchResults()) return null;
+  if (resultWindows.current) {
+    resultWindows.load(STATE._loadedPage + 1);
+    return null;
+  }
+  return STATE._loadedPage ? "append" : "recover";
+}
+
+/** @param {boolean} fromStart @param {boolean} restorePosition */
+function prepareReplacementSearch(fromStart, restorePosition) {
+  searchIntentId++;
+  if (!cancelActiveSearch()) return false;
+  const owner = searchId;
+  if (prepareSearchPositionNavigation({ fromStart, restorePosition })) return false;
+  return owner === searchId;
+}
+
+function useCachedSearchAppend() {
+  if (!STATE._pageCache[STATE.page]) return false;
+  if (!deferSearchAppend()) consumeCachedAppendPage();
+  return true;
+}
+
+function clearSearchSelection() {
+  selectedIndices = {};
+  lastSelectedIndex = -1;
+  if (DOM.multiSelectToggle?.checked) updateSelectionUI();
+}
+
+/** @param {boolean} recoveringFirstPage */
+function resetReplacementSearchResults(recoveringFirstPage) {
+  if (!recoveringFirstPage) resetPagingRecovery();
+  if (!canUseInitialSearchPayload()) STATE._initialActive = false;
+  if (STATE.results.length === 0) DOM.emptyState.style.display = "none";
+  clearSearchSelection();
+  STATE._pageCache = {};
+  STATE._loadedPage = 0;
+  STATE._pagingAppendScrollTop = null;
+  STATE._resultBackend = null;
+  STATE._pendingPage = 0;
+  STATE._deferredAppendWhileDragging = false;
+  if (scrollLoadTimer) {
+    clearTimeout(scrollLoadTimer);
+    scrollLoadTimer = null;
+  }
+  if (STATE.results.length === 0 && !STATE.resultsSkeletonActive) clearResultsSkeleton();
+}
+
+/** @param {boolean | undefined} append @param {boolean} fromStart @param {boolean} restorePosition */
+function admitSearchPage(append, fromStart, restorePosition) {
+  if (append) return !STATE.isLoading;
+  if (!prepareReplacementSearch(fromStart, restorePosition)) return false;
+  STATE.page = 1;
+  return true;
+}
+
 /** @param {boolean} [append] @param {boolean} [fromStart] @param {boolean} [restorePosition] @param {boolean} [allowFallback] */
 function doSearch(append, fromStart = false, restorePosition = false, allowFallback = true) {
-  if (append && STATE._loadedPage && !ownsDisplayedSearchResults()) return;
-  if (append && resultWindows.current) { resultWindows.load(STATE._loadedPage + 1); return; }
-  const recoveringFirstPage = !!append && !STATE._loadedPage;
+  const kind = classifySearchPage(append);
+  if (kind === null) return;
+  const recoveringFirstPage = kind === "recover";
   if (recoveringFirstPage) append = false;
-  if (!append) searchIntentId++;
-  if (!append && !cancelActiveSearch()) return;
-  const owner = searchId;
-  if (!append && prepareSearchPositionNavigation({ fromStart, restorePosition })) return;
-  if (owner !== searchId) return;
-  if (append && STATE.isLoading) return;
-  if (!append) STATE.page = 1;
+  if (!admitSearchPage(append, fromStart, restorePosition)) return;
   searchInputController?.cancelFilter();
   const id = ++searchId;
   const intent = searchIntentId;
   const params = buildLocalSearchParams(STATE.page);
-  if (append && STATE._pageCache[STATE.page]) {
-    if (deferSearchAppend()) return;
-    consumeCachedAppendPage();
-    return;
-  }
+  if (append && useCachedSearchAppend()) return;
   STATE.isLoading = true;
   updatePagingStatus();
   setSearchVisualLoading(false);
-  if (!append) {
-    if (!recoveringFirstPage) resetPagingRecovery();
-    if (!canUseInitialSearchPayload()) STATE._initialActive = false;
-    if (STATE.results.length === 0) DOM.emptyState.style.display = "none";
-    selectedIndices = {};
-    lastSelectedIndex = -1;
-    if (DOM.multiSelectToggle && DOM.multiSelectToggle.checked) updateSelectionUI();
-    STATE._pageCache = {};
-    STATE._loadedPage = 0;
-    STATE._pagingAppendScrollTop = null;
-    STATE._resultBackend = null;
-    STATE._pendingPage = 0;
-    STATE._deferredAppendWhileDragging = false;
-    if (scrollLoadTimer) {
-      clearTimeout(scrollLoadTimer);
-      scrollLoadTimer = null;
-    }
-    if (STATE.results.length === 0 && !STATE.resultsSkeletonActive) {
-      clearResultsSkeleton();
-    }
-  }
+  if (!append) resetReplacementSearchResults(recoveringFirstPage);
   getSearchExecution().execute(params, append, id, intent, allowFallback);
 }
 
@@ -2936,9 +2735,8 @@ function getResultRows() {
     getRecordLink: record => getRecordLink(record), getCopyableLink: link => getCopyableLink(link),
     getRecordPath: record => getRecordPath(record), getPreviewLink: path => getCopyableLink(path), icons: ICONS,
     readerAction(rec, recordLink) {
-      const readerRecord = applyReaderAsset(rec, rec.Repo || "", buildRecordRelativePath(rec), recordLink);
-      const { record, label } = selectResultReaderAction(rec, readerRecord);
-      return { url: record ? getReaderLink(record, undefined, false) : "", label };
+      const action = getResultReaderAction(rec, recordLink);
+      return { url: getResultReaderLink(action), label: action.label };
     },
     templates: VSCROLL.templateCache,
     contentVersion: () => VSCROLL.contentVersion,
@@ -2951,25 +2749,97 @@ function getResultRows() {
   return resultRows;
 }
 
-/** @param {PagesSearchRecord} original @param {PagesSearchRecord} readerRecord */
-function selectResultReaderAction(original, readerRecord) {
-  const record = isReadableRecord(readerRecord) ? readerRecord : (isDefaultReadableRecord(original) ? original : null);
-  if (!record) return { record, label: "" };
-  const mode = VoiceOfMLReader.capability(record.ReaderExtension || record.Extension).mode;
-  return { record, label: ["audio", "video", "swf"].includes(mode || "") ? "在线播放" : "在线阅读" };
-}
-
 /** @type {ReaderAssetMap | null} */
 let refreshedReaderAssets = null;
-/** @param {PagesSearchRecord} record @param {ReaderAssetMap | null} [assets] */
-function readerActionForRefresh(record, assets = readerAssetController.state.assets) {
-  const fields = assets !== readerAssetController.state.assets && VoiceOfMLReader.assetFields(
-    assets && assets[(record.Repo || "") + "\0" + buildRecordRelativePath(record)],
-    API_BASE + "/api/reader-bucket-resource", String(record.Extension || record.extension || ""));
-  const readerRecord = assets === readerAssetController.state.assets
-    ? applyReaderAsset(record, record.Repo || "", buildRecordRelativePath(record), getRecordLink(record))
-    : (fields ? Object.assign({}, record, fields, { DownloadLink: getRecordLink(record) }) : record);
-  return selectResultReaderAction(record, readerRecord);
+/** @param {PagesSearchRecord} original @param {string} link @param {string} extension @param {ReaderAssetMap | null} assets */
+function resultReaderRecord(original, link, extension, assets) {
+  if (assets === null) return original;
+  const record = { ...original, DownloadLink: link };
+  delete record.ReaderLink;
+  delete record.ReaderExtension;
+  delete record.ReaderChapterManifest;
+  delete record.ReaderOcrManifest;
+  delete record.ReaderOcrMode;
+  delete record.ReaderPdfDocument;
+  const asset = assets[`${original.Repo || ""}\0${buildRecordRelativePath(original)}`];
+  return Object.assign(record, VoiceOfMLReader.assetFields(asset, API_BASE + "/api/reader-bucket-resource", extension));
+}
+
+/** @param {PagesSearchRecord} candidate @param {string} link @param {boolean} native */
+function selectResultReaderRecord(candidate, link, native) {
+  if (candidate.ReaderLink && candidate.ReaderLink !== link && isReadableRecord(candidate)) return candidate;
+  if (!native) return null;
+  if (!candidate.ReaderLink && !candidate.ReaderExtension) return candidate;
+  const record = { ...candidate, DownloadLink: link };
+  delete record.ReaderLink;
+  delete record.ReaderExtension;
+  delete record.ReaderChapterManifest;
+  delete record.ReaderPdfDocument;
+  return record;
+}
+
+/** @param {PagesSearchRecord} record @param {boolean} pending */
+function resultReaderLabel(record, pending) {
+  const mode = pending ? getFileIconType(record.Extension) : VoiceOfMLReader.capability(record.ReaderExtension || record.Extension).mode;
+  return ["audio", "video", "swf"].includes(String(mode)) ? "在线播放" : "在线阅读";
+}
+
+/** @param {PagesSearchRecord} original @param {string} [link] @param {ReaderAssetMap | null} [assets] */
+function getResultReaderAction(original, link = getRecordLink(original), assets = readerAssetController.state.assets) {
+  const extension = String(original.Extension || "").toLowerCase();
+  const listed = ORDERED_EXTENSIONS.includes(extension);
+  // A TIFF original is not displayable by the Reader's browser image element.
+  const native = listed && !["tif", "tiff"].includes(extension) && isDefaultReadableRecord(original);
+  const record = selectResultReaderRecord(resultReaderRecord(original, link, extension, assets), link, native);
+  if (record) return { record, label: resultReaderLabel(record, false), pending: false };
+  // Keep the initial button until the catalog loads successfully.
+  if (listed && assets === null) return { record: original, label: resultReaderLabel(original, true), pending: true };
+  return { record: null, label: "", pending: false };
+}
+
+/** @param {ReturnType<typeof getResultReaderAction>} action @param {boolean} [cacheMetadata] */
+function getResultReaderLink({record, pending}, cacheMetadata = false) {
+  if (!record) return "";
+  if (!pending) return getReaderLink(record, undefined, cacheMetadata);
+  // The Reader resolves this ID before choosing the source and format.
+  const ext = String(record.Extension);
+  const title = `${record.File ?? ""}.${ext}`;
+  const params = new URLSearchParams({id: VoiceOfMLReader.shortSourceId(getRecordLink(record)), title, ext});
+  return "/search/static/reader.html?" + params;
+}
+
+/** @param {HTMLElement} row @param {PagesSearchRecord} record @param {HTMLElement | null} button @param {ReturnType<typeof getResultReaderAction>} action */
+function syncResultReaderButton(row, record, button, action) {
+  if (!action.record) {
+    if (!button) return;
+    const focused = document.activeElement === button;
+    button.remove();
+    if (focused) row.focus({ preventScroll: true });
+    return;
+  }
+  if (!button) {
+    button = document.createElement("button");
+    button.className = "result-action-btn";
+    button.dataset.action = "read";
+    row.querySelector(".result-actions")?.appendChild(button);
+  }
+  const url = getResultReaderLink(action);
+  if (button.dataset.readerUrl !== url) button.dataset.readerUrl = url;
+  if (button.textContent !== action.label) button.textContent = action.label;
+  const ariaLabel = action.label + '：' + record.File + (record.Extension ? '.' + record.Extension : '');
+  if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
+}
+
+/** @param {Map<number, HTMLElement>} rows @param {(index: number, record: PagesSearchRecord) => void} invalidateHeight */
+function invalidateOffscreenReaderActionHeights(rows, invalidateHeight) {
+  // Measured rows can outlive the template cache. Compare catalog snapshots,
+  // retaining the old heights as anchor estimates until the next render.
+  for (const key of Object.keys(VSCROLL.measuredRowKeys)) {
+    const index = Number(key), record = STATE.results[index];
+    if (!record || rows.has(index) || !VSCROLL.measuredRowKeys[index]) continue;
+    if (getResultReaderAction(record, undefined, refreshedReaderAssets).label !== getResultReaderAction(record).label)
+      invalidateHeight(index, record);
+  }
 }
 
 function refreshResultReaderActions() {
@@ -2990,38 +2860,12 @@ function refreshResultReaderActions() {
   for (const [index, row] of rows) {
     const record = STATE.results[index];
     if (!record) continue;
-    const action = readerActionForRefresh(record);
-    let button = /** @type {HTMLElement | null} */ (row.querySelector('[data-action="read"]'));
+    const action = getResultReaderAction(record);
+    const button = /** @type {HTMLElement | null} */ (row.querySelector('[data-action="read"]'));
     if ((button ? button.textContent : "") !== action.label) invalidateHeight(index, record);
-    if (!visible.has(index)) continue;
-    if (!action.record) {
-      if (button) {
-        const focused = document.activeElement === button;
-        button.remove();
-        if (focused) row.focus({ preventScroll: true });
-      }
-      continue;
-    }
-    if (!button) {
-      button = document.createElement("button"); button.className = "result-action-btn"; button.dataset.action = "read";
-      row.querySelector(".result-actions")?.appendChild(button);
-    }
-    const url = getReaderLink(action.record, undefined, false);
-    if (button.dataset.readerUrl !== url) button.dataset.readerUrl = url;
-    if (button.textContent !== action.label) button.textContent = action.label;
-    const ariaLabel = action.label + '：' + record.File + (record.Extension ? '.' + record.Extension : '');
-    if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel);
+    if (visible.has(index)) syncResultReaderButton(row, record, button, action);
   }
-  // A measured row may outlive the bounded template cache. Compare catalog
-  // snapshots for those rows as well, retaining old heights as anchor estimates.
-  if (refreshedReaderAssets !== readerAssetController.state.assets) {
-    for (const key of Object.keys(VSCROLL.measuredRowKeys)) {
-      const index = Number(key), record = STATE.results[index];
-      if (!record || rows.has(index) || !VSCROLL.measuredRowKeys[index]) continue;
-      if (readerActionForRefresh(record, refreshedReaderAssets).label !== readerActionForRefresh(record).label)
-        invalidateHeight(index, record);
-    }
-  }
+  if (refreshedReaderAssets !== readerAssetController.state.assets) invalidateOffscreenReaderActionHeights(rows, invalidateHeight);
   refreshedReaderAssets = readerAssetController.state.assets;
   // Do not bump contentVersion: existing rows, focus and selection stay intact.
   VSCROLL.templateCache.clear();
@@ -3129,24 +2973,34 @@ function announceSearchStatus(message, resultKey = '') {
   }, 250);
 }
 
-function updateStatusBar() {
-  DOM.resultsContainer?.setAttribute('aria-busy', String(STATE.isLoading));
-  // Once an empty search has settled there is no visible multi-select toggle.
-  // Exit the mode as well, so its action bar and selection cannot linger.
+function showSettledSearchStatus() {
+  // An empty result has no visible multi-select toggle. Exit the mode as well.
   if (!STATE.isLoading && STATE._loadedPage > 0 && STATE.total === 0 && DOM.multiSelectToggle?.checked) {
     DOM.multiSelectToggle.checked = false;
     updateSelectionUI();
   }
+  announceSettledSearch();
+}
+
+function announceSettledSearch() {
   if (DOM.announcement && !STATE.isLoading && STATE._loadedPage > 0) {
     const key = STATE.query + '\0' + STATE.total;
     if (DOM.announcement.dataset.resultKey !== key)
       announceSearchStatus((STATE.query ? '搜索“' + STATE.query + '”完成，' : '') +
         (STATE.total ? '共 ' + STATE.total.toLocaleString() + ' 条结果' : '没有找到结果'), key);
   }
+}
+
+function hasActiveSearchFilters() {
+  return STATE.filterRepos.length || STATE.filterExtensions.length || STATE.filterFolderSelfs.length || STATE.filterFolderSubtrees.length ||
+    STATE.filterMinSize !== null || STATE.filterMaxSize !== null;
+}
+
+function updateStatusBar() {
+  DOM.resultsContainer?.setAttribute('aria-busy', String(STATE.isLoading));
+  showSettledSearchStatus();
   DOM.resultCount.textContent = STATE.total > 0 ? "共 " + STATE.total.toLocaleString() + " 条结果" : "";
-  var has = STATE.filterRepos.length || STATE.filterExtensions.length || STATE.filterFolderSelfs.length || STATE.filterFolderSubtrees.length ||
-            STATE.filterMinSize !== null || STATE.filterMaxSize !== null;
-  DOM.clearFiltersBtn.style.display = has ? "" : "none";
+  DOM.clearFiltersBtn.style.display = hasActiveSearchFilters() ? "" : "none";
   updateFilterCancelButtons();
   if (DOM.multiToggleLabel) DOM.multiToggleLabel.style.display = STATE.total > 0 ? "" : "none";
 }
@@ -3567,15 +3421,13 @@ function scheduleScrollLoad(delay) {
   }, delay);
 }
 
-function updateScrollTrack() {
-  if (DOM.scrollTrack) {
-    DOM.scrollTrack.style.top = DOM.resultsContainer.offsetTop + "px";
-    DOM.scrollTrack.style.height = DOM.resultsContainer.clientHeight + "px";
-    DOM.scrollTrack.style.bottom = "auto";
-    DOM.scrollTrack.style.right = "";
-    updateScrollThumb();
-  }
-}
+const searchScrollbar = VoiceOfMLSearchScrollbar.create(VSCROLL, {
+  elements: DOM, getResultScrollTop: () => getResultScrollTop(),
+  setResultScrollTop: (value, restoreWindow) => setResultScrollTop(value, restoreWindow),
+  getVirtualTotalHeight: () => getVirtualTotalHeight(), renderVisible: () => renderVisible(),
+  consumeDeferredSearchAppend: () => consumeDeferredSearchAppend(), maybeLoadNextPage: () => maybeLoadNextPage()
+});
+const { updateScrollTrack, updateScrollThumb, setup: setupQuickScroll, cancel: cancelQuickScroll } = searchScrollbar;
 
 function setupVirtualScroll() {
   DOM.resultsContainer.addEventListener("wheel", event => { if (event.deltaY > 0) retryBottomPage(); }, { passive: true });
@@ -3587,143 +3439,6 @@ function setupVirtualScroll() {
     if (!VSCROLL.isDraggingThumb) ensureVirtualViewportCovered();
     scheduleVirtualRender(true);
   }, { passive: true });
-}
-
-// Keep the thumb on its frozen pointer mapping while measured rows settle underneath it.
-/** @type {number | null} */
-let dragThumbScrollTop = null;
-function updateScrollThumb() {
-  const drag = VSCROLL.dragMetrics;
-  const scrollTop = (drag && dragThumbScrollTop) ?? getResultScrollTop();
-  const scrollHeight = drag ? drag.scrollHeight : getVirtualTotalHeight();
-  const clientHeight = DOM.resultsContainer.clientHeight;
-  if (scrollHeight <= clientHeight || !DOM.scrollTrack.clientHeight) { DOM.scrollTrack.classList.remove("visible"); return; }
-  DOM.scrollTrack.classList.add("visible");
-  const trackHeight = drag ? drag.trackHeight : DOM.scrollTrack.clientHeight;
-  const th = drag ? drag.thumbHeight : Math.max(40, Math.min(trackHeight, (clientHeight / scrollHeight) * trackHeight));
-  const tt = Math.min(1, scrollTop / Math.max(1, scrollHeight - clientHeight)) * (trackHeight - th);
-  DOM.scrollThumb.style.height = th + "px";
-  DOM.scrollThumb.style.transform = "translateY(" + tt + "px)";
-}
-
-let cancelQuickScroll = () => {};
-function setupQuickScroll() {
-  /** @type {number} */ let startY;
-  /** @type {number} */ let startST;
-  /** @type {number} */ let dragRange;
-  /** @type {number} */ let maxScrollTop;
-  let dragFrame = 0;
-  /** @type {number | null} */ let pendingScrollTop = null;
-  function applyPendingScrollTop() {
-    dragFrame = 0;
-    if (pendingScrollTop === null || !VSCROLL.isDraggingThumb) return;
-    const delta = pendingScrollTop - (dragThumbScrollTop ?? startST);
-    dragThumbScrollTop = pendingScrollTop;
-    // Use the frozen scale for interior motion, but apply it to the
-    // compensated position. Only the endpoints follow the live range.
-    const top = pendingScrollTop === 0 ? 0 : pendingScrollTop === maxScrollTop
-      ? getVirtualTotalHeight() - DOM.resultsContainer.clientHeight : getResultScrollTop() + delta;
-    setResultScrollTop(top);
-    pendingScrollTop = null;
-    renderVisible();
-    updateScrollThumb();
-  }
-  /** @param {number} value */
-  function queueResultScrollTop(value) {
-    pendingScrollTop = Math.max(0, Math.min(value, maxScrollTop));
-    if (!dragFrame) dragFrame = requestAnimationFrame(applyPendingScrollTop);
-  }
-  /** @param {number} clientY */
-  function beginDrag(clientY) {
-    cancelQuickScroll();
-    updateScrollTrack();
-    const scrollEl = DOM.resultsContainer;
-    startY = clientY;
-    startST = getResultScrollTop();
-    dragRange = Math.max(1, DOM.scrollTrack.clientHeight - DOM.scrollThumb.clientHeight);
-    maxScrollTop = Math.max(0, getVirtualTotalHeight() - scrollEl.clientHeight);
-    VSCROLL.isDraggingThumb = true;
-    VSCROLL.dragMetrics = { scrollHeight: getVirtualTotalHeight(), trackHeight: DOM.scrollTrack.clientHeight, thumbHeight: DOM.scrollThumb.clientHeight };
-  }
-  function finishDrag() {
-    if (dragFrame) cancelAnimationFrame(dragFrame);
-    applyPendingScrollTop();
-    const finalScrollTop = getResultScrollTop();
-    VSCROLL.isDraggingThumb = false;
-    // Measure and demand pages at the released viewport, but keep the drag's
-    // tight window so offscreen height corrections don't move it on release.
-    try { setResultScrollTop(finalScrollTop, true); }
-    finally {
-      VSCROLL.dragMetrics = null;
-      dragThumbScrollTop = null;
-    }
-    updateScrollTrack();
-  }
-  /** @param {MouseEvent} e */
-  function onMouseMove(e) {
-    if (!VSCROLL.isDraggingThumb) return;
-    moveDrag(e.clientY);
-  }
-  /** @param {number} clientY */
-  function moveDrag(clientY) {
-    queueResultScrollTop(startST + (clientY - startY) / dragRange * maxScrollTop);
-  }
-  function completeDrag() {
-    finishDrag();
-    if (!consumeDeferredSearchAppend()) maybeLoadNextPage();
-  }
-  function onMouseUp() {
-    document.removeEventListener("mousemove", onMouseMove);
-    document.removeEventListener("mouseup", onMouseUp);
-    completeDrag();
-  }
-  DOM.scrollThumb.addEventListener("mousedown", (e) => {
-    beginDrag(e.clientY); e.preventDefault(); e.stopPropagation();
-    document.addEventListener("mousemove", onMouseMove);
-    document.addEventListener("mouseup", onMouseUp);
-  });
-  /** @param {TouchEvent} e */
-  function onTouchMove(e) {
-    if (!VSCROLL.isDraggingThumb) return;
-    e.preventDefault();
-    const touch = e.touches[0];
-    if (touch) moveDrag(touch.clientY);
-  }
-  function onTouchEnd() {
-    document.removeEventListener("touchmove", onTouchMove);
-    document.removeEventListener("touchend", onTouchEnd);
-    document.removeEventListener("touchcancel", onTouchCancel);
-    completeDrag();
-  }
-  function onTouchCancel() {
-    cancelQuickScroll();
-    VSCROLL.renderStart = -1;
-    VSCROLL.renderEnd = -1;
-    renderVisible();
-  }
-  DOM.scrollThumb.addEventListener("touchstart", (e) => {
-    const touch = e.touches[0];
-    if (!touch) return;
-    beginDrag(touch.clientY); e.stopPropagation();
-    document.addEventListener("touchmove", onTouchMove, { passive: false });
-    document.addEventListener("touchend", onTouchEnd);
-    document.addEventListener("touchcancel", onTouchCancel);
-  });
-  cancelQuickScroll = () => {
-    if (dragFrame) cancelAnimationFrame(dragFrame);
-    dragFrame = 0;
-    pendingScrollTop = null;
-    VSCROLL.isDraggingThumb = false;
-    VSCROLL.dragMetrics = null;
-    dragThumbScrollTop = null;
-    document.removeEventListener("mousemove", onMouseMove);
-    document.removeEventListener("mouseup", onMouseUp);
-    document.removeEventListener("touchmove", onTouchMove);
-    document.removeEventListener("touchend", onTouchEnd);
-    document.removeEventListener("touchcancel", onTouchCancel);
-  };
-  window.addEventListener("blur", cancelQuickScroll);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) cancelQuickScroll(); });
 }
 
 /** @type {ReturnType<typeof VoiceOfMLShell.create> | null} */
@@ -3779,6 +3494,76 @@ function focusKeyboardResult(index) {
   if (el) { el.classList.add("keyboard-focus"); /** @type {HTMLElement} */ (el).focus({ preventScroll: true }); }
 }
 
+/** @param {KeyboardEvent} event */
+function isSearchCompositionKey(event) {
+  return event.isComposing || searchComposing || event.keyCode === 229;
+}
+
+function escapeSearch() {
+  if (STATE.rightSidebarOpen) { closeRightSidebar(); return; }
+  if (STATE.leftSidebarOpen) { closeLeftSidebar(); return; }
+  if (DOM.searchInput.value) {
+    submitSearchQuery("", { clearResults: true, updateInput: true });
+    return;
+  }
+  DOM.searchInput.blur();
+}
+
+/** @param {KeyboardEvent} event @param {Element | null} target */
+function escapeFocusedSidebar(event, target) {
+  if (!target?.closest(".sidebar")) return false;
+  event.preventDefault();
+  if (target.closest("#right-sidebar")) closeRightSidebar();
+  else closeLeftSidebar();
+  return true;
+}
+
+/** @param {Element | null} target */
+function isSearchEditingTarget(target) {
+  return (target instanceof HTMLElement && target.isContentEditable) || !!target?.closest("input, textarea, select");
+}
+
+/** @param {KeyboardEvent} event @param {Element | null} target */
+function handleSearchShortcut(event, target) {
+  const { key } = event;
+  if (key === "Escape" && escapeFocusedSidebar(event, target)) return;
+  if (isSearchEditingTarget(target) && !(target === DOM.searchInput && key === "Escape")) return;
+  if (key === "/") {
+    event.preventDefault();
+    DOM.searchInput.focus();
+    DOM.searchInput.select();
+  } else if (key === "Escape") escapeSearch();
+  else if (key === "b" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    toggleLeftSidebar(event);
+  } else handleResultShortcut(event, target);
+}
+
+/** @param {KeyboardEvent} event @param {Element | null} target */
+function handleResultShortcut(event, target) {
+  const { key } = event;
+  if (!["Enter", "ArrowDown", "ArrowUp"].includes(key)) return;
+  if (target?.closest("button, a, [role='button']") || target?.closest(".sidebar")) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (key === "Enter") openKeyboardResult();
+  else moveKeyboardResult(event);
+}
+
+/** @param {KeyboardEvent} event */
+function moveKeyboardResult(event) {
+  if (!STATE.results.length) return;
+  event.preventDefault();
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  focusKeyboardResult(keyboardResultIndex < 0 ? 0 : keyboardResultIndex + step);
+}
+
+function openKeyboardResult() {
+  if (!(keyboardResultIndex >= 0 && keyboardResultIndex < STATE.results.length)) return;
+  const record = STATE.results[keyboardResultIndex];
+  if (record) openExternalWindow(getRecordLink(record));
+  else resultWindows.load(Math.floor(keyboardResultIndex / STATE.pageSize) + 1);
+}
+
 function setupKeyboard() {
   document.querySelector('.skip-link')?.addEventListener('click', event => {
     event.preventDefault(); hideSearchHistory();
@@ -3789,59 +3574,12 @@ function setupKeyboard() {
     DOM.resultsContainer.focus({ preventScroll: true });
   });
   document.addEventListener("keydown", function(e) {
-    if (e.defaultPrevented || e.isComposing || searchComposing || e.keyCode === 229 || readerHost.overlay) return;
+    if (e.defaultPrevented || isSearchCompositionKey(e) || readerHost.overlay) return;
     const target = e.target instanceof Element ? e.target : document.activeElement;
-    if (e.key === 'Escape' && target?.closest('.sidebar')) {
-      e.preventDefault();
-      if (target.closest('#right-sidebar')) closeRightSidebar();
-      else closeLeftSidebar();
-      return;
-    }
-    const isInput = (target instanceof HTMLElement && target.isContentEditable) || !!target?.closest("input, textarea, select");
-    if (isInput && !(target === DOM.searchInput && e.key === "Escape")) return;
-    if (["Enter", "ArrowDown", "ArrowUp"].includes(e.key) && target?.closest("button, a, [role='button']")) return;
-    if (e.key === "/" && !isInput) {
-      e.preventDefault();
-      DOM.searchInput.focus();
-      DOM.searchInput.select();
-      return;
-    }
-    if (e.key === "Escape") {
-      if (STATE.rightSidebarOpen) { closeRightSidebar(); return; }
-      if (STATE.leftSidebarOpen) { closeLeftSidebar(); return; }
-      if (DOM.searchInput.value) {
-        submitSearchQuery("", { clearResults: true, updateInput: true });
-        return;
-      }
-      DOM.searchInput.blur();
-      return;
-    }
-    if (e.key === "b" && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      toggleLeftSidebar(e);
-      return;
-    }
-    if (target?.closest('.sidebar')) return;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (STATE.results.length === 0) return;
-      e.preventDefault();
-      if (e.key === "ArrowDown") focusKeyboardResult(keyboardResultIndex < 0 ? 0 : keyboardResultIndex + 1);
-      else focusKeyboardResult(keyboardResultIndex < 0 ? 0 : keyboardResultIndex - 1);
-      return;
-    }
-    if (e.key === "Enter") {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (keyboardResultIndex >= 0 && keyboardResultIndex < STATE.results.length) {
-        const rec = STATE.results[keyboardResultIndex];
-        if (!rec) { resultWindows.load(Math.floor(keyboardResultIndex / STATE.pageSize) + 1); return; }
-        if (rec) openExternalWindow(getRecordLink(rec));
-        return;
-      }
-    }
+    handleSearchShortcut(e, target);
   });
   DOM.searchInput.addEventListener("keydown", function(e) {
-    if (e.isComposing || searchComposing || e.keyCode === 229) return;
+    if (isSearchCompositionKey(e)) return;
     if (e.key === "Enter") {
       e.preventDefault();
       submitSearchQuery(DOM.searchInput.value.trim(), { record: true, clearResults: true, blur: true });
@@ -3892,8 +3630,7 @@ function getResultInteractions() {
       return true;
     },
     recordForRow: row => row ? resultRowRecords.get(row) : undefined,
-    freshReaderLink: record => getReaderLink(applyReaderAsset(
-      record, record.Repo || "", buildRecordRelativePath(record), getRecordLink(record))),
+    freshReaderLink: record => getResultReaderLink(getResultReaderAction(record), true),
     downloadFile: (filename, link, options) => downloadFile(filename, link, options),
     navigateToReader: (url, fromSidebar) => { if (url) navigateToReader(url, undefined, fromSidebar); },
     navigateRepo: (repo, ...path) => ROUTER.navigate("repo", repo, ...path),
@@ -4073,9 +3810,8 @@ async function init() {
   restoreReaderSearchHandoff();
   restoreReaderFromSession();
   // Keep the first search paint independent of the multi-megabyte Reader sidecar.
-  // API results already carry Reader fields; the sidecar is only enrichment for
-  // local snapshots and directory browsing. Load it on the first real
-  // interaction, or six seconds after load when the page never interacts.
+  // Load the catalog on the first interaction or six seconds after page load
+  // to confirm availability and enrich results and directory entries.
   const scheduleReaderAssetsLoad = function() {
     var loaded = false;
     var load = function() {
@@ -4084,9 +3820,7 @@ async function init() {
       for (const type of ["pointerdown", "keydown", "focusin", "touchstart"]) {
         document.removeEventListener(type, load, true);
       }
-      loadReaderAssets().then(function() {
-        refreshResultReaderActions();
-      });
+      void loadReaderAssets();
     };
     for (const type of ["pointerdown", "keydown", "focusin", "touchstart"]) {
       document.addEventListener(type, load, { capture: true, passive: true });

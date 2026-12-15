@@ -35,13 +35,14 @@ const rows = lines.flatMap(line => {
   const match = /^\s*#\s*reader-media-format\.mjs\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|/.exec(line);
   return match ? [match.slice(1).map(Number)] : [];
 });
-if (result.status !== 0 || rows.length !== 1 || rows[0].some((value, index) => value < minimum[index]) ||
-    !hasCompleteFlatTapReport(text) || !hasPassingTapContracts(text, required) ||
-    ['# start of coverage report', '# end of coverage report'].some(marker => lines.filter(line => line === marker).length !== 1)) {
-  console.error('Reader media requires named contracts and exactly one source row above each minimum');
-  process.exitCode = 1;
-} else {
-  // Keep these independent of the TAP and coverage checks above.
+function mediaCoveragePassed() {
+  return result.status === 0 && rows.length === 1 && rows[0].every((value, index) => value >= minimum[index]) &&
+    hasCompleteFlatTapReport(text) && hasPassingTapContracts(text, required) &&
+    ['# start of coverage report', '# end of coverage report'].every(marker => lines.filter(line => line === marker).length === 1);
+}
+
+// Keep these independent of the TAP and coverage checks above.
+function runVendorContracts() {
   for (const args of [
     ['--test', '--test-concurrency=1', '--test-reporter=tap', 'tests/reader/copy_reader_vendor.test.mjs'],
     ['tests/reader/media/test_ruffle_closure.mjs'],
@@ -51,7 +52,14 @@ if (result.status !== 0 || rows.length !== 1 || rows[0].some((value, index) => v
     if (extra.error) throw extra.error;
     if (extra.status !== 0) {
       process.exitCode = 1;
-      break;
+      return;
     }
   }
+}
+
+if (mediaCoveragePassed()) {
+  runVendorContracts();
+} else {
+  console.error('Reader media requires named contracts and exactly one source row above each minimum');
+  process.exitCode = 1;
 }

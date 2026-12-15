@@ -55,7 +55,7 @@ class PositionControlTests(unittest.TestCase):
 
     def store_position(self, clear_viewport=False):
         self.page.evaluate('''async clearViewport=>{
-          returnPositionTarget=null;saveSearchPosition();
+          searchPositionControls.setReturnPositionTarget(null);saveSearchPosition();
           const tx=positionStorage.database.transaction(['positions','viewports'],'readwrite');
           if(clearViewport) tx.objectStore('viewports').clear();
           await new Promise(resolve=>tx.oncomplete=resolve);
@@ -213,7 +213,7 @@ class PositionControlTests(unittest.TestCase):
         self.page.wait_for_timeout(150)
         self.assertTrue(self.page.locator('#return-to-position-btn').is_visible())
         self.page.mouse.wheel(0, 1600)
-        self.page.wait_for_function('returnPositionTarget===null')
+        self.page.wait_for_function('searchPositionControls.target===null')
         self.page.evaluate('setResultScrollTop(0)')
         self.assertTrue(self.page.locator('#return-to-position-btn').is_hidden())
 
@@ -410,7 +410,7 @@ class PositionControlTests(unittest.TestCase):
                 self.page.evaluate('setResultScrollTop(getVirtualOffset(60));renderVisible()')
                 self.page.locator('#restart-position-btn').click()
                 self.wait_position(0)
-                self.assertEqual(self.page.evaluate('returnPositionTarget.index'), 60)
+                self.assertEqual(self.page.evaluate('searchPositionControls.target.index'), 60)
                 self.page.locator('#return-to-position-btn').click()
                 self.wait_position(60)
 

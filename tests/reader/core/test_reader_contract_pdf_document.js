@@ -13,6 +13,21 @@ const pdf = `${root}/document.pdf`;
 const asset = { s: 2, m: 'p', p: `${root}/page-manifest.json`, b: bucket, pdb: bucket };
 const link = `${base}?path=${encodeURIComponent(pdf)}`;
 
+// Exercise asset.b in the ordinary converted-manifest path, not in the
+// original-extension branch above the bucket-path guard for asset.p.
+for (const b of [bucket, 'vomebook/reader-assets-v2', undefined, '', null, 0, false]) {
+  const fields = assetFields({ ...asset, b }, base);
+  assert.strictEqual(fields.ReaderLink, `${base}?path=${encodeURIComponent(asset.p)}`);
+  assert.strictEqual(fields.ReaderExtension, 'pdf-pages');
+}
+for (const b of ['vomebook/unknown', `${bucket}/`, true, {}, []]) {
+  assert.strictEqual(assetFields({ ...asset, b }, base), null);
+}
+const avif = `pages/image/tiff/${'a'.repeat(64)}/document.avif`;
+const avifAsset = { s: 2, m: 'i', p: avif, b: 'vomebook/reader-assets-v2' };
+assert.strictEqual(assetFields(avifAsset, base).ReaderLink, `${base}?path=${encodeURIComponent(avif)}`);
+assert.strictEqual(assetFields({ ...avifAsset, b: bucket }, base), null);
+
 for (const pd of [[pdf], { toString: () => pdf }, null, undefined, '', `${root}/document.txt`]) {
   assert.strictEqual(assetFields({ ...asset, pd }, base, 'epub'), null);
   assert.strictEqual(assetFields({ ...asset, pd }, base).ReaderPdfDocument, '');

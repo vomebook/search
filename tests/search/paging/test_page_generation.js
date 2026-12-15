@@ -295,7 +295,7 @@ for (const {name: project, root} of searchTestProjects()) {
       getResultScrollTop: () => 90, getVirtualTotalHeight: () => 100, DOM: {resultsContainer: {clientHeight: 10}},
       document: {hidden: false}, readerHost: {overlay: null}, VSCROLL: {isDraggingThumb: false},
       appendSearchResults() { calls++; return false; }});
-    for (const name of [...(pages ? ['ownsAppliedSearchRoute'] : []), 'ownsDisplayedSearchResults', 'searchWithInitialFallback', 'consumeCachedAppendPage', 'readPagingView', 'doSearch'])
+    for (const name of [...(pages ? ['ownsAppliedSearchRoute'] : []), 'ownsDisplayedSearchResults', 'classifySearchPage', 'searchWithInitialFallback', 'consumeCachedAppendPage', 'readPagingView', 'doSearch'])
       vm.runInContext(source.match(new RegExp('^(?:async )?function ' + name + '\\([^]*?^}', 'm'))[0], context);
     const restoring = context.searchWithInitialFallback();
     assert.equal(typeof release, 'function');
@@ -314,7 +314,9 @@ for (const {name: project, root} of searchTestProjects()) {
   });
   test(project + " settled scrollbar release demands visible sparse pages", () => {
     const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
-    const thumb = source.match(/^let cancelQuickScroll = \(\) => \{\};\nfunction setupQuickScroll\(\) \{[^]*?^}/m)[0];
+    const thumb = pages
+      ? source.match(/^const searchScrollbar = VoiceOfMLSearchScrollbar\.create\(VSCROLL, \{[^]*?^\}\);\nconst \{[^\n]+\} = searchScrollbar;$/m)[0]
+      : source.match(/^let cancelQuickScroll = \(\) => \{\};\nfunction setupQuickScroll\(\) \{[^]*?^}/m)[0];
     const element = (height = 100) => Object.assign(new EventTarget(), {style: {}, classList: {add() {}, remove() {}},
       clientHeight: height, scrollHeight: 1000});
     const VSCROLL = {isDraggingThumb: false};
@@ -327,6 +329,9 @@ for (const {name: project, root} of searchTestProjects()) {
       getVirtualTotalHeight: () => 1000, renderVisible() {if (!VSCROLL.isDraggingThumb) demand++;},
       requestAnimationFrame(fn) {frames.set(++frame, fn); return frame;}, cancelAnimationFrame: id => frames.delete(id),
       consumeDeferredSearchAppend: () => false, maybeLoadNextPage() {}});
+    installClassicSearchModules(root, c);
+    const quickScrollAlias=source.match(/^const quickScroll = globalThis\.VoiceOfMLSearchQuickScroll\.create\(VSCROLL, \{[^]*?^\}\);$/m);
+    if(quickScrollAlias) vm.runInContext(quickScrollAlias[0],c);
     vm.runInContext(thumb + '\nsetupQuickScroll()', c);
     const mouse = (target, event, clientY) => target.dispatchEvent(Object.assign(new Event(event), {clientY}));
     mouse(DOM.scrollThumb, 'mousedown', 0);
@@ -370,7 +375,9 @@ for (const {name: project, root} of searchTestProjects()) {
         limit:3, ttl:60000, getSearchViewKey:context.getSearchViewKey,
         rememberSearchPageMetadata:context.rememberSearchPageMetadata,
       });
-      for (const name of ["getSearchPageMetadata", "checkSearchPageAppend", "appendSearchResults", "deferSearchAppend", "applySearchPage"]) {
+      const names = ["getSearchPageMetadata", "checkSearchPageAppend", "appendSearchResults", "deferSearchAppend", "applySearchPage"];
+      if (project === "github-Search") names.push("recoverSearchPageAnchor");
+      for (const name of names) {
         vm.runInContext(source.match(new RegExp("^function " + name + "\\([^]*?^}", "m"))[0], context);
       }
       context.nextPage = {results:next,total:2,page:2,page_size:1,generation:"B"};

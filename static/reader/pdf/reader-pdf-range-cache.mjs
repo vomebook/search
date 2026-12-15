@@ -17,6 +17,28 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
   const valid = (url, version) => typeof url === "string" && url.length <= 4096 &&
     /^"[^"\r\n]+"$/.test(version?.etag || "") && version.etag.length <= 256 &&
     Number.isSafeInteger(version.total) && version.total > 0;
+  /** @param {string} url @param {number} begin @param {number} end @param {PdfRangeVersion} version */
+  const validRangeRequest = (url, begin, end, version) => valid(url, version) &&
+    Number.isSafeInteger(begin) && Number.isSafeInteger(end) && begin >= 0 && end > begin && end <= version.total;
+  /** @param {string} url @param {number} begin @param {number} end @param {PdfRangeVersion} version
+   * @returns {Uint8Array | null} */
+  function takeRange(url, begin, end, version) {
+    for (const [key, row] of entries) {
+      if (row.url !== url || row.etag !== version.etag || row.total !== version.total ||
+          begin < row.begin || end > row.end) continue;
+      entries.delete(key); entries.set(key, row);
+      // PDF.js transfers ArrayBuffers. Never let it detach our retained bytes.
+      return row.bytes.slice(begin - row.begin, end - row.begin);
+    }
+    return null;
+  }
+  /** @param {string} url @param {number} begin @param {number} end @param {PdfRangeVersion} version */
+  function removeConflictingRows(url, begin, end, version) {
+    for (const [key, row] of entries) {
+      if (row.url === url && (row.etag !== version.etag || row.total !== version.total ||
+          (row.begin >= begin && row.end <= end))) remove(key);
+    }
+  }
   const prune = () => {
     const timestamp = now();
     // Access-order changes independently of insertion time. This conservative
@@ -42,17 +64,9 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
     },
     /** @param {string} url @param {number} begin @param {number} end @param {PdfRangeVersion} version */
     get(url, begin, end, version) {
-      if (!valid(url, version) || !Number.isSafeInteger(begin) || !Number.isSafeInteger(end) ||
-          begin < 0 || end <= begin || end > version.total) return null;
+      if (!validRangeRequest(url, begin, end, version)) return null;
       prune();
-      for (const [key, row] of entries) {
-        if (row.url !== url || row.etag !== version.etag || row.total !== version.total ||
-            begin < row.begin || end > row.end) continue;
-        entries.delete(key); entries.set(key, row);
-        // PDF.js transfers ArrayBuffers. Never let it detach our retained bytes.
-        return row.bytes.slice(begin - row.begin, end - row.begin);
-      }
-      return null;
+      return takeRange(url, begin, end, version);
     },
     /** @param {string} url @param {number} begin @param {Uint8Array} value @param {PdfRangeVersion} version */
     put(url, begin, value, version) {
@@ -60,10 +74,7 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
       prune();
       const end = begin + value.byteLength;
       if (!Number.isSafeInteger(begin) || begin < 0 || end > version.total) return;
-      for (const [key, row] of entries) {
-        if (row.url === url && (row.etag !== version.etag || row.total !== version.total ||
-            (row.begin >= begin && row.end <= end))) remove(key);
-      }
+      removeConflictingRows(url, begin, end, version);
       const key = JSON.stringify([url, version.etag, version.total, begin, end]);
       remove(key);
       const retained = value.slice();

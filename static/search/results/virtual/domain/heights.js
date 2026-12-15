@@ -49,32 +49,40 @@ function findVirtualIndex(offset) {
   return VoiceOfMLSearchHeightIndex.indexAt(VSCROLL, offset);
 }
 
-/** @param {number} len */
-function ensureVirtualHeights(len) {
-  if (VSCROLL.heights.length >= len) return;
-  const oldLen = VSCROLL.heights.length;
-  if (VSCROLL.sparseHeights) {
-    VSCROLL.heights.length = len; VSCROLL.measuredRowKeys.length = len;
-    const measurementKey = getHeightMeasurementKey();
-    const keys = deps.hasWindow() || deps.cloning() ? Object.keys(deps.results())
-      : Array.from({length: len - oldLen}, (_, offset) => oldLen + offset);
-    for (const key of keys) if (Number(key) >= oldLen) {
-      const cached = VSCROLL.heightCache.get(getResultStableId(deps.results()[Number(key)]));
-      if (cached?.measurementKey === measurementKey) VSCROLL.heights[Number(key)] = cached.height;
-    }
-    VSCROLL.heightsDirty = true;
-    return;
-  }
-  const canExtendTree = !VSCROLL.heightsDirty && VSCROLL.heightTree.length === oldLen + 1;
-  VSCROLL.heights.length = len;
-  VSCROLL.measuredRowKeys.length = len;
+/** @param {number} oldLen @param {number} len */
+function ensureSparseVirtualHeights(oldLen, len) {
+  VSCROLL.heights.length = len; VSCROLL.measuredRowKeys.length = len;
   const measurementKey = getHeightMeasurementKey();
+  const keys = deps.hasWindow() || deps.cloning() ? Object.keys(deps.results())
+    : Array.from({length: len - oldLen}, (_, offset) => oldLen + offset);
+  for (const key of keys) if (Number(key) >= oldLen) {
+    const cached = VSCROLL.heightCache.get(getResultStableId(deps.results()[Number(key)]));
+    if (cached?.measurementKey === measurementKey) VSCROLL.heights[Number(key)] = cached.height;
+  }
+  VSCROLL.heightsDirty = true;
+}
+/** @param {number} oldLen @param {number} len @param {string} measurementKey */
+function fillVirtualHeights(oldLen, len, measurementKey) {
   for (let i = oldLen; i < len; i++) {
     const cached = VSCROLL.heightCache.get(getResultStableId(deps.results()[i]));
     VSCROLL.heights[i] = cached?.measurementKey === measurementKey
       ? cached.height
       : VSCROLL.estimatedHeight;
   }
+}
+/** @param {number} len */
+function ensureVirtualHeights(len) {
+  if (VSCROLL.heights.length >= len) return;
+  const oldLen = VSCROLL.heights.length;
+  if (VSCROLL.sparseHeights) {
+    ensureSparseVirtualHeights(oldLen, len);
+    return;
+  }
+  const canExtendTree = !VSCROLL.heightsDirty && VSCROLL.heightTree.length === oldLen + 1;
+  VSCROLL.heights.length = len;
+  VSCROLL.measuredRowKeys.length = len;
+  const measurementKey = getHeightMeasurementKey();
+  fillVirtualHeights(oldLen, len, measurementKey);
   if (canExtendTree) {
     VoiceOfMLSearchHeightIndex.extendTree(VSCROLL, oldLen);
   } else {

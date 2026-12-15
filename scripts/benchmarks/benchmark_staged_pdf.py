@@ -30,6 +30,42 @@ def server(root):
     try:yield f'http://127.0.0.1:{app.server_port}'
     finally:app.shutdown();app.server_close();thread.join(timeout=5)
 
+def sample_pages(page, count):
+    pages = {}
+    for number in [1, (count + 1) // 2, count]:
+        if number > 1:
+            page.locator('#page-number').fill(str(number))
+            page.locator('#page-number').dispatch_event('change')
+        shell = page.locator(f'.reader-page[data-page="{number}"]')
+        canvas = shell.locator('canvas.ready')
+        canvas.wait_for(timeout=90000)
+        page.wait_for_function('n=>document.querySelector(`.reader-page[data-page="${n}"]`)?.dataset.textReady==="1"',
+                               arg=number, timeout=90000)
+        text = shell.locator('.reader-pdf-text').text_content() or ''
+        pixel = canvas.evaluate('''async c=>({dimensions:[c.width,c.height],hash:[...new Uint8Array(await crypto.subtle.digest('SHA-256',
+          c.getContext('2d').getImageData(0,0,c.width,c.height).data))].map(x=>x.toString(16).padStart(2,'0')).join('')})''')
+        pages[str(number)] = {'textSha256': hashlib.sha256(text.encode()).hexdigest(),
+                              'textLength': len(text), 'pixels': pixel}
+    return pages
+
+
+def sample_toc(page, count):
+    if not count:
+        return None
+    page.wait_for_function('n=>document.querySelectorAll("#toc-list .toc-item").length===n', arg=count, timeout=90000)
+    values = page.locator('#toc-list .toc-item').all_text_contents()
+    return {'count': len(values), 'hash': hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()}
+
+
+def verify_ranges(requests, row):
+    for request in requests:
+        if request.get('status') is None:
+            continue
+        if (request['status'] != 206 or request.get('etag') != row['etag']
+                or not (request.get('contentRange') or '').endswith('/' + str(row['bytes']))):
+            raise RuntimeError('source validator or range mismatch: ' + str(request))
+
+
 def measure(browser,origin,row):
     context=browser.new_context(viewport={'width':390,'height':844},device_scale_factor=1,service_workers='block')
     page=context.new_page();started=time.monotonic();requests=[];errors=[];warnings=[];mapping={}
@@ -68,27 +104,11 @@ def measure(browser,origin,row):
             raise RuntimeError('reader failed: '+str(page.locator('.reader-error').text_content()))
         result['readyMs']=round((time.monotonic()-started)*1000,1)
         if int(page.locator('#page-number').get_attribute('max'))!=row['pages']:raise ValueError('incorrect validated page count')
-        pages={}
-        for number in [1,(row['pages']+1)//2,row['pages']]:
-            if number>1:
-                page.locator('#page-number').fill(str(number));page.locator('#page-number').dispatch_event('change')
-            shell=page.locator(f'.reader-page[data-page="{number}"]')
-            canvas=shell.locator('canvas.ready');canvas.wait_for(timeout=90000)
-            page.wait_for_function('n=>document.querySelector(`.reader-page[data-page="${n}"]`)?.dataset.textReady==="1"',arg=number,timeout=90000)
-            text=shell.locator('.reader-pdf-text').text_content() or ''
-            pixel=canvas.evaluate('''async c=>({dimensions:[c.width,c.height],hash:[...new Uint8Array(await crypto.subtle.digest('SHA-256',
-              c.getContext('2d').getImageData(0,0,c.width,c.height).data))].map(x=>x.toString(16).padStart(2,'0')).join('')})''')
-            pages[str(number)]={'textSha256':hashlib.sha256(text.encode()).hexdigest(),'textLength':len(text),'pixels':pixel}
-        result['pages']=pages
-        if row.get('toc'):
-            page.wait_for_function('n=>document.querySelectorAll("#toc-list .toc-item").length===n',arg=row['toc'],timeout=90000)
-            values=page.locator('#toc-list .toc-item').all_text_contents()
-            result['toc']={'count':len(values),'hash':hashlib.sha256(json.dumps(values,ensure_ascii=False).encode()).hexdigest()}
-        else:result['toc']=None
-        if errors:raise RuntimeError('browser error: '+errors[0])
-        invalid=[r for r in requests if r.get('status') is not None and
-          (r['status']!=206 or r.get('etag')!=row['etag'] or not (r.get('contentRange') or '').endswith('/'+str(row['bytes'])))]
-        if invalid:raise RuntimeError('source validator or range mismatch: '+str(invalid[0]))
+        result['pages'] = sample_pages(page, row['pages'])
+        result['toc'] = sample_toc(page, row.get('toc'))
+        if errors:
+            raise RuntimeError('browser error: ' + errors[0])
+        verify_ranges(requests, row)
         result['requestsBeforeFirst']=sum(r['atMs'] <= result['first']['ms'] for r in requests)
         return result
     except Exception as error:

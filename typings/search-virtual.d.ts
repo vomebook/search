@@ -66,3 +66,15 @@ declare var VoiceOfMLVirtualRows: {
 declare var VoiceOfMLVirtualResults: {
   segmentHeight: number; create(state: SearchVirtualState, deps: SearchVirtualDependencies): SearchVirtualController;
 };
+
+interface SearchScrollbarDependencies {
+  elements: { resultsContainer: HTMLElement; scrollTrack: HTMLElement; scrollThumb: HTMLElement };
+  getResultScrollTop(): number; setResultScrollTop(value: number, restoreWindow?: boolean): void;
+  getVirtualTotalHeight(): number; renderVisible(): void;
+  consumeDeferredSearchAppend(): boolean; maybeLoadNextPage(): void;
+}
+interface SearchScrollbar {
+  setup(): void; cancel(): void;
+  updateScrollTrack(): void; updateScrollThumb(): void;
+}
+declare var VoiceOfMLSearchScrollbar: { create(state: SearchVirtualState, deps: SearchScrollbarDependencies): SearchScrollbar };

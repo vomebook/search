@@ -84,6 +84,35 @@
 
     /** @typedef {{version: number, url: string, updatedAt: number}} SessionSnapshot */
     /** @typedef {{snapshot: SessionSnapshot, result: Promise<void>, settle: () => void}} SaveBatch */
+
+    /** @param {IDBTransaction} transaction @param {{fail: () => void}} completion */
+    function readSessionSnapshot(transaction, completion) {
+      /** @type {unknown} */
+      let saved;
+      try {
+        const request = transaction.objectStore("session").get("last-search");
+        request.onsuccess = () => { saved = request.result; };
+        request.onerror = completion.fail;
+      } catch (_) {
+        completion.fail();
+      }
+      return () => saved;
+    }
+
+    /** @param {unknown} saved */
+    function isValidSessionSnapshot(saved) {
+      return saved !== null && typeof saved === "object" && "version" in saved && saved.version === 1 &&
+        "url" in saved && typeof saved.url === "string";
+    }
+
+    /** @param {boolean} cancelled @param {string} startingHref @param {string | undefined} startingKey
+     * @param {{currentEntry?: {key?: string} | null} | undefined} navigation
+     * @param {URL} target @param {(target?: URL) => boolean} canRestore */
+    function canApplySessionSnapshot(cancelled, startingHref, startingKey, navigation, target, canRestore) {
+      if (cancelled || location.href !== startingHref) return false;
+      if (startingKey !== undefined && navigation?.currentEntry?.key !== startingKey) return false;
+      return canRestore() && canRestore(target);
+    }
     // Shared by adapters in this document: one active operation and one latest
     // pending snapshot, with a shared (bounded) wait for every pending caller.
     /** @type {SaveBatch | null} */
@@ -184,25 +213,15 @@
           db = await openSearchSessionDB();
           const transaction = db.transaction("session", "readonly");
           const completion = watchTransaction(transaction);
-          /** @type {unknown} */
-          let saved;
-          try {
-            const request = transaction.objectStore("session").get("last-search");
-            request.onsuccess = () => { saved = request.result; };
-            request.onerror = completion.fail;
-          } catch (_) {
-            completion.fail();
-          }
+          const readSnapshot = readSessionSnapshot(transaction, completion);
           // Request success is provisional: an abort later in the same
           // transaction must never publish a saved URL.
           if (!await completion.result) return false;
-          if (!saved || typeof saved !== "object" || !("version" in saved) || saved.version !== 1 ||
-              !("url" in saved) || typeof saved.url !== "string") return false;
-          const target = new URL(saved.url);
+          const saved = readSnapshot();
+          if (!isValidSessionSnapshot(saved)) return false;
+          const target = new URL(/** @type {{url: string}} */ (saved).url);
           // A user may have navigated while IndexedDB was opening or reading.
-          if (cancelled || location.href !== startingHref ||
-              (startingKey !== undefined && navigation?.currentEntry?.key !== startingKey) ||
-              !canRestore() || !canRestore(target)) return false;
+          if (!canApplySessionSnapshot(cancelled, startingHref, startingKey, navigation, target, canRestore)) return false;
           history.replaceState(history.state, "", target.href);
           return true;
         } catch (_) {

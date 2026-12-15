@@ -56,16 +56,22 @@ function normalizeBox(value) {
   return Math.max(0, Math.min(1, Number(value) || 0));
 }
 /** @typedef {{family: string | null, widths: Map<string, number>}} RunMeasurements */
+/** @param {CanvasRenderingContext2D} context @param {string} family @param {RunMeasurements | null} session */
+function setRunMeasurementFont(context, family, session) {
+  if (session && session.family === family) return;
+  context.font = `100px ${family}`;
+  if (session) {
+    session.family = family;
+    session.widths.clear();
+  }
+}
 /** @param {CanvasRenderingContext2D | null} context @param {string} text @param {string} family @param {number} targetWidth
  * @param {RunMeasurements | null} session */
 function measureRunScale(context, text, family, targetWidth, session) {
   if (!context) return 1;
   // A text layer is built synchronously. Share widths within a run of the
   // same font, but never retain them across pages or font-load events.
-  if (!session || session.family !== family) {
-    context.font = `100px ${family}`;
-    if (session) { session.family = family; session.widths.clear(); }
-  }
+  setRunMeasurementFont(context, family, session);
   const widths = session && text.length <= 80 ? session.widths : null;
   let measured = widths?.get(text);
   if (measured === undefined) {
@@ -107,39 +113,59 @@ function positionedRun(layer, text, x, y, height, width, family, angle = 0, vert
   return box;
 }
 
-/** @param {HTMLElement} layer @param {import('../../../typings/reader-pdf-part-strict').PdfTextItem[]} items @param {import('../../../typings/reader-pdf-part-strict').PdfTextViewport} viewport @param {Record<string, import('../../../typings/reader-pdf-part-strict').PdfTextStyle>} styles */
+/** @typedef {import('../../../typings/reader-pdf-part-strict').PdfTextItem} PdfTextItem */
+/** @typedef {import('../../../typings/reader-pdf-part-strict').PdfTextViewport} PdfTextViewport */
+/** @typedef {Record<string, import('../../../typings/reader-pdf-part-strict').PdfTextStyle>} PdfTextStyles */
+/** @param {PdfTextViewport} viewport @param {number | undefined} tx @param {number | undefined} ty */
+function pdfTextViewportPoint(viewport, tx, ty) {
+  return tx !== undefined && ty !== undefined ? viewport.convertToViewportPoint?.(tx, ty) || [] : [];
+}
+/** @param {PdfTextItem} item @param {PdfTextViewport} viewport */
+function pdfTextItemGeometry(item, viewport) {
+  const [a, b, c, d, tx, ty] = item.transform || [];
+  const [v0, v1, v2, v3] = viewport.transform || [];
+  const [pointX, pointY] = pdfTextViewportPoint(viewport, tx, ty);
+  if (pointX === undefined || pointY === undefined ||
+      a === undefined || b === undefined || c === undefined || d === undefined ||
+      ![a, b, c, d, tx, ty, pointX, pointY].every(Number.isFinite)) return null;
+  return { a, b, c, d, v0, v1, v2, v3, pointX, pointY };
+}
+/** @param {NonNullable<ReturnType<typeof pdfTextItemGeometry>>} geometry */
+function pdfTextItemAngle({ a, b, v0, v1, v2, v3 }) {
+  return v0 !== undefined && v1 !== undefined && v2 !== undefined && v3 !== undefined
+    ? Math.atan2(v1 * a + v3 * b, v0 * a + v2 * b) : 0;
+}
+/** @param {HTMLElement} layer @param {PdfTextItem} item @param {PdfTextViewport} viewport @param {PdfTextStyles} styles
+ * @param {number} w @param {number} h @param {RunMeasurements | null} session */
+function pdfTextItemRun(layer, item, viewport, styles, w, h, session) {
+  const geometry = pdfTextItemGeometry(item, viewport);
+  if (!geometry) {
+    // Text without coordinates remains accessible, but never forms a visible
+    // second text panel beneath the page image.
+    return textRun(layer, /** @type {string} */ (item.str));
+  }
+  const { c, d, pointX, pointY } = geometry;
+  const style = styles[item.fontName] || {};
+  const family = style.fontFamily || "sans-serif";
+  const vertical = style.vertical || item.dir === "ttb";
+  const scale = viewport.scale || 1;
+  const height = Math.hypot(c, d) * scale || 12;
+  const angle = pdfTextItemAngle(geometry);
+  const ascent = height * (Number.isFinite(style.ascent) ? /** @type {number} */ (style.ascent) : 0.8);
+  const x = vertical ? pointX - height / 2 : pointX + ascent * Math.sin(angle);
+  const y = vertical ? pointY : pointY - ascent * Math.cos(angle);
+  return positionedRun(layer, /** @type {string} */ (item.str), x / w, y / h, height / w,
+    (vertical ? item.height : item.width) * scale / w, family, angle, vertical, session);
+}
+
+/** @param {HTMLElement} layer @param {PdfTextItem[]} items @param {PdfTextViewport} viewport @param {PdfTextStyles} styles */
 export function populatePdfTextLayer(layer, items, viewport, styles = {}) {
   const fragment = layer.ownerDocument.createDocumentFragment();
   const w = Math.max(1, viewport.width), h = Math.max(1, viewport.height);
   const session = items.length >= 32 ? {family: null, widths: new Map()} : null;
   for (const item of items) {
     if (typeof item.str !== "string") continue;
-    if (item.str) {
-      const [a, b, c, d, tx, ty] = item.transform || [];
-      const [v0, v1, v2, v3] = viewport.transform || [];
-      const [pointX, pointY] = tx !== undefined && ty !== undefined
-        ? viewport.convertToViewportPoint?.(tx, ty) || [] : [];
-      if (pointX !== undefined && pointY !== undefined &&
-          a !== undefined && b !== undefined && c !== undefined && d !== undefined &&
-          [a, b, c, d, tx, ty, pointX, pointY].every(Number.isFinite)) {
-        const style = styles[item.fontName] || {};
-        const family = style.fontFamily || "sans-serif";
-        const vertical = style.vertical || item.dir === "ttb";
-        const scale = viewport.scale || 1;
-        const height = Math.hypot(c, d) * scale || 12;
-        const angle = v0 !== undefined && v1 !== undefined && v2 !== undefined && v3 !== undefined
-          ? Math.atan2(v1 * a + v3 * b, v0 * a + v2 * b) : 0;
-        const ascent = height * (Number.isFinite(style.ascent) ? /** @type {number} */ (style.ascent) : 0.8);
-        const x = vertical ? pointX - height / 2 : pointX + ascent * Math.sin(angle);
-        const y = vertical ? pointY : pointY - ascent * Math.cos(angle);
-        fragment.appendChild(positionedRun(layer, item.str, x / w, y / h, height / w,
-          (vertical ? item.height : item.width) * scale / w, family, angle, vertical, session));
-      } else {
-        // Text without coordinates remains accessible, but never forms a visible
-        // second text panel beneath the page image.
-        fragment.appendChild(textRun(layer, item.str));
-      }
-    }
+    if (item.str) fragment.appendChild(pdfTextItemRun(layer, item, viewport, styles, w, h, session));
     if (item.hasEOL) fragment.appendChild(layer.ownerDocument.createTextNode("\n"));
   }
   layer.replaceChildren(fragment);
@@ -148,32 +174,39 @@ export function populatePdfTextLayer(layer, items, viewport, styles = {}) {
   scaleVerticalRuns(layer);
 }
 
-/** @param {HTMLElement} layer @param {import('../../../typings/reader-pdf-part-strict').OcrBlock[]} blocks @param {{writing_mode?: 'vertical-rl' | 'vertical-lr' | 'horizontal-tb'}} layout */
+/** @typedef {{writing_mode?: 'vertical-rl' | 'vertical-lr' | 'horizontal-tb'}} OcrTextLayout */
+/** @param {OcrTextLayout} layout */
+function isVerticalOcrLayout(layout) {
+  return layout?.writing_mode === "vertical-rl" || layout?.writing_mode === "vertical-lr";
+}
+/** @param {number[] | undefined} box */
+function ocrBlockBounds(box) {
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) return null;
+  const [left, top, right, bottom] = box;
+  if (left === undefined || top === undefined || right === undefined || bottom === undefined) return null;
+  const x1 = normalizeBox(left), y1 = normalizeBox(top), x2 = normalizeBox(right), y2 = normalizeBox(bottom);
+  const width = Math.abs(x2 - x1), height = Math.abs(y2 - y1);
+  if (!width || !height) return null;
+  return { x: Math.min(x1, x2), y: Math.min(y1, y2), width, height };
+}
+
+/** @param {HTMLElement} layer @param {import('../../../typings/reader-pdf-part-strict').OcrBlock[]} blocks @param {OcrTextLayout} layout */
 export function populateOcrTextLayer(layer, blocks, layout = {}) {
   const fragment = layer.ownerDocument.createDocumentFragment();
   const ratio = /** @type {HTMLElement} */ (layer.parentElement).getBoundingClientRect();
-  const vertical = layout?.writing_mode === "vertical-rl" || layout?.writing_mode === "vertical-lr";
+  const vertical = isVerticalOcrLayout(layout);
   let positioned = 0;
   const fallback = [];
   for (const block of blocks || []) {
     const text = String(block?.t || ""), b = block?.b;
     if (!text) continue;
-    if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) {
+    const bounds = ocrBlockBounds(b);
+    if (!bounds) {
       fallback.push(text);
       continue;
     }
-    const [left, top, right, bottom] = b;
-    if (left === undefined || top === undefined || right === undefined || bottom === undefined) {
-      fallback.push(text);
-      continue;
-    }
-    const x1 = normalizeBox(left), y1 = normalizeBox(top), x2 = normalizeBox(right), y2 = normalizeBox(bottom);
-    const width = Math.abs(x2 - x1), height = Math.abs(y2 - y1);
-    if (!width || !height) {
-      fallback.push(text);
-      continue;
-    }
-    fragment.appendChild(positionedRun(layer, text, Math.min(x1, x2), Math.min(y1, y2),
+    const { x, y, width, height } = bounds;
+    fragment.appendChild(positionedRun(layer, text, x, y,
       height * ratio.height / Math.max(1, ratio.width), width, "sans-serif", 0, vertical));
     fragment.appendChild(layer.ownerDocument.createTextNode("\n"));
     positioned++;
@@ -191,6 +224,37 @@ export function populateOcrTextLayer(layer, blocks, layout = {}) {
     fragment.appendChild(box);
   }
   layer.replaceChildren(fragment);
+}
+
+/** @typedef {import('../../../typings/reader-pdf-part-strict').TextRegion} TextRegion */
+/** @param {TextRegion} region @param {number} ratio */
+function independentRegionGeometry(region, ratio) {
+  const vertical = region.writing_mode.startsWith("vertical");
+  const [origin, right, , bottom] = region.quad;
+  const [x, y] = origin || [], [rx, ry] = right || [], [bx, by] = bottom || [];
+  if (x === undefined || y === undefined || rx === undefined || ry === undefined || bx === undefined || by === undefined) return null;
+  const dx = rx - x, dy = (ry - y) * ratio;
+  const angle = Math.atan2(dy, dx);
+  const across = Math.hypot(dx, dy);
+  const down = Math.hypot(bx - x, (by - y) * ratio);
+  const height = vertical ? across : down;
+  const width = vertical ? down : across;
+  return { x, y, height, width, angle, vertical };
+}
+/** @param {HTMLElement} layer @param {TextRegion} region @param {number} ratio */
+function independentRegionRun(layer, region, ratio) {
+  const geometry = independentRegionGeometry(region, ratio);
+  if (!geometry) return textRun(layer, region.text);
+  const { x, y, height, width, angle, vertical } = geometry;
+  const positioned = positionedRun(layer, region.text, x,
+    y, Math.max(height, .0001), width, "sans-serif", angle, vertical);
+  const run = /** @type {HTMLSpanElement} */ (positioned.querySelector(".reader-pdf-text-run"));
+  run.dir = ["rtl", "ltr"].includes(region.direction) ? region.direction : "auto";
+  run.style.unicodeBidi = "plaintext";
+  run.dataset.regionId = region.id;
+  run.dataset.mappingPrecision = region.mapping_precision;
+  if (vertical) run.style.writingMode = region.writing_mode === "vertical-lr" ? "vertical-lr" : "vertical-rl";
+  return positioned;
 }
 
 /** @param {HTMLElement} layer @param {import('../../../typings/reader-pdf-part-strict').IndependentTextPayload} payload */
@@ -226,30 +290,7 @@ export function populateIndependentTextLayer(layer, payload) {
     const gap = unit;
     const separator = chars ? chars.slice(end, region.start).join("") : text.slice(gap, advance(region.start));
     fragment.appendChild(layer.ownerDocument.createTextNode(separator));
-    const vertical = region.writing_mode.startsWith("vertical");
-    const [origin, right, , bottom] = region.quad;
-    const [x, y] = origin || [], [rx, ry] = right || [], [bx, by] = bottom || [];
-    if (x === undefined || y === undefined || rx === undefined || ry === undefined || bx === undefined || by === undefined) {
-      fragment.appendChild(textRun(layer, region.text));
-      end = region.end;
-      if (!chars) advance(end);
-      continue;
-    }
-    const dx = rx - x, dy = (ry - y) * ratio;
-    const angle = Math.atan2(dy, dx);
-    const across = Math.hypot(dx, dy);
-    const down = Math.hypot(bx - x, (by - y) * ratio);
-    const height = vertical ? across : down;
-    const width = vertical ? down : across;
-    const positioned = positionedRun(layer, region.text, x,
-      y, Math.max(height, .0001), width, "sans-serif", angle, vertical);
-    const run = /** @type {HTMLSpanElement} */ (positioned.querySelector(".reader-pdf-text-run"));
-    run.dir = ["rtl", "ltr"].includes(region.direction) ? region.direction : "auto";
-    run.style.unicodeBidi = "plaintext";
-    run.dataset.regionId = region.id;
-    run.dataset.mappingPrecision = region.mapping_precision;
-    if (vertical) run.style.writingMode = region.writing_mode === "vertical-lr" ? "vertical-lr" : "vertical-rl";
-    fragment.appendChild(positioned);
+    fragment.appendChild(independentRegionRun(layer, region, ratio));
     end = region.end;
     if (!chars) advance(end);
   }
@@ -275,6 +316,28 @@ function scaleVerticalRuns(layer) {
     scales.push([run, /** @type {number} */ (run._readerVerticalAdvance) * em / height]);
   }
   for (const [run, scale] of scales) run.style.transform = `scaleY(${scale})`;
+}
+
+/** @param {Document} doc @param {Element} run @param {number} length
+ * @param {(offset: number) => {node: Text, offset: number}} caretAt @param {number} x @param {number} y */
+function textRunGlyphOffset(doc, run, length, caretAt, x, y) {
+  const range = doc.createRange();
+  const style = doc.defaultView?.getComputedStyle(run);
+  const vertical = style?.writingMode.startsWith("vertical");
+  const reverse = !vertical && style?.direction === "rtl";
+  const position = vertical ? y : x;
+  let low = 0, high = length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const caret = caretAt(mid);
+    range.setStart(caret.node, caret.offset);
+    range.setEnd(caret.node, caret.offset + 1);
+    const glyph = range.getBoundingClientRect();
+    const center = vertical ? (glyph.top + glyph.bottom) / 2 : (glyph.left + glyph.right) / 2;
+    if (reverse ? center > position : center < position) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 /** @param {Element} run @param {number} x @param {number} y */
@@ -305,23 +368,7 @@ export function pdfTextRunCaret(run, x, y) {
   const rect = run.getBoundingClientRect();
   if (y < rect.top) return caretAt(0);
   if (y > rect.bottom) return caretAt(length);
-  const range = doc.createRange();
-  const style = doc.defaultView?.getComputedStyle(run);
-  const vertical = style?.writingMode.startsWith("vertical");
-  const reverse = !vertical && style?.direction === "rtl";
-  const position = vertical ? y : x;
-  let low = 0, high = length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    const caret = caretAt(mid);
-    range.setStart(caret.node, caret.offset);
-    range.setEnd(caret.node, caret.offset + 1);
-    const glyph = range.getBoundingClientRect();
-    const center = vertical ? (glyph.top + glyph.bottom) / 2 : (glyph.left + glyph.right) / 2;
-    if (reverse ? center > position : center < position) low = mid + 1;
-    else high = mid;
-  }
-  const caret = caretAt(low);
+  const caret = caretAt(textRunGlyphOffset(doc, run, length, caretAt, x, y));
   caret.offset = codePointBoundary(caret.node, caret.offset);
   return caret;
 }
@@ -334,11 +381,17 @@ function codePointBoundary(node, offset) {
 }
 
 /** @param {Document} doc @param {number} x @param {number} y */
-export function independentTextCaret(doc, x, y) {
+function browserTextCaret(doc, x, y) {
   const position = doc.caretPositionFromPoint?.(x, y);
   const range = position ? null : doc.caretRangeFromPoint?.(x, y);
   const node = /** @type {Text | undefined} */ (position?.offsetNode || range?.startContainer);
   const offset = /** @type {number} */ (position?.offset ?? range?.startOffset);
+  return { node, offset };
+}
+
+/** @param {Document} doc @param {number} x @param {number} y */
+export function independentTextCaret(doc, x, y) {
+  const { node, offset } = browserTextCaret(doc, x, y);
   if (node?.nodeType !== 3 || !node.parentElement?.closest(
       '.reader-pdf-text[data-text-generation] .reader-pdf-text-run[data-region-id]')) return null;
   return { node, offset: codePointBoundary(node, offset) };

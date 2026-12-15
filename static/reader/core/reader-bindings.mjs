@@ -28,6 +28,12 @@ export function bindReaderScrollIntent(viewport, onIntent) {
   }, { passive: true });
 }
 
+/** @param {string} raw */
+function parseSourceMetadata(raw) {
+  const value = /** @type {unknown} */ (JSON.parse(raw));
+  return value && typeof value === "object" && !Array.isArray(value) ? /** @type {Record<string, unknown>} */ (value) : null;
+}
+
 /** @param {import('../../../typings/reader-bindings-strict').ReaderBindingsContext} readerContext */
 export function createReaderBindings(readerContext) {
   function trackStartupOwners() {
@@ -70,31 +76,47 @@ export function createReaderBindings(readerContext) {
 
   function readSelectedSourceSession() {
     try {
-      const value = /** @type {unknown} */ (JSON.parse(sessionStorage.getItem(`reader-source:${readerContext.readerId}`) || "null"));
-      readerContext.localReaderData = value && typeof value === "object" && !Array.isArray(value) ? /** @type {Record<string, unknown>} */ (value) : null;
+      readerContext.localReaderData = parseSourceMetadata(sessionStorage.getItem(`reader-source:${readerContext.readerId}`) || "null");
       if (readerContext.localReaderData) sessionStorage.removeItem(`reader-source:${readerContext.readerId}`);
     } catch (_) {}
     return readerContext.localReaderData;
   }
 
-  function applySourceSessionAndCachedMetadata() {
+  function applySelectedSourceParams() {
     const source = readerContext.localReaderData;
-    if (source && typeof source === "object") {
-      if ("title" in source && source.title) readerContext.params.set("title", String(source.title));
-      if ("repo" in source && source.repo) {
-        const folder = "folder" in source ? source.folder : null;
-        readerContext.params.set("path", [source.repo, ...(Array.isArray(folder) || typeof folder === "string" ? folder : [])].join("/"));
-      }
+    if (!source || typeof source !== "object") return;
+    if ("title" in source && source.title) readerContext.params.set("title", String(source.title));
+    if ("repo" in source && source.repo) {
+      const folder = "folder" in source ? source.folder : null;
+      readerContext.params.set("path", [source.repo, ...(Array.isArray(folder) || typeof folder === "string" ? folder : [])].join("/"));
     }
+  }
+
+  function applySourceSessionAndCachedMetadata() {
+    applySelectedSourceParams();
     try {
       const cached = sessionStorage.getItem(`reader-resolve:${readerContext.readerId}`);
       if (cached) {
-        const value = /** @type {unknown} */ (JSON.parse(cached));
-        readerContext.cachedReaderData = value && typeof value === "object" && !Array.isArray(value) ? /** @type {Record<string, unknown>} */ (value) : null;
+        readerContext.cachedReaderData = parseSourceMetadata(cached);
         readerContext.resolvedReaderData = readerContext.cachedReaderData;
         sessionStorage.removeItem(`reader-resolve:${readerContext.readerId}`);
       }
     } catch (_) {}
+  }
+
+  /** @param {import('../../../typings/reader-store-strict').RemoteStoreMessage & {type: string}} change */
+  function refreshStorePanels(change) {
+    if (
+      ["history", "history-clear", "history-remove"].includes(change.type) &&
+      !/** @type {HTMLElement} */ (document.querySelector("#history-panel")).hidden
+    )
+      readerContext.renderHistory();
+    if (
+      ["bookmark", "bookmark-remove"].includes(change.type) &&
+      (readerContext.panelState.showingAllBookmarks || !change.url || change.url === readerContext.sourceUrl) &&
+      !/** @type {HTMLElement} */ (document.querySelector("#bookmarks-panel")).hidden
+    )
+      readerContext.renderBookmarks();
   }
 
   function publishSourceAndSubscribeToStore() {
@@ -121,17 +143,7 @@ export function createReaderBindings(readerContext) {
           readerContext.readerRuntime.cancel(readerContext.saveTimer);
           readerContext.saveTimer = readerContext.saveDeadline = 0;
         }
-        if (
-          ["history", "history-clear", "history-remove"].includes(change.type) &&
-          !/** @type {HTMLElement} */ (document.querySelector("#history-panel")).hidden
-        )
-          readerContext.renderHistory();
-        if (
-          ["bookmark", "bookmark-remove"].includes(change.type) &&
-          (readerContext.panelState.showingAllBookmarks || !change.url || change.url === readerContext.sourceUrl) &&
-          !/** @type {HTMLElement} */ (document.querySelector("#bookmarks-panel")).hidden
-        )
-          readerContext.renderBookmarks();
+        refreshStorePanels(/** @type {typeof change & {type: string}} */ (change));
       })
     );
 
@@ -180,35 +192,43 @@ export function createReaderBindings(readerContext) {
       ["/search/", "/search/index.html"].includes(url.pathname);
   }
 
+  /** @param {string} entryUrl */
+  function readReturnNavigationUrl(entryUrl) {
+    if (entryUrl) return new URL(entryUrl, location.origin);
+    const saved = JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null");
+    if (saved?.shareUrl === location.href && saved.readerUrl)
+      return new URL(saved.readerUrl, location.origin);
+    return null;
+  }
+
+  /** @param {URL} stateUrl */
+  function matchesReloadedReader(stateUrl) {
+    const cleanStateUrl = new URL(stateUrl.href);
+    cleanStateUrl.searchParams.delete("return");
+    cleanStateUrl.searchParams.delete("nav");
+    return stateUrl.origin === location.origin &&
+      stateUrl.pathname === "/search/static/reader.html" &&
+      cleanStateUrl.href === location.href;
+  }
+
+  /** @param {{searchUrl?: unknown}} state */
+  function canUseOverlayHistory(state) {
+    return window === window.top && typeof state.searchUrl === "string" &&
+      isSearchReturn(new URL(state.searchUrl, location.origin));
+  }
+
   function restoreReturnNavigation() {
     try {
       const state = history.state;
       const entryUrl = state?.voiceReaderOverlay && typeof state.readerUrl === "string" ? state.readerUrl : "";
-      let stateUrl = entryUrl ? new URL(entryUrl, location.origin) : null;
-      if (!stateUrl) {
-        const saved = JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null");
-        if (saved?.shareUrl === location.href && saved.readerUrl)
-          stateUrl = new URL(saved.readerUrl, location.origin);
-      }
-      const cleanStateUrl = stateUrl && new URL(stateUrl.href);
-      if (cleanStateUrl) {
-        cleanStateUrl.searchParams.delete("return");
-        cleanStateUrl.searchParams.delete("nav");
-      }
-      if (
-        stateUrl &&
-        stateUrl.origin === location.origin &&
-        stateUrl.pathname === "/search/static/reader.html" &&
-        /** @type {URL} */ (cleanStateUrl).href === location.href
-      ) {
-        if (!readerContext.returnUrl) readerContext.returnUrl = stateUrl.searchParams.get("return") || "";
-        if (!readerContext.returnNavigationToken) readerContext.returnNavigationToken = stateUrl.searchParams.get("nav") || "";
-        readerContext.returnNeedsReload = true;
-        // Session-only restoration (e.g. a copied tab) cannot prove the
-        // browser has a prior search entry. Keep the replace fallback there.
-        ownsReloadedOverlayEntry = !!entryUrl && window === window.top && typeof state.searchUrl === "string" &&
-          isSearchReturn(new URL(state.searchUrl, location.origin));
-      }
+      const stateUrl = readReturnNavigationUrl(entryUrl);
+      if (!stateUrl || !matchesReloadedReader(stateUrl)) return;
+      if (!readerContext.returnUrl) readerContext.returnUrl = stateUrl.searchParams.get("return") || "";
+      if (!readerContext.returnNavigationToken) readerContext.returnNavigationToken = stateUrl.searchParams.get("nav") || "";
+      readerContext.returnNeedsReload = true;
+      // Session-only restoration (e.g. a copied tab) cannot prove the
+      // browser has a prior search entry. Keep the replace fallback there.
+      ownsReloadedOverlayEntry = !!entryUrl && canUseOverlayHistory(state);
     } catch (_) {}
   }
 
@@ -429,6 +449,27 @@ export function createReaderBindings(readerContext) {
       );
   }
 
+  /** @param {string} readerUrl */
+  function saveSearchDocumentHandoff(readerUrl) {
+    try {
+      sessionStorage.removeItem("reader-navigation-restore");
+      const saved = JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null");
+      if (saved?.shareUrl === readerUrl && saved.readerUrl) {
+        const source = new URL(saved.readerUrl, location.origin);
+        const returnUrl = source.searchParams.get("return");
+        const token = source.searchParams.get("nav");
+        if (source.origin === location.origin && returnUrl === location.href && token &&
+            sessionStorage.getItem(`reader-return:${token}`) === returnUrl) {
+          // The host saves focus/scroll before mounting. The app consumes this
+          // handoff after loading results; it is not a history-entry identity.
+          sessionStorage.setItem("reader-navigation-restore", JSON.stringify({
+            readerUrl: saved.readerUrl, returnUrl
+          }));
+        }
+      }
+    } catch (_) {}
+  }
+
   function bindReaderUiHistory() {
     if (window !== window.top) return;
     const readerUrl = location.href;
@@ -441,23 +482,7 @@ export function createReaderBindings(readerContext) {
       // URL/state first; load THAT document without another traversal or rewrite.
       if (!isSearchReturn(new URL(location.href))) return;
       loadingSearch = true;
-      try {
-        sessionStorage.removeItem("reader-navigation-restore");
-        const saved = JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null");
-        if (saved?.shareUrl === readerUrl && saved.readerUrl) {
-          const source = new URL(saved.readerUrl, location.origin);
-          const returnUrl = source.searchParams.get("return");
-          const token = source.searchParams.get("nav");
-          if (source.origin === location.origin && returnUrl === location.href && token &&
-              sessionStorage.getItem(`reader-return:${token}`) === returnUrl) {
-            // The host saves focus/scroll before mounting. The app consumes this
-            // handoff after loading results; it is not a history-entry identity.
-            sessionStorage.setItem("reader-navigation-restore", JSON.stringify({
-              readerUrl: saved.readerUrl, returnUrl
-            }));
-          }
-        }
-      } catch (_) {}
+      saveSearchDocumentHandoff(readerUrl);
       location.reload();
     };
     /** @param {PageTransitionEvent} event */
@@ -470,6 +495,17 @@ export function createReaderBindings(readerContext) {
       window.removeEventListener("popstate", restoreSearchDocument);
       window.removeEventListener("pageshow", resume);
     });
+  }
+
+  /** @param {import('../../../typings/reader-bindings-strict').ReaderBindingsContext['panelState']['editingBookmark']} editing
+   * @param {HTMLElement | null} invoker */
+  function restoreEditedBookmarkFocus(editing, invoker) {
+    if (editing && invoker && !invoker.isConnected && document.activeElement === document.body)
+      (
+        /** @type {HTMLElement} */ (document.querySelector(
+          `#bookmarks-list [data-bookmark-id="${CSS.escape(editing.id)}"] .panel-item-edit`
+        )) || readerContext.bookmarksAllButton
+      ).focus();
   }
 
   function bindPanelBookmarkAndLifecycleControls() {
@@ -511,12 +547,7 @@ export function createReaderBindings(readerContext) {
         readerContext.closeBookmarkPopover();
         if (!/** @type {HTMLElement} */ (document.querySelector("#bookmarks-panel")).hidden) {
           await readerContext.renderBookmarks();
-          if (editing && invoker && !invoker.isConnected && document.activeElement === document.body)
-            (
-              /** @type {HTMLElement} */ (document.querySelector(
-                `#bookmarks-list [data-bookmark-id="${CSS.escape(editing.id)}"] .panel-item-edit`
-              )) || readerContext.bookmarksAllButton
-            ).focus();
+          restoreEditedBookmarkFocus(editing, invoker);
         }
       } catch (_) {
         if (ownsDialog())
@@ -652,6 +683,32 @@ export function createReaderBindings(readerContext) {
     bindReaderScrollIntent(readerContext.viewport, () => readerContext.notePdfScrollIntent());
   }
 
+  /** @param {Selection | null} selection @param {Element | null} target */
+  function selectedPdfRun(selection, target) {
+    return selection && !selection.isCollapsed && target?.closest(".reader-page")
+      ? selection.anchorNode?.parentElement?.closest(".reader-pdf-text-run") : null;
+  }
+
+  /** @param {Element | null | undefined} run @param {Selection | null} selection
+   * @param {import('../../../typings/reader-bindings-strict').SelectionPointer['caret']} caret */
+  function pdfPointerAnchor(run, selection, caret) {
+    return {
+      anchorNode: caret?.node || (run ? null : selection?.anchorNode || null),
+      anchorOffset: caret?.offset ?? (run ? 0 : selection?.anchorOffset ?? 0),
+      caret: run ? caret : null
+    };
+  }
+
+  /** @param {import('../../../typings/reader-bindings-strict').SelectionPointer} start */
+  function recoverPdfDragAnchor(start) {
+    const selection = document.getSelection();
+    if (!start.anchorNode && selection?.rangeCount && selection.anchorNode && start.page?.contains(selection.anchorNode) &&
+        selection.anchorNode.parentElement?.closest(".reader-pdf-text-run")) {
+      start.anchorNode = selection.anchorNode;
+      start.anchorOffset = selection.anchorOffset;
+    }
+  }
+
   function bindPdfPointerSelection() {
     readerContext.installReaderTapSelectionClear(readerContext.viewport);
     readerContext.viewport.addEventListener("pointerdown", (event) => {
@@ -662,14 +719,12 @@ export function createReaderBindings(readerContext) {
       const target = event.target instanceof Element ? event.target : null;
       const run = target?.closest(".reader-pdf-text-run");
       const selection = document.getSelection();
-      const selectedRun = selection && !selection.isCollapsed && target?.closest(".reader-page")
-        ? selection.anchorNode?.parentElement?.closest(".reader-pdf-text-run") : null;
+      const selectedRun = selectedPdfRun(selection, target);
       const origin = run || selectedRun;
       const caret = !event.shiftKey && event.button === 0 ? readerContext.independentTextCaret(document, event.clientX, event.clientY) : null;
       readerContext.pdfSelectionPointer = origin
         ? { id: event.pointerId, x: event.clientX, y: event.clientY, frame: 0,
-            page: origin.closest(".reader-page"), anchorNode: caret?.node || (run ? null : selection?.anchorNode || null),
-            anchorOffset: caret?.offset ?? (run ? 0 : selection?.anchorOffset ?? 0), caret: run ? caret : null } : null;
+            page: origin.closest(".reader-page"), ...pdfPointerAnchor(run, selection, caret) } : null;
     }, { passive: false });
     readerContext.viewport.addEventListener("mousedown", (event) => {
       const caret = readerContext.pdfSelectionPointer?.caret;
@@ -684,12 +739,7 @@ export function createReaderBindings(readerContext) {
       const start = readerContext.pdfSelectionPointer;
       if (event.pointerType !== "mouse" || !start || start.id !== event.pointerId ||
           Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
-      const selection = document.getSelection();
-      if (!start.anchorNode && selection?.rangeCount && selection.anchorNode && start.page?.contains(selection.anchorNode) &&
-          selection.anchorNode.parentElement?.closest(".reader-pdf-text-run")) {
-        start.anchorNode = selection.anchorNode;
-        start.anchorOffset = selection.anchorOffset;
-      }
+      recoverPdfDragAnchor(start);
       if (start.anchorNode) {
         start.endX = event.clientX;
         start.endY = event.clientY;
@@ -712,6 +762,49 @@ export function createReaderBindings(readerContext) {
     document.addEventListener("pointercancel", () => { readerContext.pdfSelectionPointer = null; }, { passive: true });
   }
 
+  /** @param {Element[]} runs @param {Range} focus @param {boolean} beforeAnchor */
+  function nearestPdfSelectionText(runs, focus, beforeAnchor) {
+    let low = 0, high = runs.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const node = runs[middle]?.firstChild;
+      if (!node) return;
+      if (focus.comparePoint(node, 0) < 0) low = middle + 1;
+      else high = middle;
+    }
+    const target = beforeAnchor ? runs[Math.min(low, runs.length - 1)] : runs[Math.max(low - 1, 0)];
+    return target?.firstChild;
+  }
+
+  /** @param {Selection} selection @param {Element[]} runs @param {Node} anchorNode @param {Node} focusNode */
+  function clampPdfSelection(selection, runs, anchorNode, focusNode) {
+    const anchorRun = anchorNode.parentElement?.closest(".reader-pdf-text-run");
+    const focusRun = focusNode.parentElement?.closest(".reader-pdf-text-run");
+    if (!anchorRun || focusRun) return;
+    // Separators (line ends, inter-block gaps) are selectable text nodes
+    // directly inside the layer; a focus there is already valid text.
+    const focusElement = focusNode.nodeType === Node.ELEMENT_NODE
+      ? /** @type {Element} */ (focusNode) : focusNode.parentElement;
+    if (focusElement?.closest(".reader-pdf-text")) return;
+    const beforeAnchor = focusNode === anchorNode
+      ? selection.focusOffset < selection.anchorOffset
+      : Boolean(focusNode.compareDocumentPosition(anchorNode) & Node.DOCUMENT_POSITION_FOLLOWING);
+    // Clamp to the run nearest the focus in document order. Choosing the
+    // first/last run of the whole book jumps to a distant retained page
+    // when the focus lands on a page whose text layer is not loaded yet.
+    const focus = document.createRange();
+    focus.setStart(focusNode, selection.focusOffset);
+    const node = nearestPdfSelectionText(runs, focus, beforeAnchor);
+    if (!(node instanceof Text)) return;
+    readerContext.pdfSelectionBoundaryUpdate = true;
+    try {
+      selection.setBaseAndExtent(/** @type {Node} */ (selection.anchorNode), selection.anchorOffset, node,
+        beforeAnchor ? 0 : node.length);
+    } finally {
+      readerContext.pdfSelectionBoundaryUpdate = false;
+    }
+  }
+
   function bindSelectionAndPageLifecycle() {
     document.addEventListener("selectionchange", () => {
       if (readerContext.pdfSelectionBoundaryUpdate ||
@@ -721,41 +814,7 @@ export function createReaderBindings(readerContext) {
       const runs = [...readerContext.content.querySelectorAll(".reader-pdf-text-run")]
         .filter((run) => run.firstChild?.nodeType === Node.TEXT_NODE);
       if (!runs.length) return;
-      const anchorNode = selection.anchorNode, focusNode = selection.focusNode;
-      const anchorRun = anchorNode.parentElement?.closest(".reader-pdf-text-run");
-      const focusRun = focusNode.parentElement?.closest(".reader-pdf-text-run");
-      if (!anchorRun || focusRun) return;
-      // Separators (line ends, inter-block gaps) are selectable text nodes
-      // directly inside the layer; a focus there is already valid text.
-      const focusElement = focusNode.nodeType === Node.ELEMENT_NODE
-        ? /** @type {Element} */ (focusNode) : focusNode.parentElement;
-      if (focusElement?.closest(".reader-pdf-text")) return;
-      const beforeAnchor = focusNode === anchorNode
-        ? selection.focusOffset < selection.anchorOffset
-        : Boolean(focusNode.compareDocumentPosition(anchorNode) & Node.DOCUMENT_POSITION_FOLLOWING);
-      // Clamp to the run nearest the focus in document order. Choosing the
-      // first/last run of the whole book jumps to a distant retained page
-      // when the focus lands on a page whose text layer is not loaded yet.
-      const focus = document.createRange();
-      focus.setStart(focusNode, selection.focusOffset);
-      let low = 0, high = runs.length;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        const node = runs[middle]?.firstChild;
-        if (!node) return;
-        if (focus.comparePoint(node, 0) < 0) low = middle + 1;
-        else high = middle;
-      }
-      const target = beforeAnchor ? runs[Math.min(low, runs.length - 1)] : runs[Math.max(low - 1, 0)];
-      const node = target?.firstChild;
-      if (!(node instanceof Text)) return;
-      readerContext.pdfSelectionBoundaryUpdate = true;
-      try {
-        selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, node,
-          beforeAnchor ? 0 : node.length);
-      } finally {
-        readerContext.pdfSelectionBoundaryUpdate = false;
-      }
+      clampPdfSelection(selection, runs, selection.anchorNode, selection.focusNode);
     }, { passive: true });
     window.addEventListener("pagehide", (event) => {
       readerContext.saveProgress(event);

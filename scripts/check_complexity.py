@@ -116,13 +116,17 @@ def js_scores(root, files):
         raise ValueError(f"Missing ESLint coverage: {sorted(set(paths) - seen)}")
 
 
-def inventory(root, scope):
+def source_roots(root, scope):
     sources = [root / path for path in SCOPE[scope]]
     for path in sources:
         present = path.is_file() if path.name == "app.py" else path.is_dir()
         if not present:
             raise ValueError(f"Missing source root or wrong file type: {path.relative_to(root)}")
-    files = [path for source in sources for path in walk(root, source)]
+    return sources
+
+
+def inventory(root, scope):
+    files = [path for source in source_roots(root, scope) for path in walk(root, source)]
     py = [path for path in files if path.suffix == ".py"]
     js = [path for path in files if path.suffix in JS]
     if not py or (scope != "pipeline" and not js):

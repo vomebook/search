@@ -8,6 +8,8 @@ const app = fs.readFileSync("static/app.js", "utf8");
 const catalog = fs.readFileSync("static/search/catalog/application/client.js", "utf8");
 const readerAssetSnapshot = fs.readFileSync("static/search/reader-assets/application/snapshot.js", "utf8");
 const readerAssetTransport = fs.readFileSync("static/search/reader-assets/infrastructure/sidecar.js", "utf8");
+const readerIntentWarming = fs.readFileSync("static/search/reader-assets/application/intent-warming.js", "utf8");
+const scrollbar = fs.readFileSync("static/search/results/virtual/presentation/scrollbar.js", "utf8");
 const resultRows = fs.readFileSync("static/search/results/presentation/row.js", "utf8");
 const resultInteractions = fs.readFileSync("static/search/results/application/interactions.js", "utf8");
 const randomDiscovery = fs.readFileSync("static/search/discovery/application/random.js", "utf8");
@@ -77,8 +79,9 @@ test("filter metadata rejects stale requests and uses static sidebar fallback", 
   assert.match(catalog, /const extensionApiPending = new Map\(\)/);
   assert.match(catalog, /if \(extensionApiPending\.has\(key\)\) return extensionApiPending\.get\(key\)/);
   assert.match(filters, /let extensionFilterRenderId = 0/);
-  assert.match(filters, /if \(renderId !== extensionFilterRenderId\) return/);
-  assert.match(filters, /if \(deps\.readView\(\)\.mode !== renderMode \|\| deps\.readView\(\)\.repo !== renderRepo \|\| deps\.readView\(\)\.repoFull !== renderRepoFull\) return/);
+  assert.match(filters, /if \(renderId !== extensionFilterRenderId \|\| !isCurrentRoute\(routeId\)\) return false/);
+  assert.match(filters, /return view\.mode === previous\.mode && view\.repo === previous\.repo && view\.repoFull === previous\.repoFull/);
+  assert.match(filters, /if \(isCurrentExtensionRender\(renderId, view, routeId\)\) showExtensionFilter\(/);
   const directory = fs.readFileSync("static/search/sidebar/application/directory.js", "utf8");
   assert.match(directory, /async function renderRepoList\(routeId\) \{[\s\S]*?const initial = await deps\.initial\(null\)/);
   assert.match(directory, /await deps\.initial\(null\)[\s\S]*?if \(!matchesRoute\(routeId, deps\.readView\(\)\.routeId\)\) return;\s*deps\.renderRepos\(initial\.repos\)/);
@@ -151,32 +154,39 @@ test("static header logo stays inside the Pages search prefix before startup", (
 });
 
 test("reader intent prefetches the shell and format engines", () => {
-  assertCode(app, 'VoiceOfMLReaderResources.shellAssets("/search/static/")');
-  assertCode(app, 'VoiceOfMLReaderResources.engineAssets(extension, "/search/static/")');
+  assertCode(readerIntentWarming, 'VoiceOfMLReaderResources.shellAssets("/search/static/")');
+  assertCode(readerIntentWarming, 'VoiceOfMLReaderResources.engineAssets(extension, "/search/static/")');
   assertCode(sw, 'VoiceOfMLReaderResources.runtimePaths("/search/static/")');
   const compiler = fs.readFileSync("scripts/build/compile_static_assets.mjs", "utf8");
   assert.ok(compiler.includes('resolve(cwd, "static/reader-resources.js")'));
   assert.ok(compiler.includes("resources.releaseFiles(project)"));
   assert.ok(compiler.includes("...resources.bundleArguments(file)"));
-  assertCode(app, 'var warmedReaderSources = new Map()');
-  assertCode(app, 'const READER_WARMUP_TTL = 5 * 60 * 1000');
-  assertCode(app, 'const READER_WARMUP_MAX = 8');
-  const warmup = app.match(/^function startReaderSourceWarmup\([^]*?^}/m)[0];
+  assertCode(readerIntentWarming, 'var warmedReaderSources = new Map()');
+  assertCode(readerIntentWarming, 'const READER_WARMUP_TTL = 5 * 60 * 1000');
+  assertCode(readerIntentWarming, 'const READER_WARMUP_MAX = 8');
+  const warmupFunction = name => readerIntentWarming.match(new RegExp(`^function ${name}\\([^]*?^}`, 'm'))[0];
   // Bound successful entries, not the number of books warmed in this session.
+  const reuse = warmupFunction('reuseWarmedReaderSource');
   for (const snippet of [
     'if (now >= entry.expiresAt) warmedReaderSources.delete(sourceKey)',
     'const warmed = warmedReaderSources.get(key)',
     'if (readerId && warmed.metadataStored)',
     'consumed = !sessionStorage.getItem(`reader-resolve:${readerId}`)',
-    'warmedReaderSources.delete(key); if (!consumed) { warmedReaderSources.set(key, warmed); return; }',
+    'warmedReaderSources.delete(key); if (!consumed) warmedReaderSources.set(key, warmed); return !consumed',
+  ]) assertCode(reuse, snippet);
+  const remember = warmupFunction('rememberReaderWarmup');
+  assertCode(remember, 'warmedReaderSources.set(key, { expiresAt: Date.now() + READER_WARMUP_TTL, metadataStored })');
+  assertCode(remember, 'while (warmedReaderSources.size > READER_WARMUP_MAX) { const oldest = warmedReaderSources.keys().next(); if (oldest.done) break; warmedReaderSources.delete(oldest.value); }');
+  const warmup = warmupFunction('startReaderSourceWarmup');
+  for (const snippet of [
+    'if (reuseWarmedReaderSource(key, readerId, now)) return',
     'if (now < (readerWarmupRetryAt.get(key) || 0)) return',
     'if (readerWarmupPending !== task) return',
-    'warmedReaderSources.set(key, { expiresAt: Date.now() + READER_WARMUP_TTL, metadataStored })',
-    'while (warmedReaderSources.size > READER_WARMUP_MAX) { const oldest = warmedReaderSources.keys().next(); if (oldest.done) break; warmedReaderSources.delete(oldest.value); }',
+    'if (success) { rememberReaderWarmup(key, readerId); }',
     'if (readerWarmupPending !== task || controller.signal.aborted) return',
     'if (readerId) cacheReaderMetadata(readerId, data); finish(true)',
   ]) assertCode(warmup, snippet);
-  assert.match(app, /method: readerId \? "GET" : "HEAD", cache: "no-store"/);
+  assert.match(readerIntentWarming, /method: readerId \? "GET" : "HEAD", cache: "no-store"/);
   assertCode(reader, 'return imageLoader.load(image, readerContentUrl(target), readerAbortController.signal, deadline)');
   assert.equal(reader.includes('return imageLoader.load(image, target, readerAbortController.signal, deadline)'), false);
   assert.match(reader, /disableStream: true/);
@@ -324,8 +334,8 @@ test("virtual results use bounded buffering", () => {
   assert.match(scheduler, /if \(VSCROLL\.renderAfterScroll\)[\s\S]*?if \(!scrollTrackUpdated\) \{[\s\S]*?if \(VSCROLL\.isDraggingThumb\) updateScrollThumb\(\);[\s\S]*?else updateScrollTrack\(\);/);
   assert.match(virtual, /updateScrollTrack\(\);[\s\S]*?return true;/);
   assert.match(virtual, /if \(updateView\) \{[\s\S]*?scheduleVirtualRender\(\);/);
-  assert.match(app, /if \(!dragFrame\) dragFrame = requestAnimationFrame\(applyPendingScrollTop\)/);
-  const applyDrag = app.match(/function applyPendingScrollTop\(\) \{[^]*?^  }/m)?.[0] || '';
+  assert.match(scrollbar, /if \(!dragFrame\) dragFrame = requestAnimationFrame\(applyPendingScrollTop\)/);
+  const applyDrag = scrollbar.match(/function applyPendingScrollTop\(\) \{[^]*?^  }/m)?.[0] || '';
   assert.match(applyDrag, /setResultScrollTop\([^;]+\);\s*pendingScrollTop = null;\s*renderVisible\(\);/);
   assert.match(virtual, /const tightWindow = VSCROLL\.isDraggingThumb \|\| !!VSCROLL\.dragMetrics/);
   assert.match(virtual, /tightWindow\s*\? viewH \* 0\.35/);
@@ -333,11 +343,11 @@ test("virtual results use bounded buffering", () => {
   // The measurement owner rejects dragging and stale windows before reading geometry.
   const measure = virtual.match(/^function measureHeights\([^]*?^}/m)?.[0] || '';
   assert.match(measure, /if \(VSCROLL\.isDraggingThumb \|\| start !== VSCROLL\.renderStart \|\| end !== VSCROLL\.renderEnd\) return false;/);
-  assert.match(app, /VSCROLL\.dragMetrics = null/);
+  assert.match(scrollbar, /VSCROLL\.dragMetrics = null/);
   assert.match(css, /overflow-anchor: none/);
-  assert.strictEqual(/function finishDrag\(\)[\s\S]*?measureHeights/.test(app), false);
-  assert.match(app, /dragRange = Math\.max\(1, DOM\.scrollTrack\.clientHeight - DOM\.scrollThumb\.clientHeight\)/);
-  const release = app.match(/function finishDrag\(\) \{[^]*?^  }/m)?.[0] || '';
+  assert.doesNotMatch(scrollbar, /function finishDrag\(\)[\s\S]*?measureHeights/);
+  assert.match(scrollbar, /dragRange = Math\.max\(1, DOM\.scrollTrack\.clientHeight - DOM\.scrollThumb\.clientHeight\)/);
+  const release = scrollbar.match(/function finishDrag\(\) \{[^]*?^  }/m)?.[0] || '';
   assert.match(release, /applyPendingScrollTop\(\);[\s\S]*?VSCROLL\.isDraggingThumb = false;[\s\S]*?setResultScrollTop\(finalScrollTop, true\);[\s\S]*?VSCROLL\.dragMetrics = null;/);
   assert.match(virtual, /if \(restoreWindow\) \{[^}]*VSCROLL\.scrollVelocity = 0;/);
   assert.match(virtual, /try \{ renderVisible\(\); \} finally \{ scroll\.target = null; \}/);
@@ -505,6 +515,7 @@ test("reader uses original files and lazy PDF canvas rendering", async () => {
   assert.match(reader, /api\/download\?file=/);
   assert.match(reader, /api\/reader-content\?url=/);
   assertCode(reader, 'let proxyUrl = readerContentUrl(rawUrl)');
+  assertCode(reader, 'return { proxyUrl, alreadyProxied: false }');
   assertCode(reader, 'fetchWithReaderTimeout(proxyUrl, READER_PROXY_TIMEOUT_MS, requestInit)');
   assert.doesNotMatch(reader, /window\.fetchFile\s*=/);
   assert.match(reader, /document\.createDocumentFragment\(\)/);
@@ -521,7 +532,18 @@ test("reader uses original files and lazy PDF canvas rendering", async () => {
   assertCode(reader, 'appendDecoded(decoder.decode(bytes), decoder.encoding)');
   assert.doesNotMatch(reader, /docx-preview|JSZip|renderDocx/);
   assert.match(app, /&& !rec\.ReaderLink\) return false/);
-  assert.match(contract, /asset\.b && bucketName !== "vomebook\/pdf-pages-v2" && bucketName !== "vomebook\/reader-assets-v2"/);
+  assertCode(contract, 'const pdfPagesBucket = "vomebook/pdf-pages-v2";');
+  assertCode(contract, 'const readerAssetsBucket = "vomebook/reader-assets-v2";');
+  assertCode(contract, 'const validPath = isBucketPath(path, true, String(asset.b || readerAssetsBucket));');
+  assertCode(contract, 'return bucket === pdfPagesBucket && isPdfBucketPath(path, versioned);');
+  const path = `objects/aa/${"a".repeat(64)}/${"b".repeat(16)}/page-manifest.json`;
+  const asset = { s: 2, m: "p", p: path };
+  const { assetFields } = contractContext.self.VoiceOfMLReader;
+  const bucketBase = "/api/reader-bucket-resource";
+  for (const b of [undefined, "vomebook/pdf-pages-v2", "vomebook/reader-assets-v2"]) {
+    assert.equal(assetFields({ ...asset, b }, bucketBase).ReaderLink, `${bucketBase}?path=${encodeURIComponent(path)}`);
+  }
+  assert.equal(assetFields({ ...asset, b: "vomebook/unknown" }, bucketBase), null);
   assert.doesNotMatch(reader, /extension === "docx"/);
   assert.match(reader, /function fetchReaderResponse\(\)/);
   assertCode(reader, 'const READER_PROXY_TIMEOUT_MS = 120000;');
@@ -532,7 +554,7 @@ test("reader uses original files and lazy PDF canvas rendering", async () => {
   assert.match(reader, /function loadPdfWithTimeout/);
   assertCode(reader, 'trackReaderResource(destroy)');
   assertCode(reader, 'Promise.resolve(task.destroy()).catch(() => {})');
-  assert.match(app, /function warmReaderIntent/);
+  assert.match(readerIntentWarming, /function warmReaderIntent/);
   assert.match(reader, /validatePdfPageManifest/);
   assert.doesNotMatch(readerCss, /docx-body|reader-docx-wrapper/);
   assert.match(reader, /pageState\.hidden = true/);
@@ -569,27 +591,29 @@ test("reader uses original files and lazy PDF canvas rendering", async () => {
   assert.match(app, /applyReaderAsset/);
   assert.match(app, /function getReaderLink\(rec, returnUrl, cacheMetadata = true\)/);
   assert.match(app, /if \(cacheMetadata\) try/);
-  assert.match(app, /url: record \? getReaderLink\(record, undefined, false\) : ""/);
+  assertCode(app, 'return { url: getResultReaderLink(action), label: action.label }');
   assert.match(resultRows, /const action = readerAction\(rec, recordLink\)/);
   assert.match(resultRows, /const readerActionUrl = action\.url/);
   const refresh = app.match(/^function refreshResultReaderActions\([^]*?^}/m)[0];
+  const syncButton = app.match(/^function syncResultReaderButton\([^]*?^}/m)[0];
   // Remove only unavailable actions, retain focus, and avoid writes for unchanged metadata.
   for (const snippet of [
-    'if (!action.record) { if (button) { const focused = document.activeElement === button; button.remove(); if (focused) row.focus({ preventScroll: true }); } continue; }',
-    'if ((button ? button.textContent : "") !== action.label) invalidateHeight(index, record)',
-    'if (!visible.has(index)) continue',
-    'const url = getReaderLink(action.record, undefined, false)',
+    'if (!action.record) { if (!button) return; const focused = document.activeElement === button; button.remove(); if (focused) row.focus({ preventScroll: true }); return; }',
+    'const url = getResultReaderLink(action)',
     'if (button.dataset.readerUrl !== url) button.dataset.readerUrl = url',
     'if (button.textContent !== action.label) button.textContent = action.label',
     "if (button.getAttribute('aria-label') !== ariaLabel) button.setAttribute('aria-label', ariaLabel)",
+  ]) assertCode(syncButton, snippet);
+  for (const snippet of [
+    'if ((button ? button.textContent : "") !== action.label) invalidateHeight(index, record)',
+    'if (visible.has(index)) syncResultReaderButton(row, record, button, action)',
     'if (heightsInvalidated) measuredHeightRevision++',
     'if (layoutChanged) { VSCROLL.measuredWindowKey = ""; VSCROLL.renderStart = -1; VSCROLL.renderEnd = -1; scheduleVirtualRender(); }',
   ]) assertCode(refresh, snippet);
 
-  assert.match(app, /applyReaderAsset\(rec, rec\.Repo \|\| "", buildRecordRelativePath\(rec\), recordLink\)/);
-  assert.match(app, /isReadableRecord\(readerRecord\)/);
-  assertCode(refresh, 'const action = readerActionForRefresh(record)');
-  assert.match(app, /freshReaderLink: record => getReaderLink\(applyReaderAsset\(/);
+  assertCode(app, 'if (readerAssetController.state.assets !== refreshedReaderAssets) refreshResultReaderActions()');
+  assertCode(refresh, 'const action = getResultReaderAction(record)');
+  assertCode(app, 'freshReaderLink: record => getResultReaderLink(getResultReaderAction(record), true)');
   assert.match(app, /recordForRow: row => resultRowRecords\.get\(row\)/);
   assert.match(resultInteractions, /const record = deps\.recordForRow\(actionBtn\.closest\("\.result-item"\)\)/);
   // tests/search/ui/result_interactions_contracts.mjs clicks the result and verifies that it refreshes and opens the current Reader link.
@@ -638,7 +662,9 @@ test("reader uses original files and lazy PDF canvas rendering", async () => {
   assert.match(readerHtml, /id="zoom" type="number"/);
   assert.match(readerHtml, /id="history-panel"/);
   assert.match(readerHtml, /id="reader-path"/);
-  assert.match(contract, /path: repo && \(folder \? `\$\{repo\}\/\$\{folder\}` : repo\)/);
+  assertCode(contract, 'return repo && (folder ? `${repo}/${folder}` : repo);');
+  assertCode(contract, 'const path = readerFolderPath(record);');
+  assertCode(contract, 'path, folder_url: record.FolderUrl || record.folderUrl');
   assert.match(contract, /folder_url: record\.FolderUrl \|\| record\.folderUrl/);
   assert.match(contract, /for \(const \[key, value\] of Object\.entries\(extras\)\) \{\s*if \(value\) params\.set\(key, value\)/);
   assert.match(app, /FolderUrl: getReaderFolderUrl\(rec\)/);
