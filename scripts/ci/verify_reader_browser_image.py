@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 
 
 def main():
-    if version('playwright') != '1.65.2':
+    if version('playwright') != '1.66.0':
         raise RuntimeError('unexpected Playwright Python version')
     home = Path.home()
     if home.stat().st_uid != geteuid():

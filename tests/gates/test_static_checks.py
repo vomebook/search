@@ -1095,10 +1095,10 @@ keepValue(1, 2);
         self.assertEqual(len(config["files"]), len(expected_files))
         package = json.loads((ROOT / "package.json").read_text())
         lock = json.loads((ROOT / "package-lock.json").read_text())
-        self.assertEqual(package["devDependencies"].get("@types/node"), "26.6.6")
+        self.assertEqual(package["devDependencies"].get("@types/node"), "26.6.12")
         self.assertNotIn("@types/node", package.get("dependencies", {}))
-        self.assertEqual(lock["packages"][""]["devDependencies"].get("@types/node"), "26.6.6")
-        self.assertEqual(lock["packages"]["node_modules/@types/node"]["version"], "26.6.6")
+        self.assertEqual(lock["packages"][""]["devDependencies"].get("@types/node"), "26.6.12")
+        self.assertEqual(lock["packages"]["node_modules/@types/node"]["version"], "26.6.12")
         self.assertEqual(lock["packages"]["node_modules/undici-types"]["version"], "8.9.0")
         self.assertIn("tsc --project config/types/" + config_name, package["scripts"]["types"].split(" && "))
         for relative in expected_files:

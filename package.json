@@ -23,20 +23,20 @@
     "types": "tsc --project config/types/jsconfig.check.json && tsc --project config/types/jsconfig.service-worker.json && tsc --project config/types/jsconfig.service-worker-strict.json && tsc --project config/types/jsconfig.chapter-worker-strict.json && tsc --project config/types/jsconfig.search-worker-text-strict.json && tsc --project config/types/jsconfig.search-index-worker-strict.json && tsc --project config/types/jsconfig.strict.json && tsc --project config/types/jsconfig.search-exact.json && tsc --project config/types/jsconfig.reader-exact.json && tsc --project config/types/jsconfig.window-page-tests.json",
     "check:static": "npm run lint && npm run markup && npm run types && python3 -B scripts/check_strict_inventory.py --self-test && python3 -B scripts/check_strict_inventory.py && python3 -B quality/check_complexity_v2.py --scope frontend"
   },
-  "_overrideNote": "Pin the patched minimatch version within ESLint's supported range; rerun checker regressions when updating ESLint.",
+  "_overrideNote": "Pin patched minimatch and cross-spawn versions within ESLint's supported ranges; rerun checker regressions when updating ESLint.",
   "overrides": {
     "minimatch": "11.0.13",
     "cross-spawn": "7.1.2"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "26.6.6",
-    "eslint": "10.15.0",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
     "espree": "11.2.0",
-    "fake-indexeddb": "6.2.8",
-    "globals": "17.14.0",
+    "fake-indexeddb": "6.2.9",
+    "globals": "17.15.0",
     "parse5": "8.1.1",
-    "postcss": "8.5.33",
+    "postcss": "8.5.35",
     "pyright": "1.1.414",
     "typescript": "7.0.2"
   }

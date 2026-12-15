@@ -6,7 +6,7 @@ const localRequire = createRequire(import.meta.url);
 const eslintPackage = localRequire.resolve("eslint/package.json");
 const eslintRequire = createRequire(eslintPackage);
 for (const [name, actual, expected] of [
-  ["ESLint", localRequire(eslintPackage).version, "10.15.0"],
+  ["ESLint", localRequire(eslintPackage).version, "10.17.0"],
   ["Espree (from ESLint)", eslintRequire("espree/package.json").version, "11.2.0"],
 ]) {
   if (actual !== expected) throw new Error(`${name}: expected ${expected}, got ${actual}; review rule parity before updating`);

@@ -1,6 +1,6 @@
 const LOGICAL_ASSIGNMENTS = new Set(["&&=", "||=", "??="]);
 
-// Match the classic listeners in ESLint 10.15.0. Follow ESLint's actual code
+// Match the classic listeners in ESLint 10.17.0. Follow ESLint's actual code
 // paths rather than treating whole classes (including keys/heritage) as scopes.
 export const programComplexityRule = {
   meta: { schema: [], messages: { score: "Program complexity: {{score}}." } },

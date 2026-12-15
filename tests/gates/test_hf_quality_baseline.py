@@ -36,7 +36,7 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/reader-refactor.yml').read_text()
         hf = workflow.split('  huggingface-search:\n', 1)[1]
         setup = hf.split('      - name: Identify runner distribution', 1)[0]
-        self.assertLess(setup.index('python-version: "3.12.16"'), setup.index('python-version: "3.15.2"'))
+        self.assertLess(setup.index('python-version: "3.12.16"'), setup.index('python-version: "3.15.3"'))
         self.assertIn('id: coverage-python', setup)
         self.assertIn('${{ steps.coverage-python.outputs.python-path }}', hf)
         self.assertIn('"$COVERAGE_PYTHON" -m venv "$RUNNER_TEMP/hf-coverage-venv"', hf)
@@ -45,7 +45,7 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
         self.assertIn('"$coverage_python" -B scripts/build/build_search_index_native.py --output-dir "$native_dir"', quality)
         self.assertIn("Path(native.__file__).resolve().parent == Path(os.environ['PYTHONPATH']).resolve()", quality)
         self.assertIn('indexes._native_decode_postings is native.decode_postings', quality)
-        self.assertIn('sys.version_info[:3] == (3, 15, 2)', quality)
+        self.assertIn('sys.version_info[:3] == (3, 15, 3)', quality)
         self.assertIn('sys.version_info[:3] == (3, 12, 16)', quality)
         assert_required_shard(self, hf, 'Check backend coverage and quality inventory', 'static')
         self.assert_hf_backend_invocations(quality)
@@ -137,7 +137,7 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
         self.assertNotIn('continue-on-error:', firefox)
         self.assertNotIn('if:', firefox)
         for job in (github, firefox):
-            for command in ('python-version: "3.15.2"', 'playwright==1.65.2', 'pypdf==7.1.1',
+            for command in ('python-version: "3.15.3"', 'playwright==1.66.0', 'pypdf==7.4.0',
                             'npm ci --ignore-scripts --no-audit --no-fund',
                             'curl git-lfs', 'qpdf --version',
                             'node scripts/build/copy_reader_vendor.mjs static/vendor'):
@@ -147,7 +147,7 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
             self.assertNotIn('path: node_modules', job)
         hf = workflow.split('  huggingface-search:\n', 1)[1]
         for command in ('python -m pip install -r requirements.txt -r config/dependencies/static-check.txt '
-                        'playwright==1.65.2 Pillow==13.0.0 httpx==0.28.1',
+                        'playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0',
                         'npm ci --ignore-scripts --no-audit --no-fund',
                         'curl git-lfs gcc libc6-dev', 'gcc --version',
                         'node scripts/build/copy_reader_vendor.mjs static/vendor',
@@ -380,7 +380,7 @@ class HfHistoryBridgeTests(unittest.TestCase):
 class DependencyLayoutCiTests(unittest.TestCase):
     def test_static_and_audit_dependencies_keep_distinct_pinned_install_paths(self):
         root = Path(__file__).resolve().parents[2]
-        self.assertEqual((root / "config/dependencies/static-check.txt").read_text().splitlines(), ["ruff==0.17.5", "PyYAML==6.0.3"])
+        self.assertEqual((root / "config/dependencies/static-check.txt").read_text().splitlines(), ["ruff==0.17.7", "PyYAML==6.0.5"])
         audit = (root / ".github/workflows/dependency-audit.yml").read_text()
         self.assertIn('"config/dependencies/**"', audit)
         self.assertIn('python -m pip install -r config/dependencies/audit.txt', audit)

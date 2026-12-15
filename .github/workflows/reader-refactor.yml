@@ -26,8 +26,8 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       # Empty image preserves native Ubuntu for host-only shards. Image shards use
-      # Microsoft Playwright Python v1.65.2-noble, linux/amd64.
-      image: ${{ (matrix.shard == 'core' || matrix.shard == 'loading') && 'mcr.microsoft.com/playwright/python@sha256:cbd0a36dc6f6b8e8bb23703cf6cbe19ebe29e5a1ba43271a11a6c8e53c8b65d0' || '' }}
+      # Microsoft Playwright Python v1.66.0-noble, linux/amd64.
+      image: ${{ (matrix.shard == 'core' || matrix.shard == 'loading') && 'mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a' || '' }}
       options: --ipc=host
     defaults:
       run:
@@ -53,10 +53,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.15.2"
+          python-version: "3.15.3"
       - uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.0"
       - name: Identify runner distribution
         if: ${{ matrix.shard == 'navigation' || matrix.shard == 'search' }}
         id: distro
@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.65.2-pillow13.0.0-pypdf7.1.1-${{ github.job }}
+          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.66.0-pillow13.0.0-pypdf7.4.0-${{ github.job }}
       - name: Cache npm downloads
         uses: actions/cache@v6
         with:
@@ -76,7 +76,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.65.2-chromium-firefox
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.66.0-chromium-firefox
       - name: Configure official Ubuntu mirrors
         if: ${{ !(matrix.shard == 'core' || matrix.shard == 'loading') }}
         run: |
@@ -92,7 +92,7 @@ jobs:
           fi
       - name: Install Python dependencies
         timeout-minutes: 10
-        run: python -m pip install playwright==1.65.2 Pillow==13.0.0 pypdf==7.1.1 -r config/dependencies/static-check.txt
+        run: python -m pip install playwright==1.66.0 Pillow==13.0.0 pypdf==7.4.0 -r config/dependencies/static-check.txt
       - name: Install npm dependencies
         timeout-minutes: 10
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -399,8 +399,8 @@ jobs:
   firefox-staged-pdf:
     runs-on: ubuntu-24.04
     container:
-      # Microsoft Playwright Python v1.65.2-noble, linux/amd64 manifest.
-      image: mcr.microsoft.com/playwright/python@sha256:cbd0a36dc6f6b8e8bb23703cf6cbe19ebe29e5a1ba43271a11a6c8e53c8b65d0
+      # Microsoft Playwright Python v1.66.0-noble, linux/amd64 manifest.
+      image: mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a
       options: --ipc=host
     defaults:
       run:
@@ -421,15 +421,15 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.15.2"
+          python-version: "3.15.3"
       - uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.0"
       - name: Cache pip downloads
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.65.2-pillow13.0.0-pypdf7.1.1-${{ github.job }}
+          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.66.0-pillow13.0.0-pypdf7.4.0-${{ github.job }}
       - name: Cache npm downloads
         uses: actions/cache@v6
         with:
@@ -437,7 +437,7 @@ jobs:
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ github.job }}
       - name: Install Python dependencies
         timeout-minutes: 10
-        run: python -m pip install playwright==1.65.2 Pillow==13.0.0 pypdf==7.1.1 -r config/dependencies/static-check.txt
+        run: python -m pip install playwright==1.66.0 Pillow==13.0.0 pypdf==7.4.0 -r config/dependencies/static-check.txt
       - name: Install npm dependencies
         timeout-minutes: 10
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -487,8 +487,8 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       # Empty image preserves native Ubuntu for host-only shards. Image shards use
-      # Microsoft Playwright Python v1.65.2-noble, linux/amd64.
-      image: ${{ matrix.shard != 'static' && matrix.shard != 'navigation' && 'mcr.microsoft.com/playwright/python@sha256:cbd0a36dc6f6b8e8bb23703cf6cbe19ebe29e5a1ba43271a11a6c8e53c8b65d0' || '' }}
+      # Microsoft Playwright Python v1.66.0-noble, linux/amd64.
+      image: ${{ matrix.shard != 'static' && matrix.shard != 'navigation' && 'mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a' || '' }}
       options: --ipc=host
     defaults:
       run:
@@ -557,10 +557,10 @@ jobs:
           python-version: "3.12.16"
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.15.2"
+          python-version: "3.15.3"
       - uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.0"
       - name: Identify runner distribution
         if: ${{ matrix.shard == 'navigation' }}
         id: distro
@@ -569,7 +569,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: hf-pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('huggingface-search/requirements.txt', 'huggingface-search/config/dependencies/static-check.txt') }}-pw1.65.2-pillow13.0.0-httpx0.28.1
+          key: hf-pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('huggingface-search/requirements.txt', 'huggingface-search/config/dependencies/static-check.txt') }}-pw1.66.0-pillow13.0.0-httpx0.29.0
       - name: Cache npm downloads
         uses: actions/cache@v6
         with:
@@ -580,7 +580,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: hf-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.65.2-chromium-firefox
+          key: hf-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.66.0-chromium-firefox
       - name: Configure official Ubuntu mirrors
         if: ${{ !(matrix.shard != 'static' && matrix.shard != 'navigation') }}
         run: |
@@ -597,7 +597,7 @@ jobs:
       - name: Install Python dependencies
         timeout-minutes: 10
         working-directory: huggingface-search
-        run: python -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.65.2 Pillow==13.0.0 httpx==0.28.1
+        run: python -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0
       - name: Install isolated coverage dependencies
         if: ${{ matrix.shard == 'static' }}
         timeout-minutes: 10
@@ -607,7 +607,7 @@ jobs:
         run: |
           set -euo pipefail
           "$COVERAGE_PYTHON" -m venv "$RUNNER_TEMP/hf-coverage-venv"
-          "$RUNNER_TEMP/hf-coverage-venv/bin/python" -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.65.2 Pillow==13.0.0 httpx==0.28.1
+          "$RUNNER_TEMP/hf-coverage-venv/bin/python" -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0
       - name: Install npm dependencies
         timeout-minutes: 10
         working-directory: huggingface-search
@@ -680,7 +680,7 @@ jobs:
           import sys
           import _search_index_native as native
           import backend.search_indexes as indexes
-          assert sys.version_info[:3] == (3, 15, 2)
+          assert sys.version_info[:3] == (3, 15, 3)
           assert Path(native.__file__).resolve().parent == Path.cwd().resolve()
           assert indexes._native_decode_postings is native.decode_postings
           assert native.decode_postings(b'\x01\x02') == {1, 3}

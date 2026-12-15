@@ -1,6 +1,6 @@
 """Audit the Reader matrix against a reviewed, frozen workflow contract.
 
-Requires PyYAML 6.0.3 (install via the project's pinned CI dependencies).
+Requires PyYAML 6.0.5 (install via the project's pinned CI dependencies).
 No Git history or network is needed at validation time. The pinned historical
 workflow and policy require review; protect this checker and its constants with
 an independently trusted CI revision or an external protected pin.
@@ -16,7 +16,7 @@ from pathlib import Path
 try:
     import yaml
 except ImportError as exc:
-    raise SystemExit('Reader matrix gate requires PyYAML==6.0.3') from exc
+    raise SystemExit('Reader matrix gate requires PyYAML==6.0.5') from exc
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = Path(__file__).with_name('reader_matrix_baseline.json')
@@ -24,10 +24,10 @@ WORKFLOW = ROOT / '.github/workflows/reader-refactor.yml'
 ORIGINAL = Path(__file__).with_name('reader_matrix_original_2a7436bf.yml')
 ORIGINAL_COMMIT = '2a7436bfd0f3f97f26edc18326558cdaee13bacb'
 ORIGINAL_SHA256 = '03bc625cb66d6c19010602be7c3c9504d1cb5647d15928405db20f82c24735ba'
-POLICY_SHA256 = '3901102736b00a27a874ebdb29aba078dabf4f05cbe7423fa023c449564ded1c'
+POLICY_SHA256 = '8c73fe4014ea10c98535c7f18105f24b3c969eb945fe3e80371938c5b9988a5c'
 JOBS = ('github-search', 'huggingface-search')
 SHARDS = ['static', 'core', 'loading', 'navigation', 'search']
-BROWSER_IMAGE = 'mcr.microsoft.com/playwright/python@sha256:cbd0a36dc6f6b8e8bb23703cf6cbe19ebe29e5a1ba43271a11a6c8e53c8b65d0'
+BROWSER_IMAGE = 'mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a'
 BROWSER_SHARDS = {'github-search': "matrix.shard == 'core' || matrix.shard == 'loading'",
                   'huggingface-search': "matrix.shard != 'static' && matrix.shard != 'navigation'"}
 HOST_BROWSERS = {'github-search': "matrix.shard == 'navigation' || matrix.shard == 'search'",
@@ -329,9 +329,13 @@ def reader_flow_commands(run, record, by_name, original):
 
 def coverage_recipe(run):
     original_pin = 'assert sys.version_info[:3] == (3, 12, 3)'
+    runtime_pin = 'assert sys.version_info[:3] == (3, 15, 2)'
     require(run.count(original_pin) == 1, 'unexpected historical coverage interpreter pin')
-    # Preserve the historical command bytes outside the reviewed interpreter pin.
-    return backend_selection(run.replace(original_pin, 'assert sys.version_info[:3] == (3, 12, 16)', 1))
+    require(run.count(runtime_pin) == 1, 'unexpected historical quality interpreter pin')
+    # Preserve the historical command bytes outside the reviewed interpreter pins.
+    refreshed = run.replace(original_pin, 'assert sys.version_info[:3] == (3, 12, 16)', 1)
+    refreshed = refreshed.replace(runtime_pin, 'assert sys.version_info[:3] == (3, 15, 3)', 1)
+    return backend_selection(refreshed)
 
 
 def warmed_shell_commands(run):

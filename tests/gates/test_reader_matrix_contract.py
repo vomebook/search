@@ -86,7 +86,7 @@ class ReaderMatrixContractTests(unittest.TestCase):
                         self.assertEqual(install['run'].count(' git-lfs'), 1)
                         install['run'] = install['run'].replace(' git-lfs', '')
                     elif mutation == 'mutable-tag':
-                        candidate['container']['image'] = 'mcr.microsoft.com/playwright/python:v1.65.2-noble'
+                        candidate['container']['image'] = 'mcr.microsoft.com/playwright/python:v1.66.0-noble'
                     elif mutation == 'other-digest':
                         candidate['container']['image'] = candidate['container']['image'].replace(
                             gate.BROWSER_IMAGE.split(':')[-1], '0' * 64)
