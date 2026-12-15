@@ -4005,6 +4005,64 @@ class ReaderRefactorTest(unittest.TestCase):
         self.page.set_viewport_size({'width': 1280, 'height': 844})
         self.assertEqual(layout.evaluate('n => getComputedStyle(n).display'), 'table')
 
+
+    def test_archived_fixed_width_layout_shells_reflow_mobile(self):
+        prose = '旧站正文可以完整阅读。' * 30
+        html = ('<!doctype html><meta charset="utf-8">'
+                '<table id="article-shell" border="0" width="715" cellspacing="0" cellpadding="0"><tbody>'
+                '<tr><td colspan="2"><h2>旧站文章标题</h2></td></tr>'
+                '<tr><td colspan="2"></td></tr>'
+                '<tr><td width="70%">作者：旧站作者 文章发于：旧站</td><td width="30%">'
+                '<table id="controls" border="0" width="100%"><tr><td width="50%">顶 热 荐</td>'
+                '<td width="50%">【字体：小 大】</td></tr><tr><td colspan="2">【复制本文】</td></tr>'
+                '</table></td></tr>'
+                '<tr><td colspan="2" style="WORD-BREAK: break-all;"><h2>旧站文章标题(2010-06-28)</h2>'
+                f'<p id="prose">{prose}</p>'
+                '<table id="data" border="0" style="min-width:620px"><tr><th>栏目</th><th>数值</th></tr>'
+                '<tr><td>甲</td><td>42</td></tr></table></td></tr></tbody></table>'
+                '<table id="site" border="0" width="960"><tbody>'
+                '<tr><td><table id="nav" border="0" width="708"><tr><td width="4"></td>'
+                '<td width="700" id="nav-links">首页 | 文章中心 | 全站文章索引 | 最新评论文章</td>'
+                '<td width="4"></td></tr></table></td></tr>'
+                '<tr><td><table id="site-main" border="0" width="960"><tr>'
+                '<td width="1"></td><td width="720"><table id="site-article" border="0" width="715">'
+                '<tr><td width="715"><p id="site-prose">' + '站内嵌套文章正文。' * 30 + '</p></td></tr></table></td>'
+                '<td width="2"></td><td width="225"><table id="side" border="0" width="220">'
+                '<tr><td>最新文章</td><td>更多</td></tr></table></td><td width="1"></td>'
+                '</tr></table></td></tr></tbody></table>'
+                '<table id="bordered-frame" border="1" width="642"><tr><td width="642">'
+                '<p id="bordered-prose">' + '旧站边框文章正文。' * 30 + '</p></td></tr></table>'
+                '<table id="empty-frame" width="450"><tr><td><span></span></td></tr></table>'
+                '<table id="mixed-shell" border="0" width="710"><tr><td width="355">导航一</td>'
+                '<td width="355">导航二</td></tr><tr><td colspan="2">说明</td></tr></table>'
+                '<table id="plain-data" border="1" width="600" style="min-width:600px">'
+                '<tr><td>甲</td><td>乙</td></tr><tr><td>1</td><td>2</td></tr></table>')
+        self.serve(html, 'text/html')
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        self.open(self.reader_url('html', name='legacy-layout-shell'))
+        frame = self.page.frame_locator('.html-frame')
+        for ident, kind in (('article-shell', 'shell'), ('site', 'shell'),
+                            ('site-main', 'shell'), ('nav', 'columns'),
+                            ('bordered-frame', 'shell'), ('empty-frame', 'shell'),
+                            ('mixed-shell', 'shell'), ('site-article', 'single')):
+            node = frame.locator('#' + ident)
+            self.assertEqual(node.get_attribute('data-reader-layout-table'), kind)
+            self.assertEqual(node.evaluate('n => getComputedStyle(n).display'), 'block')
+            self.assertLess(node.evaluate('n => n.getBoundingClientRect().width'), 390)
+        self.assertEqual(frame.locator('#prose').inner_text(), prose)
+        self.assertEqual(frame.locator('#site-prose').inner_text(), '站内嵌套文章正文。' * 30)
+        self.assertEqual(frame.locator('#bordered-prose').inner_text(), '旧站边框文章正文。' * 30)
+        plain = frame.locator('#plain-data')
+        self.assertEqual(plain.get_attribute('data-reader-layout-table'), None)
+        self.assertEqual(plain.evaluate('n => getComputedStyle(n).display'), 'table')
+        self.assertTrue(plain.evaluate('''n => n.parentElement.classList.contains('reader-ebook-table-scroll') &&
+            n.parentElement.scrollWidth > n.parentElement.clientWidth'''))
+        self.assertTrue(frame.locator('html').evaluate(
+            'n => n.ownerDocument.documentElement.scrollWidth <= n.ownerDocument.documentElement.clientWidth'))
+        self.page.set_viewport_size({'width': 1280, 'height': 844})
+        for ident in ('article-shell', 'site', 'site-article', 'bordered-frame', 'empty-frame', 'mixed-shell'):
+            self.assertEqual(frame.locator('#' + ident).evaluate('n => getComputedStyle(n).display'), 'table')
+
     def test_exact_tieba_reading_keeps_posts_media_and_archive(self):
         pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFuoAAAAASUVORK5CYII='
         posts = []

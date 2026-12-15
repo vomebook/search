@@ -30,14 +30,34 @@ body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){
   text-wrap-mode:wrap!important;overflow-wrap:anywhere!important;
 }
 [data-reader-layout-table="single"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:fixed!important}
+[data-reader-layout-table="shell"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:auto!important}
 @media(max-width:600px){
   [data-reader-layout-table="columns"], [data-reader-layout-table="columns"]>tbody,
-  [data-reader-layout-table="columns"]>tbody>tr, [data-reader-layout-table="columns"]>tbody>tr>td{
+  [data-reader-layout-table="columns"]>tbody>tr, [data-reader-layout-table="columns"]>tbody>tr>td,
+  [data-reader-layout-table="shell"], [data-reader-layout-table="shell"]>tbody,
+  [data-reader-layout-table="shell"]>tbody>tr, [data-reader-layout-table="shell"]>tbody>tr>td,
+  [data-reader-layout-table="single"], [data-reader-layout-table="single"]>tbody,
+  [data-reader-layout-table="single"]>tbody>tr, [data-reader-layout-table="single"]>tbody>tr>td{
     display:block!important;box-sizing:border-box!important;
     inline-size:100%!important;min-inline-size:0!important;max-inline-size:100%!important;
     block-size:auto!important;max-block-size:none!important;
   }
   [data-reader-layout-table="columns"]>tbody>tr>td:not(:empty){margin-block:.35rem}
+  [data-reader-layout-table="shell"]>tbody>tr>td,
+  [data-reader-layout-table="single"]>tbody>tr>td{
+    width:auto!important;max-width:100%!important;overflow-wrap:anywhere!important;
+    word-break:break-word!important;
+  }
+  [data-reader-layout-table="shell"]>tbody>tr>td:not(:empty),
+  [data-reader-layout-table="single"]>tbody>tr>td:not(:empty){margin-block:.35rem}
+  [data-reader-layout-table="shell"] :where(:not(pre, pre *, code, code *)),
+  [data-reader-layout-table="single"] :where(:not(pre, pre *, code, code *)){
+    white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important;
+  }
+  [data-reader-layout-table="shell"] :where(div,p,span,h1,h2,h3,h4,h5,h6),
+  [data-reader-layout-table="single"] :where(div,p,span,h1,h2,h3,h4,h5,h6){
+    max-inline-size:100%!important;min-inline-size:0!important;
+  }
 }
 /* An archived Sina image can fill the column before the paragraph indent is applied. */
 @media(max-width:600px){
