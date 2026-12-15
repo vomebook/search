@@ -36,6 +36,12 @@ let records = [];
 let recordIds = [];
 /** @type {WeakMap<Partial<SearchRecord>, {file: string, repo: string, folder: string}>} */
 let recordSearchFields = new WeakMap();
+/** @type {[unknown, string][]} */
+const EMPTY_FOLDER_ENTRIES = [[undefined, ""], [null, ""], [false, ""], [0, ""], [NaN, ""], ["", ""]];
+/** @type {Map<unknown, string>} */
+const EMPTY_FOLDER_CACHE = new Map(EMPTY_FOLDER_ENTRIES);
+/** @type {Map<unknown, string>} */
+let folderSearchLowerCache = new Map(EMPTY_FOLDER_CACHE);
 let metadata = emptyMetadata();
 /** @type {PostingIndex | null} */
 let wordIndex = null;
@@ -118,6 +124,15 @@ function emptyMetadata() {
   return { count: 0, repos: [], extensions: [], extensionsByRepo: {}, reader: { available: false, count: 0, byRepo: {} } };
 }
 
+/** @param {unknown} folders */
+function getFolderSearchLower(folders) {
+  const cached = folderSearchLowerCache.get(folders);
+  if (cached !== undefined) return cached;
+  const lower = (/** @type {any} */ (folders)).join("/").toLowerCase();
+  folderSearchLowerCache.set(folders, lower);
+  return lower;
+}
+
 /** @param {Partial<SearchRecord>} record */
 function getRecordSearchFields(record) {
   let fields = recordSearchFields.get(record);
@@ -125,7 +140,7 @@ function getRecordSearchFields(record) {
   fields = {
     file: (String(record.File || "") + (record.Extension ? "." + String(record.Extension) : "")).toLowerCase(),
     repo: String(record.Repo || "").toLowerCase(),
-    folder: (record.Folder || []).join("/").toLowerCase(),
+    folder: getFolderSearchLower(record.Folder),
   };
   recordSearchFields.set(record, fields);
   return fields;
@@ -566,8 +581,8 @@ function stableJSONRecordId(record, folderPath, occurrence) {
   // Parsed JSON arrays cannot shadow concat or its array-species constructor.
   // Preserve empty segments (including a leading slash for [""]).
   const path = (record.Folder.length ? folderPath + "/" : "") +
-    [record.File || "", record.Extension || ""].join("/");
-  return [record.Repo || "", path, String(occurrence)].join("\u001f");
+    (record.File || "") + "/" + (record.Extension || "");
+  return (record.Repo || "") + "\u001f" + path + "\u001f" + occurrence;
 }
 
 /** @param {SearchRecord} record */
@@ -592,7 +607,7 @@ function countCorpusExtension(totals, byRepo, repo, extension) {
 /** @param {SearchRecord} record @param {string} repo @param {Record<string, number>} idOccurrences @param {boolean} fromJSON */
 function assignStableRecordId(record, repo, idOccurrences, fromJSON) {
   const folderPath = (record.Folder || []).join("/");
-  const base = [repo, folderPath, record.File || "", record.Extension || ""].join("\u001f");
+  const base = repo + "\u001f" + folderPath + "\u001f" + (record.File || "") + "\u001f" + (record.Extension || "");
   const occurrence = idOccurrences[base] || 0;
   idOccurrences[base] = occurrence + 1;
   return fromJSON ? stableJSONRecordId(record, folderPath, occurrence) : stableRecordId(record, occurrence);
@@ -677,6 +692,7 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   searchAnchorOwners = new WeakMap();
   searchAnchorCache.clear();
   recordSearchFields = new WeakMap();
+  folderSearchLowerCache = new Map(EMPTY_FOLDER_CACHE);
   records = nextRecords;
   recordIds = nextRecordIds;
   recordIndices = nextRecordIndices;
@@ -711,17 +727,18 @@ function appendFulltextRecords(build, limit, deadline) {
     const i = build.next++;
     const record = /** @type {SearchRecord} */ (records[i]);
     const folders = Array.isArray(record.Folder) ? record.Folder : [];
-    const fileParts = tokenizeParts(record.File || "");
+    const fileParts = tokenizeParts(record.File);
     const folderParts = folderTokenParts(build, folders.join(" "));
     // Preserve the original all-field alpha-before-Chinese insertion order.
-    const allTokens = new Set(fileParts.alpha.concat(folderParts.alpha, fileParts.chinese, folderParts.chinese));
-    for (const token of allTokens) {
-      if (!build.all[token]) build.all[token] = [];
-      /** @type {number[]} */ (build.all[token]).push(i);
+    for (const token of fileParts.alpha.concat(folderParts.alpha, fileParts.chinese, folderParts.chinese)) {
+      const posting = build.all[token];
+      if (!posting) build.all[token] = [i];
+      else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
     }
-    for (const token of new Set(fileParts.alpha.concat(fileParts.chinese))) {
-      if (!build.files[token]) build.files[token] = [];
-      /** @type {number[]} */ (build.files[token]).push(i);
+    for (const token of fileParts.alpha.concat(fileParts.chinese)) {
+      const posting = build.files[token];
+      if (!posting) build.files[token] = [i];
+      else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
     }
     if (Date.now() >= deadline) break;
   }
@@ -831,7 +848,7 @@ function yieldSearchIndex() {
 function singleCharacterSearch(query, params) {
   // One code point has no fuzzy expansion: the complete literal scan also
   // includes filename, extension, repository and optional folder hits.
-  return !params.exact && Array.from(query).length === 1 && !/[\s*?]/u.test(query);
+  return !params.exact && /^[^\s*?]$/u.test(query);
 }
 
 /** @param {SearchJob} job */
@@ -1035,8 +1052,8 @@ function chooseExactSeed(term, index, selected, limit) {
   /** @type {ExactSeed | null} */
   let best = null;
   let bestSize = limit;
-  const runs = term.match(/[\u3400-\u4dbf\u4e00-\u9fff]{2,}/g) || [];
-  for (const run of runs) for (let offset = 0; offset < run.length - 1; offset++) {
+  const runs = term.match(/[\u3400-\u4dbf\u4e00-\u9fff]{2,}|^[\u3400-\u4dbf\u4e00-\u9fff]$/g) || [];
+  for (const run of runs) for (let offset = 0; offset < Math.max(run.length - 1, 1); offset++) {
     const gram = run.slice(offset, offset + 2);
     if (metadata.extensions.some(extension => extension.name.includes(gram))) continue;
     const posting = index[gram] || [];
