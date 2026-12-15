@@ -38,7 +38,7 @@ def assert_same_output(pair):
         raise ValueError('baseline/candidate source validators differ')
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline-root', type=Path, required=True)
     parser.add_argument('--candidate-root', type=Path, required=True)
@@ -56,6 +56,14 @@ def main():
     args = parser.parse_args()
     if args.pairs < 1 or args.target < 2 or args.stall_ms < 0 or args.timeout_ms < 1000:
         parser.error('invalid pairs, target, stall or timeout')
+    validate_source_options(parser, args)
+    for root in (args.baseline_root, args.candidate_root):
+        if not (root / 'static/reader.html').is_file():
+            parser.error(f'invalid Reader root: {root}')
+    return args
+
+
+def validate_source_options(parser, args):
     if args.source_revision and not re.fullmatch(r'[0-9a-f]{40}', args.source_revision):
         parser.error('source revision must be 40 lowercase hex digits')
     if args.live_id and (args.mode != 'normal' or not args.source_revision or
@@ -63,9 +71,41 @@ def main():
         parser.error('live comparison requires normal mode, pinned revision and strong --expected-etag')
     if args.expected_etag and not args.live_id:
         parser.error('--expected-etag requires --live-id')
-    for root in (args.baseline_root, args.candidate_root):
-        if not (root / 'static/reader.html').is_file():
-            parser.error(f'invalid Reader root: {root}')
+
+
+def measure_variant(args, root, name, index, directory):
+    result = directory / f'{index}-{name}.json'
+    command = [sys.executable, '-B', str(SCRIPT), '--root', str(root),
+               '--mode', args.mode, '--browser', args.browser, '--fixture', args.fixture,
+               '--target', str(args.target), '--iterations', '1', '--stall-ms', str(args.stall_ms),
+               '--timeout-ms', str(args.timeout_ms), '--output', str(result)]
+    if args.source_revision:
+        command += ['--source-revision', args.source_revision]
+    if args.live_id:
+        command += ['--live-id', args.live_id, '--expected-etag', args.expected_etag]
+    completed = subprocess.run(command, text=True, capture_output=True, timeout=args.timeout_ms / 1000 + 45)
+    if completed.returncode:
+        raise RuntimeError(f'{name} pair {index + 1} failed: {completed.stderr}')
+    measurement = json.loads(result.read_text())
+    row = measurement['runs'][0]
+    row['reader_head'] = measurement['reader_head']
+    row['reader_dirty'] = measurement['reader_dirty']
+    row['fixture_source_sha256'] = measurement.get('fixture_source_sha256')
+    print(f"pair {index+1} {name}: first={row['first']['marks']['firstCanvas']:.1f}ms", file=sys.stderr)
+    return row
+
+
+def measure_pair(args, roots, index, directory):
+    order = ['baseline', 'candidate'] if index % 2 == 0 else ['candidate', 'baseline']
+    pair = {'pair': index + 1, 'order': order}
+    for name in order:
+        pair[name] = measure_variant(args, roots[name], name, index, directory)
+    assert_same_output(pair)
+    return pair
+
+
+def main():
+    args = parse_args()
     report = {'started_at': datetime.now(timezone.utc).isoformat(), 'mode': args.mode,
               'browser': args.browser, 'pairs_requested': args.pairs, 'pairs': [],
               'benchmark_sha256': hashlib.sha256(SCRIPT.read_bytes()).hexdigest(),
@@ -81,29 +121,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix='djvu-comparison-') as directory:
             for index in range(args.pairs):
-                pair = {'pair': index + 1, 'order': ['baseline', 'candidate'] if index % 2 == 0 else ['candidate', 'baseline']}
-                for name in pair['order']:
-                    result = Path(directory) / f'{index}-{name}.json'
-                    command = [sys.executable, '-B', str(SCRIPT), '--root', str(roots[name]),
-                               '--mode', args.mode, '--browser', args.browser, '--fixture', args.fixture,
-                               '--target', str(args.target), '--iterations', '1', '--stall-ms', str(args.stall_ms),
-                               '--timeout-ms', str(args.timeout_ms), '--output', str(result)]
-                    if args.source_revision:
-                        command += ['--source-revision', args.source_revision]
-                    if args.live_id:
-                        command += ['--live-id', args.live_id, '--expected-etag', args.expected_etag]
-                    completed = subprocess.run(command, text=True, capture_output=True,
-                                               timeout=args.timeout_ms / 1000 + 45)
-                    if completed.returncode:
-                        raise RuntimeError(f'{name} pair {index + 1} failed: {completed.stderr}')
-                    measurement = json.loads(result.read_text())
-                    pair[name] = measurement['runs'][0]
-                    pair[name]['reader_head'] = measurement['reader_head']
-                    pair[name]['reader_dirty'] = measurement['reader_dirty']
-                    pair[name]['fixture_source_sha256'] = measurement.get('fixture_source_sha256')
-                    print(f"pair {index+1} {name}: first={pair[name]['first']['marks']['firstCanvas']:.1f}ms", file=sys.stderr)
-                assert_same_output(pair)
-                report['pairs'].append(pair)
+                report['pairs'].append(measure_pair(args, roots, index, Path(directory)))
                 save()
         report['summary'] = summary(report['pairs'])
         report['complete'] = True

@@ -51,9 +51,9 @@
     }
 
     /** @param {RequestRecord} record @param {Response} response
-     * @param {ReadableStreamDefaultReader<Uint8Array> | null} [sourceReader]
-     * @param {ReadableStreamReadResult<Uint8Array> | null} [firstChunk] */
-    function wrapResponse(record, response, sourceReader = null, firstChunk = null) {
+     * @param {ReadableStreamDefaultReader<Uint8Array> | null} sourceReader
+     * @param {ReadableStreamReadResult<Uint8Array> | null} firstChunk */
+    function wrapResponse(record, response, sourceReader, firstChunk) {
       const ResponseImpl = root.Response || (typeof Response === "function" ? Response : null);
       const ReadableStreamImpl =
         root.ReadableStream || (typeof ReadableStream === "function" ? ReadableStream : null);
@@ -105,6 +105,57 @@
         statusText: response.statusText,
         headers: response.headers
       });
+    }
+
+    /** @param {Response} response @returns {response is Response & {body: ReadableStream<Uint8Array>}} */
+    function hasSuccessfulBody(response) {
+      return response.ok && !!response.body?.getReader;
+    }
+
+    /** @param {Response & {body: ReadableStream<Uint8Array>}} response @param {number} limit */
+    function createResponseBuffer(response, limit) {
+      const tooLarge = () => Object.assign(new Error("READER_RESOURCE_LIMIT"), { code: "READER_RESOURCE_LIMIT" });
+      if (Number(response.headers.get("Content-Length")) > limit) {
+        response.body.cancel().catch(() => {});
+        throw tooLarge();
+      }
+      /** @type {Uint8Array[]} */
+      const chunks = [];
+      let length = 0;
+      return {
+        /** @param {Uint8Array} bytes */
+        append(bytes) {
+          length += bytes.byteLength;
+          if (length > limit) throw tooLarge();
+          chunks.push(bytes);
+        },
+        finish() {
+          const bytes = new Uint8Array(length);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          return new root.Response(bytes, {
+            status: response.status, statusText: response.statusText, headers: response.headers
+          });
+        }
+      };
+    }
+
+    /** @param {RequestRecord} record @param {AbortController} transport
+     * @param {ReadableStreamDefaultReader<Uint8Array> | null} reader @param {unknown} error */
+    function discardAttempt(record, transport, reader, error) {
+      /** @type {() => void} */ (record.clearAttempt)();
+      transport.abort(error);
+      if (reader) reader.cancel(error).catch(() => {}).finally(() => reader.releaseLock());
+      record.controller.signal.throwIfAborted();
+    }
+
+    /** @param {boolean} recoverInitial @param {number} attempt @param {unknown} error */
+    function canRetryInitialFailure(recoverInitial, attempt, error) {
+      return recoverInitial && !attempt && ["TimeoutError", "TypeError"].includes(
+        /** @type {{name: string}} */ (error)?.name);
     }
 
     /** @param {RequestInfo | URL} url @param {number} timeoutMs @param {ReaderRequestInit} [requestInit]
@@ -169,38 +220,25 @@
             let firstChunk = null;
             // Bounded metadata is unpublished until EOF, so a failed body can
             // be replaced in full without replaying any caller-visible bytes.
-            if (bufferLimit !== null && response.ok && response.body?.getReader) {
-              const tooLarge = () => Object.assign(new Error("READER_RESOURCE_LIMIT"), {code:"READER_RESOURCE_LIMIT"});
-              if (Number(response.headers.get("Content-Length")) > bufferLimit) {
-                response.body.cancel().catch(() => {});
-                throw tooLarge();
-              }
+            if (bufferLimit !== null && hasSuccessfulBody(response)) {
+              const buffer = createResponseBuffer(response, bufferLimit);
               sourceReader = response.body.getReader();
-              const chunks = [];
-              let length = 0;
               while (true) {
                 arm();
                 const chunk = await owned(sourceReader.read());
                 if (chunk.done) break;
-                length += chunk.value.byteLength;
-                if (length > bufferLimit) throw tooLarge();
-                chunks.push(chunk.value);
+                buffer.append(chunk.value);
               }
               controller.signal.throwIfAborted();
               sourceReader.releaseLock();
               sourceReader = null;
-              const bytes = new Uint8Array(length);
-              let offset = 0;
-              for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-              const complete = new root.Response(bytes, {
-                status:response.status, statusText:response.statusText, headers:response.headers
-              });
+              const complete = buffer.finish();
               settle(record);
               return complete;
             }
             // Do not publish headers from a stalled attempt: a restart can then
             // replace the entire response without mixing versions or body bytes.
-            if (recoverInitial && response.ok && response.body?.getReader) {
+            if (recoverInitial && hasSuccessfulBody(response)) {
               sourceReader = response.body.getReader();
               arm();
               firstChunk = await owned(sourceReader.read());
@@ -209,15 +247,8 @@
             controller.signal.throwIfAborted();
             return wrapResponse(record, response, sourceReader, firstChunk);
           } catch (error) {
-            /** @type {() => void} */ (record.clearAttempt)();
-            transport.abort(error);
-            if (sourceReader) {
-              const reader = sourceReader;
-              reader.cancel(error).catch(() => {}).finally(() => reader.releaseLock());
-            }
-            controller.signal.throwIfAborted();
-            if (!recoverInitial || attempt || !["TimeoutError", "TypeError"].includes(
-              /** @type {{name: string}} */ (error)?.name)) throw error;
+            discardAttempt(record, transport, sourceReader, error);
+            if (!canRetryInitialFailure(recoverInitial, attempt, error)) throw error;
           }
         }
       }

@@ -60,6 +60,27 @@ export function createReaderNavigation(readerContext) {
   }
 
   /** @param {KeyboardEvent} event */
+  function hasInteractiveReaderTarget(event) {
+    // Panel lists scroll independently. Inspect the composed path so a control
+    // inside a chapter Shadow DOM is not mistaken for the reading surface.
+    return (event.composedPath?.() || [event.target]).some(node => /** @type {Element} */ (node).closest?.(
+      '#history-panel,input,textarea,select,button,summary,a,audio,video,[role="button"],[role="link"],[contenteditable]:not([contenteditable=false])'
+    ));
+  }
+
+  /** @param {KeyboardEvent} event */
+  function handleReaderScrollKey(event) {
+    if ((event.key === "Home" || event.key === "End") && readerContext.pdfShellWindow?.opening)
+      notePdfScrollIntent(); // Keep the browser's native scrolling.
+    if (["PageDown", " ", "ArrowDown", "PageUp", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      readerContext.turnViewport(
+        ["PageUp", "ArrowUp"].includes(event.key) || (event.key === " " && event.shiftKey) ? -1 : 1
+      );
+    }
+  }
+
+  /** @param {KeyboardEvent} event */
   function handleReaderKeydown(event) {
     if (
       event.defaultPrevented ||
@@ -75,20 +96,8 @@ export function createReaderNavigation(readerContext) {
       else readerContext.setReaderPanelOpen(false, true);
       return;
     }
-    // Panel lists scroll independently. Inspect the composed path so a control
-    // inside a chapter Shadow DOM is not mistaken for the reading surface.
-    if ((event.composedPath?.() || [event.target]).some(node => /** @type {Element} */ (node).closest?.(
-      '#history-panel,input,textarea,select,button,summary,a,audio,video,[role="button"],[role="link"],[contenteditable]:not([contenteditable=false])'
-    )))
-      return;
-    if ((event.key === "Home" || event.key === "End") && readerContext.pdfShellWindow?.opening)
-      notePdfScrollIntent(); // Keep the browser's native scrolling.
-    if (["PageDown", " ", "ArrowDown", "PageUp", "ArrowUp"].includes(event.key)) {
-      event.preventDefault();
-      readerContext.turnViewport(
-        ["PageUp", "ArrowUp"].includes(event.key) || (event.key === " " && event.shiftKey) ? -1 : 1
-      );
-    }
+    if (hasInteractiveReaderTarget(event)) return;
+    handleReaderScrollKey(event);
   }
 
   /** @param {MouseEvent} event */
@@ -109,6 +118,62 @@ export function createReaderNavigation(readerContext) {
       readerContext.viewport.getBoundingClientRect().top - readerContext.viewport.clientTop;
   }
 
+  /** @param {number} page @returns {Promise<HTMLElement | null>} */
+  async function findPageShell(page) {
+    readerContext.pdfShellWindow?.ensure(page);
+    const findShell = () => /** @type {HTMLElement | null} */ (readerContext.content.querySelector(
+      `.reader-page[data-page="${page}"]`
+    ));
+    let shell = findShell();
+    const mode = readerContext.capability.mode;
+    // A mounted paged document can still be too near the temporary end to
+    // align. Wait for the remaining shells when they own that geometry.
+    const batching = !readerContext.pdfShellWindow && !readerContext.documentState.restorationReady &&
+      /** @type {(string | null | undefined)[]} */ (["pdf", "pdf-pages", "image-pages"]).includes(mode);
+    if (batching && (!shell ||
+        readerContext.readerPageScrollTop(shell) > readerContext.viewport.scrollHeight - readerContext.viewport.clientHeight + 1)) {
+      await readerContext.pdfShellsReady;
+      shell = findShell();
+    }
+    return shell;
+  }
+
+  /** @param {HTMLElement} shell @param {number} page @param {boolean} imagePage @returns {Promise<unknown> | null | undefined} */
+  function startPageRender(shell, page, imagePage) {
+    if (!imagePage) return readerContext.renderPdfInBackground(shell, false, true);
+    if (shell.dataset.renderState !== "rendered")
+      readerContext.prioritizePdfManifestPrefetch(readerContext.pdfPageManifest?.pageUrl(page));
+    return null;
+  }
+
+  /** @param {HTMLElement} shell @param {boolean} imagePage @param {Promise<unknown> | null | undefined} pendingRender @returns {Promise<unknown> | null | undefined} */
+  function positionAndRenderPage(shell, imagePage, pendingRender) {
+    readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(shell);
+    if (imagePage && shell.dataset.renderState === "rendered") readerContext.renderPdfOcrText(shell);
+    readerContext.pageNavigationLockUntil = performance.now() + 500;
+    if (imagePage) {
+      pendingRender = readerContext.renderPdfInBackground(shell, false, true);
+      if (shell.dataset.renderState !== "rendered") readerContext.cancelSpeculativePdfRenders(shell);
+    } else if (pendingRender) readerContext.cancelSpeculativePdfRenders(shell);
+    return pendingRender;
+  }
+
+  /** @param {number} page */
+  function updatePageNavigationUi(page) {
+    readerContext.updateDocumentState({ page });
+    readerContext.pageInput.value = String(page);
+    readerContext.updateTocCurrentMark();
+    readerContext.updateProgressTools();
+  }
+
+  /** @param {Promise<unknown> | null | undefined} pendingRender @param {number} generation @returns {boolean} */
+  function finishPageNavigation(pendingRender, generation) {
+    pendingRender?.catch(() => {});
+    if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
+    readerContext.scheduleSave();
+    return true;
+  }
+
   /** @param {number} value */
   async function goToPage(value, generation = readerContext.beginReaderNavigation()) {
     try {
@@ -118,45 +183,16 @@ export function createReaderNavigation(readerContext) {
       if (readerContext.pdfShellLayoutReady &&
           (!(await readerContext.pdfShellLayoutReady) || !readerContext.isReaderGenerationCurrent("navigation", generation)))
         return false;
-      readerContext.pdfShellWindow?.ensure(page);
-      const findShell = () => /** @type {HTMLElement | null} */ (readerContext.content.querySelector(
-        `.reader-page[data-page="${page}"]`
-      ));
-      let shell = findShell();
-      const mode = readerContext.capability.mode;
-      // A mounted paged document can still be too near the temporary end to
-      // align. Wait for the remaining shells when they own that geometry.
-      const batching = !readerContext.pdfShellWindow && !readerContext.documentState.restorationReady &&
-        /** @type {(string | null | undefined)[]} */ (["pdf", "pdf-pages", "image-pages"]).includes(mode);
-      if (batching && (!shell ||
-          readerContext.readerPageScrollTop(shell) > readerContext.viewport.scrollHeight - readerContext.viewport.clientHeight + 1)) {
-        await readerContext.pdfShellsReady;
-        shell = findShell();
-      }
+      const shell = await findPageShell(page);
       if (!readerContext.isReaderGenerationCurrent("navigation", generation) || !shell) return false;
       const imagePage = readerContext.capability.mode === "image-pages";
       // findShell already restricts the node to .reader-page. PDF starts the
       // render before scrolling; image pages need the new viewport first.
-      let pendingRender = null;
-      if (!imagePage) pendingRender = readerContext.renderPdfInBackground(shell, false, true);
-      else if (shell.dataset.renderState !== "rendered")
-        readerContext.prioritizePdfManifestPrefetch(readerContext.pdfPageManifest?.pageUrl(page));
+      let pendingRender = startPageRender(shell, page, imagePage);
       if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
-      readerContext.viewport.scrollTop = readerContext.readerPageScrollTop(shell);
-      if (imagePage && shell.dataset.renderState === "rendered") readerContext.renderPdfOcrText(shell);
-      readerContext.pageNavigationLockUntil = performance.now() + 500;
-      if (imagePage) {
-        pendingRender = readerContext.renderPdfInBackground(shell, false, true);
-        if (shell.dataset.renderState !== "rendered") readerContext.cancelSpeculativePdfRenders(shell);
-      } else if (pendingRender) readerContext.cancelSpeculativePdfRenders(shell);
-      readerContext.updateDocumentState({ page });
-      readerContext.pageInput.value = String(page);
-      readerContext.updateTocCurrentMark();
-      readerContext.updateProgressTools();
-      pendingRender?.catch(() => {});
-      if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
-      readerContext.scheduleSave();
-      return true;
+      pendingRender = positionAndRenderPage(shell, imagePage, pendingRender);
+      updatePageNavigationUi(page);
+      return finishPageNavigation(pendingRender, generation);
     } catch (error) {
       readerContext.handlePageNavigationFailure(error, generation);
       return false;
@@ -173,30 +209,38 @@ export function createReaderNavigation(readerContext) {
     readerContext.chapterScrollAnchors.remember();
   }
 
+  /** @param {URL} target @returns {boolean} */
+  function isAllowedReaderTarget(target) {
+    return !(
+      target.origin !== location.origin ||
+      target.pathname !== "/search/static/reader.html" ||
+      target.username ||
+      target.password
+    );
+  }
+
+  /** @param {{ id: string, url: string }} bookmark @returns {boolean} */
+  function isValidBookmark(bookmark) {
+    return !(
+      typeof bookmark.id !== "string" ||
+      !bookmark.id ||
+      typeof bookmark.url !== "string" ||
+      !bookmark.url
+    );
+  }
+
   /** @param {string} rawUrl @param {{id: string, url: string} | null} [bookmark] @param {boolean} [resumeHistory] */
   async function navigateReader(rawUrl, bookmark = null, resumeHistory = false) {
     let target;
     try {
       target = new URL(rawUrl, location.origin);
-      if (
-        target.origin !== location.origin ||
-        target.pathname !== "/search/static/reader.html" ||
-        target.username ||
-        target.password
-      )
-        return;
+      if (!isAllowedReaderTarget(target)) return;
       target.searchParams.delete("bookmark");
       target.searchParams.delete("bookmark_source");
       // Older saved URLs can still contain the anchor from the original link.
       if (bookmark || resumeHistory) target.hash = "";
       if (bookmark) {
-        if (
-          typeof bookmark.id !== "string" ||
-          !bookmark.id ||
-          typeof bookmark.url !== "string" ||
-          !bookmark.url
-        )
-          return;
+        if (!isValidBookmark(bookmark)) return;
         target.searchParams.set("bookmark", bookmark.id);
         target.searchParams.set("bookmark_source", bookmark.url);
       }

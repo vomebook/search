@@ -16,35 +16,69 @@
   function sparseOverhead(length, filled) {
     return 2 + Math.max(0, length - 1) + (length - filled) * 4; // brackets, commas, and null holes
   }
+  /** @param {unknown} value @returns {boolean} */
+  function isPlainPrimitive(value) {
+    return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+  }
+  /** @param {object} value @param {boolean} array @returns {string[]} */
+  function ownPropertyKeys(value, array) {
+    return array ? Object.getOwnPropertyNames(value) : Object.keys(value);
+  }
+  /** @param {object} value @param {boolean} array @param {number} depth @returns {boolean} */
+  function plainContainer(value, array, depth) {
+    // Delegate custom serialization, accessors, cycles and deeply nested values to native JSON.
+    return depth !== 32 &&
+      Object.getPrototypeOf(value) === (array ? Array.prototype : Object.prototype) &&
+      !("toJSON" in value);
+  }
+  /** @param {object} value @param {string} key @param {number} depth @returns {boolean} */
+  function plainProperty(value, key, depth) {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    return !!property && Object.prototype.hasOwnProperty.call(property, "value") && plainData(property.value, depth + 1);
+  }
   /** @param {unknown} value @param {number} [depth] @returns {boolean} */
   function plainData(value, depth = 0) {
     if (value === null || value === undefined) return true;
-    if (typeof value !== "object") return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+    if (typeof value !== "object") return isPlainPrimitive(value);
     const array = Array.isArray(value);
-    // Delegate custom serialization, accessors, cycles and deeply nested values to native JSON.
-    if (depth === 32 || Object.getPrototypeOf(value) !== (array ? Array.prototype : Object.prototype) || "toJSON" in value) return false;
-    for (const key of array ? Object.getOwnPropertyNames(value) : Object.keys(value)) {
+    if (!plainContainer(value, array, depth)) return false;
+    for (const key of ownPropertyKeys(value, array)) {
       if (array && !isIndex(key, value.length)) continue;
-      const property = Object.getOwnPropertyDescriptor(value, key);
-      if (!property || !Object.prototype.hasOwnProperty.call(property, "value") || !plainData(property.value, depth + 1)) return false;
+      if (!plainProperty(value, key, depth)) return false;
     }
     return true;
+  }
+  /** @param {SearchResultSnapshot} snapshot @returns {boolean} */
+  function canMeasureRestore(snapshot) {
+    if (Object.getPrototypeOf(snapshot) !== Object.prototype || "toJSON" in snapshot ||
+        Object.getPrototypeOf(Array.prototype) !== Object.prototype) return false;
+    return ![Array.prototype, Object.prototype].some(proto => Object.getOwnPropertyNames(proto).some(key => isIndex(key, 0xffffffff)));
+  }
+  /** @param {PropertyDescriptor | undefined} property @returns {property is PropertyDescriptor} */
+  function hasValueDescriptor(property) {
+    return !!property && Object.prototype.hasOwnProperty.call(property, "value");
+  }
+  /** @param {PropertyDescriptor | undefined} property @returns {property is PropertyDescriptor} */
+  function isPlainPropertyValue(property) {
+    return !!property && Object.prototype.hasOwnProperty.call(property, "value") && plainData(property.value);
+  }
+  /** @param {unknown} results @returns {results is unknown[]} */
+  function isRestoreResults(results) {
+    return Array.isArray(results) && Object.getPrototypeOf(results) === Array.prototype && !("toJSON" in results);
   }
   /** @param {SearchResultSnapshot} snapshot @returns {number | undefined} */
   function measureRestoreSnapshot(snapshot) {
     // Only the coordinator's own snapshot can opt in. Records come from JSON
     // or structured clone, but page validation alone doesn't narrow legacy fields.
     // Keep native whole-snapshot JSON for anything outside plain data.
-    if (Object.getPrototypeOf(snapshot) !== Object.prototype || "toJSON" in snapshot ||
-        Object.getPrototypeOf(Array.prototype) !== Object.prototype ||
-        [Array.prototype, Object.prototype].some(proto => Object.getOwnPropertyNames(proto).some(key => isIndex(key, 0xffffffff)))) return;
+    if (!canMeasureRestore(snapshot)) return;
     /** @type {Record<string, unknown>} */
     const envelope = Object.create(null);
     /** @type {unknown} */
     let results;
     for (const key of Object.keys(snapshot)) {
       const property = Object.getOwnPropertyDescriptor(snapshot, key);
-      if (!property || !Object.prototype.hasOwnProperty.call(property, "value")) return;
+      if (!hasValueDescriptor(property)) return;
       if (key === "results") {
         results = property.value;
         envelope.results = [];
@@ -53,7 +87,7 @@
         envelope[key] = property.value;
       }
     }
-    if (!Array.isArray(results) || Object.getPrototypeOf(results) !== Array.prototype || "toJSON" in results) return;
+    if (!isRestoreResults(results)) return;
     const encoder = new TextEncoder();
     let slots = 0, bytes = 0;
     /** @type {unknown[]} */
@@ -65,7 +99,7 @@
     for (const key of Object.getOwnPropertyNames(results)) {
       if (!isIndex(key, results.length)) continue;
       const property = Object.getOwnPropertyDescriptor(results, key);
-      if (!property || !Object.prototype.hasOwnProperty.call(property, "value") || !plainData(property.value)) return;
+      if (!isPlainPropertyValue(property)) return;
       slots++;
       batch.push(property.value);
       if (batch.length === 100) flush();

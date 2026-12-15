@@ -59,6 +59,28 @@ function yieldReaderAssetLoad(signal) {
   });
 }
 
+/** @param {Response} response */
+function validateReaderAssetResponse(response) {
+  if (!response.ok || !response.body || typeof DecompressionStream === "undefined") throw new Error("READER_ASSETS_UNAVAILABLE");
+}
+
+/** @param {Response} response @returns {number} */
+function compressedReaderAssetLength(response) {
+  return Number(response.headers && response.headers.get && response.headers.get("content-length"));
+}
+
+/** @param {number} compressedLength @returns {boolean} */
+function exceedsCompressedReaderAssetLimit(compressedLength) {
+  return Number.isFinite(compressedLength) && compressedLength > state.compressedLimit;
+}
+
+/** @param {unknown} data @returns {ReaderAssetMap} */
+function readerAssetFiles(data) {
+  const payload = /** @type {{v?: unknown; f?: unknown} | null} */ (data);
+  if (!payload || payload.v !== 1 || !payload.f || typeof payload.f !== "object") throw new Error("READER_ASSETS_UNAVAILABLE");
+  return /** @type {ReaderAssetMap} */ (payload.f);
+}
+
 async function fetchReaderAssetMap(deferDecode = false) {
   var controller = new AbortController();
   var timer = setTimeout(function() { controller.abort(); }, 10000);
@@ -68,13 +90,13 @@ async function fetchReaderAssetMap(deferDecode = false) {
   try {
     var firstViewKey = firstView ? await firstView : null;
     var response = await fetch("/search/data/reader_assets.json.gz", { signal: controller.signal });
-    if (!response.ok || !response.body || typeof DecompressionStream === "undefined") throw new Error("READER_ASSETS_UNAVAILABLE");
-    var compressedLength = Number(response.headers && response.headers.get && response.headers.get("content-length"));
-    if (Number.isFinite(compressedLength) && compressedLength > state.compressedLimit) {
+    validateReaderAssetResponse(response);
+    var compressedLength = compressedReaderAssetLength(response);
+    if (exceedsCompressedReaderAssetLimit(compressedLength)) {
       await Promise.resolve().then(function() { return /** @type {ReadableStream<Uint8Array>} */ (response.body).cancel(); }).catch(function() { return undefined; });
       throw new Error("READER_ASSETS_LIMIT");
     }
-    var compressed = await readBoundedReaderStream(response.body, state.compressedLimit, controller.signal);
+    var compressed = await readBoundedReaderStream(/** @type {ReadableStream<Uint8Array>} */ (response.body), state.compressedLimit, controller.signal);
     if (firstView) await scheduling.waitForReaderAssetFirstPaint(controller.signal, firstViewKey);
     if (controller.signal.aborted) throw new DOMException("Reader assets timed out", "AbortError");
     var expandedStream = /** @type {ReadableStream<Uint8Array<ArrayBuffer>>} */ (new Response(/** @type {Uint8Array<ArrayBuffer>} */ (compressed)).body).pipeThrough(new DecompressionStream("gzip"));
@@ -85,8 +107,7 @@ async function fetchReaderAssetMap(deferDecode = false) {
     var text = new TextDecoder().decode(expanded);
     await yieldReaderAssetLoad(controller.signal);
     var data = JSON.parse(text);
-    if (!data || data.v !== 1 || !data.f || typeof data.f !== "object") throw new Error("READER_ASSETS_UNAVAILABLE");
-    return data.f;
+    return readerAssetFiles(data);
   } finally {
     clearTimeout(timer);
   }

@@ -56,3 +56,27 @@ declare var VoiceOfMLSearchPositions: {
   create(deps: {storage: SearchPositionStorage; cloneResult(record: unknown): unknown;
     metadata(record: unknown): {generation?: string | undefined; total: number} | undefined}): SearchPositionPersistence;
 };
+
+interface SearchPositionControlElements {
+  resultsContainer: HTMLElement; scrollTrack: HTMLElement;
+  returnToPositionBtn: HTMLButtonElement | null; backToTopBtn: HTMLButtonElement;
+  retryPositionBtn: HTMLButtonElement; positionRestoreStatus: HTMLElement | null;
+  currentResultPosition: HTMLInputElement;
+}
+interface SearchPositionControlDependencies {
+  elements: SearchPositionControlElements;
+  getSearchViewKey(): string; getResultScrollTop(): number;
+  getSavedPosition(key: string): SearchPosition | undefined;
+  hasResults(): boolean; isRestoring(): boolean;
+  returnToSavedPosition(): void; backToSearchTop(): void; retryPosition(): void;
+  jumpToSearchResult(value: string): void; updateCurrentResultPosition(): void;
+}
+interface SearchPositionControls {
+  readonly target: SearchPosition | null;
+  setup(): void;
+  getReturnPositionTarget(key?: string): SearchPosition | null;
+  setReturnPositionTarget(position?: SearchPosition | null): void;
+  prepareReturnPosition(key: string, updateControls?: boolean): void;
+  updateSearchPositionControls(): void;
+}
+declare var VoiceOfMLSearchPositionControls: { create(deps: SearchPositionControlDependencies): SearchPositionControls };

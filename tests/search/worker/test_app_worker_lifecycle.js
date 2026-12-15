@@ -115,7 +115,7 @@ function callerHarness() {
     clearUnavailableSearchResults = () => {};
     renderSearchBackendUnavailable = waiting => { backendStates.push(waiting); STATE.isLoading = waiting; };
     ${section('function cancelActiveSearch()', 'function prefetchSearchPages(')}
-    ${section('function doSearch(append,', 'function renderSearchPage(')}
+    ${section('function classifySearchPage(', 'function renderSearchPage(')}
     ${section('  DOM.localModeToggle.addEventListener("change",', '  DOM.sortSelect.addEventListener(')}
     const startSearch = doSearch;
     doSearch = () => { searches++; };

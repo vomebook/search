@@ -18,6 +18,12 @@
       hitokotoState.timer = setTimeout(fetchHitokoto, Math.max(0, 30000 - (Date.now() - hitokotoState.lastAt)));
     }
 
+    /** @param {any} data */
+    function showHitokoto(data) {
+      const text = data.hitokoto || data.text || data.content || data.sentence || "";
+      if (typeof text === "string" && text) typewriter(deps.element(), text);
+    }
+
     async function fetchHitokoto() {
       if (!hitokotoVisible() || hitokotoState.controller) return;
       clearTimeout(hitokotoState.timer);
@@ -30,8 +36,7 @@
         if (!resp.ok) throw new Error("Hitokoto unavailable");
         const data = await resp.json();
         if (hitokotoState.controller !== controller || !hitokotoVisible() || controller.signal.aborted) return;
-        const text = data.hitokoto || data.text || data.content || data.sentence || "";
-        if (typeof text === "string" && text) typewriter(deps.element(), text);
+        showHitokoto(data);
       } catch (_) {
         // Keep the current quotation on transient failures.
       } finally {

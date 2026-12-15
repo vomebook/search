@@ -46,7 +46,11 @@ async function renderRepoList(routeId) {
       if (Array.isArray(freshRepos) && freshRepos.length) repos = freshRepos;
     }
   }
-  if (!matchesRoute(routeId, deps.readView().routeId)) return;
+  if (matchesRoute(routeId, deps.readView().routeId)) showRepoListing(repos);
+}
+
+/** @param {ReturnType<typeof deps.readView>["repos"]} repos */
+function showRepoListing(repos) {
   if (!Array.isArray(repos) || repos.length === 0) {
     deps.scroll.activate("global");
     deps.view.message('<div class="sidebar-loading">暂无仓库</div>');
@@ -75,6 +79,18 @@ function retryBrowser(list, path, routeId) {
   }, 1200);
 }
 
+/** @param {string} currentRepo @param {string} path */
+function raceBrowserContents(currentRepo, path) {
+  const local = deps.ensureLocal(false, true)
+    .then(ok => ok ? deps.localContents(currentRepo, path) : null).catch(() => null);
+  const {apiAvailable, repo} = deps.readView();
+  const remote = apiAvailable ? deps.fetchContents(repo, path) : Promise.resolve(null);
+  return Promise.race([
+    local.then(result => ({ result, fallback: remote })),
+    remote.then(result => ({ result, fallback: local }))
+  ]);
+}
+
 /** @param {string} path @param {number} [routeId] */
 async function renderBrowser(path, routeId) {
   const view = deps.readView();
@@ -100,50 +116,57 @@ async function renderBrowser(path, routeId) {
       data = displayedData = initial;
     }
   }
-  if (!data) {
-    // The local cache can fill while the initial listing is pending.
-    const active = deps.readView();
-    data = deps.cache.get(browserKey(active.repoFull, path));
-    if (!data && path && active.useLocalMode && !active.dataLoaded) {
-      const local = deps.ensureLocal(false, true)
-        .then(ok => ok ? deps.localContents(currentRepo, path) : null).catch(() => null);
-      const {apiAvailable, repo} = deps.readView();
-      const remote = apiAvailable ? deps.fetchContents(repo, path) : Promise.resolve(null);
-      const first = await Promise.race([
-        local.then(result => ({ result, fallback: remote })),
-        remote.then(result => ({ result, fallback: local }))
-      ]);
-      data = first.result || await first.fallback;
-      if (!isCurrentLocal()) return;
+  return completeBrowserListing(data);
+
+  /** @param {VoiceOfMLSidebarEntries | null | undefined} contents */
+  async function completeBrowserListing(contents) {
+    if (!contents) {
+      // The local cache can fill while the initial listing is pending.
+      const active = deps.readView();
+      contents = deps.cache.get(browserKey(active.repoFull, path));
+      if (!contents && path && active.useLocalMode && !active.dataLoaded) {
+        const first = await raceBrowserContents(currentRepo, path);
+        contents = first.result || await first.fallback;
+        if (!isCurrentLocal()) return;
+      }
     }
+    if (contents) publishListing(contents);
+    else await tryRemainingSources();
   }
-  if (!data) {
+
+  async function tryRemainingSources() {
+    let contents;
     const {apiAvailable, repo} = deps.readView();
     if (apiAvailable) {
       try {
-        data = await deps.fetchContents(repo, path);
+        contents = await deps.fetchContents(repo, path);
         if (readBrowserRoute(path, routeId)?.repo !== repo) return;
       } catch (e) {}
     }
-  }
-  if (!data) {
-    const {dataLoaded, repoFull} = deps.readView();
-    if (dataLoaded) {
-      try {
-        data = await deps.localContents(repoFull, path);
-        if (!isCurrentLocal()) return;
-      } catch (e) {}
+    if (!contents) {
+      const {dataLoaded, repoFull} = deps.readView();
+      if (dataLoaded) {
+        try {
+          contents = await deps.localContents(repoFull, path);
+          if (!isCurrentLocal()) return;
+        } catch (e) {}
+      }
     }
+    publishListing(contents);
   }
-  if (!data || (!data.folders && !data.files)) {
-    if (!displayedData) retryBrowser(list, path, routeId);
-    return;
-  }
-  sidebarRetryCounts.delete(browserKey(deps.readView().repo, path));
-  // The accepted initial root listing was already mounted above.
-  if (data !== displayedData) {
-    deps.view.items(list, data, currentRepo, path);
-    displayedData = data;
+
+  /** @param {VoiceOfMLSidebarEntries | null | undefined} contents */
+  function publishListing(contents) {
+    if (!contents || (!contents.folders && !contents.files)) {
+      if (!displayedData) retryBrowser(list, path, routeId);
+      return;
+    }
+    sidebarRetryCounts.delete(browserKey(deps.readView().repo, path));
+    // The accepted initial root listing was already mounted above.
+    if (contents !== displayedData) {
+      deps.view.items(list, contents, currentRepo, path);
+      displayedData = contents;
+    }
   }
 }
     return { render: renderSidebar, repos: renderRepoList, browse: renderBrowser, resetRetries: () => sidebarRetryCounts.clear() };

@@ -16,12 +16,20 @@ const digest = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const MAX_V3_BYTES = 8 * 1024 * 1024;
 const catalogPath = generation => `reader-index/v3/generations/${generation}/catalog.json`;
 
+function hasValidPointerHeader(pointer, generation) {
+  return pointer?.version === 1 && pointer?.kind === "reader-reading-pointer" && sha(generation);
+}
+
+function hasValidCatalogRef(ref, generation) {
+  return ref?.bucket === "vomebook/reader-assets-v2" && ref.role === "runtime" &&
+    ref.path === catalogPath(generation) && Number.isSafeInteger(ref.bytes) &&
+    ref.bytes >= 1 && ref.bytes <= MAX_V3_BYTES && sha(ref.sha256);
+}
+
 function validatePointer(pointer) {
   const ref = pointer?.catalog, generation = pointer?.generation;
-  if (pointer?.version !== 1 || pointer?.kind !== "reader-reading-pointer" || !sha(generation) ||
-      ref?.bucket !== "vomebook/reader-assets-v2" || ref.role !== "runtime" ||
-      ref.path !== catalogPath(generation) || !Number.isSafeInteger(ref.bytes) ||
-      ref.bytes < 1 || ref.bytes > MAX_V3_BYTES || !sha(ref.sha256)) throw Error("invalid v3 pointer/catalog reference");
+  if (!hasValidPointerHeader(pointer, generation) || !hasValidCatalogRef(ref, generation))
+    throw Error("invalid v3 pointer/catalog reference");
   return ref;
 }
 
@@ -32,6 +40,12 @@ function validateCatalog(pointer, bytes) {
   if (catalog?.version !== 3 || catalog.kind !== "reader-reading-catalog" || catalog.generation !== pointer.generation ||
       !catalog.files || typeof catalog.files !== "object" || Array.isArray(catalog.files)) throw Error("invalid v3 catalog");
   return catalog;
+}
+
+function hasInvalidReadingEntry(key, entry, resource, source) {
+  return !key || !sha(source) || !sha(entry.reading_generation) || resource?.bucket !== "vomebook/pdf-pages-v2" ||
+    resource.role !== "runtime" || !sha(resource.sha256) || !Number.isSafeInteger(resource.bytes) || resource.bytes < 1 ||
+    !new RegExp(`^objects/${source.slice(0, 2)}/${source}/[0-9a-f]{16}/reading-manifest\\.json$`).test(resource.path);
 }
 
 export function projectV3(base, pointer, bytes, packedBase) {
@@ -47,10 +61,7 @@ export function projectV3(base, pointer, bytes, packedBase) {
   const files = { ...base.f };
   for (const [key, entry] of Object.entries(catalog.files)) {
     const resource = entry?.resource, source = entry?.source_sha256;
-    if (!key || !sha(source) || !sha(entry.reading_generation) || resource?.bucket !== "vomebook/pdf-pages-v2" ||
-        resource.role !== "runtime" || !sha(resource.sha256) || !Number.isSafeInteger(resource.bytes) || resource.bytes < 1 ||
-        !new RegExp(`^objects/${source.slice(0, 2)}/${source}/[0-9a-f]{16}/reading-manifest\\.json$`).test(resource.path))
-      throw Error("invalid v3 reading entry");
+    if (hasInvalidReadingEntry(key, entry, resource, source)) throw Error("invalid v3 reading entry");
     files[key] = { s: 2, m: "p", p: resource.path, b: resource.bucket };
   }
   return { ...base, f: files, v3: { generation, catalog_sha256: ref.sha256, files: Object.keys(catalog.files).length } };
@@ -64,11 +75,8 @@ function validateBaseRef(ref) {
   return ref;
 }
 
-async function readV3(relativePath, signal, { limit = MAX_V3_BYTES, missing = false } = {}) {
-  const response = await fetch(V3_BASE + relativePath, { signal, cache: "no-store" });
-  if (missing && response.status === 404) { await response.body?.cancel(); return null; }
-  if (!response.ok || !response.body) throw Error(`v3 metadata HTTP ${response.status}`);
-  const reader = response.body.getReader(), chunks = [];
+async function readV3Body(body, limit) {
+  const reader = body.getReader(), chunks = [];
   let size = 0;
   try {
     while (true) {
@@ -81,6 +89,13 @@ async function readV3(relativePath, signal, { limit = MAX_V3_BYTES, missing = fa
     return Buffer.concat(chunks, size);
   } catch (error) { await reader.cancel().catch(() => {}); throw error; }
   finally { reader.releaseLock(); }
+}
+
+async function readV3(relativePath, signal, { limit = MAX_V3_BYTES, missing = false } = {}) {
+  const response = await fetch(V3_BASE + relativePath, { signal, cache: "no-store" });
+  if (missing && response.status === 404) { await response.body?.cancel(); return null; }
+  if (!response.ok || !response.body) throw Error(`v3 metadata HTTP ${response.status}`);
+  return readV3Body(response.body, limit);
 }
 
 function validateExpected({ generation, catalog_sha256 }) {

@@ -39,11 +39,49 @@ const vCardLabels = new Map([
   ["TEL", "电话"], ["EMAIL", "电子邮箱"], ["ADR", "地址"], ["URL", "网址"], ["NOTE", "备注"]
 ]);
 
-/** @param {string} text */
-function formatVCard(text) {
-  // Summarize one vCard 3.0 or 4.0. This is not a contact import or validator.
-  const lines = text.replace(/\r?\n[ \t]/g, "").replace(/\r?\n$/, "").split(/\r?\n/);
-  if (lines[0]?.toUpperCase() !== "BEGIN:VCARD" || lines.at(-1)?.toUpperCase() !== "END:VCARD") return null;
+/** @param {string} raw @param {string} key */
+function decodeVCardValue(raw, key) {
+  const structured = key === "ORG" || key === "ADR" || key === "N";
+  const components = [];
+  let start = 0, component = "";
+  // Consume escapes before delimiters so an escaped semicolon remains text.
+  for (const match of raw.matchAll(/\\([\\;,nN])|;/g)) {
+    component += raw.slice(start, match.index);
+    start = match.index + match[0].length;
+    const escape = match[1];
+    if (escape) component += /^[nN]$/.test(escape) ? "\n" : escape;
+    else if (structured) { components.push(component); component = ""; }
+    else component += ";";
+  }
+  components.push(component + raw.slice(start));
+  return components.filter(part => part.trim()).join(" · ");
+}
+
+/** @param {string} line */
+function readVCardField(line) {
+  // null rejects the card; undefined skips an unrecognized or empty field.
+  // Parameters (including lists of quoted values) are metadata only.
+  // Never interpret a URI, attachment or transfer encoding.
+  const [, property, parameters, raw] = /^(?:[\da-z-]+\.)?([\da-z-]+)((?:;[\da-z-]+=(?:"[^"\r\n]*"|[^;:,"\r\n]*)(?:,(?:"[^"\r\n]*"|[^;:,"\r\n]*))*)*):([^\r\n]*)$/i.exec(line) || [];
+  if (!property || raw === undefined) return null;
+  const key = property.toUpperCase();
+  if (key === "BEGIN" || key === "END" || key === "VERSION") return null;
+  const label = vCardLabels.get(key);
+  if (!label) return undefined;
+  if (parameters && /;(?:encoding|charset)=/i.test(parameters.replace(/"[^"]*"/g, ""))) return null;
+  const value = decodeVCardValue(raw, key);
+  return value.trim() ? { key, text: `${label}：${value}` } : undefined;
+}
+
+/** @param {{key: string; text: string}[]} fields @param {string} version */
+function summarizeVCardFields(fields, version) {
+  const hasFullName = fields.some(field => field.key === "FN");
+  if (!version || (!hasFullName && (version === "4.0" || !fields.some(field => field.key === "N")))) return null;
+  return fields.filter(field => !hasFullName || field.key !== "N").map(field => field.text).join("\n");
+}
+
+/** @param {string[]} lines */
+function readVCardLines(lines) {
   let version = "";
   const fields = [];
   for (let index = 1; index < lines.length - 1; index++) {
@@ -55,34 +93,19 @@ function formatVCard(text) {
       version = versionValue;
       continue;
     }
-    // Parameters (including lists of quoted values) are metadata only.
-    // Never interpret a URI, attachment or transfer encoding.
-    const [, property, parameters, raw] = /^(?:[\da-z-]+\.)?([\da-z-]+)((?:;[\da-z-]+=(?:"[^"\r\n]*"|[^;:,"\r\n]*)(?:,(?:"[^"\r\n]*"|[^;:,"\r\n]*))*)*):([^\r\n]*)$/i.exec(line) || [];
-    if (!property || raw === undefined) return null;
-    const key = property.toUpperCase();
-    if (key === "BEGIN" || key === "END" || key === "VERSION") return null;
-    const label = vCardLabels.get(key);
-    if (!label) continue;
-    if (parameters && /;(?:encoding|charset)=/i.test(parameters.replace(/"[^"]*"/g, ""))) return null;
-    const structured = key === "ORG" || key === "ADR" || key === "N";
-    const components = [];
-    let start = 0, component = "";
-    // Consume escapes before delimiters so an escaped semicolon remains text.
-    for (const match of raw.matchAll(/\\([\\;,nN])|;/g)) {
-      component += raw.slice(start, match.index);
-      start = match.index + match[0].length;
-      const escape = match[1];
-      if (escape) component += /^[nN]$/.test(escape) ? "\n" : escape;
-      else if (structured) { components.push(component); component = ""; }
-      else component += ";";
-    }
-    components.push(component + raw.slice(start));
-    const value = components.filter(part => part.trim()).join(" · ");
-    if (value.trim()) fields.push({ key, text: `${label}：${value}` });
+    const field = readVCardField(line);
+    if (field === null) return null;
+    if (field) fields.push(field);
   }
-  const hasFullName = fields.some(field => field.key === "FN");
-  if (!version || (!hasFullName && (version === "4.0" || !fields.some(field => field.key === "N")))) return null;
-  return fields.filter(field => !hasFullName || field.key !== "N").map(field => field.text).join("\n");
+  return summarizeVCardFields(fields, version);
+}
+
+/** @param {string} text */
+function formatVCard(text) {
+  // Summarize one vCard 3.0 or 4.0. This is not a contact import or validator.
+  const lines = text.replace(/\r?\n[ \t]/g, "").replace(/\r?\n$/, "").split(/\r?\n/);
+  if (lines[0]?.toUpperCase() !== "BEGIN:VCARD" || lines.at(-1)?.toUpperCase() !== "END:VCARD") return null;
+  return readVCardLines(lines);
 }
 
 // Apply layout only to bounded TXT documents, after decoding and before restoring
@@ -151,6 +174,13 @@ function createTxtOutline() {
   };
 }
 
+/** @param {number} total @param {number} padded @param {number} prose */
+function hasProsePadding(total, padded, prose) {
+  // A few indented lines are not a padding convention. Require recurring long
+  // indents and sentence-like prose; keep meaningful whitespace in code/tables.
+  return total >= 8 && padded * 4 >= total * 3 && prose >= 3;
+}
+
 /** @param {string} text */
 function planTextLayout(text) {
   /** @type {TextLayoutEdit[]} */
@@ -181,10 +211,7 @@ function planTextLayout(text) {
     }
     if (indents.length + gaps.length > TXT_LAYOUT_EDITS) return [];
   }
-  // A few indented lines are not a padding convention. Require recurring long
-  // indents and sentence-like prose; keep meaningful whitespace in code/tables.
-  const compact = total >= 8 && padded * 4 >= total * 3 && prose >= 3;
-  return [...(compact ? indents : []), ...gaps];
+  return [...(hasProsePadding(total, padded, prose) ? indents : []), ...gaps];
 }
 
 /** @param {TextBlock[]} blocks @param {TextLayoutEdit[]} edits @param {boolean} emphasize */
@@ -192,36 +219,40 @@ function typesetPlainText(blocks, edits, emphasize) {
   edits.sort((a, b) => a.start - b.start);
   /** @type {{label: string; depth: number; target: HTMLElement; activate(): void}[]} */
   const toc = [];
+  /** @param {HTMLElement} block @param {number} from @param {number} to @param {number} editIndex */
+  function typesetBlock(block, from, to, editIndex) {
+    const text = block.textContent ?? "";
+    /** @type {Node[]} */
+    const nodes = [];
+    let cursor = from;
+    for (let edit; (edit = edits[editIndex]) && edit.start < to;) {
+      const begin = Math.max(from, edit.start), end = Math.min(to, edit.end);
+      if (cursor < begin) nodes.push(document.createTextNode(text.slice(cursor - from, begin - from)));
+      const span = document.createElement("span");
+      span.className = edit.heading
+        ? emphasize ? "reader-text-chapter-title" : "reader-text-chapter-anchor"
+        : "reader-text-padding";
+      span.textContent = text.slice(begin - from, end - from);
+      nodes.push(span);
+      if (edit.heading && edit.start >= from) {
+        toc.push({ label: edit.heading, depth: edit.depth ?? 0, target: span,
+          activate: () => span.scrollIntoView({ block: "start" }) });
+      }
+      cursor = end;
+      if (edit.end > to) break;
+      editIndex++;
+    }
+    if (cursor < to) nodes.push(document.createTextNode(text.slice(cursor - from)));
+    block.replaceChildren(...nodes);
+    return editIndex;
+  }
+
   let from = 0, editIndex = 0;
   for (const {element: block, length} of blocks) {
     const next = edits[editIndex];
     if (!next) break;
     const to = from + length;
-    if (next.start < to) {
-      const text = block.textContent ?? "";
-      /** @type {Node[]} */
-      const nodes = [];
-      let cursor = from;
-      for (let edit; (edit = edits[editIndex]) && edit.start < to;) {
-        const begin = Math.max(from, edit.start), end = Math.min(to, edit.end);
-        if (cursor < begin) nodes.push(document.createTextNode(text.slice(cursor - from, begin - from)));
-        const span = document.createElement("span");
-        span.className = edit.heading
-          ? emphasize ? "reader-text-chapter-title" : "reader-text-chapter-anchor"
-          : "reader-text-padding";
-        span.textContent = text.slice(begin - from, end - from);
-        nodes.push(span);
-        if (edit.heading && edit.start >= from) {
-          toc.push({ label: edit.heading, depth: edit.depth ?? 0, target: span,
-            activate: () => span.scrollIntoView({ block: "start" }) });
-        }
-        cursor = end;
-        if (edit.end > to) break;
-        editIndex++;
-      }
-      if (cursor < to) nodes.push(document.createTextNode(text.slice(cursor - from)));
-      block.replaceChildren(...nodes);
-    }
+    if (next.start < to) editIndex = typesetBlock(block, from, to, editIndex);
     from = to;
   }
   return toc;
@@ -238,6 +269,67 @@ function nonNullAsciiPrefix(bytes, limit) {
   return end;
 }
 
+const TEXT_ENCODING_SAMPLE_BYTES = 65540;
+
+/** @param {Uint8Array} bytes @param {number} start */
+function skipAscii(bytes, start) {
+  while (start < bytes.length && (/** @type {number} */ (bytes[start])) < 128) start++;
+  return start;
+}
+
+/** @param {Uint8Array} bytes */
+function bufferedSampleStart(bytes) {
+  const limit = TEXT_ENCODING_SAMPLE_BYTES;
+  if (bytes.length >= limit && nonNullAsciiPrefix(bytes, limit) === limit) return skipAscii(bytes, limit);
+  return 0;
+}
+
+/** @param {Uint8Array | number[]} bytes */
+function bomEncoding(bytes) {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  return undefined;
+}
+
+/** @param {Uint8Array} bytes */
+function nulEncoding(bytes) {
+  const firstNull = bytes.indexOf(0);
+  if (firstNull === -1) return undefined;
+  let evenNulls = 0, oddNulls = 0;
+  for (let index = firstNull; index < bytes.length; index++) {
+    if (!bytes[index]) {
+      if (index % 2 === 0) evenNulls++;
+      else oddNulls++;
+    }
+  }
+  if (oddNulls > bytes.length / 8 && oddNulls > evenNulls * 4) return "utf-16le";
+  if (evenNulls > bytes.length / 8 && evenNulls > oddNulls * 4) return "utf-16be";
+  return undefined;
+}
+
+/** @param {string} text @param {number} offset @param {number} blockLength */
+function textBlockEnd(text, offset, blockLength) {
+  let end = Math.min(text.length, offset + 32768 - blockLength);
+  if (end < text.length) {
+    // An unbroken chunk must not rescan the already appended prefix.
+    const newline = text.slice(offset, end).lastIndexOf("\n");
+    if (newline >= 0) end = offset + newline + 1;
+    const previous = text.charCodeAt(end - 1), next = text.charCodeAt(end);
+    if ((previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) ||
+        (previous === 13 && next === 10)) end--;
+  }
+  return end;
+}
+
+/** @param {HTMLElement} block @param {string} text @param {number} offset @param {number} end */
+function appendBlockText(block, text, offset, end) {
+  const tail = block.lastChild, part = text.slice(offset, end);
+  if (tail?.nodeType === Node.TEXT_NODE) (/** @type {Text} */ (tail)).appendData(part);
+  else block.appendChild(document.createTextNode(part));
+  return part;
+}
+
 /** @param {ReaderTextContext} readerContext */
 export function createReaderTextFormat(readerContext) {
   /** @param {Response} response */
@@ -252,6 +344,13 @@ export function createReaderTextFormat(readerContext) {
     pre.className = "reader-text";
     if (!vCard) readerContext.content.appendChild(pre);
     let /** @type {HTMLPreElement | null} */ block = null, blockLength = 0;
+    const createBlock = () => {
+      const element = document.createElement("pre");
+      element.className = "reader-text-block";
+      pre.appendChild(element);
+      if (outline) blocks.push({ element, length: 0 });
+      return element;
+    };
     /** @param {string} value @param {string} [encoding] */
     const appendDecoded = async (value, encoding = "utf-8") => {
       // Unicode can contain a literal replacement character. Keep legacy
@@ -259,25 +358,10 @@ export function createReaderTextFormat(readerContext) {
       const text = encoding.startsWith("utf-") ? value : value.replace(/\ufffd/g, "");
       let offset = 0, deadline = performance.now() + 8;
       while (offset < text.length) {
-        if (!block) {
-          block = document.createElement("pre");
-          block.className = "reader-text-block";
-          pre.appendChild(block);
-          if (outline) blocks.push({ element: block, length: 0 });
-        }
-        let end = Math.min(text.length, offset + 32768 - blockLength);
-        if (end < text.length) {
-          // An unbroken chunk must not rescan the already appended prefix.
-          const newline = text.slice(offset, end).lastIndexOf("\n");
-          if (newline >= 0) end = offset + newline + 1;
-          const previous = text.charCodeAt(end - 1), next = text.charCodeAt(end);
-          if ((previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) ||
-              (previous === 13 && next === 10)) end--;
-        }
+        if (!block) block = createBlock();
+        const end = textBlockEnd(text, offset, blockLength);
         if (end === offset) { block = null; blockLength = 0; continue; }
-        const tail = block.lastChild, part = text.slice(offset, end);
-        if (tail?.nodeType === Node.TEXT_NODE) (/** @type {Text} */ (tail)).appendData(part);
-        else block.appendChild(document.createTextNode(part));
+        const part = appendBlockText(block, text, offset, end);
         if (!vCard) readerContext.markReaderContentReady();
         blockLength += part.length;
         if (outline) {
@@ -333,7 +417,7 @@ export function createReaderTextFormat(readerContext) {
       readerContext.markReaderContentReady();
     };
     const documentLimit = VoiceOfMLReaderSecurity.LIMITS.documentBytes;
-    const limit = vCard ? Math.min(documentLimit, VCARD_PREVIEW_BYTES) : documentLimit, sampleLimit = 65540;
+    const limit = vCard ? Math.min(documentLimit, VCARD_PREVIEW_BYTES) : documentLimit;
     try { VoiceOfMLReaderSecurity.assertResponseSize(response, limit); }
     catch (reason) {
       if (vCard) void response.body?.cancel().catch(() => {});
@@ -345,29 +429,32 @@ export function createReaderTextFormat(readerContext) {
         throw Object.assign(new Error("READER_RESOURCE_LIMIT"), { code: "READER_RESOURCE_LIMIT" });
       }
       readerContext.assertReaderActive();
-      let start = 0;
-      if (bytes.length >= sampleLimit && nonNullAsciiPrefix(bytes, sampleLimit) === sampleLimit) {
-        start = sampleLimit;
-        while (start < bytes.length && (/** @type {number} */ (bytes[start])) < 128) start++;
-      }
-      const decoder = new TextDecoder(readerContext.detectTextEncoding(bytes.subarray(start, start + sampleLimit),
-        readerContext.documentState.title, start === 0));
+      const start = bufferedSampleStart(bytes);
+      const decoder = new TextDecoder(readerContext.detectTextEncoding(
+        bytes.subarray(start, start + TEXT_ENCODING_SAMPLE_BYTES), readerContext.documentState.title, start === 0));
       await appendDecoded(decoder.decode(bytes), decoder.encoding);
       await finishText(bytes.byteLength);
       return;
     }
-    const reader = response.body.getReader(),
-      /** @type {Uint8Array[]} */ sampleChunks = [],
+    return renderTextStream(response.body.getReader(), { pre, vCard, limit, appendDecoded, resetText, finishText });
+  }
+
+  /**
+   * @param {ReadableStreamDefaultReader<Uint8Array>} reader
+   * @param {{pre: HTMLElement; vCard: boolean; limit: number;
+   *   appendDecoded(value: string, encoding?: string): Promise<void>;
+   *   resetText(): void; finishText(length: number): Promise<void>}} target
+   */
+  async function renderTextStream(reader, { pre, vCard, limit, appendDecoded, resetText, finishText }) {
+    const /** @type {Uint8Array[]} */ sampleChunks = [],
       /** @type {number[]} */ signature = [],
       previewDecoder = new TextDecoder("utf-8");
     const untrack = readerContext.trackReaderResource(() => {
       reader.cancel(readerContext.readerAbortError()).catch(() => {});
     });
-    let length = 0,
-      sampleLength = 0,
+    let sampleLength = 0,
       committedAscii = false,
       displayedSampleSize = 0,
-      /** @type {TextDecoder | null} */ decoder = null,
       previewLeadingAscii = true,
       /** @type {TextDecoder | null} */ utf8Preview = new TextDecoder("utf-8", { fatal: true }),
       previewText = "";
@@ -409,7 +496,7 @@ export function createReaderTextFormat(readerContext) {
       }
       const encoding = readerContext.detectTextEncoding(sample, readerContext.documentState.title, !committedAscii);
       // Do not strip an internal UTF-8 BOM after an ASCII preface.
-      decoder = new TextDecoder(encoding, { ignoreBOM: committedAscii });
+      const decoder = new TextDecoder(encoding, { ignoreBOM: committedAscii });
       clearUtf8Preview();
       if (decoder.encoding.startsWith("utf-16") && displayedSampleSize) {
         // A late NUL pattern can choose UTF-16 even after the ASCII preview
@@ -419,8 +506,84 @@ export function createReaderTextFormat(readerContext) {
       }
       await appendDecoded(decoder.decode(sample.subarray(displayedSampleSize), { stream: true }), decoder.encoding);
       sampleChunks.length = 0;
+      return decoder;
     };
+    /** @param {Uint8Array} value */
+    function rememberSample(value) {
+      sampleChunks.push(value);
+      sampleLength += value.byteLength;
+      for (let i = 0; i < value.byteLength && signature.length < 3; i++) signature.push(/** @type {number} */ (value[i]));
+    }
+    /** @param {Uint8Array} value */
+    function previewAsciiPrefix(value) {
+      if (!previewLeadingAscii) return undefined;
+      const asciiLength = nonNullAsciiPrefix(value, value.length);
+      previewLeadingAscii = asciiLength === value.length;
+      // While previewing, every earlier sample byte was non-NUL ASCII.
+      const prefixLength = sampleLength - value.length + asciiLength;
+      if (value[asciiLength] === 0) {
+        // A split UTF-16 prefix must not leave an ASCII preview behind.
+        resetText();
+        displayedSampleSize = 0;
+      } else if (asciiLength && prefixLength >= 4) {
+        return appendAsciiPreview(value, asciiLength, prefixLength);
+      }
+      return undefined;
+    }
+    /** @param {Uint8Array} value @param {number} asciiLength @param {number} prefixLength */
+    async function appendAsciiPreview(value, asciiLength, prefixLength) {
+      // Replay only the small chunks held back by the four-byte threshold.
+      // After that, preview just the new chunk's prefix.
+      if (!displayedSampleSize) {
+        for (let i = 0; i < sampleChunks.length - 1; i++)
+          await appendDecoded(previewDecoder.decode(sampleChunks[i]));
+      }
+      await appendDecoded(previewDecoder.decode(value.subarray(0, asciiLength)));
+      displayedSampleSize = prefixLength;
+    }
+    // Process bytes until the sample selects a decoder; include any tail of
+    // this chunk in the same decode stream before reading another packet.
+    /** @param {Uint8Array} chunk */
+    async function sampleChunk(chunk) {
+      for (let pending = chunk; pending.length;) {
+        // Pure ASCII cannot distinguish UTF-8 from a legacy code page.
+        // Render it as it arrives and start a fresh bounded sample at the
+        // first high byte, regardless of where the response is split.
+        if (committedAscii && sampleLength === 0) {
+          const skip = skipAscii(pending, 0);
+          if (skip) await appendDecoded(previewDecoder.decode(pending.subarray(0, skip)));
+          if (skip === pending.length) break;
+          pending = pending.subarray(skip);
+        }
+        const take = Math.min(pending.length, TEXT_ENCODING_SAMPLE_BYTES - sampleLength);
+        const value = take === pending.length ? pending : pending.subarray(0, take);
+        pending = pending.subarray(take);
+        rememberSample(value);
+        // A BOM determines the decoder without waiting for the heuristic
+        // sample. Retain streaming decoder state across split code units.
+        if (!bomEncoding(signature)) {
+          const preview = previewAsciiPrefix(value);
+          if (preview) await preview;
+          if (sampleLength < TEXT_ENCODING_SAMPLE_BYTES) { showUtf8Preview(value); continue; }
+          if (previewLeadingAscii) {
+            committedAscii = true;
+            previewLeadingAscii = false;
+            sampleChunks.length = 0;
+            sampleLength = displayedSampleSize = 0;
+            clearUtf8Preview();
+            continue;
+          }
+        }
+        const decoder = await startDecoder();
+        if (pending.length) await appendDecoded(decoder.decode(pending, { stream: true }), decoder.encoding);
+        return decoder;
+      }
+      return undefined;
+    }
     try {
+      let length = 0;
+      /** @type {TextDecoder | undefined} */
+      let decoder;
       while (true) {
         const { value, done } = await readerContext.awaitReader(reader.read());
         readerContext.assertReaderActive();
@@ -430,72 +593,12 @@ export function createReaderTextFormat(readerContext) {
         if (length > limit) {
           throw Object.assign(new Error("READER_RESOURCE_LIMIT"), { code: "READER_RESOURCE_LIMIT" });
         }
-        for (let pending = value; pending.length;) {
-          if (decoder) {
-            const active = /** @type {TextDecoder} */ (/** @type {unknown} */ (decoder));
-            await appendDecoded(active.decode(pending, { stream: true }), active.encoding);
-            break;
-          }
-          // Pure ASCII cannot distinguish UTF-8 from a legacy code page.
-          // Render it as it arrives and start a fresh bounded sample at the
-          // first high byte, regardless of where the response is split.
-          if (committedAscii && sampleLength === 0) {
-            let skip = 0;
-            while (skip < pending.length && (/** @type {number} */ (pending[skip])) < 128) skip++;
-            if (skip) await appendDecoded(previewDecoder.decode(pending.subarray(0, skip)));
-            if (skip === pending.length) break;
-            pending = pending.subarray(skip);
-          }
-          const take = Math.min(pending.length, sampleLimit - sampleLength);
-          const value = take === pending.length ? pending : pending.subarray(0, take);
-          pending = pending.subarray(take);
-          sampleChunks.push(value);
-          sampleLength += value.byteLength;
-          for (let i = 0; i < value.byteLength && signature.length < 3; i++) signature.push(/** @type {number} */ (value[i]));
-          // A BOM determines the decoder without waiting for the heuristic
-          // sample. Retain streaming decoder state across split code units.
-          if ((signature[0] === 0xef && signature[1] === 0xbb && signature[2] === 0xbf) ||
-              (signature[0] === 0xff && signature[1] === 0xfe) ||
-              (signature[0] === 0xfe && signature[1] === 0xff)) {
-            await startDecoder();
-            continue;
-          }
-          if (previewLeadingAscii) {
-            const asciiLength = nonNullAsciiPrefix(value, value.length);
-            previewLeadingAscii = asciiLength === value.length;
-            // While previewing, every earlier sample byte was non-NUL ASCII.
-            const prefixLength = sampleLength - value.length + asciiLength;
-            if (value[asciiLength] === 0) {
-              // A split UTF-16 prefix must not leave an ASCII preview behind.
-              resetText();
-              displayedSampleSize = 0;
-            } else if (asciiLength && prefixLength >= 4) {
-              // Replay only the small chunks held back by the four-byte
-              // threshold. After that, preview just the new chunk's prefix.
-              if (!displayedSampleSize) {
-                for (let i = 0; i < sampleChunks.length - 1; i++)
-                  await appendDecoded(previewDecoder.decode(sampleChunks[i]));
-              }
-              await appendDecoded(previewDecoder.decode(value.subarray(0, asciiLength)));
-              displayedSampleSize = prefixLength;
-            }
-          }
-          if (sampleLength < sampleLimit) { showUtf8Preview(value); continue; }
-          if (previewLeadingAscii) {
-            committedAscii = true;
-            previewLeadingAscii = false;
-            sampleChunks.length = 0;
-            sampleLength = displayedSampleSize = 0;
-            clearUtf8Preview();
-            continue;
-          }
-          await startDecoder();
-        }
+        if (decoder) await appendDecoded(decoder.decode(value, { stream: true }), decoder.encoding);
+        else decoder = await sampleChunk(value);
       }
-      // If no decoder was selected during streaming, successful completion of
-      // startDecoder assigns one even for an empty sample. A failure is caught.
-      if (!decoder) await startDecoder();
-      await appendDecoded((/** @type {TextDecoder} */ (/** @type {unknown} */ (decoder))).decode(), (/** @type {TextDecoder} */ (/** @type {unknown} */ (decoder))).encoding);
+      // A successful start always returns a decoder, even for an empty sample.
+      decoder ??= await startDecoder();
+      await appendDecoded(decoder.decode(), decoder.encoding);
       await finishText(length);
     } catch (reason) {
       clearUtf8Preview();
@@ -539,23 +642,10 @@ export function createReaderTextFormat(readerContext) {
 
   /** @param {Uint8Array} bytes @param {string} [hint] @param {boolean} [leading] */
   function detectTextEncoding(bytes, hint = "", leading = true) {
-    if (leading) {
-      if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
-      if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
-      if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
-    }
     // A late sample cannot reinterpret the committed ASCII prefix as UTF-16.
-    const firstNull = leading ? bytes.indexOf(0) : -1;
-    if (firstNull !== -1) {
-      let evenNulls = 0, oddNulls = 0;
-      for (let index = firstNull; index < bytes.length; index++) {
-        if (!bytes[index]) {
-          if (index % 2 === 0) evenNulls++;
-          else oddNulls++;
-        }
-      }
-      if (oddNulls > bytes.length / 8 && oddNulls > evenNulls * 4) return "utf-16le";
-      if (evenNulls > bytes.length / 8 && evenNulls > oddNulls * 4) return "utf-16be";
+    if (leading) {
+      const encoding = bomEncoding(bytes) ?? nulEncoding(bytes);
+      if (encoding) return encoding;
     }
     try {
       new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: true });

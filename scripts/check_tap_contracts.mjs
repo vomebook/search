@@ -1,23 +1,44 @@
 // Shared TAP contract checks for coverage gates; percentages stay gate-owned.
 
-/** Verify a complete flat Node TAP report, independently of a fixed test count.
- * @param {string} text */
-export function hasCompleteFlatTapReport(text) {
-  const lines = text.split(/\r?\n/);
-  const headers = lines.filter(line => /^(?:# )?TAP version\b/.test(line));
-  if (lines[0] !== "TAP version 13" || headers.length !== 1) return false;
-  const summary = lines.filter(line => /^(?:# )?1\.\.|^# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/.test(line));
+const TAP_HEADER = /^(?:# )?TAP version\b/;
+const TAP_SUMMARY = /^(?:# )?1\.\.|^# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/;
+const TAP_RESULT = /^\s*(?:not ok|ok)\b/;
+
+/** @param {string[]} lines @returns {boolean} */
+function hasFlatTapHeader(lines) {
+  const headers = lines.filter(line => TAP_HEADER.test(line));
+  return lines[0] === "TAP version 13" && headers.length === 1;
+}
+
+/** @param {string[]} lines @returns {{count: string, plan: number} | null} */
+function parseFlatTapSummary(lines) {
+  const summary = lines.filter(line => TAP_SUMMARY.test(line));
   const planLine = summary[0] || '';
   const count = /^1\.\.([1-9]\d*)$/.exec(planLine)?.[1];
-  if (!count || summary.length !== 9 || !/^# duration_ms \d+(?:\.\d+)?$/.test(summary[8] || '')) return false;
+  if (!count || summary.length !== 9 || !/^# duration_ms \d+(?:\.\d+)?$/.test(summary[8] || '')) return null;
   const expected = [`# tests ${count}`, '# suites 0', `# pass ${count}`, '# fail 0', '# cancelled 0', '# skipped 0', '# todo 0'];
-  if (expected.some((line, index) => line !== summary[index + 1])) return false;
+  if (expected.some((line, index) => line !== summary[index + 1])) return null;
   const plan = lines.indexOf(planLine);
-  if (summary.some((line, index) => lines[plan + index] !== line)) return false;
-  const results = lines.filter(line => /^\s*(?:not ok|ok)\b/.test(line));
-  if (String(results.length) !== count || lines.slice(plan).some(line => /^\s*(?:not ok|ok)\b/.test(line))) return false;
+  if (summary.some((line, index) => lines[plan + index] !== line)) return null;
+  return {count, plan};
+}
+
+/** @param {string[]} lines @param {number} plan @param {string} count @returns {boolean} */
+function hasMatchingFlatTapResults(lines, plan, count) {
+  const results = lines.filter(line => TAP_RESULT.test(line));
+  if (String(results.length) !== count || lines.slice(plan).some(line => TAP_RESULT.test(line))) return false;
   return results.every((line, index) => line.startsWith(`ok ${index + 1} - `) &&
     line.length > `ok ${index + 1} - `.length && !/\s+#\s*(?:SKIP|TODO)\b/i.test(line));
+}
+
+/** Verify a complete flat Node TAP report, independently of a fixed test count.
+ * @param {string} text @returns {boolean} */
+export function hasCompleteFlatTapReport(text) {
+  const lines = text.split(/\r?\n/);
+  if (!hasFlatTapHeader(lines)) return false;
+  const summary = parseFlatTapSummary(lines);
+  if (!summary) return false;
+  return hasMatchingFlatTapResults(lines, summary.plan, summary.count);
 }
 /** @param {string} text @param {{name: string, marker?: string}[]} required */
 export function hasPassingTapContracts(text, required) {

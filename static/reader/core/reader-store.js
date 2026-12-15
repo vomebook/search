@@ -235,29 +235,33 @@
       const store = tx.objectStore(STORE_NAME), order = tx.objectStore(BOOKMARK_STORE_NAME);
       const cleared = order.get(historyOrderKey()), removed = order.get(historyOrderKey(entry.url));
       const existing = store.get(entry.url);
+      const updateExistingHistoryEntry = () => {
+        const value = existing.result;
+        if (value.schemaVersion != null && value.schemaVersion !== SCHEMA_VERSION) {
+          tx.abort();
+          return;
+        }
+        const previous = normalizeHistoryEntry(value);
+        if (!previous) {
+          tx.abort();
+          return;
+        }
+        if (Number(previous.lastReadAt) > Number(entry.lastReadAt)) return;
+        const merged = { ...previous, ...entry };
+        // A partial update must not replace retained metadata with empty
+        // defaults introduced only by normalization.
+        if (!Object.prototype.hasOwnProperty.call(supplied, "title")) merged.title = previous.title;
+        if (!Object.prototype.hasOwnProperty.call(supplied, "extension")) merged.extension = previous.extension;
+        store.put(merged);
+        written = true;
+      };
       existing.onsuccess = () => {
         // Delayed snapshots carry an explicit capture time and lose ties to
         // deletion. An undated put is fresh and follows transaction order.
         if (hasCaptureTime && (entry.lastReadAt <= (cleared.result?.deletedAt ?? -Infinity) ||
             entry.lastReadAt <= (removed.result?.deletedAt ?? -Infinity))) return;
         if (existing.result) {
-          if (existing.result.schemaVersion != null && existing.result.schemaVersion !== SCHEMA_VERSION) {
-            tx.abort();
-            return;
-          }
-          const previous = normalizeHistoryEntry(existing.result);
-          if (!previous) {
-            tx.abort();
-            return;
-          }
-          if (Number(previous.lastReadAt) > Number(entry.lastReadAt)) return;
-          const merged = { ...previous, ...entry };
-          // A partial update must not replace retained metadata with empty
-          // defaults introduced only by normalization.
-          if (!Object.prototype.hasOwnProperty.call(supplied, "title")) merged.title = previous.title;
-          if (!Object.prototype.hasOwnProperty.call(supplied, "extension")) merged.extension = previous.extension;
-          store.put(merged);
-          written = true;
+          updateExistingHistoryEntry();
           return;
         }
         const count = store.count();

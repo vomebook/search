@@ -342,6 +342,62 @@ class ReaderActionRefreshTests(unittest.TestCase):
         finally:
             self.fixture.tearDown()
 
+    def test_default_reader_buttons_settle_when_conversion_catalog_loads(self):
+        outcome = self.page.evaluate(r'''async () => {
+          readerAssetController.state.assets = null;
+          readerAssetController.state.retryAt = 0;
+          const repo = 'VoiceOfML/Test';
+          const raw = (Extension, index) => ({Repo: repo, File: `read-action-${index}`, Extension, Folder: [], Size: 10});
+          const types = ['docx', 'docx', 'pdf', 'zip', 'tiff', 'aac'];
+          const samples = types.map(raw);
+          const stale = 'https://voiceofml-search.hf.space/api/reader-bucket-resource?path=old';
+          Object.assign(samples[1], {ReaderLink: stale, ReaderExtension: 'html'});
+          Object.assign(samples[4], {ReaderLink: getRecordLink(samples[4]), ReaderExtension: 'image'});
+          Object.assign(samples[5], {ReaderLink: stale, ReaderExtension: 'audio'});
+          const key = record => repo + '\0' + buildRecordRelativePath(record);
+          const catalog = {
+            [key(samples[0])]: {s:2, m:'h', p:`documents/office/docx/${'a'.repeat(64)}/document.html`},
+            [key(samples[1])]: {s:4},
+            [key(samples[2])]: {s:4},
+          };
+          const button = row => row.querySelector('[data-action="read"]');
+          for (let index = 0; index < samples.length; index++) {
+            STATE.results[index] = samples[index];
+            VSCROLL.templateCache.delete(index);
+            DOM.resultsList.querySelector(`[data-index="${index}"]`).replaceWith(createResultRow(samples[index], index));
+          }
+          const rows = samples.map((_, index) => DOM.resultsList.querySelector(`[data-index="${index}"]`));
+          const initial = rows.map(row => button(row)?.textContent || '');
+          const readyButton = button(rows[0]);
+          const original = getRecordLink(samples[0]);
+          const pending = new URL(readyButton.dataset.readerUrl, location.origin);
+          const allListed = ORDERED_EXTENSIONS.every(ext => getResultRows().buildHTML(raw(ext, 30), 30).includes('data-action="read"'));
+          const transport = readerAssetController.transport;
+          const fetchAssets = transport.fetchReaderAssetMap;
+          try {
+            transport.fetchReaderAssetMap = async () => { throw new Error('catalog unavailable'); };
+            await loadReaderAssets();
+            const failedLoadKeepsButtons = !readerAssetController.state.assets && rows.every((row, index) => (button(row)?.textContent || '') === initial[index]);
+            transport.fetchReaderAssetMap = async () => catalog;
+            readerAssetController.state.retryAt = 0;
+            button(rows[1]).focus({preventScroll:true});
+            await loadReaderAssets();
+            const checked = rows.map(row => button(row)?.textContent || '');
+            const resolved = new URL(readyButton.dataset.readerUrl, location.origin);
+            const id = pending.searchParams.get('id');
+            return {initial, checked, allListed, failedLoadKeepsButtons,
+              retained: button(rows[0]) === readyButton, focusReturned: document.activeElement === rows[1],
+              pendingId: id === VoiceOfMLReader.shortSourceId(original) && !pending.searchParams.has('url'),
+              readyId: resolved.searchParams.get('id') === id && resolved.searchParams.get('ext') === 'html',
+              originalDownload: rows[0].querySelector('[data-action="download"]').dataset.link === original};
+          } finally {
+            transport.fetchReaderAssetMap = fetchAssets;
+          }
+        }''')
+        self.assertEqual(outcome.pop('initial'), ['在线阅读', '在线阅读', '在线阅读', '', '在线阅读', '在线播放'])
+        self.assertEqual(outcome.pop('checked'), ['在线阅读', '', '在线阅读', '', '', ''])
+        self.assertTrue(all(outcome.values()), outcome)
+
     def test_identical_refresh_has_zero_dom_storage_and_render_work(self):
         result = self.page.evaluate('''() => {
           const row=DOM.resultsList.querySelector('.result-item[data-index]');
