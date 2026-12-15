@@ -1,9 +1,7 @@
 import { bindReaderScrollIntent } from "../core/reader-bindings.mjs";
-import { CLEAN_WEB_HTML_STYLE, HTML_PROSE_STYLE, LEGACY_ARTICLE_HTML_STYLE, PHPWIND_HTML_STYLE, wrapEbookTables } from "../ui/reader-document-styles.mjs";
+import { CLEAN_WEB_HTML_STYLE, HTML_PROSE_STYLE, PHPWIND_HTML_STYLE, wrapEbookTables } from "../ui/reader-document-styles.mjs";
 
-// Exact old Reader bytes, not a file title or archive template class.
-const reviewedTiebaSha256 = "41114af695f939fe98eaa18e09db29cb61fc55eb816e0e688515781a903c55be";
-const reviewedArchiveSizes = new Set([2_215, 10_296_371]);
+// Reading view styles for the reviewed Tieba archive.
 const TIEBA_READING_STYLE = `<style>
 .reader-tieba-post{margin:1.25rem 0;padding-block-start:.85rem;border-block-start:1px solid currentColor}
 .reader-tieba-post>h2{font-size:1rem;margin:.25rem 0 .75rem}
@@ -55,20 +53,21 @@ function buildReviewedTiebaView(root) {
   const threadTitle = root.querySelector("h3.core_title_txt")?.textContent.trim();
   const doc = root.ownerDocument;
   const posts = [...root.querySelectorAll("#j_p_postlist > .j_l_post")].map(post => tiebaPostSection(post, doc));
-  if (!threadTitle || posts.length !== 18 || !posts.every(post => post !== null)) return false;
+  if (!threadTitle || !posts.length || !posts.every(post => post !== null)) return false;
   const article = doc.createElement("article");
   article.className = "reader-clean-web reader-tieba-view";
-  const note = labeledElement(doc, "p", "此存档未收录 20 处原帖表情图片，已在对应位置标记。");
-  note.className = "reader-tieba-note";
-  article.append(labeledElement(doc, "h1", threadTitle), note, ...posts);
-  if (article.querySelectorAll(".reader-tieba-reply").length !== 5 ||
-      article.querySelectorAll("img[src]").length !== 29) return false;
+  const heading = labeledElement(doc, "h1", threadTitle);
+  article.append(heading, ...posts);
   const gaps = article.querySelectorAll("img.BDE_Smiley:not([src])");
-  if (gaps.length !== 20) return false;
   for (const img of gaps) {
     const gap = labeledElement(doc, "span", "[原帖表情图片未收录]");
     gap.className = "reader-tieba-missing-emoticon";
     img.replaceWith(gap);
+  }
+  if (gaps.length) {
+    const note = labeledElement(doc, "p", `此存档未收录 ${gaps.length} 处原帖表情图片，已在对应位置标记。`);
+    note.className = "reader-tieba-note";
+    heading.after(note);
   }
   root.replaceChildren(article);
   return true;
@@ -715,7 +714,7 @@ export function createReaderHtmlFormat(readerContext) {
         RETURN_DOM_FRAGMENT: true,
         ADD_TAGS: ["style"],
         FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
-        FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-legacy-article", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
+        FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
       });
     } finally {
       DOMPurify.removeHook("uponSanitizeAttribute", restrict);
@@ -748,9 +747,9 @@ export function createReaderHtmlFormat(readerContext) {
       }
       if (stripped !== value) element.setAttribute("style", stripped);
     }
-    // Scope the mobile fix to known Word HTML, a large authored absolute
-    // indent and a short text-only line, never code or table cells.
-    for (const line of template.content.querySelectorAll("p.MsoNormal[style]")) {
+    // Scope the mobile fix to a large authored absolute indent and a short
+    // text-only line, never code or table cells.
+    for (const line of template.content.querySelectorAll("p[style]")) {
       if (!(line instanceof HTMLElement) || line.closest("table") || line.querySelector("br,img,pre,code") ||
           line.textContent.trim().length > 24) continue;
       const match = /^(\d+(?:\.\d+)?)(px|pt)$/.exec(line.style.textIndent);
@@ -771,15 +770,13 @@ export function createReaderHtmlFormat(readerContext) {
       viewResult.tieba = true;
       return template.innerHTML + CLEAN_WEB_HTML_STYLE + TIEBA_READING_STYLE;
     }
-    const layoutStyle = markLegacyArticleLayout(template.content) ? LEGACY_ARTICLE_HTML_STYLE : "";
     markLegacyLayoutTables(template.content);
-    return template.innerHTML + layoutStyle + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
+    return template.innerHTML + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
   }
 
   /** @param {DocumentFragment} root */
   function markLegacyLayoutTables(root) {
     const layout = 'table:not([role]:not([role="presentation"],[role="none"]))' +
-      ':not([data-reader-legacy-article], [data-reader-legacy-article] *)' +
       ':not(:has(> caption, > thead, > tfoot, > tbody > tr > :is(th,td[headers],td[scope])))';
     const shell = `${layout}[border="0"]`;
     // A single-cell frame can hold an entire article and its independent data tables.
@@ -936,27 +933,6 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {DocumentFragment} root */
-  function markLegacyArticleLayout(root) {
-    // Legacy Word exports: retain this conservative layout fallback when
-    // there is no independently identified article body.
-    const shell = legacyArticleCell;
-    let marked = false;
-    for (const cell of root.querySelectorAll(shell)) {
-      const article = cell.querySelector(":scope > .Section1, :scope > div > .Section1");
-      if (!article?.querySelector("p.MsoNormal")) continue;
-      // The shell selector guarantees both ancestors. Keep the nearest matches.
-      const main = /** @type {Element} */ (cell.closest("td.main_tdbgall"));
-      const outer = /** @type {Element} */ (main.closest("table.center_tdbgall"));
-      /** @type {Element | null} */
-      let node = cell;
-      for (; node && outer.contains(node); node = node.parentElement) {
-        node.setAttribute("data-reader-legacy-article", "");
-      }
-      marked = true;
-    }
-    return marked;
-  }
 
   /** @typedef {{post: Element, cell: HTMLElement, inner: HTMLElement, main: HTMLElement,
    * outer: HTMLElement, author: Element}} PhpwindPostLayout */
@@ -1156,9 +1132,11 @@ export function createReaderHtmlFormat(readerContext) {
   // These are archive layout tables, not data grids. Ordinary tables still scroll.
   const bb515LayoutStyle = `<style>div[data-reader-table-scroll]>.reader-ebook-table-scroll>table[width="530"]{width:100%;max-width:530px}</style>`;
   const bb515LayoutSha256 = "394cd4d8287b45c3a6d77c418af749b02654241a18d9977f5d34ef2930764b39";
+  // Exact old Reader bytes, not a file title or archive template class.
   const reviewedHtmlViews = new Map([
     ["c5c214029407e94ccb2ecb4047285077ac01e5b39ef2ad65ef724724136e4749", "article"],
-    ["9ddff06d033c44900801a44937334194a4500103816aafda52b837f9f71765d9", "thread"]
+    ["9ddff06d033c44900801a44937334194a4500103816aafda52b837f9f71765d9", "thread"],
+    ["41114af695f939fe98eaa18e09db29cb61fc55eb816e0e688515781a903c55be", "tieba"]
   ]);
 
   /** @param {URL} url @param {boolean} forum @param {boolean} archive @param {boolean} reading */
@@ -1190,17 +1168,17 @@ export function createReaderHtmlFormat(readerContext) {
     const reading = view === "reading";
     // Restrict extraction to exactly reviewed bytes. A template match or
     // reused Reader ID alone cannot approve new content.
-    if (globalThis.crypto?.subtle && (reviewedArchiveSizes.has(bytes.length) || /ArticleContent|tpc_content/.test(text))) {
+    if (globalThis.crypto?.subtle) {
       archiveDigest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))),
         value => value.toString(16).padStart(2, "0")).join("");
       reviewedView = reviewedHtmlViews.get(archiveDigest) ?? "";
       readerContext.assertReaderActive();
     }
     const archiveView = view === "archive";
-    const tieba = archiveDigest === reviewedTiebaSha256;
+    const tieba = reviewedView === "tieba";
     const documentData = prepareHtmlDocument(text, archiveView,
-      tieba && !archiveView ? "tieba" : reading ? reviewedView : "", archiveDigest);
-    if (documentData.discourseArchive || documentData.tieba || reviewedView || (tieba && archiveView))
+      tieba ? (archiveView ? "" : "tieba") : reading ? reviewedView : "", archiveDigest);
+    if (documentData.discourseArchive || documentData.tieba || reviewedView)
       installHtmlViewLink(openUrl, documentData.discourseArchive || tieba, archiveView, reading);
     const frame = document.createElement("iframe");
     readerContext.htmlFrame = frame;
