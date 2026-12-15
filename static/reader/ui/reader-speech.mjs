@@ -671,14 +671,19 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
 
   /** @param {MouseEvent} event */
   function onDoubleClick(event) {
-    if (!adapter || !speech()) return;
+    const player = speech();
+    if (!adapter || !player) return;
+    const state = player.state?.();
+    const panel = /** @type {HTMLElement | null} */ (document.querySelector("#speech-panel"));
+    // Double-click seeks only while speech is enabled (panel open or a session active).
+    if (!state || (panel?.hidden !== false && !state.active && !state.pending)) return;
     const doc = /** @type {Node | null} */ (event.target)?.ownerDocument || document;
     const path = event.composedPath?.() || [];
     const shadow = /** @type {ShadowRoot | undefined} */ (path.map((node) => /** @type {Node} */ (node)?.getRootNode?.()).find((root) => root?.nodeType === 11));
     const caret = caretIn(doc, event.clientX, event.clientY, shadow ? [shadow] : []);
     if (!caret || caret.node.nodeType !== Node.TEXT_NODE) return;
     const position = nodePosition(caret.node, caret.offset);
-    if (position) speech()?.readFrom(() => locatePosition(position));
+    if (position) player.readFrom(() => locatePosition(position));
   }
 
   // ---- Lifecycle ---------------------------------------------------------------
