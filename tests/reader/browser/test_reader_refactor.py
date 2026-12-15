@@ -4062,6 +4062,8 @@ class ReaderRefactorTest(unittest.TestCase):
         self.page.set_viewport_size({'width': 1280, 'height': 844})
         for ident in ('article-shell', 'site', 'site-article', 'bordered-frame', 'empty-frame', 'mixed-shell'):
             self.assertEqual(frame.locator('#' + ident).evaluate('n => getComputedStyle(n).display'), 'table')
+        self.assertTrue(frame.locator('html').evaluate(
+            'n => n.ownerDocument.documentElement.scrollWidth <= n.ownerDocument.documentElement.clientWidth'))
 
     def test_exact_tieba_reading_keeps_posts_media_and_archive(self):
         pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFuoAAAAASUVORK5CYII='

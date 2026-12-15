@@ -30,6 +30,7 @@ body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){
   text-wrap-mode:wrap!important;overflow-wrap:anywhere!important;
 }
 [data-reader-layout-table="single"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:fixed!important}
+[data-reader-layout-table="columns"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:auto!important}
 [data-reader-layout-table="shell"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:auto!important}
 @media(max-width:600px){
   [data-reader-layout-table="columns"], [data-reader-layout-table="columns"]>tbody,
