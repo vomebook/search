@@ -644,13 +644,19 @@ const params = new URLSearchParams(location.search);
 const readerId = params.get("id") || "";
 /** @type {Record<string, unknown> | null} */
 let localReaderData = null;
-const selectedSourceData = readerBindings.readSelectedSourceSession();
-let sourceUrl = normalizeSourceUrl(
-  params.get("url") || (!readerId && typeof selectedSourceData?.url === "string" ? selectedSourceData.url : "")
-);
-let contentUrl = readerContentUrl(sourceUrl);
-let downloadUrl =
-  params.get("download") || (typeof selectedSourceData?.download === "string" ? selectedSourceData.download : "") || sourceUrl;
+const readInitialSourceUrls = () => {
+  const selected = readerBindings.readSelectedSourceSession();
+  // A session URL can fill in for a missing query URL only on links without an ID.
+  const sourceUrl = normalizeSourceUrl(
+    params.get("url") || (!readerId && typeof selected?.url === "string" ? selected.url : "")
+  );
+  const contentUrl = readerContentUrl(sourceUrl);
+  // The original download still honors the session even for ID links.
+  const downloadUrl = params.get("download") ||
+    (typeof selected?.download === "string" ? selected.download : "") || sourceUrl;
+  return { sourceUrl, contentUrl, downloadUrl };
+};
+let { sourceUrl, contentUrl, downloadUrl } = readInitialSourceUrls();
 let extension = (params.get("ext") || "").toLowerCase();
 let chapterManifestUrl = params.get("chapter_manifest") || "";
 let capability = readerRuntime.negotiate(VoiceOfMLReader.capability(extension));
@@ -844,68 +850,13 @@ const alignReaderDestination = (target) => {
   const delta = target.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
   if (Math.abs(delta) > 0.5) viewport.scrollTop += delta;
 };
-// A jump has to survive slow layout: chapter images and lazy placeholders can take
-// seconds to change height above the destination. Keep the destination on the landing
-// line until the content box stops changing for a real pause, a hold budget ends, or the
-// reader scrolls. Only real input releases early: the browser moves scrollTop itself while
-// content above grows, so a scrollTop delta cannot distinguish that from a reader scroll.
-const READER_HOLD_BUDGET_MS = 15000;
-// Images and inserted chapters arrive in bursts seconds apart, so wait out a long gap
-// before deciding the layout is final. Reader input still releases immediately.
-const READER_HOLD_QUIET_MS = 2000;
-/** @type {(() => void) | null} */
-let activeReaderDestinationHold = null;
-const cancelReaderDestinationHold = () => activeReaderDestinationHold?.();
-/** @param {Element | null} target @param {number} [offset] */
-const holdReaderDestination = (target, offset = 0) => {
-  // A newer navigation owns the viewport. Never let an older landing loop
-  // pull the new destination back while it is still loading or settling.
-  cancelReaderDestinationHold();
-  if (!target?.isConnected) return () => {};
-  const viewport = (target.ownerDocument === document
-    ? document
-    : target.ownerDocument.defaultView?.document)?.querySelector("#viewport");
-  // Scroll the actual reading viewport; the landing line is its top edge.
-  const scope = viewport || target.parentElement || document.body;
-  const scopeTop = () => (viewport || scope).getBoundingClientRect().top;
-  let frame = 0, released = false, lastChange = performance.now(), deadline = lastChange + READER_HOLD_BUDGET_MS;
-  let lastScrollTop = scope.scrollTop;
-  /** @type {Array<[string, EventListener]>} */
-  const listeners = [];
-  /** @type {Array<ResizeObserver | MutationObserver>} */
-  const observers = [];
+
+/** @param {Element} scope @param {Element} target @param {() => void} onChange */
+const observeReaderDestinationLayout = (scope, target, onChange) => {
   /** @type {Array<() => void>} */
-  const cleanupImages = [];
-  const detach = () => {
-    readerAbortController.signal.removeEventListener("abort", release);
-    for (const [name, handler] of listeners) if (name) scope.removeEventListener?.(name, handler);
-    for (const cleanup of cleanupImages) cleanup();
-    listeners.length = 0;
-    for (const observer of observers) observer.disconnect?.();
-    observers.length = 0;
-  };
-  const release = () => {
-    if (released) return;
-    released = true;
-    if (frame) cancelAnimationFrame(frame);
-    frame = 0;
-    detach();
-    if (activeReaderDestinationHold === release) activeReaderDestinationHold = null;
-  };
-  activeReaderDestinationHold = release;
-  if (readerAbortController.signal.aborted) {
-    release();
-    return release;
-  }
-  readerAbortController.signal.addEventListener("abort", release, { once: true });
-  for (const name of ["wheel", "touchstart", "pointerdown", "keydown"]) {
-    const handler = () => release();
-    listeners.push([name, handler]);
-    scope.addEventListener?.(name, handler, { passive: true });
-  }
-  const bump = () => { lastChange = performance.now(); };
+  const cleanup = [];
   if (typeof ResizeObserver === "function") {
-    const sizes = new ResizeObserver(bump);
+    const sizes = new ResizeObserver(onChange);
     // Watch the scrolling content (the box that actually grows), not the viewport.
     const observed = new Set();
     /** @param {Element | null} node */
@@ -917,31 +868,85 @@ const holdReaderDestination = (target, offset = 0) => {
     watch(scope.firstElementChild);
     watch(scope);
     for (let node = target.parentElement; node && node !== scope; node = node.parentElement) watch(node);
-    observers.push(sizes);
+    cleanup.push(() => sizes.disconnect());
   }
   if (typeof MutationObserver === "function") {
-    const mutations = new MutationObserver(bump);
+    const mutations = new MutationObserver(onChange);
     mutations.observe(scope, { childList: true, subtree: true, attributes: true });
-    observers.push(mutations);
+    cleanup.push(() => mutations.disconnect());
   }
-  // A chapter image finishing changes the document position without resizing the
-  // viewport element, so follow load/error on every image currently in the reader.
+  // An image can move the destination without resizing the viewport itself.
   for (const image of target.parentElement?.querySelectorAll("img") || []) {
     if (image.complete) continue;
-    const handler = () => bump();
-    image.addEventListener("load", handler, { once: true });
-    image.addEventListener("error", handler, { once: true });
-    cleanupImages.push(() => {
-      image.removeEventListener("load", handler);
-      image.removeEventListener("error", handler);
+    image.addEventListener("load", onChange, { once: true });
+    image.addEventListener("error", onChange, { once: true });
+    cleanup.push(() => {
+      image.removeEventListener("load", onChange);
+      image.removeEventListener("error", onChange);
     });
   }
+  return () => {
+    for (const dispose of cleanup) dispose();
+    cleanup.length = 0;
+  };
+};
+
+// A jump has to survive slow layout: chapter images and lazy placeholders can take
+// seconds to change height above the destination. Keep the destination on the landing
+// line until the content box stops changing for a real pause, a hold budget ends, or the
+// reader scrolls. Only real input releases early: the browser moves scrollTop itself while
+// content above grows, so a scrollTop delta cannot distinguish that from a reader scroll.
+const READER_HOLD_BUDGET_MS = 15000;
+// Images and inserted chapters arrive in bursts seconds apart, so wait out a long gap
+// before deciding the layout is final. Reader input still releases immediately.
+const READER_HOLD_QUIET_MS = 2000;
+const READER_HOLD_INPUTS = ["wheel", "touchstart", "pointerdown", "keydown"];
+/** @type {(() => void) | null} */
+let activeReaderDestinationHold = null;
+const cancelReaderDestinationHold = () => activeReaderDestinationHold?.();
+/** @param {Element | null} target @param {number} [offset] */
+const holdReaderDestination = (target, offset = 0) => {
+  // A newer navigation owns the viewport. Never let an older landing loop
+  // pull the new destination back while it is still loading or settling.
+  cancelReaderDestinationHold();
+  if (!target?.isConnected) return () => {};
+  const landingViewport = (target.ownerDocument === document
+    ? document
+    : target.ownerDocument.defaultView?.document)?.querySelector("#viewport");
+  // Scroll the actual reading viewport; the landing line is its top edge.
+  const scope = landingViewport || target.parentElement || document.body;
+  const signal = readerAbortController.signal;
+  let frame = 0;
+  let released = false;
+  let lastChange = performance.now();
+  const deadline = lastChange + READER_HOLD_BUDGET_MS;
+  let lastScrollTop = scope.scrollTop;
+  let stopWatchingLayout = () => {};
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    signal.removeEventListener("abort", release);
+    for (const name of READER_HOLD_INPUTS) scope.removeEventListener(name, release);
+    stopWatchingLayout();
+    if (activeReaderDestinationHold === release) activeReaderDestinationHold = null;
+  };
+  activeReaderDestinationHold = release;
+  if (signal.aborted) {
+    release();
+    return release;
+  }
+  signal.addEventListener("abort", release, { once: true });
+  for (const name of READER_HOLD_INPUTS) scope.addEventListener(name, release, { passive: true });
+  const bump = () => { lastChange = performance.now(); };
+  stopWatchingLayout = observeReaderDestinationLayout(scope, target, bump);
   const loop = () => {
     frame = 0;
     if (released) return;
     const now = performance.now();
     if (!target.isConnected || now >= deadline) return release();
-    const delta = target.getBoundingClientRect().top - scopeTop() - offset;
+    const delta = target.getBoundingClientRect().top - scope.getBoundingClientRect().top - offset;
     if (Math.abs(delta) > 0.5) {
       scope.scrollTop += delta;
       bump();
@@ -975,10 +980,13 @@ const mediaTab = document.createElement("button"),
 readerBindings.mountMediaPanel();
 status.hidden = true;
 // Theme, toolbar, and document navigation.
-let readerTheme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-if (!document.documentElement.dataset.theme) {
-  try { if (localStorage.getItem("theme") === "light") readerTheme = "light"; } catch (_) {}
-}
+const readInitialReaderTheme = () => {
+  const theme = document.documentElement.dataset.theme;
+  if (theme) return theme === "light" ? "light" : "dark";
+  try { if (localStorage.getItem("theme") === "light") return "light"; } catch (_) {}
+  return "dark";
+};
+let readerTheme = readInitialReaderTheme();
 const THEME_SUN_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>';
 const THEME_MOON_ICON =

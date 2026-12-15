@@ -5,6 +5,8 @@
  * @typedef {import('../typings/tts-client-strict').PreviewInput} SpeechPreviewInput
  * @typedef {import('../typings/tts-client-strict').Owner} SpeechOwner
  * @typedef {import('../typings/tts-client-strict').Saved} SpeechSaved
+ * @typedef {import('../typings/tts-client-strict').History} SpeechHistory
+ * @typedef {import('../typings/tts-client-strict').Adapter} SpeechAdapter
  * @typedef {import('../typings/tts-client-strict').Job} SpeechJob
  * @typedef {import('../typings/tts-client-strict').Part} SpeechPart
  * @typedef {import('../typings/tts-client-strict').Batch} SpeechBatch
@@ -58,79 +60,89 @@
   // previous one or it is not ready when the previous clip's speech ends.
   /** @type {[number, number][]} */
   const RAMP = [[16, 30], [24, 40], [34, 56], [50, 78], [72, 110]];
+  /** @typedef {{end: number, word: string}} WordCut */
+  /** @typedef {{text: string, cuts: WordCut[], offsets: number[]}} PhraseSource */
+  /** @param {Iterable<string>} chars @param {number} start */
+  function codePointOffsets(chars, start) {
+    const offsets = [start];
+    for (const char of chars) { start += char.length; offsets.push(start); }
+    return offsets;
+  }
+  /** @param {PhraseSource} source @param {number} start @param {boolean} short
+   * @param {number} previous @param {boolean} ramping */
+  function findPhraseMarks({ text, cuts, offsets }, start, short, previous, ramping) {
+    const position = offsets.indexOf(start), last = offsets.length - 1;
+    /** @param {number} goal @param {number} limit */
+    const marks = (goal, limit) => {
+      const ceiling = offsets[Math.min(last, position + limit)] ?? text.length;
+      const inRange = cuts.filter(value => value.end > start && value.end <= ceiling);
+      return { target: offsets[Math.min(last, position + goal)] ?? text.length,
+        hard: inRange.find(value => endsSentence(text, value.end)),
+        natural: inRange.filter(value => value.end > start + (short ? 5 : Math.min(20, goal / 2)) &&
+          /[，,：:、—…][”’"'」』）)\t \r]*$/u.test(text.slice(start, value.end)) && !connectorOnly(text.slice(start, value.end).trim())),
+        // A run of book titles (《甲》《乙》) has no comma; between titles is a weak mark.
+        weak: inRange.filter(value => value.end > start + (short ? 5 : 8) && text[value.end - 1] === "》" && text[value.end] === "《") };
+    };
+    // Keep the ramp's preferred ceiling near 1.45x the previous clip length.
+    // Without a punctuation mark, widen the window: a mid-phrase cut fades its last words.
+    const index = !previous ? 0 : previous < 72 ? Math.max(1, RAMP.findIndex(([, limit]) => previous * 1.45 <= limit)) : -1;
+    const size = ramping && index >= 0 ? RAMP[index] : undefined;
+    if (!size) return marks(90, 120);
+    const [goal, limit] = size;
+    let found = marks(goal, previous ? Math.min(limit, Math.max(goal + 4, Math.round(previous * 1.45))) : limit);
+    /** @type {[number, number][]} */
+    const widerSizes = [...RAMP.slice(index + 1), [90, 120]];
+    for (const size of widerSizes) {
+      if (found.hard || found.natural.length) break;
+      const wider = marks(...size);
+      // Prefer a nearer title boundary to a much longer clip.
+      const previousWeak = found.weak.at(-1);
+      if (previousWeak && !wider.natural.some(value => value.end <= previousWeak.end + 8)) break;
+      found = wider;
+    }
+    return found;
+  }
+  /** @param {PhraseSource} source @param {number} start @param {number} target */
+  function wholeWordEnd({ text, cuts }, start, target) {
+    const any = cuts.filter(value => value.end > start && value.end <= target);
+    const choices = any.filter(value => !dangling.has(value.word));
+    return choices.at(-1)?.end ?? any.at(-1)?.end ?? cuts.find(value => value.end > start)?.end ?? text.length;
+  }
+  /** @param {PhraseSource} source @param {number} start @param {boolean} short
+   * @param {ReturnType<typeof findPhraseMarks>} marks */
+  function selectPhraseEnd(source, start, short, { target, hard, natural, weak }) {
+    const preferred = natural.length ? natural : weak, firstMark = preferred[0];
+    if (short && firstMark && (!hard || firstMark.end < hard.end)) return firstMark.end; // First audio starts sooner.
+    if (hard) return hard.end; // Never merge different spoken sentences in one part.
+    const lastMark = preferred.at(-1);
+    return lastMark ? lastMark.end : wholeWordEnd(source, start, target);
+  }
+  /** @param {PhraseSource} source @param {number} start @param {number} end */
+  function finishPhrase({ text, cuts }, start, end) {
+    // Keep leading connectives with their predicate, not in a tiny independent clip.
+    if (connectorOnly(text.slice(start, end).trim()) && end < text.length) {
+      end = cuts.find(value => value.end > end && !dangling.has(value.word) && !connectorOnly(text.slice(start, value.end).trim()))?.end || text.length;
+    }
+    // Doubled marks (——, ……) and closing quotes stay with the clip they end.
+    while (end < text.length && (sentenceClosers.test(text.charAt(end)) || /[—…]/u.test(text.charAt(end)))) end += 1;
+    if (end <= start) throw new Error("无法确定完整词语边界");
+    if (end < text.length && !/[\p{L}\p{N}]/u.test(text.slice(end))) return text.length;
+    return end;
+  }
   /** @param {string} text */
   function phraseEnds(text, first = false, carry = 0) {
-    const cuts = wordEnds(text), chars = Array.from(text), offsets = [0], ends = [];
-    let units = offsets[0] ?? 0;
-    for (const char of chars) { units += char.length; offsets.push(units); }
-    // While ramping (the first batch, or a batch after a short final clip),
-    // every clip follows the previous clip's length: its playback is all the
-    // time the next clip has to be synthesized. A short clip after the ramp
-    // (e.g. 17 chars before 61, 2.6 s late cold) re-enters it.
+    const source = { text, cuts: wordEnds(text), offsets: codePointOffsets(text, 0) }, ends = [];
+    // Re-enter the ramp after a short preceding clip: its playback time is all
+    // the time the next clip has to be synthesized.
     let ramping = first || (carry > 0 && carry < 72);
-    /** @param {number} length */
-    const stage = length => Math.max(1, RAMP.findIndex(([, limit]) => length * 1.45 <= limit));
-    let start = 0;
+    let start = 0, previous = first ? 0 : carry;
     while (start < text.length) {
-      const position = offsets.indexOf(start), short = first && !ends.length;
-      // Streaming ramp (as ElevenLabs' chunk_length_schedule): each early clip
-      // is short enough to be synthesized while the one before it still plays,
-      // so the first sentence is quick and the second does not wait ~5 s for a
-      // 90-character clip on the shared CPU worker.
-      /** @param {number} goal @param {number} limit */
-      const marks = (goal, limit) => {
-        const ceiling = offsets[Math.min(chars.length, position + limit)] ?? text.length;
-        return { target: offsets[Math.min(chars.length, position + goal)] ?? text.length,
-          hard: cuts.find(value => value.end > start && value.end <= ceiling && endsSentence(text, value.end)),
-          natural: cuts.filter(value => value.end > start + (short ? 5 : Math.min(20, goal / 2)) && value.end <= ceiling &&
-            /[，,：:、—…][”’"'」』）)\t \r]*$/u.test(text.slice(start, value.end)) && !connectorOnly(text.slice(start, value.end).trim())),
-          // A run of book titles (《甲》《乙》) has no comma; between titles is a weak mark.
-          weak: cuts.filter(value => value.end > start + (short ? 5 : 8) && value.end <= ceiling &&
-            text[value.end - 1] === "》" && text[value.end] === "《") };
-      };
-      // A clip ending without punctuation is read as an utterance end and its
-      // last words fade (measured -17 to -21 dB). A ramp clip therefore never
-      // cuts mid-phrase: without a mark in its range it widens to the next size.
-      // The preferred range follows the previous clip's actual length (<= 1.45x).
-      const previous = ends.length ? start - (ends.at(-2) ?? 0) : first ? 0 : carry;
-      /** @param {[number, number]} size @returns {[number, number]} */
-      const fit = ([goal, limit]) => previous ? [goal, Math.min(limit, Math.max(goal + 4, Math.round(previous * 1.45)))] : [goal, limit];
-      const index = !previous ? 0 : previous < 72 ? stage(previous) : -1;
-      const rampSize = ramping && index >= 0 ? RAMP[index] : undefined;
-      /** @type {[number, number][]} */
-      const sizes = rampSize ? [...RAMP.slice(index + 1), [90, 120]] : [];
-      let found = rampSize ? marks(...fit(rampSize)) : marks(90, 120);
-      for (const size of sizes) {
-        if (found.hard || found.natural.length) break;
-        const wider = marks(...size);
-        // Prefer a nearer title boundary to a much longer clip.
-        const previousWeak = found.weak.at(-1);
-        if (previousWeak && !wider.natural.some(value => value.end <= previousWeak.end + 8)) break;
-        found = wider;
-      }
-      const { target, hard } = found, natural = found.natural.length ? found.natural : found.weak;
-      /** @type {number} */
-      let end;
-      const firstMark = natural[0], lastMark = natural.at(-1);
-      if (short && firstMark && (!hard || firstMark.end < hard.end)) end = firstMark.end; // Earliest mark keeps first audio fast.
-      else if (hard) end = hard.end; // Never merge different spoken sentences in one part.
-      else if (lastMark) end = (short ? firstMark : lastMark)?.end ?? lastMark.end;
-      else {
-        const choices = cuts.filter(value => value.end > start && value.end <= target && !dangling.has(value.word));
-        const any = cuts.filter(value => value.end > start && value.end <= target);
-        end = choices.at(-1)?.end ?? any.at(-1)?.end ?? cuts.find(value => value.end > start)?.end ?? text.length;
-      }
-      // Keep leading connectives with their predicate, not in a tiny independent
-      // model clip. No source replacement, phoneme gain or global tone changes.
-      if (connectorOnly(text.slice(start, end).trim()) && end < text.length) {
-        end = cuts.find(value => value.end > end && !dangling.has(value.word) && !connectorOnly(text.slice(start, value.end).trim()))?.end || text.length;
-      }
-      // Doubled marks (——, ……) and closing quotes stay with the clip they end.
-      while (end < text.length && (sentenceClosers.test(text.charAt(end)) || /[—…]/u.test(text.charAt(end)))) end += 1;
-      if (end <= start) throw new Error("无法确定完整词语边界");
-      if (end < text.length && !/[\p{L}\p{N}]/u.test(text.slice(end))) end = text.length;
-      ends.push(end); start = end;
-      if (end - (ends[ends.length - 2] || 0) >= 72) ramping = false; // a full-length clip ends the ramp
+      const short = first && !ends.length;
+      const marks = findPhraseMarks(source, start, short, previous, ramping);
+      const end = finishPhrase(source, start, selectPhraseEnd(source, start, short, marks));
+      ends.push(end);
+      previous = end - start; start = end;
+      if (previous >= 72) ramping = false;
     }
     return ends;
   }
@@ -238,45 +250,55 @@
     while (cursor > 0 && /[”’"'」』）)\s]/u.test(text.charAt(cursor))) cursor -= 1;
     return sentence(text, Math.max(0, cursor)).start;
   }
+  /** @param {string} text @param {number[]} offsets @param {number} end @param {number} minimum
+   * @param {(text: string, position: number) => boolean} isMark */
+  function lastBatchMark(text, offsets, end, minimum, isMark) {
+    for (let index = end - 1; index >= minimum; index -= 1) {
+      const position = offsets[index];
+      if (position !== undefined && isMark(text, position)) return index + 1;
+    }
+    return 0;
+  }
+  // Dates and identifiers stay whole across an API batch boundary.
+  /** @param {string} nearby @param {number[]} offsets @param {number} start @param {number} end */
+  function wholeBatchAtom(nearby, offsets, start, end) {
+    const atoms = /(?:[0-9]{4}年[0-9]{1,2}月[0-9]{1,2}[日号]|[0-9]{4}年|[A-Za-z0-9]+(?:[._/\-][A-Za-z0-9]+)*)/gu;
+    const boundaryOffset = offsets[end];
+    for (const match of nearby.matchAll(atoms)) {
+      const begin = start + match.index, stop = begin + match[0].length;
+      if (boundaryOffset !== undefined && begin < boundaryOffset && boundaryOffset < stop) {
+        const found = offsets.indexOf(begin > start ? begin : stop);
+        return found > 0 && found <= 800 ? found : end;
+      }
+    }
+    return end;
+  }
+  /** @param {string} text @param {number} start @param {number} limit */
+  function batchStop(text, start, limit) {
+    const chars = Array.from(text.slice(start, start + 1800)), offsets = codePointOffsets(chars, start);
+    const windowLimit = Math.min(chars.length, 800), nearby = text.slice(start, offsets[windowLimit]);
+    let end = Math.min(limit, chars.length), punctuated = false;
+    if ((offsets[end] ?? text.length) < text.length) {
+      // Prefer a sentence, then a clause, over an arbitrary word.
+      const mark = lastBatchMark(text, offsets, end, Math.floor(limit / 2), boundary) ||
+        lastBatchMark(text, offsets, end, Math.floor(limit / 4), clause);
+      if (mark) {
+        punctuated = true; end = mark;
+        while (end < windowLimit && /[”’"'」』）)\s—…]/u.test(chars[end] ?? "")) end += 1;
+      }
+      end = wholeBatchAtom(nearby, offsets, start, end);
+    }
+    const stop = offsets[end] ?? /** @type {number} */ (offsets.at(-1));
+    const lastCandidate = wordEnds(nearby)
+      .filter(value => value.end <= stop - start && value.end > 0 && !dangling.has(value.word)).at(-1);
+    return lastCandidate && stop < text.length && !punctuated ? start + lastCandidate.end : stop;
+  }
   /** @param {string} text @param {number} offset */
   function batch(text, offset, first = false, carry = 0, exact = false) {
     // The first batch holds the whole short-to-long clip ramp (see RAMP).
-    const start = first && !exact ? clauseStart(text, offset) : safe(text, offset), limit = first ? 260 : 480;
+    const start = first && !exact ? clauseStart(text, offset) : safe(text, offset);
     if (start >= text.length) return null;
-    const chars = Array.from(text.slice(start, start + 1800)), offsets = [start];
-    let units = offsets[0] ?? 0;
-    for (const char of chars) { units += char.length; offsets.push(units); }
-    let end = Math.min(limit, chars.length), punctuated = false;
-    if ((offsets[end] ?? text.length) < text.length) {
-      for (let index = end - 1; index >= Math.floor(limit / 2); index -= 1) {
-        const position = offsets[index];
-        if (position !== undefined && boundary(text, position)) { end = index + 1; punctuated = true; break; }
-      }
-      // No sentence end in range: a clause mark is still a better batch end
-      // than an arbitrary word, which the model reads as an utterance ending.
-      if (!punctuated) for (let index = end - 1; index >= Math.floor(limit / 4); index -= 1) {
-        const position = offsets[index];
-        if (position !== undefined && clause(text, position)) { end = index + 1; punctuated = true; break; }
-      }
-      while (punctuated && end < Math.min(chars.length, 800) && /[”’"'」』）)\s—…]/u.test(chars[end] ?? "")) end += 1;
-      // Dates, versions, identifiers and words remain whole across API batches.
-      const atoms = /(?:[0-9]{4}年[0-9]{1,2}月[0-9]{1,2}[日号]|[0-9]{4}年|[A-Za-z0-9]+(?:[._/\-][A-Za-z0-9]+)*)/gu;
-      for (const match of text.slice(start, offsets[Math.min(chars.length, 800)]).matchAll(atoms)) {
-        const begin = start + match.index, stop = begin + match[0].length;
-        const boundaryOffset = offsets[end];
-        if (boundaryOffset !== undefined && begin < boundaryOffset && boundaryOffset < stop) {
-          const target = begin > start ? begin : stop;
-          const found = offsets.indexOf(target);
-          if (found > 0 && found <= 800) end = found;
-          break;
-        }
-      }
-    }
-    let stop = offsets[end] ?? units;
-    const candidates = wordEnds(text.slice(start, offsets[Math.min(chars.length, 800)]))
-      .filter(value => value.end <= stop - start && value.end > 0 && !dangling.has(value.word));
-    const lastCandidate = candidates.at(-1);
-    if (lastCandidate && stop < text.length && !punctuated) stop = start + lastCandidate.end;
+    let stop = batchStop(text, start, first ? 260 : 480);
     let body = text.slice(start, stop), ends = phraseEnds(body, first, carry);
     const finalClip = ends[63];
     if (ends.length > 64 && finalClip !== undefined) { stop = start + finalClip; body = text.slice(start, stop); ends = ends.slice(0, 64); }
@@ -294,13 +316,17 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
   const $ = selector => document.querySelector(selector);
   const panel = /** @type {HTMLElement | null} */ ($("#speech-panel"));
   if (!panel) return null; // Mixed cached shells must still search normally.
-  const status = $("#speech-status"), play = /** @type {HTMLButtonElement | null} */ ($("#speech-play"));
-  const previous = /** @type {HTMLButtonElement | null} */ ($("#speech-previous")), next = /** @type {HTMLButtonElement | null} */ ($("#speech-next"));
-  const pitch = /** @type {HTMLInputElement | null} */ ($("#speech-pitch")), speed = /** @type {HTMLInputElement | null} */ ($("#speech-speed")), timer = /** @type {HTMLSelectElement | null} */ ($("#speech-timer"));
-  const visible = /** @type {HTMLButtonElement | null} */ ($("#speech-visible")), locate = /** @type {HTMLButtonElement | null} */ ($("#speech-locate"));
-  const collapse = $("#speech-collapse"), stopButton = $("#speech-stop");
-  if (!status || !play || !previous || !next || !pitch || !speed || !timer || !visible || !locate || !collapse || !stopButton) return null;
-  return initialize(panel, status, play, previous, next, pitch, speed, timer, visible, locate, collapse, stopButton);
+  return mountPanel(panel);
+  /** @param {HTMLElement} panel */
+  function mountPanel(panel) {
+    const status = $("#speech-status"), play = /** @type {HTMLButtonElement | null} */ ($("#speech-play"));
+    const previous = /** @type {HTMLButtonElement | null} */ ($("#speech-previous")), next = /** @type {HTMLButtonElement | null} */ ($("#speech-next"));
+    const pitch = /** @type {HTMLInputElement | null} */ ($("#speech-pitch")), speed = /** @type {HTMLInputElement | null} */ ($("#speech-speed")), timer = /** @type {HTMLSelectElement | null} */ ($("#speech-timer"));
+    const visible = /** @type {HTMLButtonElement | null} */ ($("#speech-visible")), locate = /** @type {HTMLButtonElement | null} */ ($("#speech-locate"));
+    const collapse = $("#speech-collapse"), stopButton = $("#speech-stop");
+    if (!status || !play || !previous || !next || !pitch || !speed || !timer || !visible || !locate || !collapse || !stopButton) return null;
+    return initialize(panel, status, play, previous, next, pitch, speed, timer, visible, locate, collapse, stopButton);
+  }
   /** @param {HTMLElement} panel @param {Element} status @param {HTMLButtonElement} play
    * @param {HTMLButtonElement} previous @param {HTMLButtonElement} next @param {HTMLInputElement} pitch
    * @param {HTMLInputElement} speed @param {HTMLSelectElement} timer @param {HTMLButtonElement} visible
@@ -446,13 +472,17 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
         }
       });
   }
+  // The part already loading from its URL is not downloaded a second time.
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function streamingCurrentPart(value, job) {
+    return value.current?.job === job && !/** @type {HTMLAudioElement} */ (audio).getAttribute("src")?.startsWith("blob:");
+  }
   /** @param {SpeechOwner} value @param {SpeechJob} job */
   function prefetchAhead(value, job) {
     // Current, a few following parts and the next batch's first parts only;
     // nothing speculative while paused or after "finish this sentence".
     if (finishSentence || !live(value) || !value.wantsPlay || job.preloaded || job.stale) return;
-    // The part already loading from its URL is not downloaded a second time.
-    const from = value.current?.job === job && !/** @type {HTMLAudioElement} */ (audio).getAttribute("src")?.startsWith("blob:") ? value.part + 1 : value.part;
+    const from = streamingCurrentPart(value, job) ? value.part + 1 : value.part;
     /** @type {[SpeechJob, SpeechPart][]} */
     const wanted = job.parts.slice(Math.max(0, from), value.part + CLIP_AHEAD + 1).map(part => [job, part]);
     const following = value.jobs.get(job.batch.end);
@@ -548,25 +578,37 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     button?.setAttribute("aria-expanded", "false");
     if (panel.contains(document.activeElement) && button?.isConnected) /** @type {HTMLElement} */ (button).focus({ preventScroll: true });
   }
-  function controls() {
-    play.textContent = pendingStart || owner?.wantsPlay ? "暂停" : owner?.blocked ? "重试" : "继续";
-    play.setAttribute("aria-label", play.textContent + "朗读");
-    play.disabled = !pendingStart && !owner && !saved && !retryStart;
+  function updateNavigationControls() {
     previous.disabled = !owner || plan.sentence(owner.snapshot.text, owner.position).start <= 0;
     next.disabled = !owner || (plan.sentence(owner.snapshot.text, owner.position).end >= owner.snapshot.text.length && !more(owner.snapshot));
     visible.disabled = !preview;
     locate.disabled = !owner && !saved;
     updateLocate();
-    /** @type {Element} */ ($("#speech-pitch-value")).textContent = (Number(pitch.value) > 0 ? "+" : "") + pitch.value;
-    /** @type {Element} */ ($("#speech-speed-value")).textContent = Number(speed.value).toFixed(2).replace(/0$/, "") + "×";
+  }
+  function updateToggle() {
     const button = $("[data-speech-toggle]");
     if (button) {
       button.setAttribute("aria-expanded", String(!panel.hidden));
       button.classList.toggle("speech-active", !!owner && owner.snapshot.id === preview?.id);
     }
   }
+  function controls() {
+    play.textContent = pendingStart || owner?.wantsPlay ? "暂停" : owner?.blocked ? "重试" : "继续";
+    play.setAttribute("aria-label", play.textContent + "朗读");
+    play.disabled = !pendingStart && !owner && !saved && !retryStart;
+    updateNavigationControls();
+    /** @type {Element} */ ($("#speech-pitch-value")).textContent = (Number(pitch.value) > 0 ? "+" : "") + pitch.value;
+    /** @type {Element} */ ($("#speech-speed-value")).textContent = Number(speed.value).toFixed(2).replace(/0$/, "") + "×";
+    updateToggle();
+  }
   function clearMark() {
     if (markedRegistry) { markedRegistry.delete("ccrd-speech"); markedRegistry = null; }
+  }
+  /** @param {Range} range */
+  function highlightRange(range) {
+    // Use the range's own highlight registry without rewriting the Reader DOM.
+    const realm = (range.startContainer.ownerDocument || document).defaultView || globalThis;
+    if (realm.CSS?.highlights && realm.Highlight) { realm.CSS.highlights.set("ccrd-speech", new realm.Highlight(range)); markedRegistry = realm.CSS.highlights; }
   }
   function mark(retried = false) {
     clearMark();
@@ -580,9 +622,7 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
       if (!retried) Promise.resolve(preview.adapter.follow?.(start, end)).then(() => { if (owner?.current === current) mark(true); }, () => {});
       return;
     }
-    // Use the range's own highlight registry without rewriting the Reader DOM.
-    const realm = (range.startContainer.ownerDocument || document).defaultView || globalThis;
-    if (realm.CSS?.highlights && realm.Highlight) { realm.CSS.highlights.set("ccrd-speech", new realm.Highlight(range)); markedRegistry = realm.CSS.highlights; }
+    highlightRange(range);
     preview.adapter.follow?.(start, end);
     viewChanged();
   }
@@ -604,21 +644,23 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     /** @type {HTMLAudioElement} */ (audio).pause(); cancelHandoff(); if (retiring) retire(); notice("已暂停"); controls();
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
   }
+  /** @param {SpeechOwner} value @param {boolean} keepalive */
+  function saveAndCancelSession(value, keepalive) {
+    for (const job of value.jobs.values()) remember(value, job);
+    // `interrupted`: stopped by leaving the page while playing, not by the listener.
+    saved = { snapshot: value.snapshot, position: value.position, history: value.history, pitch: value.pitch,
+      interrupted: keepalive && !!value.wantsPlay, settings: playbackSettings() };
+    value.cancelled = true; clearTimeout(value.timer);
+    // Let an in-flight POST return its new job ID so update can release it.
+    for (const controller of value.controllers) if (!controller.createsJob) controller.abort();
+    for (const job of value.jobs.values()) release(job.id, keepalive);
+  }
   function stop(message = "已停止，可继续朗读", keepalive = false, keepClips = false) {
     cancelStart(); playAttempt++;
-    const value = owner;
-    if (value) {
-      for (const job of value.jobs.values()) remember(value, job);
-      // `interrupted`: stopped by leaving the page while playing, not by the listener.
-      saved = { snapshot: value.snapshot, position: value.position, history: value.history, pitch: value.pitch,
-        interrupted: keepalive && !!value.wantsPlay, settings: playbackSettings() };
-      value.cancelled = true; clearTimeout(value.timer);
-      for (const controller of value.controllers) if (!controller.createsJob) controller.abort();
-      for (const job of value.jobs.values()) release(job.id, keepalive);
-    }
+    if (owner) saveAndCancelSession(owner, keepalive);
     owner = null;
     clearSleep(); clearPreload(); switching = true;
-    if (audio) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+    if (audio) clearPlayer(audio);
     cancelHandoff(); if (retiring) retire();
     // An internal restart (seek outside the buffer, pitch, retry) keeps clips;
     // an explicit stop, sleep expiry or page exit releases all audio memory.
@@ -642,14 +684,16 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     document.body.append(player);
     return player;
   }
+  /** @param {HTMLAudioElement} player */
+  function clearPlayer(player) { player.pause(); player.removeAttribute("src"); player.load(); }
   function cancelHandoff() {
     if (!handoff) return;
     clearTimeout(handoff.timer); handoff = null;
-    if (spare && spare !== retiring) { spare.pause(); spare.removeAttribute("src"); spare.load(); }
+    if (spare && spare !== retiring) clearPlayer(spare);
   }
   function retire() {
     const old = retiring; retiring = null;
-    if (old && old !== audio) { old.pause(); old.removeAttribute("src"); old.load(); }
+    if (old && old !== audio) clearPlayer(old);
     if (owner?.wantsPlay) armHandoff(owner);
   }
   /** @param {SpeechOwner} value */
@@ -660,19 +704,22 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     return url ? { job, part, url } : null;
   }
   /** @param {SpeechOwner} value */
+  function handoffEnabled(value) {
+    return !handoffBlocked && !retiring && !finishSentence && live(value) && value.wantsPlay;
+  }
+  /** @param {SpeechOwner} value */
   function armHandoff(value) {
     cancelHandoff();
     const current = /** @type {NonNullable<SpeechOwner['current']>} */ (value.current);
-    const part = current?.part, kind = part?.pause_kind;
-    const pause = part?.pause_after_seconds;
-    if (handoffBlocked || retiring || finishSentence || !live(value) || !value.wantsPlay || !spare ||
-        !(/** @type {string} */ (kind) in SPOKEN_PAUSE) || !(/** @type {number} */ (pause) > 0) || !Number.isFinite(/** @type {HTMLAudioElement} */ (audio).duration)) return;
+    const part = current?.part, kind = /** @type {keyof typeof SPOKEN_PAUSE} */ (part?.pause_kind);
+    const pause = /** @type {number} */ (part?.pause_after_seconds), player = /** @type {HTMLAudioElement} */ (audio);
+    if (!handoffEnabled(value) || !spare || !(kind in SPOKEN_PAUSE) || !(pause > 0) || !Number.isFinite(player.duration)) return;
     const next = nextClip(value);
     if (!next) return;
     // Speech ends `pause_after_seconds` before the clip does; keep its intended pause.
     // Even when that pause is the whole tail (sentence, paragraph) the preloaded
     // start still saves the src swap/decode, so start just before the end.
-    const at = Math.min(/** @type {HTMLAudioElement} */ (audio).duration - /** @type {number} */ (pause) + SPOKEN_PAUSE[/** @type {keyof typeof SPOKEN_PAUSE} */ (kind)], /** @type {HTMLAudioElement} */ (audio).duration - .06);
+    const at = Math.min(player.duration - pause + SPOKEN_PAUSE[kind], player.duration - .06);
     spare.src = next.url; spare.load();
     const token = handoff = { ...next, current, timer: 0 };
     const wait = () => {
@@ -800,14 +847,19 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
   }
   /** @param {SpeechBatch} batch @returns {SpeechJob} */
   function newJob(batch) { return { batch, id: "", nonce: nonce(), parts: [], state: "new", retryAt: 0, failures: 0, deadline: Date.now() + 600000 }; }
+  /** @param {Record<string, unknown>} clip @param {SpeechPart} part
+   * @returns {clip is Record<string, unknown> & {bytes: number, data: string}} */
+  function validInlineClip(clip, part) {
+    return clip.index === 0 && clip.content_type === "audio/mpeg" && clip.encoding === "base64" &&
+      typeof clip.bytes === "number" && Number.isInteger(clip.bytes) && clip.bytes >= 1 && clip.bytes <= 128 * 1024 &&
+      clip.bytes === part.bytes && typeof clip.data === "string" && clip.data.length === 4 * Math.ceil(clip.bytes / 3);
+  }
   /** @param {SpeechJob} job @param {unknown} clip @param {SpeechOwner} value */
   function acceptInline(job, clip, value) {
-    const part = job.parts[0], maximum = 128 * 1024;
+    const part = job.parts[0];
     if (!part) return;
     const key = clipKey(value, job, part);
-    if (!job.batch.first || !isRecord(clip) || clips.has(key) || clip.index !== 0 || clip.content_type !== "audio/mpeg" ||
-        clip.encoding !== "base64" || typeof clip.bytes !== "number" || !Number.isInteger(clip.bytes) || clip.bytes < 1 || clip.bytes > maximum ||
-        clip.bytes !== part.bytes || typeof clip.data !== "string" || clip.data.length !== 4 * Math.ceil(clip.bytes / 3)) return;
+    if (!job.batch.first || !isRecord(clip) || clips.has(key) || !validInlineClip(clip, part)) return;
     // Transport is optional: malformed/unsupported inline bytes fall back only
     // to the already-validated canonical audio path, never an arbitrary URL.
     try {
@@ -825,137 +877,206 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     if (value == null) throw new TypeError(`Cannot read properties of ${value} (reading '${key}')`);
     return Reflect.get(Object(value), key);
   }
-  /** @param {SpeechJob} job @param {unknown} data @param {SpeechOwner} value */
-  function accept(job, data, value) {
-    const id = field(data, "id");
-    if (!/^[A-Za-z0-9_-]{32}$/u.test(stringValue(id)) || (job.id && job.id !== id)) throw new Error("语音任务标识无效");
-    job.id = id;
+  /** @param {unknown} data */
+  function responseState(data) {
     const state = field(data, "state");
     if (state === "error") {
       const error = field(data, "error");
       throw new Error(/** @type {string} */ ((error == null ? undefined : field(error, "message")) || "语音合成失败，正文未跳过"));
     }
     if (state === "expired" || state === "cancelled") throw Object.assign(new Error("语音任务已过期"), {status: 410});
+    return state;
+  }
+  /** @param {unknown} data @param {SpeechOwner} value */
+  function responsePitch(data, value) {
+    return (field(data, "result") == null ? undefined : field(field(data, "result"), "pitch_semitones")) ?? value.pitch;
+  }
+  /** @param {unknown} data @param {SpeechOwner} value */
+  function responseProgress(data, value) {
     const progress = field(data, "progress");
     const parts = (progress == null ? undefined : field(progress, "parts")) || [];
-    if (!Array.isArray(parts) || parts.length > 64 || ((field(data, "result") == null ? undefined : field(field(data, "result"), "pitch_semitones")) ?? value.pitch) !== value.pitch) throw new Error("语音分段信息无效");
+    if (!Array.isArray(parts) || parts.length > 64 || responsePitch(data, value) !== value.pitch) throw new Error("语音分段信息无效");
     const total = progress == null ? undefined : field(progress, "total_parts");
     if (progress && (!Number.isInteger(total) || /** @type {number} */ (total) < 1 ||
         /** @type {number} */ (total) > 64 || parts.length > /** @type {number} */ (total))) throw new Error("语音分段总数无效");
+    return { parts: /** @type {unknown[]} */ (parts), total };
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job @param {Record<string, unknown>} part
+   * @param {number} index @param {number} end */
+  function contiguousPartEnd(value, job, part, index, end) {
+    if (part.index !== index || part.start !== end || !Number.isInteger(part.end) || /** @type {number} */ (part.end) <= end || /** @type {number} */ (part.end) > job.batch.text.length ||
+        (part.pitch_semitones ?? 0) !== value.pitch || part.audio_url !== `/tts/audio/${job.id}/parts/${index}.mp3`) throw new Error("语音分段未连续保留原文");
+    return /** @type {number} */ (part.end);
+  }
+  /** @param {SpeechJob} job @param {unknown[]} parts @param {SpeechOwner} value */
+  function validateParts(job, parts, value) {
     let end = 0;
     for (let index = 0; index < parts.length; index += 1) {
-      const item = /** @type {unknown[]} */ (parts)[index];
-      const part = /** @type {Record<string, unknown>} */ (item);
-      if (part.index !== index || part.start !== end || !Number.isInteger(part.end) || /** @type {number} */ (part.end) <= end || /** @type {number} */ (part.end) > job.batch.text.length ||
-          (part.pitch_semitones ?? 0) !== value.pitch || part.audio_url !== `/tts/audio/${job.id}/parts/${index}.mp3`) throw new Error("语音分段未连续保留原文");
-      end = /** @type {number} */ (part.end);
+      const part = /** @type {Record<string, unknown>} */ (parts[index]);
+      end = contiguousPartEnd(value, job, part, index, end);
       if (job.batch.segment_ends[index] !== end) throw new Error("语音没有按完整词句边界生成");
       const previousPart = job.parts[index];
       if (previousPart && (previousPart.start !== part.start || previousPart.end !== part.end)) throw new Error("已发布语音的原文范围发生变化");
     }
+    return end;
+  }
+  /** @param {SpeechJob} job @param {unknown} data @param {SpeechOwner} value */
+  function accept(job, data, value) {
+    const id = field(data, "id");
+    if (!/^[A-Za-z0-9_-]{32}$/u.test(stringValue(id)) || (job.id && job.id !== id)) throw new Error("语音任务标识无效");
+    job.id = id;
+    // Terminal status precedes validation of incomplete or malformed progress.
+    const state = responseState(data);
+    const { parts, total } = responseProgress(data, value);
+    const end = validateParts(job, parts, value);
     if (state === "ready" && (end !== job.batch.text.length || parts.length !== total)) throw new Error("语音未完整覆盖当前正文");
     job.parts = /** @type {SpeechPart[]} */ (parts); job.state = state; job.preloaded = false;
     acceptInline(job, field(data, "first_audio"), value);
   }
   /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function requestJob(value, job) {
+    if (job.id) return request(`/tts/jobs/${job.id}?after=${job.parts.length}`, {}, value);
+    return request("/tts/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: job.batch.text, voice: "zf_001", speed: 1.2, pitch_semitones: value.pitch,
+        unsupported_policy: "pause", progressive: true, segment_ends: job.batch.segment_ends, wait_first: job.batch.first,
+        inline_first: job.batch.first && value.part === 0,
+        cache_only: job.restore === true,
+        context_before: job.batch.context_before,
+        context_after: job.batch.context_after, request_id: job.nonce }) }, value, job.batch.first ? 22000 : 15000);
+  }
+  /** @typedef {Error & {status: number, code: string, retryAfter: number}} JobError */
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function recoverCacheMiss(value, job) {
+    // History is metadata, not an audio cache promise. On a miss, synthesize
+    // only the requested foreground sentence, after any remaining local clips.
+    if (job.preloaded) { job.stale = true; advance(value); return; }
+    start(value.snapshot, value.position, value.wantsPlay, true);
+  }
+  /** @param {SpeechJob} job @param {JobError} error */
+  function retryBusyJob(job, error) {
+    // A just-cancelled seek target or the two-job bound clears sooner than the
+    // generic 5 s Retry-After. The first eight waits aren't synthesis failures.
+    if (error.status !== 429 || !["client_busy", "cancel_pending"].includes(error.code)) return false;
+    job.busy = (job.busy || 0) + 1;
+    if (job.busy <= 8) {
+      job.failures -= 1; job.retryAt = Date.now() + 400;
+      return true;
+    }
+    return false;
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job @param {JobError} error */
+  function recordJobFailure(value, job, error) {
+    const transient = [404, 410, 429, 502, 503, 504].includes(error.status) || error.name === "AbortError" || error instanceof TypeError;
+    job.retryAt = Date.now() + 1000 * (error.retryAfter || Math.min(20, 2 ** job.failures));
+    job.message = error.message;
+    if ([404, 410].includes(error.status)) {
+      release(job.id); job.id = ""; job.nonce = nonce(); job.state = "new";
+      if (job === value.jobs.get(value.batch.start)) { job.blocked = true; }
+    }
+    job.blocked = job.blocked || !transient || job.failures >= 3;
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job @param {JobError} error */
+  function onJobFailure(value, job, error) {
+    if (!live(value) || job.cancelled) return;
+    if (job.restore && error.status === 410) { recoverCacheMiss(value, job); return; }
+    job.failures += 1;
+    if (retryBusyJob(job, error)) { controls(); return; }
+    recordJobFailure(value, job, error);
+    if (job.batch.start === value.batch.start) {
+      if (job.blocked) { value.blocked = true; pause(); }
+      notice(error.message + (job.blocked ? " · 点击继续重试" : " · 稍后重试，进度保留"));
+    }
+    controls();
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function canUpdate(value, job) {
+    return live(value) && !job.cancelled && !job.pending && value.wantsPlay && job.state !== "ready" && !job.blocked && !job.stale && !(Date.now() < job.retryAt) && !checkSleep();
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
   async function update(value, job) {
-    if (!live(value) || job.cancelled || job.pending || !value.wantsPlay || job.state === "ready" || job.blocked || job.stale || Date.now() < job.retryAt || checkSleep()) return;
+    if (!canUpdate(value, job)) return;
     job.pending = true;
     try {
       if (Date.now() > job.deadline) throw new Error("语音排队超时，点击继续重试");
-      const data = job.id ? await request(`/tts/jobs/${job.id}?after=${job.parts.length}`, {}, value) : await request("/tts/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: job.batch.text, voice: "zf_001", speed: 1.2, pitch_semitones: value.pitch,
-          unsupported_policy: "pause", progressive: true, segment_ends: job.batch.segment_ends, wait_first: job.batch.first,
-          inline_first: job.batch.first && value.part === 0,
-          cache_only: job.restore === true,
-          context_before: job.batch.context_before,
-          context_after: job.batch.context_after, request_id: job.nonce }) }, value, job.batch.first ? 22000 : 15000);
+      const data = await requestJob(value, job);
       if (!live(value) || job.cancelled || value.jobs.get(job.batch.start) !== job) { release(Reflect.get(Object(data), "id")); return; }
       accept(job, data, value); job.failures = 0; job.busy = 0; job.retryAt = Date.now() + (job.parts.length ? 120 : 250);
       advance(value); // A long-polled part can start before the next pump tick.
     } catch (caught) {
-      const error = /** @type {Error & {status: number, code: string, retryAfter: number}} */ (caught);
-      if (!live(value) || job.cancelled) return;
-      if (job.restore && error.status === 410) {
-        // Metadata history is not an audio cache promise. A miss must NOT queue
-        // a large old batch; create just the requested new foreground sentence.
-        // Clips still held in browser memory keep playing until one is missing.
-        if (job.preloaded) { job.stale = true; advance(value); return; }
-        start(value.snapshot, value.position, value.wantsPlay, true);
-        return;
-      }
-      job.failures += 1;
-      // A just-cancelled seek target or the two-job client bound clears within
-      // a moment; do not wait the generic 5 s Retry-After the browser cannot read.
-      if (error.status === 429 && ["client_busy", "cancel_pending"].includes(error.code) && (job.busy = (job.busy || 0) + 1) <= 8) {
-        job.failures -= 1; job.retryAt = Date.now() + 400; controls(); return;
-      }
-      const transient = [404, 410, 429, 502, 503, 504].includes(error.status) || error.name === "AbortError" || error instanceof TypeError;
-      job.retryAt = Date.now() + 1000 * (error.retryAfter || Math.min(20, 2 ** job.failures));
-      job.message = error.message;
-      if ([404, 410].includes(error.status)) {
-        release(job.id); job.id = ""; job.nonce = nonce(); job.state = "new";
-        if (job === value.jobs.get(value.batch.start)) { job.blocked = true; }
-      }
-      job.blocked = job.blocked || !transient || job.failures >= 3;
-      if (job.batch.start === value.batch.start) {
-        if (job.blocked) { value.blocked = true; pause(); }
-        notice(error.message + (job.blocked ? " · 点击继续重试" : " · 稍后重试，进度保留"));
-      }
-      controls();
+      onJobFailure(value, job, /** @type {JobError} */ (caught));
     } finally { job.pending = false; }
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job @param {SpeechPart} part @param {string} cached */
+  function loadPart(value, job, part, cached) {
+    job.used = true;
+    value.current = { job, part }; value.position = job.batch.start + part.start;
+    switching = true; cancelHandoff();
+    const player = /** @type {HTMLAudioElement} */ (audio);
+    player.src = cached || ORIGIN + part.audio_url; player.load(); applyRate();
+    notice("朗读中"); mark(); controls();
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job @param {number} offset */
+  function nextBatch(value, job, offset) {
+    return /** @type {SpeechBatch} */ (plan.batch(value.snapshot.text, offset, false, job.batch.first ? lastClip(job.batch) : 0));
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function finishBatch(value, job) {
+    // A paged source may still be loading the text after this batch.
+    if (!loaded(value.snapshot, job.batch.end)) { grow(value.snapshot, job.batch.end, value); return; }
+    value.position = job.batch.end;
+    discard(value, job);
+    if (value.position >= value.snapshot.text.length) {
+      if (finishSentence) stop("本句已读完，睡眠定时结束");
+      else { stop("已读完全文"); saved = null; controls(); }
+      return;
+    }
+    value.batch = nextBatch(value, job, value.position);
+    value.part = 0;
+    if (!value.jobs.has(value.batch.start)) value.jobs.set(value.batch.start, newJob(value.batch));
+    advance(value);
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function advancePart(value, job) {
+    const part = job.parts[value.part], cached = part ? clipUrl(clipKey(value, job, part)) : "";
+    if (part && !cached && job.stale) {
+      // Resume synthesis at the first clip missing from both caches.
+      start(value.snapshot, job.batch.start + part.start, true, true);
+      return;
+    }
+    if (part && (cached || !job.preloaded)) {
+      loadPart(value, job, part, cached);
+      fillLookahead(value, job);
+    } else if (job.state === "ready" || (job.stale && !part)) {
+      finishBatch(value, job);
+    }
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function queueFollowingBatch(value, job) {
+    // Queue only once the current batch is publishing. The single worker
+    // finishes that batch first, and there are at most two subscriptions.
+    const end = job.batch.end;
+    const publishing = job.state === "ready" || (job.parts.length && !job.preloaded && !job.stale);
+    if (publishing && end < value.snapshot.text.length && loaded(value.snapshot, end) && !value.jobs.has(end)) {
+      for (const other of Array.from(value.jobs.values())) if (other !== job) discard(value, other);
+      const batch = nextBatch(value, job, end);
+      value.jobs.set(batch.start, newJob(batch));
+    }
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job */
+  function fillLookahead(value, job) {
+    // One following API batch and a few published MP3 parts only.
+    if (!finishSentence && value.current && !loaded(value.snapshot, job.batch.end)) grow(value.snapshot, job.batch.end, value);
+    if (!finishSentence && value.current) queueFollowingBatch(value, job);
+    if (value.current) prefetchAhead(value, job);
   }
   /** @param {SpeechOwner} value */
   function advance(value) {
     if (!live(value) || !value.wantsPlay || value.blocked || checkSleep()) return;
-    let job = value.jobs.get(value.batch.start);
+    const job = value.jobs.get(value.batch.start);
     if (!job) return;
     if (job.blocked) { value.blocked = true; pause(); notice(job.message || "下一段暂未就绪，点击继续重试"); return; }
-    if (!value.current) {
-      const part = job.parts[value.part];
-      const cached = part ? clipUrl(clipKey(value, job, part)) : "";
-      if (part && !cached && job.stale) {
-        // Server cache miss and no local clip: synthesize from here only.
-        start(value.snapshot, job.batch.start + part.start, true, true);
-        return;
-      }
-      if (part && (cached || !job.preloaded)) {
-        job.used = true;
-        value.current = { job, part }; value.position = job.batch.start + part.start;
-        switching = true; cancelHandoff(); /** @type {HTMLAudioElement} */ (audio).src = cached || ORIGIN + part.audio_url; /** @type {HTMLAudioElement} */ (audio).load(); applyRate();
-        notice("朗读中"); mark(); controls();
-      } else if (job.state === "ready" || (job.stale && !part)) {
-        // A paged source may still be loading the text after this batch.
-        if (!loaded(value.snapshot, job.batch.end)) { grow(value.snapshot, job.batch.end, value); return; }
-        value.position = job.batch.end;
-        discard(value, job);
-        if (value.position >= value.snapshot.text.length) {
-          if (finishSentence) stop("本句已读完，睡眠定时结束");
-          else { stop("已读完全文"); saved = null; controls(); }
-          return;
-        }
-        value.batch = /** @type {SpeechBatch} */ (plan.batch(value.snapshot.text, value.position, false, job.batch.first ? lastClip(job.batch) : 0));
-        value.part = 0;
-        if (!value.jobs.has(value.batch.start)) value.jobs.set(value.batch.start, newJob(value.batch));
-        advance(value); return;
-      }
-    }
-    // One following API batch and a few following published MP3 parts only. No
-    // work on pause, no document-wide plan/DOM/audio cache and no whole-book POST.
-    // Queue the following batch once the current one is publishing: the server
-    // runs one synthesis at a time, so this only removes the boundary wait.
-    if (!finishSentence && value.current && !loaded(value.snapshot, job.batch.end)) grow(value.snapshot, job.batch.end, value);
-    if (!finishSentence && value.current && (job.state === "ready" || (job.parts.length && !job.preloaded && !job.stale)) &&
-        job.batch.end < value.snapshot.text.length && loaded(value.snapshot, job.batch.end) && !value.jobs.has(job.batch.end)) {
-      // A completed preceding batch can remain usable briefly after a seek, but
-      // never keep a third subscription or add extra speculative inference.
-      for (const other of Array.from(value.jobs.values())) if (other !== job) discard(value, other);
-      // Only the batch after the first can still be ahead of synthesis by less
-      // than one clip; later batches are queued a whole batch early.
-      const batch = /** @type {SpeechBatch} */ (plan.batch(value.snapshot.text, job.batch.end, false, job.batch.first ? lastClip(job.batch) : 0));
-      value.jobs.set(batch.start, newJob(batch));
-    }
-    if (value.current) prefetchAhead(value, job);
+    if (value.current) fillLookahead(value, job);
+    else advancePart(value, job);
   }
   /** @param {SpeechOwner} value */
   async function pump(value) {
@@ -969,17 +1090,56 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
       // late (2026-10-20 cold CW:0: clips 4-7 arrived together, 2.2 s late).
       // update() skips a job whose request is still pending.
       const current = value.jobs.get(value.batch.start);
-      for (const job of Array.from(value.jobs.values())) if (job !== current && !finishSentence) {
-        update(value, job).then(() => { if (live(value) && epoch === value.seekEpoch) advance(value); }, () => {});
-      }
+      pollFollowingJobs(value, current, epoch);
       if (current) await update(value, current);
       if (live(value) && epoch === value.seekEpoch) advance(value); // Never wait for speculative work.
-    } finally {
-      if (epoch === value.seekEpoch) {
-        value.pumpEpoch = null;
-        if (live(value) && value.wantsPlay) value.timer = setTimeout(() => pump(value), value.current ? 600 : 250);
-      }
+    } finally { schedulePump(value, epoch); }
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob | undefined} current @param {number} epoch */
+  function pollFollowingJobs(value, current, epoch) {
+    for (const job of Array.from(value.jobs.values())) if (job !== current && !finishSentence) {
+      update(value, job).then(() => { if (live(value) && epoch === value.seekEpoch) advance(value); }, () => {});
     }
+  }
+  /** @param {SpeechOwner} value @param {number} epoch */
+  function schedulePump(value, epoch) {
+    if (epoch !== value.seekEpoch) return;
+    value.pumpEpoch = null;
+    if (live(value) && value.wantsPlay) value.timer = setTimeout(() => pump(value), value.current ? 600 : 250);
+  }
+  /** @param {SpeechSnapshot} snapshot */
+  function sessionHistory(snapshot) {
+    if (owner) for (const job of owner.jobs.values()) remember(owner, job);
+    const recent = owner || saved;
+    const sameWindow = sameSource(recent?.snapshot, snapshot);
+    const history = sameWindow && recent?.pitch === Number(pitch.value) ? recent.history.slice() : [];
+    return { history, sameWindow };
+  }
+  /** @param {SpeechSnapshot} snapshot @param {SpeechBatch} batch @param {number} offset @param {boolean} playing
+   * @param {SpeechHistory[]} history @param {SpeechHistory | undefined} restored */
+  function newSession(snapshot, batch, offset, playing, history, restored) {
+    /** @type {SpeechOwner} */
+    const value = { snapshot, batch, position: restored ? offset : batch.start, part: restored ? plan.partIndex(batch, offset) : 0,
+      current: null, pitch: Number(pitch.value), wantsPlay: playing, history,
+      jobs: new Map(), controllers: new Set(), cancelled: false, blocked: false, seekEpoch: 0, pumpEpoch: null };
+    const job = newJob(batch); job.restore = !!restored;
+    // Remembered source ranges let locally held clips play before the
+    // cache_only confirmation returns; URLs are replaced once it arrives.
+    if (restored?.parts?.length) { job.parts = restored.parts.slice(); job.preloaded = true; }
+    value.jobs.set(batch.start, job);
+    return { value, job };
+  }
+  /** @param {SpeechOwner} value @param {SpeechJob} job @param {ReturnType<typeof playbackSettings>} settings */
+  function activateSession(value, job, { timer: mode, deadline }) {
+    owner = value; saved = null;
+    timer.value = mode; armSleep(deadline);
+    if (!live(value)) return;
+    const { title } = value.snapshot;
+    /** @type {Element} */ ($("#speech-title")).textContent = title || "朗读";
+    show(); notice(value.wantsPlay ? "正在准备首句…" : "已选择句子，点击继续播放"); controls();
+    if ("mediaSession" in navigator && "MediaMetadata" in globalThis) navigator.mediaSession.metadata = new MediaMetadata({ title });
+    if (job.preloaded) advance(value);
+    pump(value); // First POST directly; no iframe, voices or health round-trips.
   }
   /** @param {SpeechSnapshot} snapshot @param {number} offset */
   function start(snapshot, offset, playing = true, skipHistory = false, exact = false, announce = false) {
@@ -992,13 +1152,15 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
       }, (found) => start(snapshot, found, playing, skipHistory, exact, announce), "正在载入正文…", () => adapter.progress?.() || "");
       return;
     }
+    startLoaded(snapshot, offset, playing, skipHistory, exact, announce);
+  }
+  /** @param {SpeechSnapshot} snapshot @param {number} offset @param {boolean} playing
+   * @param {boolean} skipHistory @param {boolean} exact @param {boolean} announce */
+  function startLoaded(snapshot, offset, playing, skipHistory, exact, announce) {
     cancelStart();
     if (!snapshot.text.trim()) { notice("这份文档没有可朗读的文字"); controls(); return; }
-    const {timer: mode, deadline} = playbackSettings();
-    if (owner) for (const job of owner.jobs.values()) remember(owner, job);
-    const recent = owner || saved;
-    const sameWindow = sameSource(recent?.snapshot, snapshot);
-    const history = sameWindow && recent?.pitch === Number(pitch.value) ? recent.history.slice() : [];
+    const settings = playbackSettings();
+    const { history, sameWindow } = sessionHistory(snapshot);
     const restored = skipHistory ? undefined : history.find(batch => plan.partIndex(batch, offset) >= 0);
     const batch = restored || plan.batch(snapshot.text, offset, true, 0, exact);
     if (!batch) { notice("已到正文末尾"); controls(); return; }
@@ -1006,22 +1168,8 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     stop("正在准备首句…", false, sameWindow);
     if (announce) snapshot.adapter.onStart?.();
     createAudio();
-    /** @type {SpeechOwner} */
-    const value = { snapshot, batch, position: restored ? offset : batch.start, part: restored ? plan.partIndex(batch, offset) : 0,
-      current: null, pitch: Number(pitch.value), wantsPlay: playing, history,
-      jobs: new Map(), controllers: new Set(), cancelled: false, blocked: false, seekEpoch: 0, pumpEpoch: null };
-    const job = newJob(batch); job.restore = !!restored;
-    // Remembered source ranges let locally held clips play before the
-    // cache_only confirmation returns; URLs are replaced once it arrives.
-    if (restored?.parts?.length) { job.parts = restored.parts.slice(); job.preloaded = true; }
-    value.jobs.set(batch.start, job); owner = value; saved = null;
-    timer.value = mode; armSleep(deadline);
-    if (!live(value)) return;
-    /** @type {Element} */ ($("#speech-title")).textContent = snapshot.title || "朗读";
-    show(); notice(playing ? "正在准备首句…" : "已选择句子，点击继续播放"); controls();
-    if ("mediaSession" in navigator && "MediaMetadata" in globalThis) navigator.mediaSession.metadata = new MediaMetadata({ title: snapshot.title });
-    if (job.preloaded) advance(value);
-    pump(value); // First POST directly; no iframe, voices or health round-trips.
+    const { value, job } = newSession(snapshot, batch, offset, playing, history, restored);
+    activateSession(value, job, settings);
   }
   /** @param {number | SpeechStartLocator} [offset] */
   function fromPreview(offset, chosen = false, exact = false, sentenceStart = false) {
@@ -1039,6 +1187,11 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
       if (owner && sameSource(owner.snapshot, snapshot) && seek(owner, target, true)) { preview.adapter.onStart?.(); return; }
       start(snapshot, target, true, false, exact || sentenceStart, true);
     };
+    locatePreviewOffset(adapter, locateTop, offset, ready);
+  }
+  /** @param {SpeechAdapter} adapter @param {SpeechStartLocator | undefined} locateTop
+   * @param {number | SpeechStartLocator | undefined} offset @param {(offset: number) => void} ready */
+  function locatePreviewOffset(adapter, locateTop, offset, ready) {
     const locator = typeof offset === "function" ? offset : offset === undefined ? locateTop : undefined;
     if (locator) void waitToStart(locator, ready, "正在定位朗读位置…");
     else ready(typeof offset === "number" ? offset : plan.safe(adapter.text, adapter.offsetAtTop?.() || 0));
@@ -1063,15 +1216,17 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     if (owner.current) { playAudio(owner); armHandoff(owner); }
     advance(owner); pump(owner);
   }
+  function startFromPanel() {
+    // A host adapter resumes a stopped session only when it is the same
+    // window; otherwise "听书" starts where the reader is looking now.
+    if (saved && preview && sameSource(saved.snapshot, preview.snapshot) && !preview.adapter.locateTop) start(saved.snapshot, saved.position);
+    else fromPreview();
+  }
   /** @param {SpeechStartLocator | null} selection */
   function launch(selection) {
     if (selection) { readFrom(selection, { exact: true }); return; }
-    if (!owner) {
-      // A host adapter resumes a stopped session only when it is the same
-      // window; otherwise "听书" starts where the reader is looking now.
-      if (saved && preview && sameSource(saved.snapshot, preview.snapshot) && !preview.adapter.locateTop) start(saved.snapshot, saved.position);
-      else fromPreview();
-    } else if (preview && !sameSource(owner.snapshot, preview.snapshot)) {
+    if (!owner) startFromPanel();
+    else if (preview && !sameSource(owner.snapshot, preview.snapshot)) {
       // 听书 on another article starts that article. It used to toggle the old
       // article's panel, so a press collapsed it and the next one showed it
       // again. The stopped article keeps its position for 继续.
@@ -1087,6 +1242,18 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     const target = direction > 0 ? sentence.end : plan.previousSentence(owner.snapshot.text, owner.position);
     if ((target < owner.snapshot.text.length || more(owner.snapshot)) && !seek(owner, target, owner.wantsPlay)) start(owner.snapshot, target, owner.wantsPlay);
   }
+  /** @param {SpeechOwner} value @param {SpeechOwner['current']} current
+   * @param {SpeechJob} job @param {number} index @param {boolean} playing */
+  function seekPlayer(value, current, job, index, playing) {
+    const player = /** @type {HTMLAudioElement} */ (audio);
+    if (current?.job === job && current.part.index === index && player.readyState >= 1 && !player.error) {
+      player.currentTime = 0;
+      if (playing) { playAudio(value); armHandoff(value); } else player.pause();
+    } else {
+      value.current = null; switching = true; clearPlayer(player);
+      advance(value);
+    }
+  }
   /** @param {SpeechOwner} value @param {number} offset @param {boolean} playing */
   function seek(value, offset, playing) {
     if (!live(value) || value.settingsChanged || value.pitch !== Number(pitch.value)) return false;
@@ -1099,14 +1266,7 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
     value.blocked = false;
     // Do not let synthesis of a now irrelevant batch hold up the target job.
     discardUnready(value, playing);
-    const player = /** @type {HTMLAudioElement} */ (audio);
-    if (current?.job === job && current.part.index === index && player.readyState >= 1 && !player.error) {
-      player.currentTime = 0;
-      if (playing) { playAudio(value); armHandoff(value); } else player.pause();
-    } else {
-      value.current = null; switching = true; player.pause(); player.removeAttribute("src"); player.load();
-      advance(value);
-    }
+    seekPlayer(value, current, job, index, playing);
     show(); mark(); controls();
     notice(playing ? (value.current ? "朗读中" : "正在准备所选句…") : "已选择句子，点击继续播放");
     pump(value);
@@ -1190,17 +1350,22 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
       try { navigator.mediaSession.setActionHandler(/** @type {MediaSessionAction} */ (action), handler); } catch (_) { /* Optional. */ }
     }
   }
+  function sessionLocation() {
+    const value = owner || saved;
+    return { adapter: owner?.snapshot.adapter || saved?.snapshot.adapter || null, position: value ? value.position : null };
+  }
+  function state() {
+    return { active: !!owner || !!retryStart, pending: pendingStart, playing: !!owner?.wantsPlay,
+      ...sessionLocation(), interrupted: !owner && !!saved?.interrupted,
+      settings: owner || pendingStart ? playbackSettings() : saved?.settings };
+  }
   controls();
   // readFrom: a host adapter's double-click/selection starts at a source offset.
   return { previewLoaded, previewClosed, readFrom, pause,
     // Host hooks: show the playing sentence (no "回到原位置" toggle) and report
     // scrolling the player cannot observe itself (e.g. inside an iframe).
     reveal: () => { returnView = null; return locateSource().then(updateLocate); },
-    viewChanged,
-    state: () => ({ active: !!owner || !!retryStart, pending: pendingStart,
-      playing: !!owner?.wantsPlay, adapter: owner?.snapshot.adapter || saved?.snapshot.adapter || null,
-      position: owner ? owner.position : saved ? saved.position : null, interrupted: !owner && !!saved?.interrupted,
-      settings: owner || pendingStart ? playbackSettings() : saved?.settings }),
+    viewChanged, state,
     stop: () => { stop("已停止", true); clearMark(); hide(); } };
   }
 })();

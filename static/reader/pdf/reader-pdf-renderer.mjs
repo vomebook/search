@@ -1,3 +1,7 @@
+/** @import * as PdfRenderer from "../../../typings/reader-pdf-renderer-strict" */
+/** @typedef {NonNullable<PdfRenderer.PdfRendererContext['pdfDocument']>} RenderablePdf */
+/** @typedef {{name?: string, message?: string} | null | undefined} RenderError */
+
 // A narrow high-DPR viewport can show the same physical pixels as a wide
 // desktop viewport. Bound the backing store, not the mobile density ratio.
 /** @param {import('../../../typings/reader-pdf-renderer-strict').PdfViewport} viewport */
@@ -29,11 +33,16 @@ export function createReaderPdfRenderer(readerContext) {
     pageState.hidden = false;
   }
 
-  /** @param {import('../../../typings/reader-pdf-renderer-strict').PdfShell} shell */
+  /** @param {DOMRect} pageRect @param {DOMRect} viewportRect */
+  function pdfPageIntersectsViewport(pageRect, viewportRect) {
+    return pageRect.bottom > viewportRect.top && pageRect.top < viewportRect.bottom;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell */
   function isPdfPageVisible(shell) {
     const pageRect = shell?.getBoundingClientRect?.();
     const viewportRect = readerContext.viewport?.getBoundingClientRect?.();
-    return !!pageRect && !!viewportRect && pageRect.bottom > viewportRect.top && pageRect.top < viewportRect.bottom;
+    return !!pageRect && !!viewportRect && pdfPageIntersectsViewport(pageRect, viewportRect);
   }
 
   /** @param {import('../../../typings/reader-pdf-renderer-strict').PdfShell} shell */
@@ -42,7 +51,7 @@ export function createReaderPdfRenderer(readerContext) {
     const viewportRect = readerContext.viewport?.getBoundingClientRect?.();
     if (!pageRect || !viewportRect) return 0;
     if (pageRect.top >= viewportRect.top && pageRect.bottom <= viewportRect.bottom) return 3;
-    if (pageRect.bottom > viewportRect.top && pageRect.top < viewportRect.bottom) return 2;
+    if (pdfPageIntersectsViewport(pageRect, viewportRect)) return 2;
     return pageRect.bottom > viewportRect.top - readerContext.PDF_PREFETCH_MARGIN &&
       pageRect.top < viewportRect.bottom + readerContext.PDF_PREFETCH_MARGIN ? 1 : 0;
   }
@@ -52,11 +61,8 @@ export function createReaderPdfRenderer(readerContext) {
     return priority === true ? 3 : Math.max(0, Math.min(3, Number(priority) || 0));
   }
 
-  /** @param {import('../../../typings/reader-pdf-renderer-strict').PdfShell} shell @param {boolean} [force] @param {boolean | number} [priority] */
-  function renderPdfInBackground(shell, force = false, priority = readerContext.pdfPagePriority(shell)) {
-    priority = readerContext.normalizePdfPriority(priority);
-    if (readerContext.readerAbortController.signal.aborted) return;
-    if (!force && shell.dataset.renderFailed === "1") return;
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean} force @param {number} priority */
+  function prioritizeBackgroundPdfRender(shell, force, priority) {
     if (priority >= 2 && (force || shell.dataset.renderState !== "rendered") &&
         readerContext.pdfActiveRenders >= (matchMedia("(max-width: 700px)").matches ? 1 : 2))
       readerContext.cancelSpeculativePdfRenders(shell);
@@ -65,15 +71,117 @@ export function createReaderPdfRenderer(readerContext) {
       if (readerContext.capability.mode === "image-pages" && readerContext.pdfPageManifest)
         readerContext.prioritizePdfManifestPrefetch(readerContext.pdfPageManifest.pageUrl(Number(shell.dataset.page)));
     }
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean} force @param {number} priority */
+  function promoteActivePdfRender(shell, force, priority) {
+    if (priority >= 2 && shell._pdfRenderCancelled) shell._resumePdfDemand = true;
+    if (priority && readerContext.capability.mode === "image-pages") {
+      const image = shell.querySelector("img");
+      if (image) image.fetchPriority = priority >= 3 ? "high" : "auto";
+    }
+    if (force) shell.dataset.pendingRerender = "1";
+  }
+
+  /** @param {HTMLElement} pageState */
+  function showPdfPageError(pageState) {
+    pageState.dataset.state = "error";
+    pageState.removeAttribute("aria-label");
+    pageState.hidden = false;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {RenderError} error */
+  function handleDjvuRenderError(shell, error) {
+    const canvasLimit = error?.message === "DJVU_CANVAS_LIMIT_EXCEEDED";
+    if (!canvasLimit && !String(error?.message || "").startsWith("DJVU_")) return false;
+    const pageState = shell.querySelector(".reader-page-state");
+    if (pageState) {
+      showPdfPageError(pageState);
+      if (canvasLimit) pageState.textContent = "页面超过浏览器绘制上限，请缩小后重试。";
+      else {
+        const message = error?.message || "";
+        // Terminal transient range failures are handled at the document level.
+        pageState.textContent = /^DJVU_(?:RANGE_|SOURCE_CHANGED)/.test(message)
+          ? `DjVu 原文件读取或校验失败（${message}），请检查原文件。`
+          : `DjVu 页面解码失败（${message}），请重新打开原文件。`;
+      }
+    }
+    shell.dataset.renderFailed = "1";
+    return true;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {unknown} reason */
+  function handlePdfRenderError(shell, reason) {
+    const error = /** @type {RenderError} */ (reason);
+    if (readerContext.readerAbortController.signal.aborted || error?.name === "AbortError") return;
+    console.warn(`PDF page ${shell.dataset.page} render failed`, error);
+    if (handleDjvuRenderError(shell, error)) return;
+    const retries = Number(shell.dataset.renderRetries || 0);
+    const pageState = shell.querySelector(".reader-page-state");
+    if (pageState && !shell.querySelector("canvas.ready, img.ready")) {
+      showPdfPageError(pageState);
+      pageState.textContent = retries < 3 ? "页面加载失败，正在重试..." : "页面加载失败";
+    }
+    if (retries < 3) {
+      shell.dataset.renderRetries = String(retries + 1);
+      readerContext.waitForReader(400 * (retries + 1))
+        .then(() => {
+          if (shell.isConnected) readerContext.renderPdfInBackground(shell);
+        })
+        .catch(() => {});
+      return;
+    }
+    shell.dataset.renderFailed = "1";
+    if (pageState && !pageState.hidden) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "重试";
+      retry.title = "重试加载此页";
+      retry.addEventListener("click", () => {
+        delete shell.dataset.renderFailed;
+        delete shell.dataset.renderRetries;
+        readerContext.setPdfPageLoadingState(pageState, shell.dataset.page);
+        readerContext.renderPdfInBackground(shell, true, 3);
+      }, {once:true});
+      pageState.append(retry);
+    }
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean | undefined} cancelled */
+  function rerenderPendingPdfShell(shell, cancelled) {
+    if (!shell.dataset.pendingRerender || shell._renderPromise || !shell.isConnected ||
+        readerContext.readerAbortController.signal.aborted || shell.dataset.renderFailed === "1") return false;
+    delete shell.dataset.pendingRerender;
+    if (!cancelled || readerContext.isPdfPageVisible(shell))
+      queueMicrotask(() => readerContext.renderPdfInBackground(shell, true, readerContext.pdfPagePriority(shell)));
+    return true;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {Promise<void>} task */
+  function finishBackgroundPdfRender(shell, task) {
+    if (shell._backgroundRender === task) delete shell._backgroundRender;
+    const cancelled = shell._pdfRenderCancelled;
+    delete shell._pdfRenderCancelled;
+    if (rerenderPendingPdfShell(shell, cancelled)) return;
+    if (shell._resumePdfDemand || shell._pdfRenderNeedsRequeue) {
+      delete shell._resumePdfDemand;
+      if (!readerContext.readerAbortController.signal.aborted && shell.isConnected &&
+          readerContext.isPdfPageVisible(shell) && shell.dataset.renderState !== "rendered" &&
+          shell.dataset.renderFailed !== "1") {
+        delete shell._pdfRenderNeedsRequeue;
+        queueMicrotask(() => readerContext.renderPdfInBackground(shell, false, readerContext.pdfPagePriority(shell)));
+      }
+    }
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean} [force] @param {boolean | number} [priority] */
+  function renderPdfInBackground(shell, force = false, priority = readerContext.pdfPagePriority(shell)) {
+    priority = readerContext.normalizePdfPriority(priority);
+    if (readerContext.readerAbortController.signal.aborted) return;
+    if (!force && shell.dataset.renderFailed === "1") return;
+    prioritizeBackgroundPdfRender(shell, force, priority);
     if (shell._backgroundRender) {
-      if (priority >= 2 && shell._pdfRenderCancelled) shell._resumePdfDemand = true;
-      if (priority && readerContext.capability.mode === "image-pages") {
-        const image = shell.querySelector("img");
-        if (image) image.fetchPriority = priority >= 3 ? "high" : "auto";
-      }
-      if (force) {
-        shell.dataset.pendingRerender = "1";
-      }
+      promoteActivePdfRender(shell, force, priority);
       return shell._backgroundRender;
     }
     const task =
@@ -85,91 +193,15 @@ export function createReaderPdfRenderer(readerContext) {
     shell._backgroundRender = task;
     task
       .then(() => { delete shell.dataset.renderRetries; delete shell.dataset.renderFailed; })
-      .catch((/** @type {unknown} */ reason) => {
-        const error = /** @type {{ name?: string, message?: string } | null | undefined} */ (reason);
-        if (readerContext.readerAbortController.signal.aborted || error?.name === "AbortError") return;
-        console.warn(`PDF page ${shell.dataset.page} render failed`, error);
-        if (error?.message === "DJVU_CANVAS_LIMIT_EXCEEDED") {
-          const pageState = shell.querySelector(".reader-page-state");
-          if (pageState) {
-            pageState.dataset.state = "error";
-            pageState.removeAttribute("aria-label");
-            pageState.hidden = false;
-            pageState.textContent = "页面超过浏览器绘制上限，请缩小后重试。";
-          }
-          shell.dataset.renderFailed = "1";
-          return;
-        }
-        if (String(error?.message || '').startsWith('DJVU_')) {
-          const pageState = shell.querySelector('.reader-page-state');
-          if (pageState) {
-            pageState.dataset.state = 'error';
-            pageState.removeAttribute('aria-label');
-            pageState.hidden = false;
-            const message = error?.message || '';
-            // Terminal transient range failures are handled at the document
-            // level. Don't call integrity/transport failures decode errors.
-            pageState.textContent = /^DJVU_(?:RANGE_|SOURCE_CHANGED)/.test(message)
-              ? `DjVu 原文件读取或校验失败（${message}），请检查原文件。`
-              : `DjVu 页面解码失败（${message}），请重新打开原文件。`;
-          }
-          shell.dataset.renderFailed = '1';
-          return;
-        }
-        const retries = Number(shell.dataset.renderRetries || 0);
-        const pageState = shell.querySelector(".reader-page-state");
-        if (pageState && !shell.querySelector("canvas.ready, img.ready")) {
-          pageState.dataset.state = "error";
-          pageState.removeAttribute("aria-label");
-          pageState.hidden = false;
-          pageState.textContent = retries < 3 ? "页面加载失败，正在重试..." : "页面加载失败";
-        }
-        if (retries < 3) {
-          shell.dataset.renderRetries = String(retries + 1);
-          readerContext.waitForReader(400 * (retries + 1))
-            .then(() => {
-              if (shell.isConnected) readerContext.renderPdfInBackground(shell);
-            })
-            .catch(() => {});
-        } else {
-          shell.dataset.renderFailed = "1";
-          if (pageState && !pageState.hidden) {
-            const retry = document.createElement("button");
-            retry.type = "button";
-            retry.textContent = "重试";
-            retry.title = "重试加载此页";
-            retry.addEventListener("click", () => {
-              delete shell.dataset.renderFailed;
-              delete shell.dataset.renderRetries;
-              readerContext.setPdfPageLoadingState(pageState, shell.dataset.page);
-              readerContext.renderPdfInBackground(shell, true, 3);
-            }, {once:true});
-            pageState.append(retry);
-          }
-        }
-      })
-      .finally(() => {
-        if (shell._backgroundRender === task) delete shell._backgroundRender;
-        const cancelled = shell._pdfRenderCancelled;
-        delete shell._pdfRenderCancelled;
-        if (shell.dataset.pendingRerender && !shell._renderPromise && shell.isConnected &&
-            !readerContext.readerAbortController.signal.aborted && shell.dataset.renderFailed !== "1") {
-          delete shell.dataset.pendingRerender;
-          if (!cancelled || readerContext.isPdfPageVisible(shell))
-            queueMicrotask(() => readerContext.renderPdfInBackground(shell, true, readerContext.pdfPagePriority(shell)));
-          return;
-        }
-        if (shell._resumePdfDemand || shell._pdfRenderNeedsRequeue) {
-          delete shell._resumePdfDemand;
-          if (!readerContext.readerAbortController.signal.aborted && shell.isConnected &&
-              readerContext.isPdfPageVisible(shell) && shell.dataset.renderState !== "rendered" &&
-              shell.dataset.renderFailed !== "1") {
-            delete shell._pdfRenderNeedsRequeue;
-            queueMicrotask(() => readerContext.renderPdfInBackground(shell, false, readerContext.pdfPagePriority(shell)));
-          }
-        }
-      });
+      .catch(reason => handlePdfRenderError(shell, reason))
+      .finally(() => finishBackgroundPdfRender(shell, task));
     return task;
+  }
+
+  function legacyPdfSourceCandidate() {
+    return readerContext.normalizeSourceUrl(readerContext.params.get("pdf_document") || readerContext.resolvedReaderData?.pdf_document ||
+      (readerContext.resolvedReaderData?.original_extension === "pdf" || /\.pdf(?:$|[?#])/i.test(readerContext.downloadUrl)
+        ? readerContext.downloadUrl : ""));
   }
 
   function pdfPrimarySource() {
@@ -177,9 +209,7 @@ export function createReaderPdfRenderer(readerContext) {
     // DjVu is opened by its own reader, never handed to PDF.js.
     if (readerContext.pdfV3Manifest)
       return readerContext.pdfV3Manifest.primary.kind === "pdf" ? readerContext.v3ResourceUrl(readerContext.pdfV3Manifest.primary.resource) : "";
-    const candidate = readerContext.normalizeSourceUrl(readerContext.params.get("pdf_document") || readerContext.resolvedReaderData?.pdf_document ||
-      (readerContext.resolvedReaderData?.original_extension === "pdf" || /\.pdf(?:$|[?#])/i.test(readerContext.downloadUrl)
-        ? readerContext.downloadUrl : ""));
+    const candidate = legacyPdfSourceCandidate();
     try {
       const parsed = new URL(candidate, location.href);
       const path = parsed.searchParams.get("path") || parsed.pathname;
@@ -286,23 +316,79 @@ export function createReaderPdfRenderer(readerContext) {
     }
   }
 
-  /** @param {import('../../../typings/reader-pdf-renderer-strict').PdfShell} shell @param {boolean} [force] @param {boolean | number} [priority] */
+  /** @param {PdfRenderer.PdfShell} shell */
+  function showPdfImageLoadingState(shell) {
+    const loadingState = shell.querySelector(".reader-page-state");
+    if (loadingState?.hidden && readerContext.documentState.restorationReady && !shell.querySelector("canvas.ready, img.ready"))
+      readerContext.setPdfPageLoadingState(loadingState, shell.dataset.page);
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean} force @param {number} priority */
+  function shouldSkipEvictedPdfImage(shell, force, priority) {
+    const evicted = shell._pdfImageEvictedAt;
+    return !force && priority < 2 && evicted && !readerContext.isPdfPageVisible(shell) &&
+      evicted.page === readerContext.documentState.page && evicted.zoom === readerContext.documentState.zoom &&
+      evicted.direction === readerContext.pdfScrollDirection && evicted.budget === readerContext.pdfPixelBudget() &&
+      evicted.width === readerContext.viewport.clientWidth && evicted.height === readerContext.viewport.clientHeight;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {PdfRenderer.PdfPageManifest} manifest @param {string} target
+   * @param {{page: number}} entry @param {number} priority */
+  function preparePdfPageImage(shell, manifest, target, entry, priority) {
+    let image = shell.querySelector("img");
+    const pageState = shell.querySelector(".reader-page-state");
+    if (!image) {
+      image = (manifest.codec === "avif" ? null : readerContext.takePdfManifestPrefetch(target)) || new Image();
+      image.alt = `第 ${entry.page} 页`;
+      image.decoding = "async";
+      shell.appendChild(image);
+    }
+    image.fetchPriority = priority >= 3 ? "high" : priority >= 1 ? "auto" : "low";
+    return {image, pageState};
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean} demanded @param {Promise<unknown> | null} existing */
+  function loadDemandedPdfImageText(shell, demanded, existing) {
+    if (demanded && readerContext.ocrManifestUrl && !/** @type {Navigator & {connection?: {saveData?: boolean}}} */ (navigator).connection?.saveData)
+      existing ||= readerContext.renderPdfOcrText(shell);
+    existing?.catch(() => {});
+    return existing;
+  }
+
+  /** @param {HTMLImageElement} image @param {PdfRenderer.PdfPageManifest} manifest @param {string} target
+   * @param {{page: number}} entry @param {{signal: AbortSignal}} renderController */
+  async function loadPdfPageImage(image, manifest, target, entry, renderController) {
+    if (manifest.codec === "avif") {
+      const integrity = manifest.avifPages?.[entry.page - 1];
+      if (!integrity) throw new Error("IMAGE_MANIFEST_INVALID");
+      await loadVerifiedAvifPage(image, target, renderController.signal, integrity);
+    } else await readerContext.imageLoader.load(image, target, renderController.signal);
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {HTMLElement | null} pageState @param {{page: number}} entry */
+  function finishPdfImageRender(shell, pageState, entry) {
+    if (pageState) pageState.hidden = true;
+    shell.dataset.renderState = "rendered";
+    delete shell.dataset.renderRetries;
+    delete shell.dataset.renderFailed;
+    shell.dataset.renderUsedAt = String(Date.now());
+    readerContext.pdfShellWindow?.remember(shell);
+    if (readerContext.isPdfPageVisible(shell) || !readerContext.pdfManifestPrefetchOrigin) readerContext.schedulePdfManifestPrefetch(entry.page);
+    else if (!readerContext.pdfManifestPrefetchActive.size && !readerContext.pdfManifestPrefetchTimer) readerContext.queuePdfManifestPrefetch();
+    readerContext.trimPdfManifestImages(shell);
+    readerContext.scheduleMarkerSync();
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean} [force] @param {boolean | number} [priority] */
   function renderPdfImageShell(shell, force = false, priority = false) {
     if (!shell) return Promise.reject(new Error("PDF page shell missing"));
     if (readerContext.capability?.mode !== "image-pages")
       return Promise.reject(new Error("PDF_PRIMARY_REQUIRED"));
-    const loadingState = shell.querySelector(".reader-page-state");
-    if (loadingState?.hidden && readerContext.documentState.restorationReady && !shell.querySelector("canvas.ready, img.ready"))
-      readerContext.setPdfPageLoadingState(loadingState, shell.dataset.page);
+    showPdfImageLoadingState(shell);
     if (shell._renderPromise) return shell._renderPromise;
     if (!force && shell.dataset.renderState === "rendered") return Promise.resolve();
-    priority = readerContext.normalizePdfPriority(priority || readerContext.pdfPagePriority(shell));
-    const evicted = shell._pdfImageEvictedAt;
-    if (!force && /** @type {number} */ (priority) < 2 && evicted && !readerContext.isPdfPageVisible(shell) &&
-        evicted.page === readerContext.documentState.page && evicted.zoom === readerContext.documentState.zoom &&
-        evicted.direction === readerContext.pdfScrollDirection && evicted.budget === readerContext.pdfPixelBudget() &&
-        evicted.width === readerContext.viewport.clientWidth && evicted.height === readerContext.viewport.clientHeight)
-      return Promise.resolve();
+    let renderPriority = readerContext.normalizePdfPriority(priority || readerContext.pdfPagePriority(shell));
+    if (shouldSkipEvictedPdfImage(shell, force, renderPriority)) return Promise.resolve();
     delete shell._pdfImageEvictedAt;
     shell.dataset.renderState = "rendering";
     const renderController = new AbortController();
@@ -313,36 +399,21 @@ export function createReaderPdfRenderer(readerContext) {
       try {
         // Page images are network-bound, not canvas work: they use their own
         // priority-ordered pool, where visible demand preempts speculation.
-        await readerContext.measurePdf(readerContext.acquirePdfPreviewSlot(priority, shell, renderController.signal), "queue", Number(shell.dataset.page));
+        await readerContext.measurePdf(readerContext.acquirePdfPreviewSlot(renderPriority, shell, renderController.signal), "queue", Number(shell.dataset.page));
         acquired = true;
         shell._renderStarted = true;
         readerContext.assertReaderActive();
         // The page may have become visible while it waited for a slot.
-        priority = Math.max(/** @type {number} */ (priority), readerContext.pdfPagePriority(shell));
+        renderPriority = Math.max(renderPriority, readerContext.pdfPagePriority(shell));
         const entry = readerContext.pdfPageEntry(Number(shell.dataset.page));
         if (!entry) throw new Error("PDF page entry missing");
-        const manifest = /** @type {import('../../../typings/reader-pdf-renderer-strict').PdfPageManifest} */ (readerContext.pdfPageManifest);
+        const manifest = /** @type {PdfRenderer.PdfPageManifest} */ (readerContext.pdfPageManifest);
         const target = manifest.pageUrl(entry.page);
         const progressive = (manifest.pageCodec?.(entry.page) || manifest.codec) === "jxl";
-        let loadText = null;
-        let image = shell.querySelector("img");
-        const pageState = shell.querySelector(".reader-page-state");
-        if (!image) {
-          image = (manifest.codec === "avif" ? null : readerContext.takePdfManifestPrefetch(target)) || new Image();
-          image.alt = `第 ${entry.page} 页`;
-          image.decoding = "async";
-          shell.appendChild(image);
-        }
-        image.fetchPriority = priority >= 3 ? "high" : priority >= 1 ? "auto" : "low";
+        const {image, pageState} = preparePdfPageImage(shell, manifest, target, entry, renderPriority);
         if (progressive) image.classList.add("progressive");
-        if (priority >= 2 && readerContext.ocrManifestUrl && !/** @type {Navigator & {connection?: {saveData?: boolean}}} */ (navigator).connection?.saveData)
-          loadText = readerContext.renderPdfOcrText(shell);
-        loadText?.catch(() => {});
-        if (manifest.codec === "avif") {
-          const integrity = manifest.avifPages?.[entry.page - 1];
-          if (!integrity) throw new Error("IMAGE_MANIFEST_INVALID");
-          await loadVerifiedAvifPage(image, target, renderController.signal, integrity);
-        } else await readerContext.imageLoader.load(image, target, renderController.signal);
+        const loadText = loadDemandedPdfImageText(shell, renderPriority >= 2, null);
+        await loadPdfPageImage(image, manifest, target, entry, renderController);
         readerContext.assertReaderActive();
         // Reveal only a fully decoded page, never one painting from the top.
         if (!progressive) await decodePdfImage(image, renderController.signal);
@@ -357,19 +428,8 @@ export function createReaderPdfRenderer(readerContext) {
         // A speculative page may become visible while its image is loading.
         // The visibility observer saw "rendering" then, so it could not attach
         // text; do not keep the stale admission priority after image completion.
-        if ((priority >= 2 || readerContext.isPdfPageVisible(shell)) && readerContext.ocrManifestUrl && !/** @type {Navigator & {connection?: {saveData?: boolean}}} */ (navigator).connection?.saveData)
-          loadText ||= readerContext.renderPdfOcrText(shell);
-        loadText?.catch(() => {});
-        if (pageState) pageState.hidden = true;
-        shell.dataset.renderState = "rendered";
-        delete shell.dataset.renderRetries;
-        delete shell.dataset.renderFailed;
-        shell.dataset.renderUsedAt = String(Date.now());
-        readerContext.pdfShellWindow?.remember(shell);
-        if (readerContext.isPdfPageVisible(shell) || !readerContext.pdfManifestPrefetchOrigin) readerContext.schedulePdfManifestPrefetch(entry.page);
-        else if (!readerContext.pdfManifestPrefetchActive.size && !readerContext.pdfManifestPrefetchTimer) readerContext.queuePdfManifestPrefetch();
-        readerContext.trimPdfManifestImages(shell);
-        readerContext.scheduleMarkerSync();
+        loadDemandedPdfImageText(shell, renderPriority >= 2 || readerContext.isPdfPageVisible(shell), loadText);
+        finishPdfImageRender(shell, pageState, entry);
       } catch (error) {
         shell.querySelector("img")?.remove();
         // The outer background task owns user-visible error/retry state.
@@ -388,7 +448,75 @@ export function createReaderPdfRenderer(readerContext) {
     return task;
   }
 
-  /** @param {import('../../../typings/reader-pdf-renderer-strict').PdfShell} shell @param {boolean} [force] @param {boolean | number} [priority] */
+  /** @param {AbortSignal} signal */
+  function assertPdfRenderActive(signal) {
+    readerContext.assertReaderActive();
+    if (signal.aborted) throw readerContext.readerAbortError();
+  }
+
+  /** @param {PdfRenderer.PdfPage} page @param {RenderablePdf} pdf @param {PdfRenderer.PdfShell} shell @param {number} pageNumber */
+  function pdfCanvasViewport(page, pdf, shell, pageNumber) {
+    const base = page.getViewport({ scale: 1 }),
+      scale = Math.min(pdf.readerRenderScaleLimit ?? 3, shell.clientWidth / base.width),
+      viewport = page.getViewport({ scale }),
+      outputScale = pdfOutputScale(viewport);
+    if (readerContext.pdfV3Map) {
+      const geometry = /** @type {{width: number, height: number}} */ (readerContext.pdfV3Map.pages[pageNumber - 1]);
+      if (Math.abs((base.width / base.height) / (geometry.width / geometry.height) - 1) > .01)
+        throw new Error("PDF_V3_DOCUMENT_GEOMETRY_MISMATCH");
+    }
+    return {viewport, outputScale};
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell */
+  function ensurePdfCanvas(shell) {
+    let canvas = shell.querySelector("canvas");
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.setAttribute("aria-hidden", "true");
+      shell.prepend(canvas);
+    }
+    return canvas;
+  }
+
+  /** @param {HTMLCanvasElement} canvas @param {number} width @param {number} height */
+  function resizePdfCanvas(canvas, width, height) {
+    canvas.classList.remove("ready");
+    // Avoid a transient new-width × old-height backing allocation.
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.width = "100%";
+    canvas.style.height = "auto";
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement} canvas */
+  function finishPdfCanvasRender(shell, canvas) {
+    canvas.classList.add("ready");
+    const pageState = shell.querySelector(".reader-page-state");
+    if (pageState) pageState.hidden = true;
+    shell.dataset.renderState = "rendered";
+    shell.dataset.renderUsedAt = String(Date.now());
+    readerContext.pdfShellWindow?.remember(shell);
+    readerContext.trimPdfCanvases(shell);
+    delete shell.dataset.renderRetries;
+    delete shell.dataset.renderFailed;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement | null} canvas @param {() => void} cancel
+   * @param {AbortSignal} signal @param {unknown} error */
+  function discardCancelledPdfDraw(shell, canvas, cancel, signal, error) {
+    // Release unpublished pixels owned by this task before the next draw.
+    if (canvas && shell._renderCancel === cancel && !canvas.classList.contains("ready") &&
+        (signal.aborted || readerContext.readerAbortController.signal.aborted ||
+         /** @type {{name?: string} | null} */ (error)?.name === "AbortError"))
+      canvas.width = canvas.height = 0;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean} [force] @param {boolean | number} [priority] */
   function renderPdfShell(shell, force = false, priority = false) {
     if (shell._renderPromise) {
       if (force) shell.dataset.pendingRerender = "1";
@@ -416,8 +544,7 @@ export function createReaderPdfRenderer(readerContext) {
         await readerContext.measurePdf(readerContext.acquirePdfRenderSlot(priority, shell, renderController.signal), "queue", Number(shell.dataset.page));
         acquired = true;
         shell._pdfRenderOwnsSlot = true;
-        readerContext.assertReaderActive();
-        if (renderController.signal.aborted) throw readerContext.readerAbortError();
+        assertPdfRenderActive(renderController.signal);
         const pdf = readerContext.pdfDocument;
         if (!pdf) throw readerContext.readerAbortError();
         let canvas = null;
@@ -432,23 +559,9 @@ export function createReaderPdfRenderer(readerContext) {
               AbortSignal.any([renderController.signal, readerContext.readerAbortController.signal]))
             : pdf.getPage(pageNumber);
           const page = await readerContext.measurePdf(readerContext.awaitReader(pageRequest, renderController.signal), "page", pageNumber);
-          readerContext.assertReaderActive();
-          if (renderController.signal.aborted) throw readerContext.readerAbortError();
-          const base = page.getViewport({ scale: 1 }),
-            scale = Math.min(pdf.readerRenderScaleLimit ?? 3, shell.clientWidth / base.width),
-            viewport = page.getViewport({ scale }),
-            outputScale = pdfOutputScale(viewport);
-          if (readerContext.pdfV3Map) {
-            const geometry = /** @type {{width: number, height: number}} */ (readerContext.pdfV3Map.pages[pageNumber - 1]);
-            if (Math.abs((base.width / base.height) / (geometry.width / geometry.height) - 1) > .01)
-              throw new Error("PDF_V3_DOCUMENT_GEOMETRY_MISMATCH");
-          }
-          canvas = shell.querySelector("canvas");
-          if (!canvas) {
-            canvas = document.createElement("canvas");
-            canvas.setAttribute("aria-hidden", "true");
-            shell.prepend(canvas);
-          }
+          assertPdfRenderActive(renderController.signal);
+          const {viewport, outputScale} = pdfCanvasViewport(page, pdf, shell, pageNumber);
+          canvas = ensurePdfCanvas(shell);
           const targetWidth = Math.ceil(viewport.width * outputScale), targetHeight = Math.ceil(viewport.height * outputScale);
           if (pdf.readerMaxCanvasPixels && targetWidth * targetHeight > pdf.readerMaxCanvasPixels) {
             if (!readerContext.isReaderGenerationCurrent("pdf", generation)) {
@@ -464,16 +577,7 @@ export function createReaderPdfRenderer(readerContext) {
             readerContext.trimPdfSurfaces(shell, targetWidth * targetHeight);
           // Resizing clears the frame; only now does this draw own the backing store.
           drawCanvas = canvas;
-          canvas.classList.remove("ready");
-          // Avoid a transient targetWidth × oldHeight backing allocation.
-          if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
-            canvas.width = 0;
-            canvas.height = 0;
-          }
-          canvas.width = targetWidth;
-          canvas.height = targetHeight;
-          canvas.style.width = "100%";
-          canvas.style.height = "auto";
+          resizePdfCanvas(canvas, targetWidth, targetHeight);
           shell.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
           const rendering = page.render({
             canvasContext: canvas.getContext("2d"),
@@ -493,26 +597,12 @@ export function createReaderPdfRenderer(readerContext) {
             untrack();
             activeRendering = null;
           }
-          readerContext.assertReaderActive();
-          if (renderController.signal.aborted) throw readerContext.readerAbortError();
+          assertPdfRenderActive(renderController.signal);
           if (!readerContext.isReaderGenerationCurrent("pdf", generation)) shell.dataset.pendingRerender = "1";
         } while (shell.dataset.pendingRerender);
-        canvas.classList.add("ready");
-        const pageState = shell.querySelector(".reader-page-state");
-        if (pageState) pageState.hidden = true;
-        shell.dataset.renderState = "rendered";
-        shell.dataset.renderUsedAt = String(Date.now());
-        readerContext.pdfShellWindow?.remember(shell);
-        readerContext.trimPdfCanvases(shell);
-        delete shell.dataset.renderRetries;
-        delete shell.dataset.renderFailed;
+        finishPdfCanvasRender(shell, canvas);
       } catch (error) {
-        // Idle shells aren't eviction candidates. Release only the unpublished
-        // pixels this task allocated, before another draw can reuse the canvas.
-        if (drawCanvas && shell._renderCancel === cancel && !drawCanvas.classList.contains("ready") &&
-            (renderController.signal.aborted || readerContext.readerAbortController.signal.aborted ||
-             /** @type {{name?: string} | null} */ (error)?.name === "AbortError"))
-          drawCanvas.width = drawCanvas.height = 0;
+        discardCancelledPdfDraw(shell, drawCanvas, cancel, renderController.signal, error);
         shell.dataset.renderState = "idle";
         throw error;
       } finally {

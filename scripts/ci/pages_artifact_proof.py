@@ -48,6 +48,13 @@ def fingerprint(root, generation):
     return summarize(files, generation, (root / MANIFEST).read_bytes())
 
 
+def validate_member(member, path, seen):
+    name = PurePosixPath(path)
+    if (name.is_absolute() or '..' in name.parts or name.as_posix() != path
+            or path in seen or not (member.isdir() or member.isreg())):
+        raise ValueError('Unexpected uploaded Pages artifact entry')
+
+
 def uploaded_fingerprint(archive, generation):
     """Hash the official Pages artifact's actual files without extracting it."""
     files, seen, manifest = {}, set(), None
@@ -56,10 +63,7 @@ def uploaded_fingerprint(archive, generation):
             path = member.name.removeprefix('./')
             if path == '.' and member.isdir():
                 continue
-            name = PurePosixPath(path)
-            if (name.is_absolute() or '..' in name.parts or name.as_posix() != path
-                    or path in seen or not (member.isdir() or member.isreg())):
-                raise ValueError('Unexpected uploaded Pages artifact entry')
+            validate_member(member, path, seen)
             seen.add(path)
             if member.isdir():
                 continue

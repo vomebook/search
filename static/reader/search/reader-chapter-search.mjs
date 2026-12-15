@@ -61,6 +61,18 @@ export function createChapterSearch(configuration) {
 // Reproduce the bundle's text extraction: skip script/style/noscript, separate
 // text nodes and collapse whitespace. Only legacy indexes decode DOM text again.
 // Runs map normalized offsets back to the exact text nodes being displayed.
+/** @param {import('../../../typings/reader-chapter-search-strict').Run[]} runs @param {number} start */
+function firstChapterRun(runs, start) {
+  let low = 0, high = runs.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const run = runs[middle];
+    if (run && run.to <= start) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 /** @param {(Node | null | undefined)[]} roots @param {string} [textProfile] */
 export function chapterTextMap(roots, textProfile) {
   if (textProfile !== undefined && textProfile !== "dom-text-v1")
@@ -86,26 +98,34 @@ export function chapterTextMap(roots, textProfile) {
     runs.push({ node, start, end, linear, from: length, to: length + text.length });
     length += text.length;
   };
-  for (const root of roots.filter(Boolean)) {
-    if (!root) continue;
+  /** @param {Text} node */
+  const collectNode = (node) => {
+    // Python's Unicode whitespace also includes NEL and the four separators.
+    const pattern = legacy
+      ? /&(?:#[xX][0-9a-fA-F]+;?|#\d+;?|[a-zA-Z][a-zA-Z0-9]+;?)|[\s\u0085\u001c-\u001f]+|[^&\s\u0085\u001c-\u001f]+|&/gu
+      : /[\s\u0085\u001c-\u001f]+|[^\s\u0085\u001c-\u001f]+/gu;
+    for (const match of node.data.matchAll(pattern)) {
+      const raw = match[0], start = match.index, end = start + raw.length;
+      let text = raw;
+      if (decoder && raw.startsWith("&")) { decoder.innerHTML = raw; text = decoder.value; }
+      if (/^[\s\u0085\u001c-\u001f]+$/u.test(text)) {
+        pendingSpace ||= { node, start, end };
+      } else append(text, node, start, end, text === raw);
+    }
+  };
+  /** @param {Node} root */
+  const collectRoot = (root) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = /** @type {Text} */ (walker.currentNode);
       if (node.parentElement?.closest("script,style,noscript,.reader-chapter-link-error,.reader-chapter-search-heading")) continue;
       if (length) pendingSpace = { node: null, start: 0, end: 0 };
-      // Python's Unicode whitespace also includes NEL and the four separators.
-      const pattern = legacy
-        ? /&(?:#[xX][0-9a-fA-F]+;?|#\d+;?|[a-zA-Z][a-zA-Z0-9]+;?)|[\s\u0085\u001c-\u001f]+|[^&\s\u0085\u001c-\u001f]+|&/gu
-        : /[\s\u0085\u001c-\u001f]+|[^\s\u0085\u001c-\u001f]+/gu;
-      for (const match of node.data.matchAll(pattern)) {
-        const raw = match[0], start = match.index, end = start + raw.length;
-        let text = raw;
-        if (decoder && raw.startsWith("&")) { decoder.innerHTML = raw; text = decoder.value; }
-        if (/^[\s\u0085\u001c-\u001f]+$/u.test(text)) {
-          pendingSpace ||= { node, start, end };
-        } else append(text, node, start, end, text === raw);
-      }
+      collectNode(node);
     }
+  };
+  for (const root of roots.filter(Boolean)) {
+    if (!root) continue;
+    collectRoot(root);
   }
   return {
     text: chunks.join(""),
@@ -115,14 +135,7 @@ export function chapterTextMap(roots, textProfile) {
       const output = [];
       // Runs are append-only, strictly ordered ranges. Seek directly to the
       // first intersecting range rather than rescanning a whole long chapter.
-      let low = 0, high = runs.length;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        const run = runs[middle];
-        if (run && run.to <= start) low = middle + 1;
-        else high = middle;
-      }
-      for (let index = low; index < runs.length; index++) {
+      for (let index = firstChapterRun(runs, start); index < runs.length; index++) {
         const run = runs[index];
         if (!run || run.from >= end) break;
         if (run.to <= start || !run.node || !body.contains(run.node)) continue;

@@ -58,23 +58,31 @@ export function createReaderPdfTextRuntime(readerContext) {
     });
   }
 
+  /** @param {Uint8Array<ArrayBuffer>} bytes @param {string} digest */
+  async function verifyPdfOcrDigest(bytes, digest) {
+    if (!digest) return;
+    const actual = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+      .map((value) => value.toString(16).padStart(2, "0")).join("");
+    if (actual !== digest) throw new Error("PDF_OCR_HASH_MISMATCH");
+  }
+
+  /** @param {Uint8Array<ArrayBuffer>} bytes @param {string} url @param {number} limit */
+  async function decompressPdfOcrJson(bytes, url, limit) {
+    const parsed = new URL(url, location.href);
+    if (!/\.gz$/i.test(parsed.searchParams.get("path") || parsed.pathname)) return bytes;
+    if (typeof DecompressionStream !== "function") throw new Error("PDF_OCR_GZIP_UNSUPPORTED");
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return VoiceOfMLReaderSecurity.readBytes(new Response(stream), limit);
+  }
+
   /** @param {string} url @param {number} [limit] @param {string} [digest] @param {number} [size] @param {RequestPriority} [priority] @returns {Promise<unknown>} */
   async function readPdfOcrJson(url, limit = VoiceOfMLReaderSecurity.LIMITS.chapterBytes, digest = "", size = 0, priority = "auto") {
     const response = await readerContext.fetchReaderUrl(url, { priority });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     let bytes = await VoiceOfMLReaderSecurity.readBytes(response, limit);
     if (size && bytes.byteLength !== size) throw new Error("PDF_OCR_SIZE_MISMATCH");
-    if (digest) {
-      const actual = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
-        .map((value) => value.toString(16).padStart(2, "0")).join("");
-      if (actual !== digest) throw new Error("PDF_OCR_HASH_MISMATCH");
-    }
-    const parsed = new URL(url, location.href);
-    if (/\.gz$/i.test(parsed.searchParams.get("path") || parsed.pathname)) {
-      if (typeof DecompressionStream !== "function") throw new Error("PDF_OCR_GZIP_UNSUPPORTED");
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-      bytes = await VoiceOfMLReaderSecurity.readBytes(new Response(stream), limit);
-    }
+    await verifyPdfOcrDigest(bytes, digest);
+    bytes = await decompressPdfOcrJson(bytes, url, limit);
     return JSON.parse(new TextDecoder().decode(bytes));
   }
 
@@ -95,6 +103,54 @@ export function createReaderPdfTextRuntime(readerContext) {
     catch (error) { readerContext.pdfOcrManifestPromise = null; throw error; }
   }
 
+  /** @param {unknown} ref @returns {ref is import('../../../typings/reader-v3-strict').Resource} */
+  function isPdfOcrTextResource(ref) {
+    const candidate = /** @type {Record<string, unknown>} */ (ref);
+    return typeof ref === "object" && "path" in candidate && typeof candidate.path === "string" &&
+      "bucket" in candidate && typeof candidate.bucket === "string" &&
+      "role" in candidate && typeof candidate.role === "string" &&
+      "sha256" in candidate && typeof candidate.sha256 === "string" &&
+      "bytes" in candidate && typeof candidate.bytes === "number";
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrManifest} manifest @param {number} page */
+  async function loadPdfTextLayerPage(manifest, page) {
+    const ref = manifest.text_layer;
+    if (!isPdfOcrTextResource(ref)) throw new Error("PDF_OCR_MANIFEST_INVALID");
+    readerContext.pdfTextLayerRepository ||= readerContext.createPdfV3Repository(manifest.source_sha256, manifest.page_count);
+    const payload = await readerContext.pdfTextLayerRepository.textPage(ref, page);
+    if (readerContext.pdfV3Map) {
+      const geometry = readerContext.pdfV3Map.pages[page - 1];
+      if (!geometry || Math.abs((payload.geometry.width / payload.geometry.height) / (geometry.width / geometry.height) - 1) > .01)
+        throw new Error("PDF_V3_TEXT_GEOMETRY_MISMATCH");
+    }
+    readerContext.assertReaderActive();
+    readerContext.cachePdfOcrPage(page, payload);
+    return payload;
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrManifest | null} manifest @param {number} page @param {RequestPriority} priority */
+  async function loadLegacyPdfOcrPage(manifest, page, priority) {
+    const entry = manifest?.pages?.[page - 1];
+    if (!entry || entry.p !== page) throw new Error("PDF_OCR_PAGE_MISSING");
+    // Legacy manifests may omit integrity metadata for book search, not page fetches.
+    if (typeof entry.os !== 'string' || !/^[0-9a-f]{64}$/.test(entry.os) ||
+        typeof entry.ob !== 'number' || !Number.isSafeInteger(entry.ob) || entry.ob < 1)
+      throw new Error("PDF_OCR_MANIFEST_INVALID");
+    const payload = await readerContext.readPdfOcrJson((/** @type {import('../../../typings/reader-pdf-text-runtime-strict').OcrSource} */ (readerContext.pdfOcrSource())).assetUrl(entry.o),
+      VoiceOfMLReaderSecurity.LIMITS.chapterBytes, entry.os, entry.ob, priority);
+    VoiceOfMLReaderSecurity.validatePdfOcrPage(payload, page);
+    const validated = /** @type {import('../../../typings/reader-pdf-text-runtime-strict').OcrPage} */ (payload);
+    readerContext.cachePdfOcrPage(page, validated);
+    return validated;
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrManifest | null} manifest @param {number} page @param {RequestPriority} priority @returns {Promise<import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload>} */
+  function loadPdfOcrPayload(manifest, page, priority) {
+    return manifest?.text_layer ? loadPdfTextLayerPage(/** @type {import('../../../typings/reader-pdf-text-runtime-strict').OcrManifest} */ (manifest), page) :
+      loadLegacyPdfOcrPage(manifest, page, priority);
+  }
+
   /** @param {number} page @param {RequestPriority} [priority] @param {boolean} [retry] */
   function loadPdfOcrPage(page, priority = "high", retry = false) {
     const cached = readerContext.cachedPdfOcrPage(page);
@@ -102,51 +158,32 @@ export function createReaderPdfTextRuntime(readerContext) {
     const pending = readerContext.pdfOcrPagePromises.get(page);
     if (pending) return pending;
     if (!retry && automaticOcrBlocked(page)) return Promise.reject(new Error("PDF_OCR_PAGE_UNAVAILABLE"));
-    const attemptZoom = readerContext.documentState.zoom;
+    return beginPdfOcrPageLoad(page, priority);
+  }
+
+  /** @param {number} page @param {RequestPriority} priority */
+  function beginPdfOcrPageLoad(page, priority) {
+    const pageZoom = readerContext.documentState.zoom;
     const task = Promise.resolve().then(() => {
       // OCR is published as its own manifest. The image page manifest may be
       // intentionally lean and contain only page_count.
-      return readerContext.loadPdfOcrManifest().then(/** @returns {Promise<import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload>} */ (manifest) => {
-        if (manifest?.text_layer) {
-          const ref = manifest.text_layer;
-          if (typeof ref !== 'object' || !('path' in ref) || typeof ref.path !== 'string' ||
-              !('bucket' in ref) || typeof ref.bucket !== 'string' || !('role' in ref) || typeof ref.role !== 'string' ||
-              !('sha256' in ref) || typeof ref.sha256 !== 'string' || !('bytes' in ref) || typeof ref.bytes !== 'number')
-            throw new Error("PDF_OCR_MANIFEST_INVALID");
-          readerContext.pdfTextLayerRepository ||= readerContext.createPdfV3Repository(manifest.source_sha256, manifest.page_count);
-          return readerContext.pdfTextLayerRepository.textPage(/** @type {import('../../../typings/reader-v3-strict').Resource} */ (ref), page).then(payload => {
-            if (readerContext.pdfV3Map) {
-              const geometry = readerContext.pdfV3Map.pages[page - 1];
-              if (!geometry || Math.abs((payload.geometry.width / payload.geometry.height) / (geometry.width / geometry.height) - 1) > .01)
-                throw new Error("PDF_V3_TEXT_GEOMETRY_MISMATCH");
-            }
-            readerContext.assertReaderActive(); readerContext.cachePdfOcrPage(page, payload); return payload;
-          });
-        }
-        const entry = manifest?.pages?.[page - 1];
-        if (!entry || entry.p !== page) throw new Error("PDF_OCR_PAGE_MISSING");
-        // Legacy manifests may omit integrity metadata for book search, not page fetches.
-        if (typeof entry.os !== 'string' || !/^[0-9a-f]{64}$/.test(entry.os) ||
-            typeof entry.ob !== 'number' || !Number.isSafeInteger(entry.ob) || entry.ob < 1)
-          throw new Error("PDF_OCR_MANIFEST_INVALID");
-        return readerContext.readPdfOcrJson((/** @type {import('../../../typings/reader-pdf-text-runtime-strict').OcrSource} */ (readerContext.pdfOcrSource())).assetUrl(entry.o),
-          VoiceOfMLReaderSecurity.LIMITS.chapterBytes, entry.os, entry.ob, priority).then((payload) => {
-            VoiceOfMLReaderSecurity.validatePdfOcrPage(payload, page);
-            const validated = /** @type {import('../../../typings/reader-pdf-text-runtime-strict').OcrPage} */ (payload);
-            readerContext.cachePdfOcrPage(page, validated);
-            return validated;
-          });
-      });
+      return readerContext.loadPdfOcrManifest().then(/** @returns {Promise<import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload>} */ (manifest) =>
+        loadPdfOcrPayload(manifest, page, priority));
     }).then(payload => {
       failedOcrPages.delete(page);
       return payload;
     }, error => {
-      if (!readerContext.readerAbortController.signal.aborted && error?.name !== "AbortError")
-        failedOcrPages.set(page, {zoom: attemptZoom, attempts: (failedOcrPages.get(page)?.attempts ?? 0) + 1});
+      rememberFailedPdfOcrPage(page, pageZoom, error);
       throw error;
     }).finally(() => readerContext.pdfOcrPagePromises.delete(page));
     readerContext.pdfOcrPagePromises.set(page, task);
     return task;
+  }
+
+  /** @param {number} page @param {number} zoom @param {unknown} error */
+  function rememberFailedPdfOcrPage(page, zoom, error) {
+    if (readerContext.readerAbortController.signal.aborted || /** @type {{name?: string} | null} */ (error)?.name === "AbortError") return;
+    failedOcrPages.set(page, {zoom, attempts: (failedOcrPages.get(page)?.attempts ?? 0) + 1});
   }
 
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} content */
@@ -161,16 +198,38 @@ export function createReaderPdfTextRuntime(readerContext) {
     return Math.max(128, bytes);
   }
 
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument | null} pdf */
+  function nativePdfEvidenceDocument(pdf) {
+    return !!pdf && readerContext.capability?.mode === "pdf" && !readerContext.ocrManifestUrl &&
+      pdf === readerContext.pdfDocument;
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument} pdf @param {number} page */
+  function nativePdfEvidencePage(pdf, page) {
+    return !pdf._pdfInfo?.readerPageCountPending && Number.isInteger(pdf.numPages) &&
+      Number.isInteger(page) && page >= 1 && page <= pdf.numPages;
+  }
+
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument | null} pdf @param {number} page @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} content */
-  function recordNativePdfTextEvidence(pdf, page, content) {
+  function nativePdfEvidenceApplies(pdf, page, content) {
     // Do not fetch extra pages to decide this: only successful, already
     // extracted pages count. A blank cover alone says nothing about the book.
-    if (!pdf || readerContext.capability?.mode !== "pdf" || readerContext.ocrManifestUrl || pdf !== readerContext.pdfDocument ||
-        pdf._pdfInfo?.readerPageCountPending || !Number.isInteger(pdf.numPages) ||
-        !Number.isInteger(page) || page < 1 || page > pdf.numPages || !Array.isArray(content?.items)) return;
+    return nativePdfEvidenceDocument(pdf) &&
+      nativePdfEvidencePage(/** @type {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument} */ (pdf), page) &&
+      Array.isArray(content?.items);
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument} pdf */
+  function nativePdfTextEvidence(pdf) {
     let evidence = pdf.readerNativeTextEvidence;
     if (!evidence || evidence.count !== pdf.numPages)
       evidence = pdf.readerNativeTextEvidence = {count: pdf.numPages, pages: new Set(), hasText: false};
+    return evidence;
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument} pdf @param {number} page @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} content */
+  function recordNativePdfText(pdf, page, content) {
+    const evidence = nativePdfTextEvidence(pdf);
     if (content.items.some(item => typeof item?.str === "string" && !!item.str.trim())) {
       evidence.hasText = true;
       evidence.pages.clear();
@@ -188,6 +247,12 @@ export function createReaderPdfTextRuntime(readerContext) {
       pdf.readerNoSearchableText = true;
       readerContext.syncCapabilityControls();
     }
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument | null} pdf @param {number} page @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} content */
+  function recordNativePdfTextEvidence(pdf, page, content) {
+    if (!nativePdfEvidenceApplies(pdf, page, content)) return;
+    recordNativePdfText(/** @type {import('../../../typings/reader-pdf-text-runtime-strict').PdfDocument} */ (pdf), page, content);
   }
 
   /** @param {number} page @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} content */
@@ -273,6 +338,66 @@ export function createReaderPdfTextRuntime(readerContext) {
     return shell.dataset.textReady === "1" && shell.dataset.nativeTextFallback !== "1";
   }
 
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell */
+  function keepNativePdfText(shell) {
+    // Native search offsets belong to the embedded text, not the OCR layer.
+    const search = readerContext.fullSearchController?.state;
+    return shell.dataset.nativeTextFallback === "1" &&
+      (readerContext.pdfSelectionIntersects?.(shell) || (search?.nativePdfSearch && search.highlightsEnabled));
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload} payload */
+  function pdfOcrPayloadHasText(payload) {
+    return payload.kind === "pdf-text-layer" ? !!payload.text?.trim() :
+      (payload.blocks || []).some(block => String(block?.t || "").trim());
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell @param {Element} layer @param {number} page @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload} payload */
+  function renderPdfOcrPayload(shell, layer, page, payload) {
+    if (payload.kind === "pdf-text-layer") {
+      readerContext.populateIndependentTextLayer(layer, payload);
+      shell._bookmarkTextItems = payload.regions.flatMap(region => {
+        const y = region.box[1];
+        return y === undefined ? [] : [{ text: region.text, y }];
+      });
+      return;
+    }
+    VoiceOfMLReaderSecurity.validatePdfOcrPage(payload, page);
+    readerContext.populateOcrTextLayer(layer, payload.blocks, payload.layout);
+    shell._bookmarkTextItems = payload.blocks.map((block) => ({ text: block.t, y: block.b?.[1] || 0 }));
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell @param {Element} layer @param {number} page @param {number} epoch @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload | undefined} loaded */
+  async function populatePdfOcrPage(shell, layer, page, epoch, loaded) {
+    if (epoch !== (shell._textEpoch || 0)) return;
+    const payload = loaded ?? await readerContext.loadPdfOcrPage(page,
+      readerContext.isPdfPageVisible(shell) ? "high" : "low");
+    readerContext.assertReaderActive();
+    // An empty external layer must not mask text embedded in the original.
+    if (epoch !== (shell._textEpoch || 0) || keepNativePdfText(shell) ||
+        !pdfOcrPayloadHasText(payload)) return;
+    renderPdfOcrPayload(shell, layer, page, payload);
+    shell.dataset.textReady = "1";
+    delete shell.dataset.nativeTextFallback;
+    readerContext.highlightPdfText(shell);
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell @param {Element} layer @param {number} page @param {number} epoch @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload | undefined} loaded */
+  async function renderPdfOcrTask(shell, layer, page, epoch, loaded) {
+    try {
+      if (keepNativePdfText(shell)) return;
+      await readerContext.acquirePdfTextSlot(readerContext.isPdfPageVisible(shell));
+      try {
+        await populatePdfOcrPage(shell, layer, page, epoch, loaded);
+      } finally {
+        readerContext.releasePdfTextSlot();
+      }
+    } catch (error) {
+      if (!readerContext.readerAbortController.signal.aborted)
+        console.warn(`PDF page ${shell.dataset.page} OCR text failed`, error);
+    }
+  }
+
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload} [loaded] */
   async function renderPdfOcrText(shell, loaded) {
     if (hasOcrText(shell) || !readerContext.ocrManifestUrl) return;
@@ -284,122 +409,118 @@ export function createReaderPdfTextRuntime(readerContext) {
     const layer = shell.querySelector(".reader-pdf-text"), page = Number(shell.dataset.page);
     if (!layer || (!loaded && automaticOcrBlocked(page))) return;
     const epoch = shell._textEpoch || 0;
-    // Native search offsets belong to the embedded text, not the OCR layer.
-    const keepNative = () => {
-      const search = readerContext.fullSearchController?.state;
-      return shell.dataset.nativeTextFallback === "1" &&
-        (readerContext.pdfSelectionIntersects?.(shell) || (search?.nativePdfSearch && search.highlightsEnabled));
-    };
-    const task = (async () => {
-      try {
-        if (keepNative()) return;
-        await readerContext.acquirePdfTextSlot(readerContext.isPdfPageVisible(shell));
-        try {
-          if (epoch !== (shell._textEpoch || 0)) return;
-          const payload = loaded ?? await readerContext.loadPdfOcrPage(page, readerContext.isPdfPageVisible(shell) ? "high" : "low");
-          readerContext.assertReaderActive();
-          if (epoch !== (shell._textEpoch || 0)) return;
-          if (keepNative()) return;
-          // An empty external layer must not mask text embedded in the original.
-          if (payload.kind === "pdf-text-layer" ? !payload.text?.trim() :
-              !(payload.blocks || []).some(block => String(block?.t || "").trim())) return;
-          if (payload.kind === "pdf-text-layer") {
-            readerContext.populateIndependentTextLayer(layer, payload);
-            shell._bookmarkTextItems = payload.regions.flatMap(region => {
-              const y = region.box[1];
-              return y === undefined ? [] : [{ text: region.text, y }];
-            });
-          } else {
-            VoiceOfMLReaderSecurity.validatePdfOcrPage(payload, page);
-            readerContext.populateOcrTextLayer(layer, payload.blocks, payload.layout);
-            shell._bookmarkTextItems = payload.blocks.map((block) => ({ text: block.t, y: block.b?.[1] || 0 }));
-          }
-          shell.dataset.textReady = "1";
-          delete shell.dataset.nativeTextFallback;
-          readerContext.highlightPdfText(shell);
-        } finally {
-          readerContext.releasePdfTextSlot();
-        }
-      } catch (error) {
-        if (!readerContext.readerAbortController.signal.aborted)
-          console.warn(`PDF page ${shell.dataset.page} OCR text failed`, error);
-      }
-    })().finally(() => { if (shell._ocrPromise === task) delete shell._ocrPromise; });
+    const task = renderPdfOcrTask(shell, layer, page, epoch, loaded)
+      .finally(() => { if (shell._ocrPromise === task) delete shell._ocrPromise; });
     shell._ocrPromise = task;
     return task;
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
+   * @param {(() => boolean) | undefined} ownsNativeResult */
+  function canRenderNativePdfText(shell, ownsNativeResult) {
+    return (!ownsNativeResult || ownsNativeResult()) &&
+      (shell.dataset.textReady !== "1" || (ownsNativeResult && readerContext.ocrManifestUrl &&
+        shell.dataset.nativeTextFallback !== "1" && !readerContext.pdfSelectionIntersects?.(shell)));
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} text */
+  function hasNativePdfText(text) {
+    return text.items?.some(item => String(item.str || "").trim());
+  }
+
+  /** @param {Element} layer @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
+   * @param {import('../../../typings/reader-pdf-text-runtime-strict').TextItem[]} items
+   * @param {{text: string; start: number; end: number; box: number[]}[]} zones */
+  function renderPdfTextZones(layer, shell, items, zones) {
+    const raw = readerContext.pdfTextContent(items);
+    const regions = zones.flatMap(zone => {
+      const [x, y, right, bottom] = zone.box;
+      if (x === undefined || y === undefined || right === undefined || bottom === undefined ||
+          !(zone.end > zone.start && x < right && y < bottom)) return [];
+      return [{ text: zone.text, start: zone.start, end: zone.end, y,
+        quad: [[x,y],[right,y],[right,bottom],[x,bottom]], writing_mode: 'horizontal-tb' }];
+    });
+    readerContext.populateIndependentTextLayer(layer,{text:raw,regions});
+    shell._bookmarkTextItems=regions.map(region=>({text:region.text,y:region.y}));
+  }
+
+  /** @param {Element} layer @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
+   * @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} text
+   * @param {ReturnType<import('../../../typings/reader-pdf-text-runtime-strict').PdfPage['getViewport']>} pdfViewport */
+  function renderPdfTextItems(layer, shell, text, pdfViewport) {
+    shell._bookmarkTextItems = text.items
+      .filter((item) => item.str && item.str.trim())
+      .map((item) => {
+        const tx = item.transform?.[4], ty = item.transform?.[5];
+        const y = tx !== undefined && ty !== undefined ? pdfViewport.convertToViewportPoint?.(tx, ty)?.[1] : undefined;
+        return {
+          text: item.str,
+          y: y === undefined ? 0 : Math.max(0, Math.min(1, y / Math.max(1, pdfViewport.height)))
+        };
+      });
+    readerContext.populatePdfTextLayer(layer, text.items, pdfViewport, text.styles);
+  }
+
+  /** @param {Element} layer @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
+   * @param {import('../../../typings/reader-pdf-text-runtime-strict').TextContent} text
+   * @param {ReturnType<import('../../../typings/reader-pdf-text-runtime-strict').PdfPage['getViewport']>} pdfViewport */
+  function renderPdfTextContent(layer, shell, text, pdfViewport) {
+    if (Array.isArray(text.readerTextZones))
+      renderPdfTextZones(layer, shell, text.items, text.readerTextZones);
+    else renderPdfTextItems(layer, shell, text, pdfViewport);
+    if (readerContext.ocrManifestUrl) shell.dataset.nativeTextFallback = "1";
+    shell.dataset.textReady = "1";
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
+   * @param {AbortSignal | null} signal @param {(() => boolean) | undefined} ownsNativeResult */
+  async function preparePdfTextRender(shell, signal, ownsNativeResult) {
+    if (readerContext.ocrManifestUrl && !ownsNativeResult) {
+      await readerContext.renderPdfOcrText(shell);
+      // If a historical external text object disappeared or failed to load,
+      // the source's own text remains usable without creating another copy.
+      if (signal?.aborted || hasOcrText(shell)) return false;
+    }
+    return canRenderNativePdfText(shell, ownsNativeResult);
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfPage} page
+   * @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
+   * @param {HTMLElement} layer @param {AbortSignal | null} signal
+   * @param {(() => boolean) | undefined} ownsNativeResult @param {number} epoch */
+  async function renderLoadedPdfText(page, shell, layer, signal, ownsNativeResult, epoch) {
+    const pageNumber = Number(shell.dataset.page);
+    const text = await readerContext.loadPdfTextContent(pageNumber, page);
+    readerContext.assertReaderActive();
+    if (signal?.aborted) return;
+    if (readerContext.ocrManifestUrl && !hasNativePdfText(text)) return;
+    if (!canRenderNativePdfText(shell, ownsNativeResult)) return;
+    readerContext.cachePdfTextContent(pageNumber, text);
+    if (epoch !== (shell._textEpoch || 0) || !shell.isConnected) return;
+    if (ownsNativeResult && shell.dataset.textReady === "1") delete layer.dataset.textGeneration;
+    const pdfViewport = page.getViewport({ scale: 1 });
+    renderPdfTextContent(layer, shell, text, pdfViewport);
+    readerContext.highlightPdfText(shell);
   }
 
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfPage} page @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell @param {AbortSignal | null} [signal]
    * @param {() => boolean} [ownsNativeResult] */
   async function renderPdfText(page, shell, signal = null, ownsNativeResult) {
-    if (readerContext.ocrManifestUrl && !ownsNativeResult) {
-      await readerContext.renderPdfOcrText(shell);
-      // If a historical external text object disappeared or failed to load,
-      // the source's own text remains usable without creating another copy.
-      if (signal?.aborted || hasOcrText(shell)) return;
-    }
-    const canRenderNative = () => (!ownsNativeResult || ownsNativeResult()) &&
-      (shell.dataset.textReady !== "1" || (ownsNativeResult && readerContext.ocrManifestUrl &&
-        shell.dataset.nativeTextFallback !== "1" && !readerContext.pdfSelectionIntersects?.(shell)));
-    if (!canRenderNative()) return;
+    if (!await preparePdfTextRender(shell, signal, ownsNativeResult)) return;
     const layer = /** @type {HTMLElement | null} */ (shell.querySelector(".reader-pdf-text"));
     if (!layer || typeof page.getTextContent !== "function") return;
     const epoch = shell._textEpoch || 0;
     try {
-      const pageNumber = Number(shell.dataset.page);
-      const text = await readerContext.loadPdfTextContent(pageNumber, page);
-      readerContext.assertReaderActive();
-      if (signal?.aborted) return;
-      if (readerContext.ocrManifestUrl && !text.items?.some(item => String(item.str || "").trim())) return;
-      if (!canRenderNative()) return;
-      readerContext.cachePdfTextContent(pageNumber, text);
-      if (epoch !== (shell._textEpoch || 0) || !shell.isConnected) return;
-      if (ownsNativeResult && shell.dataset.textReady === "1") delete layer.dataset.textGeneration;
-      const pdfViewport = page.getViewport({ scale: 1 });
-      if (Array.isArray(text.readerTextZones)) {
-        const raw = readerContext.pdfTextContent(text.items);
-        const regions = text.readerTextZones.flatMap(zone => {
-          const [x, y, right, bottom] = zone.box;
-          if (x === undefined || y === undefined || right === undefined || bottom === undefined ||
-              !(zone.end > zone.start && x < right && y < bottom)) return [];
-          return [{ text: zone.text, start: zone.start, end: zone.end, y,
-            quad: [[x,y],[right,y],[right,bottom],[x,bottom]], writing_mode: 'horizontal-tb' }];
-        });
-        readerContext.populateIndependentTextLayer(layer,{text:raw,regions});
-        shell._bookmarkTextItems=regions.map(region=>({text:region.text,y:region.y}));
-        if (readerContext.ocrManifestUrl) shell.dataset.nativeTextFallback="1";
-        shell.dataset.textReady="1";
-        readerContext.highlightPdfText(shell);
-        return;
-      }
-      shell._bookmarkTextItems = text.items
-        .filter((item) => item.str && item.str.trim())
-        .map((item) => {
-          const tx = item.transform?.[4], ty = item.transform?.[5];
-          const y = tx !== undefined && ty !== undefined ? pdfViewport.convertToViewportPoint?.(tx, ty)?.[1] : undefined;
-          return {
-            text: item.str,
-            y: y === undefined ? 0 : Math.max(0, Math.min(1, y / Math.max(1, pdfViewport.height)))
-          };
-        });
-      readerContext.populatePdfTextLayer(layer, text.items, pdfViewport, text.styles);
-      if (readerContext.ocrManifestUrl) shell.dataset.nativeTextFallback = "1";
-      shell.dataset.textReady = "1";
-      readerContext.highlightPdfText(shell);
+      await renderLoadedPdfText(page, shell, layer, signal, ownsNativeResult, epoch);
     } catch (error) {
       if (!readerContext.readerAbortController.signal.aborted && !signal?.aborted)
         console.warn(`PDF page ${shell.dataset.page} text extraction failed`, error);
     }
   }
 
-  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell | null} shell @param {string} [query] @param {{start: number, value: string}} [selected] */
-  function highlightPdfText(shell, query = readerContext.searchState.query, selected) {
-    if (!shell || readerContext.readerAbortController.signal.aborted ||
-        (!selected && (!query || readerContext.fullSearchController?.state?.highlightsEnabled === false ||
-          (readerContext.fullSearchController?.state?.nativePdfSearch && readerContext.ocrManifestUrl &&
-            shell.dataset.nativeTextFallback !== "1")))) return;
-    const layer = shell.querySelector(".reader-pdf-text");
-    if (!layer || layer.querySelector("mark.full-search-highlight")) return;
+  /** @param {Element} layer
+   * @returns {{raw: string; runs: {node: Text; start: number; end: number}[]}} */
+  function collectPdfTextRuns(layer) {
     const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT), runs = [];
     let raw = "";
     while (walker.nextNode()) {
@@ -407,39 +528,68 @@ export function createReaderPdfTextRuntime(readerContext) {
       raw += node.data;
       runs.push({ node, start, end: raw.length });
     }
-    const mapping = readerContext.pdfSearchText(raw);
+    return { raw, runs };
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell | null} shell @param {string} query @param {{start: number, value: string} | undefined} selected
+   * @returns {boolean} */
+  function canHighlightPdfText(shell, query, selected) {
+    return !!(shell && !readerContext.readerAbortController.signal.aborted &&
+      (selected || (query && (readerContext.fullSearchController?.state?.highlightsEnabled !== false &&
+        !(readerContext.fullSearchController?.state?.nativePdfSearch && readerContext.ocrManifestUrl &&
+          shell.dataset.nativeTextFallback !== "1")))));
+  }
+
+  /** @param {{text: string}} mapping @param {string} query @param {{start: number, value: string} | undefined} selected
+   * @returns {{start: number; value: string}[]} */
+  function collectPdfHighlightHits(mapping, query, selected) {
+    /** @type {{start: number; value: string}[]} */
     const hits = [];
     if (selected) {
-      if (mapping.text.slice(selected.start, selected.start + selected.value.length) !== selected.value) return;
+      if (mapping.text.slice(selected.start, selected.start + selected.value.length) !== selected.value) return hits;
       hits.push(selected);
     } else {
       const pattern = new RegExp(readerContext.fullSearchEscape(readerContext.normalizePdfSearchText(query)), "giu");
       for (const hit of mapping.text.matchAll(pattern)) {
-        hits.push({ start: hit.index, value: hit[0] });
+        hits.push({ start: /** @type {number} */ (hit.index), value: hit[0] });
         if (hits.length === 100) break;
       }
     }
-    let target;
-    for (const hit of hits.reverse()) {
-      const start = readerContext.pdfSourceOffset(mapping, hit.start), end = readerContext.pdfSourceOffset(mapping, hit.start + hit.value.length - 1) + 1;
-      // Runs have monotonically increasing boundaries; seek to the first
-      // possible overlap instead of filtering every text node for each hit.
-      let low = 0, high = runs.length;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        if ((runs[middle]?.end ?? Infinity) <= start) low = middle + 1;
-        else high = middle;
-      }
-      const parts = [];
-      for (let index = low; index < runs.length; index++) {
-        const run = runs[index];
-        if (!run || run.start >= end) break;
-        if (run.end <= start) continue;
-        parts.push({ node: run.node, start: Math.max(start, run.start) - run.start,
-          end: Math.min(end, run.end) - run.start });
-      }
-      [target] = readerContext.highlightTextParts(parts);
+    return hits;
+  }
+
+  /** @param {{text: string; offsets: Uint32Array | null}} mapping @param {Array<{node: Text; start: number; end: number}>} runs
+   * @param {{start: number, value: string}} hit */
+  function highlightPdfTextHit(mapping, runs, hit) {
+    const start = readerContext.pdfSourceOffset(mapping, hit.start), end = readerContext.pdfSourceOffset(mapping, hit.start + hit.value.length - 1) + 1;
+    // Runs have monotonically increasing boundaries; seek to the first
+    // possible overlap instead of filtering every text node for each hit.
+    let low = 0, high = runs.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((runs[middle]?.end ?? Infinity) <= start) low = middle + 1;
+      else high = middle;
     }
+    const parts = [];
+    for (let index = low; index < runs.length; index++) {
+      const run = /** @type {{node: Text; start: number; end: number}} */ (runs[index]);
+      if (run.start >= end) break;
+      parts.push({ node: run.node, start: Math.max(start, run.start) - run.start,
+        end: Math.min(end, run.end) - run.start });
+    }
+    return readerContext.highlightTextParts(parts)[0];
+  }
+
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell | null} shell @param {string} [query] @param {{start: number, value: string}} [selected] */
+  function highlightPdfText(shell, query = readerContext.searchState.query, selected) {
+    if (!canHighlightPdfText(shell, query, selected)) return;
+    const pageShell = /** @type {import('../../../typings/reader-pdf-text-runtime-strict').Shell} */ (shell);
+    const layer = pageShell.querySelector(".reader-pdf-text");
+    if (!layer || layer.querySelector("mark.full-search-highlight")) return;
+    const { raw, runs } = collectPdfTextRuns(layer), mapping = readerContext.pdfSearchText(raw);
+    let target;
+    for (const hit of collectPdfHighlightHits(mapping, query, selected).reverse())
+      target = highlightPdfTextHit(mapping, runs, hit);
     return target;
   }
 

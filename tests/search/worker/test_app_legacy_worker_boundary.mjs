@@ -45,6 +45,8 @@ test('metadata and local-search preserve HEAD behavior for partial protocol resu
         console, showToast() {}});
       const start = source.indexOf('async function loadData()');
       const end = source.indexOf('\n}', start);
+      const projection = source.match(/^function applyCorpusMetadata\([^]*?^}/m)?.[0];
+      if (projection) vm.runInContext(projection, context);
       await vm.runInContext(`(${source.slice(start, end + 2)})()`, context);
       return JSON.stringify([context.repoList, context.extensionCounts, context.repoExtensionCounts, context.extensionList, context.readerMetadata]);
     };

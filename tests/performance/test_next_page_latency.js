@@ -386,6 +386,10 @@ for (const {name:project,root} of searchTestProjects()) {
       getHeightMeasurementKey:()=>{reads++;return layout;},getResultStableId:r=>r.Id,
       cloneSearchResult:r=>({...r}),getResultScrollTop:()=>0,findVirtualIndex:()=>0,getVirtualOffset:()=>0});
     installClassicSearchModules(root,c);
+    // The host builds the snapshot geometry instance before its wrappers; build
+    // the same instance here so an extracted host wrapper can delegate to it.
+    const geometryAlias=source.match(/^const snapshotGeometry = globalThis\.VoiceOfMLSearchSnapshotGeometry\.create\([^]*?^\}\);$/m);
+    if(geometryAlias) vm.runInContext(geometryAlias[0],c);
     c.resultSnapshots=c.VoiceOfMLResultSnapshots.create({
       cloneResult:c.cloneSearchResult, measurementKey:c.getHeightMeasurementKey,
       materialized:(task,index,key)=>c.materializedSnapshotRow(task,index,key),

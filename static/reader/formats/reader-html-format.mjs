@@ -110,51 +110,61 @@ export function createReaderHtmlFormat(readerContext) {
     return doc;
   }
 
+  /** @param {Element} node */
+  function retargetsSvgLink(node) {
+    // SMIL can retarget a link's href after sanitizing; drop animations that do.
+    if (!SVG_ANIMATION_ELEMENTS.has(node.localName.toLowerCase())) return false;
+    const target = (node.getAttribute("attributeName") ?? "").trim();
+    return /(?:^on|(?:^|:)href$)/i.test(target);
+  }
+
+  /** @param {Element} link */
+  function isChapterStylesheet(link) {
+    const rel = (link.getAttribute("rel") ?? "").toLowerCase().split(/\s+/);
+    return rel.includes("stylesheet") && !rel.includes("alternate") &&
+      /^blob:/i.test(link.getAttribute("href") ?? "");
+  }
+
+  /** @param {Attr} attribute */
+  function isChapterUrlAttribute(attribute) {
+    // XHTML may bind the XLink namespace to any prefix (x:href), so match the
+    // attribute's namespace and local name rather than its qualified name.
+    const namespace = attribute.namespaceURI;
+    return (!namespace || namespace === XLINK_NAMESPACE) &&
+      ["href", "src", "poster", "data"].includes(attribute.localName.toLowerCase());
+  }
+
+  /** @param {Element} element @param {Attr} attribute */
+  function sanitizeChapterAttribute(element, attribute) {
+    const name = attribute.name.toLowerCase();
+    const value = attribute.value.trim();
+    // Check a normalized copy of the scheme, but retain the original value
+    // for safe relative URLs. Keep legacy background images on the CSS policy.
+    if (/^(?:on|srcdoc$)/.test(name) || (isChapterUrlAttribute(attribute) &&
+        /^(?:javascript|vbscript):/i.test(normalizeCssReference(value)))) {
+      element.removeAttributeNode(attribute);
+    } else if (CSS_VALUE_ATTRIBUTES.has(name)) {
+      const clean = sanitizeCssReferences(attribute.value);
+      if (clean !== attribute.value) element.setAttribute(attribute.name, clean);
+    } else if (name === "background" && !attribute.namespaceURI && !safeCssReference(value)) {
+      element.removeAttributeNode(attribute);
+    }
+  }
+
   /** @param {Document} doc */
   function sanitizeReaderDocument(doc) {
     const blocked = "script,iframe,object,embed,base,form";
     for (const node of doc.querySelectorAll(blocked)) node.remove();
-    // SMIL can retarget a link's href after sanitizing; drop animations that do.
     for (const node of doc.querySelectorAll("*")) {
-      if (!SVG_ANIMATION_ELEMENTS.has(node.localName.toLowerCase())) continue;
-      const target = (node.getAttribute("attributeName") ?? "").trim();
-      if (/(?:^on|(?:^|:)href$)/i.test(target)) node.remove();
+      if (retargetsSvgLink(node)) node.remove();
     }
     for (const link of doc.querySelectorAll("link")) {
-      const rel = (link.getAttribute("rel") ?? "").toLowerCase().split(/\s+/);
-      if (!rel.includes("stylesheet") || rel.includes("alternate") ||
-          !/^blob:/i.test(link.getAttribute("href") ?? ""))
-        link.remove();
+      if (!isChapterStylesheet(link)) link.remove();
     }
     for (const style of doc.querySelectorAll("style"))
       style.textContent = sanitizeCssReferences(style.textContent);
     for (const element of doc.querySelectorAll("*"))
-      for (const attribute of [...element.attributes]) {
-        const name = attribute.name.toLowerCase(),
-          value = attribute.value.trim(),
-          // WHATWG URL parsing ignores ASCII whitespace/control characters
-          // around and inside a scheme. Check a normalized copy, but retain
-          // the original value for safe relative URLs.
-          schemeValue = normalizeCssReference(value);
-        // XHTML may bind the XLink namespace to any prefix (x:href), so match the
-        // attribute's namespace and local name rather than its qualified name.
-        const localName = attribute.localName.toLowerCase(),
-          namespace = attribute.namespaceURI;
-        const urlAttribute = (!namespace || namespace === XLINK_NAMESPACE) &&
-          ["href", "src", "poster", "data"].includes(localName);
-        if (
-          /^(?:on|srcdoc$)/.test(name) ||
-          (urlAttribute && /^(?:javascript|vbscript):/i.test(schemeValue))
-        )
-          element.removeAttributeNode(attribute);
-        else if (CSS_VALUE_ATTRIBUTES.has(name)) {
-          const clean = sanitizeCssReferences(attribute.value);
-          if (clean !== attribute.value) element.setAttribute(attribute.name, clean);
-        }
-        // Legacy table/body background images fetch like url(); same policy.
-        else if (name === "background" && !namespace && !safeCssReference(value))
-          element.removeAttributeNode(attribute);
-      }
+      for (const attribute of [...element.attributes]) sanitizeChapterAttribute(element, attribute);
     return doc;
   }
 
@@ -242,12 +252,12 @@ export function createReaderHtmlFormat(readerContext) {
   // data: cannot fetch, blob: is an unguessable same-origin object, and any scheme
   // (https:, javascript:, file:...) or protocol-relative reference is rejected
   // after control/whitespace normalization, matching URL parser leniency.
-  /** @param {string | null} raw @param {{strict?: boolean}} [options] */
-  function safeCssReference(raw, { strict = false } = {}) {
+  /** @param {string} raw @param {boolean} [strict] */
+  function safeCssReference(raw, strict = false) {
     if (strict) return false;
-    const value = normalizeCssReference(String(raw || ""));
-    if (!value || value.startsWith("#") || /^(?:blob|data):/i.test(value)) return true;
-    return !cssAbsoluteReference.test(value);
+    const value = normalizeCssReference(raw);
+    // Fragments and relative paths have no absolute prefix.
+    return /^(?:blob|data):/i.test(value) || !cssAbsoluteReference.test(value);
   }
 
   // Minimal CSS Syntax 3 scanner: decodes escapes and honours strings/comments
@@ -373,28 +383,32 @@ export function createReaderHtmlFormat(readerContext) {
         else if (char === ";" && depth === 0) return;
       }
     };
-    /** @param {number} start */
-    const handleImport = (start) => {
-      // `i` is just after "@import".
-      let target = null, cursor;
+    // Called with `i` just after "@import". Leave the prelude terminator
+    // to skipAtRule, including when there was no recognizable target.
+    const readImportTarget = () => {
       while (i < length) {
         i = skipWhitespace(i);
         if (!commentAt(i)) break;
         skipComment();
       }
-      if (stringAt(i)) target = readString();
-      else {
-        cursor = i;
-        const name = nameAt(i) ? readName() : "";
-        if (name.toLowerCase() === "url" && css[i] === "(") {
-          i = skipWhitespace(i + 1);
-          if (stringAt(i)) {
-            target = readString();
-            i = skipWhitespace(i);
-            if (css[i] === ")") i++; else target = null;
-          } else target = readUrlToken();
-        } else i = cursor;
+      if (stringAt(i)) return readString();
+      const cursor = i;
+      const name = nameAt(i) ? readName() : "";
+      if (name.toLowerCase() !== "url" || css[i] !== "(") {
+        i = cursor;
+        return null;
       }
+      i = skipWhitespace(i + 1);
+      if (!stringAt(i)) return readUrlToken();
+      const target = readString();
+      i = skipWhitespace(i);
+      if (css[i] !== ")") return null;
+      i++;
+      return target;
+    };
+    /** @param {number} start */
+    const handleImport = (start) => {
+      const target = readImportTarget();
       skipAtRule();
       // Only non-empty same-origin relative sheets may be imported, never
       // fragments, absolute/protocol-relative URLs, or blob/data URLs.
@@ -403,65 +417,68 @@ export function createReaderHtmlFormat(readerContext) {
         edits.push([start, i, ""]);
     };
 
-    while (i < length) {
-      const char = css[i];
-      if (commentAt(i)) { skipComment(); continue; }
-      if (stringAt(i)) {
-        const start = i, value = readString();
-        const frame = stack[stack.length - 1];
-        // Custom properties can later be substituted into image-set()/image();
-        // treat absolute or protocol-relative strings there as references.
-        const reference = frame?.reference || (customValueDepth >= 0 &&
-          cssAbsoluteReference.test(normalizeCssReference(value)));
-        if (reference && !safeCssReference(value, { strict })) {
-          if (frame?.reference) frame.unsafe = true;
-          else edits.push([start, i, "\"\""]);
-        }
-        continue;
+    const scanString = () => {
+      const start = i, value = readString();
+      const frame = stack[stack.length - 1];
+      // Custom properties can later be substituted into image-set()/image();
+      // treat absolute or protocol-relative strings there as references.
+      const reference = frame?.reference || (customValueDepth >= 0 &&
+        cssAbsoluteReference.test(normalizeCssReference(value)));
+      if (reference && !safeCssReference(value, strict)) {
+        if (frame?.reference) frame.unsafe = true;
+        else edits.push([start, i, "\"\""]);
       }
-      if (char === "@" && nameAt(i + 1)) {
-        const start = i;
+    };
+    const scanName = () => {
+      const start = i, name = readName().toLowerCase();
+      if (css[i] === "(") {
         i++;
-        const name = readName().toLowerCase();
-        if (name === "import" && !stack.length) handleImport(start);
-        continue;
-      }
-      // cssNameChar already accepts hyphens, including a lone '-'.
-      if (nameAt(i)) {
-        const start = i, name = readName().toLowerCase();
-        if (css[i] === "(") {
-          i++;
-          if (name === "url") {
-            const probe = skipWhitespace(i);
-            if (!stringAt(probe)) {
-              i = probe;
-              const value = readUrlToken();
-              if (value === null || !safeCssReference(value, { strict })) removeReference(start);
-              continue;
-            }
-          }
-          stack.push({ start, reference: CSS_REFERENCE_FUNCTIONS.has(name), unsafe: false });
-          continue;
-        }
-        if (name.startsWith("--") && customValueDepth < 0) {
+        if (name === "url") {
           const probe = skipWhitespace(i);
-          if (css[probe] === ":") { customValueDepth = stack.length; i = probe + 1; }
+          if (!stringAt(probe)) {
+            i = probe;
+            const value = readUrlToken();
+            if (value === null || !safeCssReference(value, strict)) removeReference(start);
+            return;
+          }
         }
-        continue;
+        stack.push({ start, reference: CSS_REFERENCE_FUNCTIONS.has(name), unsafe: false });
+      } else if (name.startsWith("--") && customValueDepth < 0) {
+        const probe = skipWhitespace(i);
+        if (css[probe] === ":") { customValueDepth = stack.length; i = probe + 1; }
       }
-      if (char === "\\") { i++; continue; } // invalid escape
-      if (char === "(") { stack.push({ start: i, reference: false, unsafe: false }); i++; continue; }
+    };
+    /** @param {string} char */
+    const scanDelimiter = (char) => {
+      if (char === "(") { stack.push({ start: i, reference: false, unsafe: false }); i++; return; }
       if (char === ")") {
         const frame = stack.pop();
         i++;
         if (frame?.unsafe) removeReference(frame.start);
-        continue;
+        return;
       }
       if ((char === ";" || char === "}") && customValueDepth >= 0 && stack.length <= customValueDepth) customValueDepth = -1;
       if (char === "{" || char === "}") stack.length = 0;
-      i++;
-    }
+      i++; // Other delimiters (including invalid escapes) are copied unchanged.
+    };
+    const scanToken = () => {
+      const char = css.charAt(i);
+      if (commentAt(i)) skipComment();
+      else if (stringAt(i)) scanString();
+      else if (char === "@" && nameAt(i + 1)) {
+        const start = i++;
+        if (readName().toLowerCase() === "import" && !stack.length) handleImport(start);
+      } else if (nameAt(i)) scanName(); // Includes hyphens, even a lone '-'.
+      else scanDelimiter(char);
+    };
+
+    while (i < length) scanToken();
     for (const frame of stack) if (frame.unsafe) edits.push([frame.start, length, removed]);
+    return applyCssReferenceEdits(css, edits);
+  }
+
+  /** @param {string} css @param {[number, number, string][]} edits */
+  function applyCssReferenceEdits(css, edits) {
     if (!edits.length) return css;
     edits.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
     let output = "", cursor = 0;
@@ -501,13 +518,18 @@ export function createReaderHtmlFormat(readerContext) {
   const absoluteReference = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
   const invalidLinkCharacters = /[\u0000-\u001f\u007f-\u009f\\]/;
 
+  /** @param {URL} url */
+  function isReaderDatasetFile(url) {
+    // The caller has already required an HTTP(S) URL without credentials.
+    return url.protocol === "https:" && ["huggingface.co", "hf-mirror.com"].includes(url.hostname) &&
+      !url.port && !url.search &&
+      /^\/datasets\/VoiceOfML\/[^/]+\/(?:resolve|raw)\/[^/]+\/.+/.test(url.pathname);
+  }
+
   /** @param {URL} url @param {URL | null} base */
   function readerMarkdownLink(url, base) {
     try {
-      // The caller has already required an HTTP(S) URL without credentials.
-      if (url.protocol !== "https:" || !["huggingface.co", "hf-mirror.com"].includes(url.hostname) ||
-          url.port || url.search ||
-          !/^\/datasets\/VoiceOfML\/[^/]+\/(?:resolve|raw)\/[^/]+\/.+/.test(url.pathname)) return null;
+      if (!isReaderDatasetFile(url)) return null;
       const filename = decodeURIComponent(url.pathname.slice(url.pathname.lastIndexOf("/") + 1));
       const ext = /\.[a-z0-9]+$/i.exec(filename)?.[0].slice(1).toLowerCase();
       if (!ext || VoiceOfMLReader.capability(ext).readerMode !== VoiceOfMLReader.ReaderMode.ORIGINAL) return null;
@@ -526,50 +548,72 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
+  /** @param {string} value @param {URL | null} base @param {boolean} relative */
+  function resolveMarkdownDestination(value, base, relative) {
+    if (!value || invalidLinkCharacters.test(value)) return null;
+    try {
+      const url = new URL(value, base ?? undefined);
+      return isPublicWebUrl(url) && (!relative || url.origin === base?.origin) ? url : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** @param {Element} link @param {URL | null} base */
+  function rewriteMarkdownLink(link, base) {
+    const value = (link.getAttribute("href") || "").trim();
+    if (isLocalFragment(value)) return false;
+    const relative = !absoluteReference.test(value);
+    const destination = resolveMarkdownDestination(value, base, relative);
+    const target = destination && !link.hasAttribute("download") ? readerMarkdownLink(destination, base) : null;
+    if (target) {
+      link.setAttribute("href", target);
+      return !target.startsWith("#"); // Only document changes need host navigation.
+    }
+    // Keep absolute links as sanitized; relative links must not use the Reader's URL.
+    if (relative) {
+      if (destination) link.setAttribute("href", destination.href);
+      else link.removeAttribute("href");
+    }
+    return false;
+  }
+
+  /** @param {HTMLElement} article @param {WeakSet<Element>} readerLinks @param {HTMLAnchorElement} link @param {MouseEvent} event */
+  function followMarkdownOverlayLink(article, readerLinks, link, event) {
+    const href = (link.getAttribute("href") || "").trim();
+    if (isLocalFragment(href)) {
+      jumpWithoutHistory(article, href, event);
+      return;
+    }
+    if (!readerLinks.has(link)) return;
+    try {
+      const target = new URL(link.href);
+      if (target.origin !== location.origin || target.pathname !== location.pathname || !target.searchParams.has("url")) return;
+      // The overlay host replaces the child Reader and updates its own URL.
+      event.preventDefault();
+      readerContext.navigateReader(target.href);
+    } catch (_) {}
+  }
+
+  /** @param {HTMLElement} article @param {WeakSet<Element>} readerLinks @param {MouseEvent} event */
+  function handleMarkdownClick(article, readerLinks, event) {
+    if (event.defaultPrevented || event.button !== 0 || modifiedClick(event)) return;
+    const link = clickedLink(event);
+    if (!link || !article.contains(link) || link.hasAttribute("download") ||
+        (link.target && link.target.toLowerCase() !== "_self") || !readerContext.isReaderOverlayFrame()) return;
+    followMarkdownOverlayLink(article, readerLinks, link, event);
+  }
+
   /** @param {HTMLElement} article */
   function prepareMarkdownLinks(article) {
     // Cache-backed text still resolves relative links against the original file.
     const base = originalDocumentUrl();
+    /** @type {WeakSet<Element>} */
     const readerLinks = new WeakSet();
     for (const link of article.querySelectorAll("a[href]")) {
-      const value = (link.getAttribute("href") || "").trim();
-      if (isLocalFragment(value)) continue;
-      const relative = !absoluteReference.test(value);
-      let destination = null;
-      if (value && !invalidLinkCharacters.test(value)) {
-        try {
-          const url = new URL(value, base ?? undefined);
-          if (isPublicWebUrl(url) && (!relative || url.origin === base?.origin)) destination = url;
-        } catch (_) {}
-      }
-      const target = destination && !link.hasAttribute("download") ? readerMarkdownLink(destination, base) : null;
-      if (target) {
-        link.setAttribute("href", target);
-        if (!target.startsWith("#")) readerLinks.add(link);
-      } else if (relative) {
-        if (destination) link.setAttribute("href", destination.href);
-        else link.removeAttribute("href");
-      }
+      if (rewriteMarkdownLink(link, base)) readerLinks.add(link);
     }
-    article.addEventListener("click", (event) => {
-      if (event.defaultPrevented || event.button !== 0 || modifiedClick(event)) return;
-      const link = clickedLink(event);
-      if (!link || !article.contains(link) || link.hasAttribute("download") ||
-          (link.target && link.target.toLowerCase() !== "_self") || !readerContext.isReaderOverlayFrame()) return;
-      const href = (link.getAttribute("href") || "").trim();
-      if (isLocalFragment(href)) {
-        jumpWithoutHistory(article, href, event);
-        return;
-      }
-      if (!readerLinks.has(link)) return;
-      try {
-        const target = new URL(link.href);
-        if (target.origin !== location.origin || target.pathname !== location.pathname || !target.searchParams.has("url")) return;
-        // The overlay host replaces the child Reader and updates its own URL.
-        event.preventDefault();
-        readerContext.navigateReader(target.href);
-      } catch (_) {}
-    });
+    article.addEventListener("click", event => handleMarkdownClick(article, readerLinks, event));
   }
 
   /** @param {HTMLElement} article */
@@ -602,46 +646,61 @@ export function createReaderHtmlFormat(readerContext) {
   // paragraph length or visual boldness alone. Keep authored structure first.
   const numberedChapter = /^(?:第[ \u3000]*[\d０-９〇零一二三四五六七八九十百千万两]+[ \u3000]*[卷部篇章节回]|(?:chapter|book|part|section)\s+(?:\d+|[ivxlcdm]+))(?=$|[\s.．:：、—–-])/iu;
 
+  /** @param {Element} paragraph */
+  function standaloneChapterLabel(paragraph) {
+    // Standalone prose blocks only: no code, tables, lists, block quotes,
+    // inline links, or paragraphs that merely start with a bold chapter name.
+    if (paragraph.localName !== "p") return null;
+    const label = paragraph.textContent.trim();
+    if (label.length > 72 || /[\r\n]|[。！？；!?]$/u.test(label) || !numberedChapter.test(label)) return null;
+    if (paragraph.childElementCount) {
+      const emphasis = paragraph.querySelector(":scope > :is(strong, b):only-child:not(:has(> *))");
+      if (emphasis?.textContent.trim() !== label) return null;
+    }
+    return label;
+  }
+
+  /** @param {HTMLElement} article */
+  function collectMarkdownChapters(article) {
+    const candidates = [];
+    for (const paragraph of article.children) {
+      const label = standaloneChapterLabel(paragraph);
+      if (label === null) continue;
+      candidates.push({ label, target: paragraph });
+      if (candidates.length > 512) return []; // Never infer a partial directory.
+    }
+    return candidates;
+  }
+
+  /** @param {HTMLElement} article @param {{label: string}[]} candidates */
+  function hasLinkedChapterDirectory(article, candidates) {
+    // A working in-book chapter list is already a directory. Do not create a
+    // second inferred one just because its chapter destinations are not h-tags.
+    const anchors = new Set([...article.querySelectorAll("[id], a[name]")].flatMap(node =>
+      [node.id, node.localName === "a" ? node.getAttribute("name") : null]));
+    if (anchors.size <= 2) return false;
+    /** @type {Map<string, string>} */
+    const linked = new Map();
+    const cleanLabel = (/** @type {string} */ label) => label.trim().replace(/\s+/gu, " ");
+    for (const link of article.querySelectorAll('a[href^="#"]')) {
+      const label = cleanLabel(link.textContent);
+      if (!numberedChapter.test(label)) continue;
+      const href = /** @type {string} */ (link.getAttribute("href"));
+      if (href === "#") continue;
+      const target = fragmentName(href);
+      if (anchors.has(target)) linked.set(label, target);
+    }
+    const targets = candidates.map(({ label }) => linked.get(cleanLabel(label)));
+    return targets.every(Boolean) && new Set(targets).size === candidates.length;
+  }
+
   /** @param {HTMLElement} article */
   function markdownTocEntries(article) {
     const authored = readerContext.headingTocEntries(article);
     const title = authored[0]?.target;
     if (authored.length > 1 || (title && title !== article.querySelector(":scope > h1:first-child"))) return authored;
-    const candidates = [];
-    for (const paragraph of article.children) {
-      // Standalone prose blocks only: no code, tables, lists, block quotes,
-      // inline links, or paragraphs that merely start with a bold chapter name.
-      if (paragraph.localName !== "p") continue;
-      const label = paragraph.textContent.trim();
-      if (label.length > 72 || /[\r\n]|[。！？；!?]$/u.test(label) || !numberedChapter.test(label)) continue;
-      if (paragraph.childElementCount) {
-        const emphasis = paragraph.querySelector(":scope > :is(strong, b):only-child:not(:has(> *))");
-        if (emphasis?.textContent.trim() !== label) continue;
-      }
-      candidates.push({ label, target: paragraph });
-      if (candidates.length > 512) return authored;
-    }
-    if (candidates.length < 2) return authored;
-
-    // A working in-book chapter list is already a directory. Do not create a
-    // second inferred one just because its chapter destinations are not h-tags.
-    const anchors = new Set([...article.querySelectorAll("[id], a[name]")].flatMap(node =>
-      [node.id, node.localName === "a" ? node.getAttribute("name") : null]));
-    if (anchors.size > 2) {
-      /** @type {Map<string, string>} */
-      const linked = new Map();
-      const cleanLabel = (/** @type {string} */ label) => label.trim().replace(/\s+/gu, " ");
-      for (const link of article.querySelectorAll('a[href^="#"]')) {
-        const label = cleanLabel(link.textContent);
-        if (!numberedChapter.test(label)) continue;
-        const href = /** @type {string} */ (link.getAttribute("href"));
-        if (href === "#") continue;
-        const target = fragmentName(href);
-        if (anchors.has(target)) linked.set(label, target);
-      }
-      const targets = candidates.map(({label}) => linked.get(cleanLabel(label)));
-      if (targets.every(Boolean) && new Set(targets).size === candidates.length) return authored;
-    }
+    const candidates = collectMarkdownChapters(article);
+    if (candidates.length < 2 || hasLinkedChapterDirectory(article, candidates)) return authored;
 
     return [...authored, ...candidates.map(({ label, target }) => ({
       label, depth: title ? 1 : 0, target,
@@ -672,45 +731,46 @@ export function createReaderHtmlFormat(readerContext) {
     readerContext.status.textContent = "已加载";
   }
 
-  /** @param {string} text @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
-  function sanitizeOfflineHtml(text, phpwind, reviewedView, archiveDigest, viewResult) {
+  /** @param {{attrValue: string}} data @param {URL} base @param {Map<string, boolean>} documentMatches */
+  function rewriteOfflineAnchorFragment(data, base, documentMatches) {
+    const value = data.attrValue, hashIndex = value.indexOf("#");
+    if (hashIndex <= 0 || absoluteReference.test(value) || invalidLinkCharacters.test(value)) return;
+    const key = hashIndex <= 256 ? value.slice(0, hashIndex) : null;
+    let matches = key === null ? undefined : documentMatches.get(key);
+    if (matches === undefined) {
+      matches = false;
+      try {
+        // Resolve with the fragment present: otherwise trailing spaces in
+        // the path/query could be trimmed before comparing the full URL.
+        const target = new URL(value, base);
+        target.hash = "";
+        matches = target.href === base.href;
+      } catch (_) {}
+      if (key !== null && documentMatches.size < 128) documentMatches.set(key, matches);
+    }
+    if (matches) data.attrValue = value.slice(hashIndex);
+  }
+
+  /** @param {string} text */
+  function sanitizeOfflineMarkup(text) {
     // A global ALLOWED_URI_REGEXP would also strip every non-allow-listed plain
     // attribute (colspan/rowspan/width), so scope the inline-image rule to URLs.
     // Use the original document URL, not the proxy, srcdoc, or a supplied <base>.
     const original = originalDocumentUrl();
     const base = original && isPublicWebUrl(original) ? original : null;
     if (base) base.hash = "";
-    // Converted documents can link to hundreds of fragments in the same file.
     // Cache only the document match, with bounded keys and a fixed base per book.
     /** @type {Map<string, boolean>} */
     const documentMatches = new Map();
     /** @param {Element} node @param {{attrName: string, attrValue: string, keepAttr: boolean}} data */
     const restrict = (node, data) => {
-      if (base && data.attrName === "href" && node.localName === "a") {
-        const value = data.attrValue, hashIndex = value.indexOf("#");
-        if (hashIndex > 0 && !absoluteReference.test(value) && !invalidLinkCharacters.test(value)) {
-          const key = hashIndex <= 256 ? value.slice(0, hashIndex) : null;
-          let matches = key === null ? undefined : documentMatches.get(key);
-          if (matches === undefined) {
-            matches = false;
-            try {
-              // Resolve with the fragment present: otherwise trailing spaces in
-              // the path/query could be trimmed before comparing the full URL.
-              const target = new URL(value, base);
-              target.hash = "";
-              matches = target.href === base.href;
-            } catch (_) {}
-            if (key !== null && documentMatches.size < 128) documentMatches.set(key, matches);
-          }
-          if (matches) data.attrValue = value.slice(hashIndex);
-        }
-      }
+      if (base && data.attrName === "href" && node.localName === "a")
+        rewriteOfflineAnchorFragment(data, base, documentMatches);
       restrictOfflineUrlAttribute(node, data);
     };
     DOMPurify.addHook("uponSanitizeAttribute", restrict);
-    let clean;
     try {
-      clean = DOMPurify.sanitize(text, {
+      return DOMPurify.sanitize(text, {
         USE_PROFILES: { html: true },
         RETURN_DOM_FRAGMENT: true,
         ADD_TAGS: ["style"],
@@ -720,13 +780,10 @@ export function createReaderHtmlFormat(readerContext) {
     } finally {
       DOMPurify.removeHook("uponSanitizeAttribute", restrict);
     }
-    const template = document.createElement("template");
-    template.content.appendChild(clean);
-    // The srcdoc parser consumes the first newline immediately after <pre>.
-    template.content.querySelectorAll("pre").forEach(pre => {
-      const first = pre.firstChild;
-      if (first instanceof Text && first.data.startsWith("\n")) first.insertData(0, "\n");
-    });
+  }
+
+  /** @param {HTMLTemplateElement} template */
+  function stripOfflineStyles(template) {
     /** @param {string | null} value */
     const stripUrls = (value) => sanitizeCssReferences(value, { strict: true });
     for (const style of template.content.querySelectorAll("style")) {
@@ -748,9 +805,13 @@ export function createReaderHtmlFormat(readerContext) {
       }
       if (stripped !== value) element.setAttribute("style", stripped);
     }
+  }
+
+  /** @param {DocumentFragment} root */
+  function markWordMobileInsets(root) {
     // Scope the mobile fix to known Word HTML, a large authored absolute
     // indent and a short text-only line, never code or table cells.
-    for (const line of template.content.querySelectorAll("p.MsoNormal[style]")) {
+    for (const line of root.querySelectorAll("p.MsoNormal[style]")) {
       if (!(line instanceof HTMLElement) || line.closest("table") || line.querySelector("br,img,pre,code") ||
           line.textContent.trim().length > 24) continue;
       const match = /^(\d+(?:\.\d+)?)(px|pt)$/.exec(line.style.textIndent);
@@ -758,6 +819,10 @@ export function createReaderHtmlFormat(readerContext) {
       line.style.setProperty("--reader-word-indent", line.style.textIndent);
       line.setAttribute("data-reader-word-inset", "");
     }
+  }
+
+  /** @param {HTMLTemplateElement} template @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
+  function renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult) {
     if (!phpwind && reviewedView === "article" && buildLegacyReadingArticle(template.content))
       return template.innerHTML + CLEAN_WEB_HTML_STYLE;
     const thread = phpwind ? findPhpwindThread(template.content) : null;
@@ -774,6 +839,21 @@ export function createReaderHtmlFormat(readerContext) {
     const layoutStyle = markLegacyArticleLayout(template.content) ? LEGACY_ARTICLE_HTML_STYLE : "";
     markLegacyLayoutTables(template.content);
     return template.innerHTML + layoutStyle + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
+  }
+
+  /** @param {string} text @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
+  function sanitizeOfflineHtml(text, phpwind, reviewedView, archiveDigest, viewResult) {
+    const clean = sanitizeOfflineMarkup(text);
+    const template = document.createElement("template");
+    template.content.appendChild(clean);
+    // The srcdoc parser consumes the first newline immediately after <pre>.
+    template.content.querySelectorAll("pre").forEach(pre => {
+      const first = pre.firstChild;
+      if (first instanceof Text && first.data.startsWith("\n")) first.insertData(0, "\n");
+    });
+    stripOfflineStyles(template);
+    markWordMobileInsets(template.content);
+    return renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult);
   }
 
   /** @param {DocumentFragment} root */
@@ -837,45 +917,59 @@ export function createReaderHtmlFormat(readerContext) {
       table.setAttribute("data-reader-layout-table", "shell"));
   }
 
+
   const legacyArticleCell = "table.center_tdbgall > tbody > tr > td.main_tdbgall > table.tdbg_top_left_right > tbody > tr > td.main_tdbg_760";
 
+  /** @param {HTMLTableRowElement} row */
+  function isLegacyArticleChrome(row) {
+    // Unknown addenda (including actual comments) require the archive view.
+    const text = row.textContent.replace(/\s+/g, " ").trim();
+    const commentsTitle = /^网友评论：\s*（只显示最新50条。评论内容只代表网友观点，与本站立场无关！）$/.test(text);
+    const login = /^只有注册登录的用户才可以发表评论！\s*发表评论\s*请遵守《互联网电子公告服务管理规定》及中华人民共和国其他各项有关法律法规。 用户需对自己在使用本站服务过程中的行为承担法律责任（直接或间接导致的）。 评论内容只代表网友个人观点，与本网站立场无关。$/.test(text);
+    for (const node of row.querySelectorAll("img,video,audio,pre,blockquote,figure,[id],a[name]")) {
+      if (commentsTitle && node.matches("img:not([id])") && !(node.getAttribute("alt") || "").trim()) continue;
+      if (login && node.matches("span#UserLogin")) continue;
+      return false;
+    }
+    return !text || commentsTitle || login ||
+      /^(?:文章录入：.{0,60}责任编辑：.{0,60}|上一篇文章：.{0,180}下一篇文章：.{0,60}|【复制本文】.{0,160}【关闭窗口】)$/.test(text);
+  }
+
   /** @param {DocumentFragment} root */
-  function buildLegacyReadingArticle(root) {
+  function findLegacyArticle(root) {
     // Extract a known single-article CMS template, not an arbitrary element
     // whose id happens to include “article”. Preserve the full sanitized body.
     const bodies = root.querySelectorAll("#ArticleContent");
-    if (bodies.length !== 1) return false;
+    if (bodies.length !== 1) return null;
     const body = bodies.item(0);
     if (!body.matches(`${legacyArticleCell}#fontzoom > div`) ||
-        !body.querySelector("p") || !body.textContent.trim()) return false;
+        !body.querySelector("p") || !body.textContent.trim()) return null;
     // The matched cell/row chain guarantees both ancestors and the table.
     const bodyCell = /** @type {HTMLTableCellElement} */ (body.parentElement);
     const bodyRow = /** @type {HTMLTableRowElement} */ (bodyCell.parentElement);
     const table = /** @type {HTMLTableElement} */ (bodyCell.closest("table"));
     const headline = table.querySelector("td#txt_title.main_ArticleTitle");
-    if (!headline?.textContent.trim()) return false;
+    if (!headline?.textContent.trim()) return null;
     const headlineRow = headline.closest("tr");
-    if (headlineRow?.parentElement !== bodyRow.parentElement) return false;
+    if (headlineRow?.parentElement !== bodyRow.parentElement) return null;
     const rows = [...table.rows];
     const titleIndex = rows.indexOf(headlineRow);
     const bodyIndex = rows.indexOf(bodyRow);
     // Both rows are in the same tbody of table.
-    if (bodyIndex <= titleIndex) return false;
-    const source = table.querySelector(".Article_tdbgall a#txt_info");
-    const metadata = source?.closest("td.Article_tdbgall");
-    // If this archive contains actual comments or other unrecognized addenda,
-    // retain the existing view instead of silently discarding them.
-    for (const row of rows.slice(bodyIndex + 1)) {
-      const text = row.textContent.replace(/\s+/g, " ").trim();
-      const commentsTitle = /^网友评论：\s*（只显示最新50条。评论内容只代表网友观点，与本站立场无关！）$/.test(text);
-      const login = /^只有注册登录的用户才可以发表评论！\s*发表评论\s*请遵守《互联网电子公告服务管理规定》及中华人民共和国其他各项有关法律法规。 用户需对自己在使用本站服务过程中的行为承担法律责任（直接或间接导致的）。 评论内容只代表网友个人观点，与本网站立场无关。$/.test(text);
-      if ([...row.querySelectorAll("img,video,audio,pre,blockquote,figure,[id],a[name]")].some(node =>
-        !(commentsTitle && node.matches("img:not([id])") && !(node.getAttribute("alt") || "").trim()) &&
-        !(login && node.matches("span#UserLogin")))) return false;
-      if (text && !commentsTitle && !login && !/^(?:文章录入：.{0,60}责任编辑：.{0,60}|上一篇文章：.{0,180}下一篇文章：.{0,60}|【复制本文】.{0,160}【关闭窗口】)$/.test(text)) return false;
-    }
-    const targetIds = new Set([...body.querySelectorAll("[id],a[name]")].flatMap(node =>
+    if (bodyIndex <= titleIndex || !rows.slice(bodyIndex + 1).every(isLegacyArticleChrome)) return null;
+    const metadata = table.querySelector(".Article_tdbgall a#txt_info")?.closest("td.Article_tdbgall");
+    return { body, bodyCell, headline, metadata };
+  }
+
+  /** @param {Element} root */
+  function descendantAnchorNames(root) {
+    return new Set([...root.querySelectorAll("[id],a[name]")].flatMap(node =>
       [node.id, node.getAttribute("name")].filter(Boolean)));
+  }
+
+  /** @param {Element} body @param {Element} bodyCell @param {Element} headline */
+  function preservesArticleFragments(body, bodyCell, headline) {
+    const targetIds = descendantAnchorNames(body);
     targetIds.add(body.id);
     targetIds.add(headline.id);
     targetIds.add(bodyCell.id);
@@ -885,6 +979,15 @@ export function createReaderHtmlFormat(readerContext) {
       const target = fragmentName(href);
       if (target.toLowerCase() !== "top" && !targetIds.has(target)) return false;
     }
+    return true;
+  }
+
+  /** @param {DocumentFragment} root */
+  function buildLegacyReadingArticle(root) {
+    const layout = findLegacyArticle(root);
+    if (!layout) return false;
+    const { body, bodyCell, headline, metadata } = layout;
+    if (!preservesArticleFragments(body, bodyCell, headline)) return false;
     const doc = root.ownerDocument;
     const article = doc.createElement("article");
     article.id = bodyCell.id;
@@ -912,22 +1015,34 @@ export function createReaderHtmlFormat(readerContext) {
     return true;
   }
 
-  /** @param {Element} body */
-  function normalizeArticleImageTables(body) {
+  /** @param {HTMLTableCellElement} photo @param {HTMLTableCellElement} caption */
+  function isCaptionedPhoto(photo, caption) {
+    return !!photo.querySelector("img[src]") && photo.querySelectorAll("img").length === 1 &&
+      !photo.textContent.trim() && !!caption.textContent.trim() && !caption.querySelector("img,video,audio,pre,svg");
+  }
+
+  /** @param {HTMLTableElement} table */
+  function articlePhotoCells(table) {
     // The common photo box is exactly a single image row plus a caption row.
     // Never flatten a data table, a nested table, or a fragment target.
+    if (table.querySelector("table,th,caption,thead,tfoot,colgroup") || table.closest("table table") || table.rows.length !== 2) return null;
+    const photoRow = /** @type {HTMLTableRowElement} */ (table.rows.item(0));
+    const captionRow = /** @type {HTMLTableRowElement} */ (table.rows.item(1));
+    if (photoRow.cells.length !== 1 || captionRow.cells.length !== 1) return null;
+    const photo = /** @type {HTMLTableCellElement} */ (photoRow.cells.item(0));
+    const caption = /** @type {HTMLTableCellElement} */ (captionRow.cells.item(0));
+    if (!isCaptionedPhoto(photo, caption) ||
+        [table, photoRow, captionRow, photo, caption].some(node => node.hasAttribute("id")) ||
+        table.querySelector("tbody[id],a[name]")) return null;
+    return { photo, caption };
+  }
+
+  /** @param {Element} body */
+  function normalizeArticleImageTables(body) {
     for (const table of body.querySelectorAll("table")) {
-      if (table.querySelector("table,th,caption,thead,tfoot,colgroup") || table.closest("table table") || table.rows.length !== 2) continue;
-      const photoRow = /** @type {HTMLTableRowElement} */ (table.rows.item(0));
-      const captionRow = /** @type {HTMLTableRowElement} */ (table.rows.item(1));
-      if (photoRow.cells.length !== 1 || captionRow.cells.length !== 1) continue;
-      const photo = /** @type {HTMLTableCellElement} */ (photoRow.cells.item(0));
-      const caption = /** @type {HTMLTableCellElement} */ (captionRow.cells.item(0));
-      if (!photo.querySelector("img[src]") ||
-          photo.querySelectorAll("img").length !== 1 || photo.textContent.trim() ||
-          !caption.textContent.trim() || caption.querySelector("img,video,audio,pre,svg") ||
-          [table, photoRow, captionRow, photo, caption].some(node => node.hasAttribute("id")) ||
-          table.querySelector("tbody[id],a[name]")) continue;
+      const cells = articlePhotoCells(table);
+      if (!cells) continue;
+      const { photo, caption } = cells;
       const figure = body.ownerDocument.createElement("figure");
       const label = body.ownerDocument.createElement("figcaption");
       label.append(...caption.childNodes);
@@ -994,6 +1109,29 @@ export function createReaderHtmlFormat(readerContext) {
     return { layouts, shells };
   }
 
+  /** @param {PhpwindPostLayout} layout @param {number} index */
+  function phpwindReplyLabel({ cell, post }, index) {
+    const lead = cell.querySelector(":scope > .tpc_title")?.textContent.trim() ||
+      post.firstChild?.textContent?.trim().split(/\s*\n\s*/)[0] || "";
+    return `${index} 楼${lead ? ` · ${lead.slice(0, 84)}${lead.length > 84 ? "…" : ""}` : ""}`;
+  }
+
+  /** @param {HTMLElement} container @param {PhpwindPostLayout} layout */
+  function appendPhpwindAnchorTargets(container, { post, cell, outer }) {
+    // Keep links to pre-post named anchors and the table's own target,
+    // leaving every node inside the actual post intact.
+    const ids = descendantAnchorNames(post);
+    for (const anchor of [outer, ...cell.querySelectorAll(":scope > [id], :scope > a[name]")]) {
+      if (anchor === post) continue;
+      const id = anchor.id || anchor.getAttribute("name");
+      if (!id || ids.has(id)) continue;
+      const target = container.ownerDocument.createElement("span");
+      target.id = id;
+      container.append(target);
+      ids.add(id);
+    }
+  }
+
   /** @param {DocumentFragment} root @param {PhpwindThread} thread @param {string} archiveDigest */
   function buildPhpwindReadingThread(root, { layouts }, archiveDigest) {
     // findPhpwindThread returns at least two validated layouts.
@@ -1001,90 +1139,88 @@ export function createReaderHtmlFormat(readerContext) {
     const title = first.cell.querySelector(":scope > .tpc_title")?.textContent.trim();
     // Without a definite thread title, preserve the existing layout (e.g.
     // print views or fixtures whose surrounding context may be content).
-    if (title) {
-      const doc = root.ownerDocument;
-      const article = doc.createElement("article");
-      article.className = "reader-clean-web";
-      article.setAttribute("data-reader-reviewed-thread", archiveDigest);
-      const heading = doc.createElement("h1");
-      heading.textContent = title;
-      article.append(heading);
-      for (const [i,{ post, cell, outer }] of layouts.entries()) {
-        const container = doc.createElement(i ? "details" : "section");
-        if (i) {
-          container.className = "reader-clean-web-reply";
-          const toggle = doc.createElement("summary");
-          const lead = cell.querySelector(":scope > .tpc_title")?.textContent.trim() ||
-            post.firstChild?.textContent?.trim().split(/\s*\n\s*/)[0] || "";
-          toggle.textContent = `${i} 楼${lead ? ` · ${lead.slice(0, 84)}${lead.length > 84 ? "…" : ""}` : ""}`;
-          container.append(toggle);
-        }
-        // Keep links to pre-post named anchors and the table's own target,
-        // leaving every node inside the actual post intact.
-        const ids = new Set([...post.querySelectorAll("[id],a[name]")].flatMap(node =>
-          [node.id, node.getAttribute("name")].filter(Boolean)));
-        for (const anchor of [outer, ...cell.querySelectorAll(":scope > [id], :scope > a[name]")]) {
-          if (anchor === post) continue;
-          const id = anchor.id || anchor.getAttribute("name");
-          if (!id || ids.has(id)) continue;
-          const target = doc.createElement("span");
-          target.id = id;
-          container.append(target);
-          ids.add(id);
-        }
-        container.append(post);
-        article.append(container);
+    if (!title) return false;
+    const doc = root.ownerDocument;
+    const article = doc.createElement("article");
+    article.className = "reader-clean-web";
+    article.setAttribute("data-reader-reviewed-thread", archiveDigest);
+    article.append(labeledElement(doc, "h1", title));
+    for (const [i, layout] of layouts.entries()) {
+      const container = doc.createElement(i ? "details" : "section");
+      if (i) {
+        container.className = "reader-clean-web-reply";
+        container.append(labeledElement(doc, "summary", phpwindReplyLabel(layout, i)));
       }
-      root.replaceChildren(article);
-      return true;
+      appendPhpwindAnchorTargets(container, layout);
+      container.append(layout.post);
+      article.append(container);
     }
-    return false;
+    root.replaceChildren(article);
+    return true;
   }
 
-  /** @param {DocumentFragment} root @param {PhpwindThread} thread */
-  function reflowPhpwindArchive(root, { layouts, shells }) {
+  /** @param {Element} element */
+  function canHidePhpwindChrome(element) {
     // Never hide a possible fragment target, live link, or non-text content.
     const keepVisible = "[id],a[name],a[href],img,video,audio,svg,math,input,button,select,textarea,[tabindex]";
-    /** @param {Element} element */
-    const canHide = (element) => !element.matches(keepVisible) && !element.querySelector(keepVisible);
-    /** @param {Element} element @param {string} role */
-    const mark = (element, role) => element.setAttribute("data-reader-phpwind", role);
+    return !element.matches(keepVisible) && !element.querySelector(keepVisible);
+  }
+
+  /** @param {Element} element @param {string} role */
+  function markPhpwindRole(element, role) {
+    element.setAttribute("data-reader-phpwind", role);
+  }
+
+  /** @param {HTMLElement} cell */
+  function markPhpwindToolbar(cell) {
     const toolbar = ["查看作者资料", "发送短消息", "发送邮件", "推荐此帖", "引用回复这个帖子"];
-    for (const { post, cell, inner, main, outer, author } of layouts) {
-      mark(outer, "shell");
-      mark(main, "main");
-      mark(inner, "inner");
-      mark(post, "post");
-      mark(author, canHide(author) ? "profile" : "profile-in-place");
-
-      const lead = [...cell.children];
-      if (toolbar.every((label, index) => {
-        const control = lead[index];
-        return control?.matches("a:not([href])") && control.textContent.trim() === label && canHide(control);
-      })) {
-        for (const control of lead.slice(0, toolbar.length)) mark(control, "inert");
-        for (const next of lead.slice(toolbar.length, toolbar.length + 3)) {
-          if (!next.matches("br,a:empty") || !canHide(next)) break;
-          mark(next, "inert");
-        }
-      }
+    const lead = [...cell.children];
+    if (!toolbar.every((label, index) => {
+      const control = lead[index];
+      return control?.matches("a:not([href])") && control.textContent.trim() === label && canHidePhpwindChrome(control);
+    })) return;
+    for (const control of lead.slice(0, toolbar.length)) markPhpwindRole(control, "inert");
+    for (const next of lead.slice(toolbar.length, toolbar.length + 3)) {
+      if (!next.matches("br,a:empty") || !canHidePhpwindChrome(next)) break;
+      markPhpwindRole(next, "inert");
     }
+  }
 
-    const navigation = ["控制面板", "短消息", "搜索", "会员", "帮助", "社区", "首页", "无图版"];
+  const phpwindNavigation = ["控制面板", "短消息", "搜索", "会员", "帮助", "社区", "首页", "无图版"];
+
+  /** @param {Element} container @param {Element[]} links */
+  function isPhpwindNavigationMenu(container, links) {
+    // Suppress the navigation box only if its entire text is this inactive
+    // menu, and leave adjacent topic information and real navigation alone.
+    const labels = links.map(link => link.textContent.trim()).filter(Boolean);
+    return labels.length === phpwindNavigation.length && labels.every((label, index) => label === phpwindNavigation[index]) &&
+      container.textContent.replace(/[\s|]/g, "") === phpwindNavigation.join("") && canHidePhpwindChrome(container);
+  }
+
+  /** @param {DocumentFragment} root @param {Set<Element>} shells */
+  function markPhpwindNavigation(root, shells) {
     for (const container of root.children) {
       if (container.querySelector('[data-reader-phpwind="shell"]') || shells.has(container)) break;
       if (!container.matches("div") || !container.querySelector(":scope > table")) continue;
       const links = [...container.querySelectorAll("a:not([href])")];
-      const labels = links.map(link => link.textContent.trim()).filter(Boolean);
-      // Suppress the navigation box only if its entire text is this inactive
-      // menu, and leave adjacent topic information and real navigation alone.
-      if (labels.length === navigation.length && labels.every((label, index) => label === navigation[index]) &&
-          container.textContent.replace(/[\s|]/g, "") === navigation.join("") && canHide(container))
-        mark(container, "inert");
+      if (isPhpwindNavigationMenu(container, links)) markPhpwindRole(container, "inert");
       for (const link of links) {
-        if (link.textContent.trim() === "加为IE收藏" && canHide(link)) mark(link, "inert");
+        if (link.textContent.trim() === "加为IE收藏" && canHidePhpwindChrome(link)) markPhpwindRole(link, "inert");
       }
     }
+  }
+
+  /** @param {DocumentFragment} root @param {PhpwindThread} thread */
+  function reflowPhpwindArchive(root, { layouts, shells }) {
+    for (const { post, cell, inner, main, outer, author } of layouts) {
+      markPhpwindRole(outer, "shell");
+      markPhpwindRole(main, "main");
+      markPhpwindRole(inner, "inner");
+      markPhpwindRole(post, "post");
+      markPhpwindRole(author, canHidePhpwindChrome(author) ? "profile" : "profile-in-place");
+      markPhpwindToolbar(cell);
+    }
+    markPhpwindNavigation(root, shells);
   }
 
   /** @param {string} text */
@@ -1179,41 +1315,93 @@ export function createReaderHtmlFormat(readerContext) {
     readerContext.trackReaderResource(() => { link.remove(); });
   }
 
-  /** @param {import('../../../typings/reader-html-format-strict').PreparedHtml} prepared */
-  async function renderHtml(prepared) {
-    const bytes = await readerContext.readPreparedBytes(prepared.response, prepared.engine);
-    const text = new TextDecoder(detectHtmlEncoding(bytes, readerContext.documentState.title)).decode(bytes);
-    readerContext.assertReaderActive();
-    let reviewedView = "", archiveDigest = "";
-    const openUrl = new URL(location.href);
-    const view = openUrl.searchParams.get("view");
-    const reading = view === "reading";
+  /** @param {Uint8Array} bytes @param {string} text */
+  function canHashReviewedArchive(bytes, text) {
     // Restrict extraction to exactly reviewed bytes. A template match or
     // reused Reader ID alone cannot approve new content.
-    if (globalThis.crypto?.subtle && (reviewedArchiveSizes.has(bytes.length) || /ArticleContent|tpc_content/.test(text))) {
-      archiveDigest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))),
-        value => value.toString(16).padStart(2, "0")).join("");
-      reviewedView = reviewedHtmlViews.get(archiveDigest) ?? "";
-      readerContext.assertReaderActive();
-    }
+    return !!globalThis.crypto?.subtle && (reviewedArchiveSizes.has(bytes.length) || /ArticleContent|tpc_content/.test(text));
+  }
+
+  /** @param {string} text @param {string} archiveDigest @param {URL} openUrl @param {string | null} view */
+  function prepareSelectedHtmlView(text, archiveDigest, openUrl, view) {
+    const reading = view === "reading";
     const archiveView = view === "archive";
+    const reviewedView = reviewedHtmlViews.get(archiveDigest) ?? "";
     const tieba = archiveDigest === reviewedTiebaSha256;
     const documentData = prepareHtmlDocument(text, archiveView,
       tieba && !archiveView ? "tieba" : reading ? reviewedView : "", archiveDigest);
     if (documentData.discourseArchive || documentData.tieba || reviewedView || (tieba && archiveView))
       installHtmlViewLink(openUrl, documentData.discourseArchive || tieba, archiveView, reading);
+    return documentData;
+  }
+
+  /** @param {boolean} spreadsheet */
+  function createHtmlFrame(spreadsheet) {
     const frame = document.createElement("iframe");
     readerContext.htmlFrame = frame;
     frame.className = "html-frame";
-    readerContext.content.classList.toggle("reader-content--spreadsheet", documentData.spreadsheet);
-    if (documentData.spreadsheet) {
+    readerContext.content.classList.toggle("reader-content--spreadsheet", spreadsheet);
+    if (spreadsheet) {
       frame.classList.add("spreadsheet-html-frame");
       frame.style.colorScheme = "only light";
     }
     frame.title = `${readerContext.documentState.title} 正文`;
     frame.setAttribute("sandbox", "allow-same-origin");
     frame.setAttribute("referrerpolicy", "no-referrer");
-    const frameLoaded = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
+    return frame;
+  }
+
+  /** @param {HTMLIFrameElement} frame @param {Document} doc */
+  function bindHtmlFrameNavigation(frame, doc) {
+    /** @type {Window} */ (frame.contentWindow).addEventListener("scroll", readerContext.handleReaderPositionChange, {
+      passive: true
+    });
+    doc.addEventListener("keydown", readerContext.handleReaderKeydown);
+    /** @param {Event} event */
+    const replyToggle = (event) => {
+      const target = /** @type {Element | null} */ (event.target);
+      if (target?.matches("details.reader-clean-web-reply")) readerContext.handleReaderPositionChange(event);
+    };
+    doc.addEventListener("toggle", replyToggle, true);
+    /** @param {MouseEvent} event */
+    const jump = (event) => {
+      const href = clickedLink(event)?.getAttribute("href")?.trim() || "";
+      if (event.defaultPrevented) return;
+      if (isLocalFragment(href)) jumpWithoutHistory(doc, href, event);
+      else if (event.type === "click" && event.isTrusted &&
+          (/** @type {Element | null} */ (event.target))?.closest?.("details.reader-clean-web-reply > summary"))
+        readerContext.beginReaderNavigation(event);
+    };
+    doc.addEventListener("click", jump);
+    doc.addEventListener("auxclick", jump);
+    doc.addEventListener("click", readerContext.handleReaderOutsideClick);
+    readerContext.trackReaderResource(() => {
+      doc.removeEventListener("click", jump);
+      doc.removeEventListener("toggle", replyToggle, true);
+      doc.removeEventListener("auxclick", jump);
+      doc.removeEventListener("click", readerContext.handleReaderOutsideClick);
+    });
+    readerContext.installReaderTapSelectionClear(doc.body, doc);
+    // Input in the srcdoc does not bubble into the Reader viewport.
+    bindReaderScrollIntent(doc.documentElement, event => readerContext.beginReaderNavigation(event));
+  }
+
+  /** @param {HTMLIFrameElement} frame @param {Document} doc @param {boolean} spreadsheet */
+  function initializeHtmlFrameDocument(frame, doc, spreadsheet) {
+    if (!spreadsheet) {
+      doc.documentElement.dataset.readerTheme = document.documentElement.dataset.theme || "dark";
+      wrapEbookTables(doc.body);
+      normalizeHtmlIndent(doc);
+    }
+    readerContext.repairHtmlContrast(frame);
+    doc.documentElement.style.zoom = String(readerContext.documentState.zoom);
+    bindHtmlFrameNavigation(frame, doc);
+    readerContext.setToc(readerContext.headingTocEntries(doc));
+  }
+
+  /** @param {HTMLIFrameElement} frame @param {boolean} spreadsheet @returns {Promise<void>} */
+  function waitForHtmlFrame(frame, spreadsheet) {
+    return new Promise((resolve, reject) => {
       let untrack = () => {}, frameTimer = 0, deadline = 0, started = false;
       const cleanup = () => {
         clearTimeout(frameTimer);
@@ -1222,52 +1410,15 @@ export function createReaderHtmlFormat(readerContext) {
         untrack();
       };
       const loaded = async () => {
-        if (started || frame.contentDocument?.URL !== "about:srcdoc" || frame.contentDocument.readyState === "loading") return;
+        if (started) return;
+        const doc = frame.contentDocument;
+        if (doc?.URL !== "about:srcdoc" || doc.readyState === "loading") return;
         started = true;
         cleanup();
         try {
           readerContext.assertReaderActive();
-          const doc = frame.contentDocument;
-          if (!documentData.spreadsheet) {
-            doc.documentElement.dataset.readerTheme = document.documentElement.dataset.theme || "dark";
-            wrapEbookTables(doc.body);
-            normalizeHtmlIndent(doc);
-          }
-          readerContext.repairHtmlContrast(frame);
-          doc.documentElement.style.zoom = String(readerContext.documentState.zoom);
-          /** @type {Window} */ (frame.contentWindow).addEventListener("scroll", readerContext.handleReaderPositionChange, {
-            passive: true
-          });
-           doc.addEventListener("keydown", readerContext.handleReaderKeydown);
-           /** @param {Event} event */
-           const replyToggle = (event) => {
-             const target = /** @type {Element | null} */ (event.target);
-             if (target?.matches("details.reader-clean-web-reply")) readerContext.handleReaderPositionChange(event);
-           };
-           doc.addEventListener("toggle", replyToggle, true);
-           /** @param {MouseEvent} event */
-           const jump = (event) => {
-             const href = clickedLink(event)?.getAttribute("href")?.trim() || "";
-             if (event.defaultPrevented) return;
-             if (isLocalFragment(href)) jumpWithoutHistory(doc, href, event);
-             else if (event.type === "click" && event.isTrusted &&
-                 (/** @type {Element | null} */ (event.target))?.closest?.("details.reader-clean-web-reply > summary"))
-               readerContext.beginReaderNavigation(event);
-           };
-           doc.addEventListener("click", jump);
-           doc.addEventListener("auxclick", jump);
-           doc.addEventListener("click", readerContext.handleReaderOutsideClick);
-           readerContext.trackReaderResource(() => {
-             doc.removeEventListener("click", jump);
-             doc.removeEventListener("toggle", replyToggle, true);
-             doc.removeEventListener("auxclick", jump);
-             doc.removeEventListener("click", readerContext.handleReaderOutsideClick);
-           });
-          readerContext.installReaderTapSelectionClear(doc.body, doc);
-          // Input in the srcdoc does not bubble into the Reader viewport.
-          bindReaderScrollIntent(doc.documentElement, event => readerContext.beginReaderNavigation(event));
-          readerContext.setToc(readerContext.headingTocEntries(doc));
-          if (documentData.spreadsheet) {
+          initializeHtmlFrameDocument(frame, doc, spreadsheet);
+          if (spreadsheet) {
             // The sanitized cells are already readable. Let them take the
             // loading indicator's space before charts have finished decoding.
             // The full startup/restore path still waits for stable geometry.
@@ -1291,12 +1442,53 @@ export function createReaderHtmlFormat(readerContext) {
       frameTimer = setTimeout(poll, 0);
       deadline = setTimeout(() => { cleanup(); reject(new Error("HTML document initialization timeout")); }, 20000);
       frame.addEventListener("load", loaded);
-    }));
+    });
+  }
+
+  /** @param {import('../../../typings/reader-html-format-strict').PreparedHtml} prepared */
+  async function renderHtml(prepared) {
+    const bytes = await readerContext.readPreparedBytes(prepared.response, prepared.engine);
+    const text = new TextDecoder(detectHtmlEncoding(bytes, readerContext.documentState.title)).decode(bytes);
+    readerContext.assertReaderActive();
+    const openUrl = new URL(location.href);
+    const view = openUrl.searchParams.get("view");
+    let archiveDigest = "";
+    if (canHashReviewedArchive(bytes, text)) {
+      archiveDigest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))),
+        value => value.toString(16).padStart(2, "0")).join("");
+      readerContext.assertReaderActive();
+    }
+    const documentData = prepareSelectedHtmlView(text, archiveDigest, openUrl, view);
+    const frame = createHtmlFrame(documentData.spreadsheet);
+    const frameLoaded = waitForHtmlFrame(frame, documentData.spreadsheet);
     frame.srcdoc = buildHtmlFrameSource(documentData);
     readerContext.content.appendChild(frame);
     await frameLoaded;
     readerContext.markReaderContentReady();
-     readerContext.status.textContent = documentData.spreadsheet ? "表格" : "HTML";
+    readerContext.status.textContent = documentData.spreadsheet ? "表格" : "HTML";
+  }
+
+  /** @param {Node} node */
+  function previousVisibleSibling(node) {
+    let previous = node.previousSibling;
+    while (previous && (previous.nodeType === Node.COMMENT_NODE ||
+        (previous.nodeType === Node.TEXT_NODE && !(/** @type {Text} */ (previous)).data.trim()))) {
+      previous = previous.previousSibling;
+    }
+    return previous;
+  }
+
+  const htmlLineBlock = /^(?:body|p|div|section|article|li|blockquote|h[1-6])$/;
+
+  /** @param {Node} node */
+  function startsHtmlLine(node) {
+    // Ascend through wrappers only while at their first visible child.
+    for (let child = node; child.parentElement; child = child.parentElement) {
+      const previous = previousVisibleSibling(child);
+      if (previous) return previous.nodeName === "BR";
+      if (htmlLineBlock.test(child.parentElement.localName)) return true;
+    }
+    return false;
   }
 
   /** @param {Document} doc */
@@ -1304,7 +1496,6 @@ export function createReaderHtmlFormat(readerContext) {
     // Legacy exports use literal full-width spaces to indent lines after BR.
     // Never touch runs in the middle of prose, preformatted code, or tables.
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-    const blocks = /^(?:body|p|div|section|article|li|blockquote|h[1-6])$/;
     while (walker.nextNode()) {
       // SHOW_TEXT under an element only yields Text nodes with a parent.
       const node = /** @type {Text} */ (walker.currentNode);
@@ -1312,23 +1503,36 @@ export function createReaderHtmlFormat(readerContext) {
       const value = node.data;
       const indent = /^[\t\r\n ]*(?:\u3000[ \t]*){3,}(?=\S)/.exec(value);
       if (!indent || parent.closest("pre,code,kbd,samp,table,style,textarea")) continue;
-      // Ascend through wrappers only while at their first visible child.
-      let leading = false;
-      for (let sibling = /** @type {Node} */ (node); sibling.parentElement; sibling = sibling.parentElement) {
-        let previous = sibling.previousSibling;
-        while (previous && (previous.nodeType === Node.COMMENT_NODE ||
-               (previous.nodeType === Node.TEXT_NODE && !(/** @type {Text} */ (previous)).data.trim()))) previous = previous.previousSibling;
-        if (previous) {
-          leading = previous.nodeName === "BR";
-          break;
-        }
-        if (blocks.test(sibling.parentElement.localName)) {
-          leading = true;
-          break;
-        }
-      }
-      if (leading) node.data = "\u3000\u3000" + value.slice(indent[0].length);
+      if (startsHtmlLine(node)) node.data = "\u3000\u3000" + value.slice(indent[0].length);
     }
+  }
+
+  /** @param {HTMLMetaElement} meta */
+  function htmlMetaEncodingLabel(meta) {
+    if (meta.namespaceURI !== "http://www.w3.org/1999/xhtml") return null;
+    const charset = meta.getAttribute("charset");
+    if (charset) return charset;
+    if (meta.getAttribute("http-equiv")?.trim().toLowerCase() !== "content-type") return null;
+    return /(?:^|;)\s*charset\s*=\s*["']?\s*([a-z0-9._:-]+)/i.exec(meta.getAttribute("content") ?? "")?.[1];
+  }
+
+  /** @param {Uint8Array} bytes */
+  function htmlMetaEncoding(bytes) {
+    const probe = String.fromCharCode(...bytes.subarray(0, 8192));
+    if (!/<meta\b/i.test(probe)) return null;
+    // Parse only the bounded probe in inert template contents. Comments,
+    // ordinary attributes and raw script/style text are not declarations.
+    const template = document.createElement("template");
+    template.innerHTML = probe;
+    for (const meta of template.content.querySelectorAll("meta")) {
+      const declared = htmlMetaEncodingLabel(meta);
+      if (!declared) continue;
+      const value = declared.trim().toLowerCase();
+      try {
+        return new TextDecoder(/^(?:gb2312|gb-2312|gbk|x-gbk)$/.test(value) ? "gb18030" : value).encoding;
+      } catch (_) {}
+    }
+    return null;
   }
 
   /** @param {Uint8Array} bytes @param {string} [hint] */
@@ -1336,61 +1540,55 @@ export function createReaderHtmlFormat(readerContext) {
     if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
     if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
     if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
-    const probe = String.fromCharCode(...bytes.subarray(0, 8192));
-    if (/<meta\b/i.test(probe)) {
-      // Parse only the bounded probe in inert template contents. Comments,
-      // ordinary attributes and raw script/style text are not declarations.
-      const template = document.createElement("template");
-      template.innerHTML = probe;
-      for (const meta of template.content.querySelectorAll("meta")) {
-        if (meta.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
-        const declared = meta.getAttribute("charset") ||
-          (meta.getAttribute("http-equiv")?.trim().toLowerCase() === "content-type" &&
-            /(?:^|;)\s*charset\s*=\s*["']?\s*([a-z0-9._:-]+)/i.exec(meta.getAttribute("content") ?? "")?.[1]);
-        if (!declared) continue;
-        const value = declared.trim().toLowerCase();
-        try {
-          return new TextDecoder(/^(?:gb2312|gb-2312|gbk|x-gbk)$/.test(value) ? "gb18030" : value).encoding;
-        } catch (_) {}
-      }
-    }
-    return readerContext.detectTextEncoding(bytes, hint);
+    return htmlMetaEncoding(bytes) ?? readerContext.detectTextEncoding(bytes, hint);
   }
 
-  /** @type {WeakMap<Document, Map<HTMLElement, [string, string, string]>>} */
+  /** @typedef {Map<HTMLElement, [string, string, string]>} ContrastEdits */
+  /** @type {WeakMap<Document, ContrastEdits>} */
   const contrastEdits = new WeakMap();
 
-  /** @param {HTMLIFrameElement} frame */
-  function repairHtmlContrast(frame) {
-    const doc = frame.contentDocument;
-    const frameWindow = frame.contentWindow;
-    if (!doc?.body || !frameWindow) return;
-    /** @param {string} value @returns {[number, number, number, number] | null} */
-    const parseColor = (value) => {
-      // Computed colors can be keywords; only strings with RGB channels
-      // reach the conversion. An omitted alpha channel is fully opaque.
-      const parts = String(value).match(/[\d.]+/g);
-      if (!parts?.[2]) return null;
-      return [Number(parts[0]), Number(parts[1]), Number(parts[2]), Number(parts[3] ?? 1)];
-    };
-    /** @param {number} value */
-    const linear = (value) => {
-      const normalized = value / 255;
-      return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
-    };
-    /** @param {[number, number, number, number]} color */
-    const luminance = ([red, green, blue]) => linear(red) * 0.2126 + linear(green) * 0.7152 + linear(blue) * 0.0722;
+  /** @param {Document} doc */
+  function resetContrastEdits(doc) {
     // Undo only the preceding pass's edits, then recompute against the new paper.
-    let repaired = contrastEdits.get(doc);
-    if (repaired) for (const [element, [value, priority, replacement]] of repaired) {
+    const previous = contrastEdits.get(doc);
+    if (previous) for (const [element, [value, priority, replacement]] of previous) {
       if (element.style.color === replacement && element.style.getPropertyPriority("color") === "important")
         element.style.setProperty("color", value, priority);
     }
-    repaired = new Map();
+    /** @type {ContrastEdits} */
+    const repaired = new Map();
     contrastEdits.set(doc, repaired);
+    return repaired;
+  }
+
+  /** @typedef {[number, number, number, number]} Rgba */
+  /** @typedef {{light: number, alpha: number, rgb: Rgba}} ColorMetrics */
+
+  /** @param {string} value @returns {Rgba | null} */
+  function parseColor(value) {
+    // Computed colors can be keywords; only strings with RGB channels
+    // reach the conversion. An omitted alpha channel is fully opaque.
+    const parts = String(value).match(/[\d.]+/g);
+    if (!parts?.[2]) return null;
+    return [Number(parts[0]), Number(parts[1]), Number(parts[2]), Number(parts[3] ?? 1)];
+  }
+
+  /** @param {number} value */
+  function linearChannel(value) {
+    const normalized = value / 255;
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+  }
+
+  /** @param {Rgba} color */
+  function luminance([red, green, blue]) {
+    return linearChannel(red) * 0.2126 + linearChannel(green) * 0.7152 + linearChannel(blue) * 0.0722;
+  }
+
+  /** @param {Window} frameWindow */
+  function createContrastLookup(frameWindow) {
     // Repeated computed color strings (e.g. inherited prose colors) have the
     // same metrics even after a repair changes which strings CSS returns.
-    /** @type {Map<string, {light: number, alpha: number, rgb: [number, number, number, number]} | null>} */
+    /** @type {Map<string, ColorMetrics | null>} */
     const colors = new Map();
     /** @param {string} value */
     const colorMetrics = (value) => {
@@ -1401,12 +1599,12 @@ export function createReaderHtmlFormat(readerContext) {
       if (colors.size < 128) colors.set(value, metrics);
       return metrics;
     };
-    /** @type {Map<Element, {rgb: [number, number, number, number], light: number}>} */
+    /** @type {Map<Element, {rgb: Rgba, light: number}>} */
     const backgrounds = new Map();
     /** @param {HTMLElement} element @param {CSSStyleDeclaration} style */
     const background = (element, style) => {
       const pending = [];
-      /** @type {{rgb: [number, number, number, number], light: number}} */
+      /** @type {{rgb: Rgba, light: number}} */
       let resolved = { rgb: [255, 255, 255, 1], light: 1 };
       for (let current = /** @type {HTMLElement | null} */ (element); current; current = current.parentElement) {
         const cached = backgrounds.get(current);
@@ -1428,7 +1626,7 @@ export function createReaderHtmlFormat(readerContext) {
         if (color && color.alpha > 0) {
           const { alpha, rgb: [r, g, b] } = color;
           const [br, bg, bb] = resolved.rgb;
-          /** @type {[number, number, number, number]} */
+          /** @type {Rgba} */
           const rgb = [r * alpha + br * (1 - alpha), g * alpha + bg * (1 - alpha), b * alpha + bb * (1 - alpha), 1];
           resolved = { rgb, light: luminance(rgb) };
         }
@@ -1436,6 +1634,11 @@ export function createReaderHtmlFormat(readerContext) {
       }
       return resolved.light;
     };
+    return { colorMetrics, background, clearBackgrounds: () => backgrounds.clear() };
+  }
+
+  /** @param {Document} doc */
+  function contrastTextElements(doc) {
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     /** @type {Set<HTMLElement>} */
     const elements = new Set();
@@ -1443,7 +1646,17 @@ export function createReaderHtmlFormat(readerContext) {
       const node = /** @type {Text} */ (walker.currentNode);
       if (node.data.trim()) elements.add(/** @type {HTMLElement} */ (node.parentElement));
     }
-    for (const element of elements) {
+    return elements;
+  }
+
+  /** @param {HTMLIFrameElement} frame */
+  function repairHtmlContrast(frame) {
+    const doc = frame.contentDocument;
+    const frameWindow = frame.contentWindow;
+    if (!doc?.body || !frameWindow) return;
+    const repaired = resetContrastEdits(doc);
+    const { colorMetrics, background, clearBackgrounds } = createContrastLookup(frameWindow);
+    for (const element of contrastTextElements(doc)) {
       const style = frameWindow.getComputedStyle(element);
       const foreground = colorMetrics(style.color);
       const dark = background(element, style);
@@ -1455,7 +1668,7 @@ export function createReaderHtmlFormat(readerContext) {
         element.style.setProperty("color", dark > 0.45 ? "#111" : "#f5f5f5", "important");
         repaired.set(element, [color, priority, element.style.color]);
         // Inherited color and currentColor backgrounds can change after a repair.
-        backgrounds.clear();
+        clearBackgrounds();
       }
     }
   }

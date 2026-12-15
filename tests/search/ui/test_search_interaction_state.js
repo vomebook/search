@@ -101,7 +101,8 @@ for(const {name:project,root} of searchTestProjects()) {
     assert.deepStrictEqual(Array.from(c.STATE.filterFolderSubtrees),['a','ab','']);
     assert.deepStrictEqual(Array.from(c.STATE.filterFolderSelfs),['','x']);
     const builder=project==='github-Search'?'buildLocalSearchParams':'buildCurrentSearchBody';
-    install(source,c,['mergeFolderFilters',builder,...(project==='github-Search'?[]:['buildSearchApiBody'])]);
+    install(source,c,['mergeFolderFilters',builder,
+      ...(project==='github-Search'?[]:['buildSearchApiBody','applySearchBodyCollectionFilters'])]);
     c.DOM={sortSelect:{value:'relevance'}};c.normalizeSearchSort=sort=>sort;
     assert.deepStrictEqual(Array.from(c[builder](1).folders),['','x','a','ab']);
     assert.strictEqual(searches,1);

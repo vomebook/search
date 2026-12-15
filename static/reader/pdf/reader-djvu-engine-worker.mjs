@@ -7,6 +7,8 @@ import '../../reader-resources.js';
 /** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmPixmap} DjvuPixmap */
 /** @typedef {'page' | 'geometry' | 'text'} PageOperation */
 /** @typedef {{width: number, height: number, dpi: number, rotation: number}} Geometry */
+/** @typedef {{bytes: ArrayBuffer, total: number, cacheBytes: number, page?: number}} WorkerData */
+/** @typedef {'prepare' | 'open' | 'open-range' | 'geometry' | 'text' | 'page' | 'outline' | 'stats'} WorkerOperation */
 /** @type {DjvuEngine | undefined} */
 let engine;
 /** @type {DjvuDocument | DjvuLazyDocument | undefined} */
@@ -64,6 +66,26 @@ function checkedGeometry(width, height, dpi, rotation, [minDpi, maxDpi]) {
       dpi < minDpi || dpi > maxDpi || width * height > MAX_PIXELS || ![0, 90, 180, 270].includes(rotation))
     throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
   return {width, height, dpi, rotation};
+}
+
+/** @param {{title: string, url: string, depth: number}} item */
+function validateOutlineEntry(item) {
+  if (typeof item.title !== 'string' || item.title.length > 1000) throw new Error('DJVU_OUTLINE_INVALID');
+  if (typeof item.url !== 'string' || item.url.length > 1024) throw new Error('DJVU_OUTLINE_INVALID');
+  if (!Number.isSafeInteger(item.depth) || item.depth < 0 || item.depth > 32) throw new Error('DJVU_OUTLINE_INVALID');
+}
+
+/** @param {string} ref @param {Map<string, number>} pages */
+function outlinePage(ref, pages) {
+  const numeric = /^\d+$/.test(ref) ? Number(ref) : 0;
+  return pages.get(ref) || (numeric >= 1 && numeric <= pageCount ? numeric : 0);
+}
+
+/** @param {{title: string, url: string, depth: number}} item @param {Map<string, number>} pages */
+function outlineEntry(item, pages) {
+  validateOutlineEntry(item);
+  const ref = item.url.startsWith('#') ? item.url.slice(1) : '';
+  return { title: item.title, depth: item.depth, page: outlinePage(ref, pages) };
 }
 
 /** @param {string} text */
@@ -158,17 +180,19 @@ function requestRange(offset, length) {
   });
 }
 
-/** @param {{bytes: ArrayBuffer, total: number, cacheBytes: number}} data
- * @param {number} id @param {boolean} openRange */
-async function openDocument(data, id, openRange) {
+/** @param {WorkerData} data @param {boolean} openRange */
+function validateDocumentInput(data, openRange) {
   if (document) throw new Error('DJVU_DOCUMENT_INVALID');
   const {bytes, total, cacheBytes} = data;
   const invalidSource = openRange ? !Number.isSafeInteger(total) || total < 16 || total > 512 * 1024 * 1024
                                   : !(bytes instanceof ArrayBuffer) || !bytes.byteLength;
   if (invalidSource || !Number.isSafeInteger(cacheBytes) || cacheBytes < 1 || cacheBytes > 64 * 1024 * 1024)
     throw new Error('DJVU_DOCUMENT_INVALID');
-  await prepareEngine();
-  // prepareEngine either assigns the engine or throws.
+}
+
+/** @param {WorkerData} data @param {number} id @param {boolean} openRange */
+async function initializeDocument(data, id, openRange) {
+  const {bytes, total, cacheBytes} = data;
   const ready = /** @type {DjvuEngine} */ (engine);
   // A rejected second open must not change the existing document's mode.
   document = openRange ? await ready.WasmLazyDocument.open(total, requestRange, cacheBytes)
@@ -182,21 +206,22 @@ async function openDocument(data, id, openRange) {
     outlineNeedsFullSource:lazy && /** @type {DjvuLazyDocument} */ (document).reader_outline_needs_full_source()});
 }
 
+/** @param {{bytes: ArrayBuffer, total: number, cacheBytes: number}} data
+ * @param {number} id @param {boolean} openRange */
+async function openDocument(data, id, openRange) {
+  validateDocumentInput(data, openRange);
+  await prepareEngine();
+  // prepareEngine either assigns the engine or throws.
+  return initializeDocument(data, id, openRange);
+}
+
 /** @param {DjvuDocument | DjvuLazyDocument} source */
 async function readOutline(source) {
   const entries = await source.reader_outline(), ids = source.reader_page_ids();
   if (!Array.isArray(entries) || !Array.isArray(ids) || entries.length > 2000 || ids.length > pageCount)
     throw new Error('DJVU_OUTLINE_INVALID');
   const pages = new Map(ids.map((name, index) => [name, index + 1]));
-  return entries.map(item => {
-    if (typeof item.title !== 'string' || item.title.length > 1000 || typeof item.url !== 'string' ||
-        item.url.length > 1024 || !Number.isSafeInteger(item.depth) || item.depth < 0 || item.depth > 32)
-      throw new Error('DJVU_OUTLINE_INVALID');
-    const ref = item.url.startsWith('#') ? item.url.slice(1) : '';
-    const numeric = /^\d+$/.test(ref) ? Number(ref) : 0;
-    const page = pages.get(ref) || (numeric >= 1 && numeric <= pageCount ? numeric : 0);
-    return { title: item.title, depth: item.depth, page };
-  });
+  return entries.map(item => outlineEntry(item, pages));
 }
 
 /** @param {{id: number, rangeId: number, ok: boolean, bytes?: ArrayBuffer, error?: string}} data */
@@ -209,54 +234,107 @@ function settleRange(data) {
   else pending.reject(new Error(/^DJVU_[A-Z_]+$/.test(data.error || '') ? data.error : 'DJVU_RANGE_INVALID'));
 }
 
-self.onmessage = async ({ data }) => {
-  const { id, operation } = data || {};
-  const opening = operation === 'open' || operation === 'open-range';
-  if (operation === 'range-result') {
-    settleRange(data);
-    return;
+/** @param {string} operation */
+function pageOperation(operation) {
+  return operation === 'geometry' || operation === 'text' || operation === 'page';
+}
+
+/** @param {WorkerData} data @param {number} id @param {PageOperation} operation */
+function readRequestedPage(data, id, operation) {
+  const number = data.page;
+  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1 || number > pageCount)
+    throw new Error('DJVU_PAGE_INVALID');
+  const index = number - 1;
+  if (lazy) return readRangePage(id, operation, /** @type {DjvuLazyDocument} */ (document), index);
+  readEagerPage(id, operation, /** @type {DjvuDocument} */ (document), index);
+  return undefined;
+}
+
+/** @template T @param {number} id @param {string} operation @param {boolean} opening
+ * @param {Promise<T>} pending @param {(value: T) => void} [publish] */
+function watchWorkerOperation(id, operation, opening, pending, publish = () => {}) {
+  return pending.then(value => publish(value), error => reportWorkerFailure(id, operation, opening, error))
+    .catch(error => reportWorkerFailure(id, operation, opening, error));
+}
+
+/** @param {WorkerData} data @param {number} id @param {WorkerOperation} operation @param {boolean} opening
+ * @returns {Promise<void> | undefined} */
+function dispatchWorkerOperation(data, id, operation, opening) {
+  if (operation === 'prepare') {
+    return watchWorkerOperation(id, operation, opening, prepareEngine(), () => self.postMessage({id,ok:true}));
   }
+  if (opening) {
+    return watchWorkerOperation(id, operation, opening, openDocument(data, id, operation === 'open-range'));
+  }
+  if (!document) throw new Error('DJVU_DOCUMENT_INVALID');
+  if (pageOperation(operation)) {
+    const pending = readRequestedPage(data, id, operation);
+    return pending ? watchWorkerOperation(id, operation, opening, pending) : undefined;
+  }
+  if (operation === 'outline') {
+    return watchWorkerOperation(id, operation, opening, readOutline(document), entries => self.postMessage({id, ok:true, entries}));
+  }
+  if (operation === 'stats') {
+    if (!lazy) {
+      self.postMessage({id,ok:true, cacheBytes:/** @type {DjvuDocument} */ (document).reader_cache_bytes()});
+      return undefined;
+    }
+    return watchWorkerOperation(id, operation, opening, /** @type {DjvuLazyDocument} */ (document).reader_cache_stats(),
+      stats => self.postMessage({id,ok:true, cacheBytes:stats[2]}));
+  }
+  throw new Error('DJVU_WORKER_PROTOCOL');
+}
+
+/** @param {unknown} error @param {string} operation @param {boolean} opening */
+function requestErrorCode(error, operation, opening) {
+  const message = String(/** @type {{message?: unknown} | null | undefined} */ (error)?.message || error || '');
+  const known = message.match(/\bDJVU_[A-Z_]+\b/)?.[0];
+  if (known) return known;
+  if (opening) return 'DJVU_OPEN_FAILED';
+  if (operation === 'page') return 'DJVU_PAGE_DECODE_FAILED';
+  if (operation === 'text') return 'DJVU_TEXT_DECODE_FAILED';
+  return 'DJVU_WORKER_FAILED';
+}
+
+/** @param {number} id */
+function rejectPendingRanges(id) {
+  for (const [key,pending] of ranges) {
+    if (pending.id !== id) continue;
+    ranges.delete(key);
+    pending.reject(new Error('DJVU_WORKER_PROTOCOL'));
+  }
+}
+
+/** @param {number} id */
+function finishWorkerRequest(id) {
+  if (activeId !== id) return;
+  rejectPendingRanges(id);
+  activeId=0;
+}
+
+/** @param {number} id @param {string} operation @param {boolean} opening @param {unknown} error */
+function reportWorkerFailure(id, operation, opening, error) {
+  fail(id, requestErrorCode(error, operation, opening));
+}
+
+/** @param {WorkerData} data @param {number} id @param {WorkerOperation} operation @param {boolean} opening */
+async function dispatchWorkerRequest(data, id, operation, opening) {
   if (activeId) { fail(id,'DJVU_WORKER_PROTOCOL');return; }
   try {
     if (!Number.isSafeInteger(id) || id < 1) throw new Error('DJVU_WORKER_PROTOCOL');
     activeId=id;
-    if (operation === 'prepare') {
-      await prepareEngine();
-      self.postMessage({id,ok:true});
-      return;
-    }
-    if (opening) {
-      await openDocument(data, id, operation === 'open-range');
-      return;
-    }
-    if (!document) throw new Error('DJVU_DOCUMENT_INVALID');
-    if (operation === 'geometry' || operation === 'text' || operation === 'page') {
-      const number = data.page;
-      if (!Number.isSafeInteger(number) || number < 1 || number > pageCount) throw new Error('DJVU_PAGE_INVALID');
-      const index = number - 1;
-      if (lazy) await readRangePage(id, operation, /** @type {DjvuLazyDocument} */ (document), index);
-      else readEagerPage(id, operation, /** @type {DjvuDocument} */ (document), index);
-      return;
-    }
-    if (operation === 'outline') {
-      self.postMessage({id, ok:true, entries:await readOutline(document)});
-      return;
-    }
-    if (operation === 'stats') {
-      const cacheBytes=lazy ? (await /** @type {DjvuLazyDocument} */ (document).reader_cache_stats())[2] : /** @type {DjvuDocument} */ (document).reader_cache_bytes();
-      self.postMessage({ id, ok: true, cacheBytes });
-      return;
-    }
-    throw new Error('DJVU_WORKER_PROTOCOL');
+    const pending = dispatchWorkerOperation(data, id, operation, opening);
+    if (pending) await pending;
+    finishWorkerRequest(id);
   } catch (error) {
-    const message = String(/** @type {{message?: unknown} | null | undefined} */ (error)?.message || error || '');
-    const known = message.match(/\bDJVU_[A-Z_]+\b/)?.[0];
-    fail(id, known || (opening ? 'DJVU_OPEN_FAILED' :
-      operation === 'page' ? 'DJVU_PAGE_DECODE_FAILED' : operation === 'text' ? 'DJVU_TEXT_DECODE_FAILED' : 'DJVU_WORKER_FAILED'));
-  } finally {
-    if (activeId === id) {
-      for (const [key,pending] of ranges) if (pending.id === id) { ranges.delete(key);pending.reject(new Error('DJVU_WORKER_PROTOCOL')); }
-      activeId=0;
-    }
+    reportWorkerFailure(id, operation, opening, error);
+    finishWorkerRequest(id);
   }
+}
+
+self.onmessage = async ({ data }) => {
+  const { id, operation } = data || {};
+  const opening = operation === 'open' || operation === 'open-range';
+  if (operation === 'range-result') { settleRange(data); return; }
+  return dispatchWorkerRequest(data, id, operation, opening);
 };

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createPdfFetchPolicy, openPdfRangeTask, preparePdfInitialRange}
   from '../../../static/reader/pdf/reader-pdf-network.mjs';
 import {createPdfRangeCache, sharedPdfRangeCache} from '../../../static/reader/pdf/reader-pdf-range-cache.mjs';
+import {mock} from 'node:test';
 import {runInNewContext} from 'node:vm';
 
 globalThis.location = {href:'https://reader.test/'};
@@ -112,7 +113,7 @@ try {
 
   // A final startxref may point to the single aligned chunk before the
   // standard tail. Trust the trailer only as a bounded scheduling hint.
-  for (const scenario of ['hint','demand-first','close','source-changed','malformed','deep','weak-net','save-data','older-offset','covered','linearized','suppressed-after-start']) {
+  for (const scenario of ['hint','demand-first','close','source-changed','malformed','deep','weak-net','save-data','older-offset','covered','linearized','suppressed-after-start','eligibility-failed']) {
     const chunk=262144, total=32*chunk+65536, tailBegin=31*chunk, adjacent=tailBegin-chunk;
     const owner=new AbortController(), tailGate=Promise.withResolvers(), requests=[];
     const nav=Object.getOwnPropertyDescriptor(globalThis,'navigator');
@@ -120,7 +121,7 @@ try {
       saveData:scenario==='save-data',effectiveType:scenario==='weak-net'?'2g':'4g'}}});
     const offset=scenario==='older-offset'?adjacent-1:scenario==='covered'?tailBegin:adjacent+27;
     const ending=new TextEncoder().encode(`\nstartxref\n${offset}\n%%EOF\n${scenario==='malformed'?'garbage':''}`);
-    let fresh=scenario!=='deep';
+    let fresh=scenario!=='deep',tailReleased=false;
     globalThis.fetch=async(_url,init)=>{
       const [,a,b]=/^bytes=(\d+)-(\d+)$/.exec(new Headers(init.headers).get('Range')).map(Number);
       requests.push(a);
@@ -131,7 +132,10 @@ try {
       return new Response(data,{status:206,headers:{'Content-Range':`bytes ${a}-${b}/${total}`,
         ETag:a===adjacent && scenario==='source-changed' && requests.filter(n=>n===adjacent).length===1?'"B"':'"A"'}});
     };
-    const hooks={signal:owner.signal,readBytes,limit:total,rangeCache:null,canPrefetchFirstPage:()=>fresh};
+    const hooks={signal:owner.signal,readBytes,limit:total,rangeCache:null,canPrefetchFirstPage(){
+      if (tailReleased && scenario==='eligibility-failed') throw Error('navigation state unavailable');
+      return fresh;
+    }};
     const input={url:options.url,rangeChunkSize:chunk};
     try {
       const first=await preparePdfInitialRange(input,hooks);
@@ -142,7 +146,7 @@ try {
       if (scenario==='suppressed-after-start') fresh=false;
       await turn();
       assert.equal(requests.filter(n=>n===adjacent).length,Number(scenario==='demand-first'));
-      tailGate.resolve(); await first.tail.promise; await turn();
+      tailReleased=true;tailGate.resolve(); await first.tail.promise; await turn();
       const extra=['hint','source-changed','demand-first'].includes(scenario);
       assert.equal(requests.filter(n=>n===adjacent).length,Number(extra),scenario);
       if (scenario==='hint' || scenario==='source-changed') {
@@ -150,6 +154,10 @@ try {
         await turn(); await turn();
         assert.equal(requests.filter(n=>n===adjacent).length,scenario==='hint'?1:2);
         assert.equal(transport.received.at(-1)?.bytes[27],42);
+      } else if (scenario==='eligibility-failed') {
+        transport.requestDataRange(total-ending.length,total);await turn();
+        assert.deepEqual(transport.received,[{begin:total-ending.length,bytes:[...ending]}]);
+        assert.deepEqual(requests,[0,tailBegin],'failed optional lookahead cannot discard the validated trailer');
       }
       await opening.destroy();
     } finally {
@@ -442,7 +450,7 @@ try {
   // Many nonadjacent demands stay within the existing 24-slot limit. Closing
   // must drop both admitted and waiting work, even with the batching timer.
   {
-    const total=8*1024*1024,chunk=32768,start=2*1024*1024,seen=[],releases=[];
+    const total=8*1024*1024,chunk=32768,start=2*1024*1024,seen=[],releases=[],priorities=[];
     let active=0,peak=0;
     globalThis.fetch=async(_url,init)=>{
       const [,a,b]=/^bytes=(\d+)-(\d+)$/.exec(new Headers(init.headers).get('Range'));
@@ -456,17 +464,39 @@ try {
     const initial={bytes:new Uint8Array(262144),total,etag:'"A"',rangeChunkSize:chunk,
       tail:{begin:total-262144,end:total,read:async()=>null,onFailure(){}}};
     const owner=new AbortController(),opened=await openPdfRangeTask(pdfjs,{url:options.url,rangeChunkSize:262144},{
-      signal:owner.signal,readBytes,limit:total,rangeCache:null,initial:Promise.resolve(initial),boundedMetadata:true});
-    const transport=(await opened.promise).range;
-    for(let i=0;i<30;i++)transport.requestDataRange(start+i*5*chunk,start+(i*5+1)*chunk);
-    await new Promise(resolve=>setTimeout(resolve,30));
-    assert.equal(seen.length,23);assert.equal(peak,23);
-    const promoted=start+27*5*chunk;opened.prioritizeRange({begin:promoted,end:promoted+1});
-    await turn();await turn();assert.equal(seen.at(-1)[0],promoted);assert.equal(peak,24);
-    const before=seen.length;owner.abort(new DOMException('closed','AbortError'));
-    await new Promise(resolve=>setTimeout(resolve,30));
-    assert.equal(seen.length,before);assert.equal(active,0);assert.deepEqual(transport.received,[]);
-    await opened.destroy();
+      signal:owner.signal,readBytes,limit:total,rangeCache:null,initial:Promise.resolve(initial),boundedMetadata:true,
+      ratePriority:(begin,end)=>priorities.push([begin,end])});
+    try {
+      const transport=(await opened.promise).range;
+      for(let i=0;i<30;i++)transport.requestDataRange(start+i*5*chunk,start+(i*5+1)*chunk);
+      transport.requestDataRange(start,start+3);
+      await new Promise(resolve=>setTimeout(resolve,30));
+      assert.equal(seen.length,23);assert.equal(peak,23);
+      const promoted=start+27*5*chunk;
+      opened.prioritizeRange({begin:promoted,end:promoted});
+      opened.prioritizeRange({begin:promoted,end:total+1});
+      assert.deepEqual(priorities,[]);assert.equal(seen.length,23);
+      opened.prioritizeRange({begin:promoted,end:promoted+3});
+      opened.prioritizeRange({begin:promoted+1,end:promoted+2});
+      await turn();
+      assert.deepEqual(priorities,[[promoted,promoted+3],[promoted+1,promoted+2]]);
+      assert.equal(seen.at(-1)[0],promoted);assert.equal(peak,24);
+      releases[0]();await turn();
+      assert.equal(active,23);
+      assert.equal(seen.length,24,'a background completion must not consume the reserved slot');
+      assert.deepEqual(seen[0],[start,start+chunk],'same-start demands share one fetch of the longer range');
+      assert.deepEqual(transport.received.map(row=>[row.begin,row.bytes.length]),[[start,3],[start,chunk]]);
+      releases[23]();await turn();
+      assert.equal(active,23);
+      assert.equal(seen.length,25,'another completion admits one waiting background range');
+      assert.equal(seen.at(-1)[0],start+23*5*chunk);
+      owner.abort(new DOMException('closed','AbortError'));
+      transport.requestDataRange(start+31*5*chunk,start+31*5*chunk+1);
+      await turn();
+      assert.equal(seen.length,25,'even a late PDF.js demand must not dispatch after close');
+      assert.equal(active,0);
+      assert.deepEqual(transport.received.map(row=>row.begin),[start,start,promoted]);
+    } finally {await opened.destroy();}
   }
 
   // Cache entries are version-bound, copied on both ingress and egress, and
@@ -780,22 +810,32 @@ try {
     }
   }
 
-  // Abort a live response body, rather than just an admission waiter, and
-  // check cancellation propagates to the upstream reader without a retry.
-  {
-    const started=Promise.withResolvers();let cancelled=false,calls=0;
+  // Abort a live body both while the upstream read waits and just after a
+  // chunk becomes ready. Neither race may deliver bytes or trigger a replay.
+  for (const chunkReady of [false,true]) {
+    const started=Promise.withResolvers(),owner=new AbortController();
+    const closed=new DOMException('caller closed','AbortError');
+    let cancels=0,calls=0;
+    const body=new ReadableStream({pull(control){started.resolve(control);},cancel(){cancels++;}},{highWaterMark:0});
     globalThis.fetch=async()=>{
       calls++;
-      return new Response(new ReadableStream({pull(){started.resolve();},cancel(){cancelled=true;}}),{
-        status:206,headers:{ETag:'"A"','Content-Range':'bytes 0-3/4'}});
+      return new Response(body,{status:206,headers:{ETag:'"A"','Content-Range':'bytes 0-3/4'}});
     };
     const policy=createPdfFetchPolicy();policy.add(['/book.pdf']);
-    const owner=new AbortController();
-    const response=await fetch('/book.pdf',{headers:{Range:'bytes=0-3'},signal:owner.signal});
-    const reading=response.body.getReader().read();await started.promise;
-    owner.abort(new DOMException('caller closed','AbortError'));
-    await assert.rejects(reading,{name:'AbortError'});await turn();
-    assert.equal(cancelled,true);assert.equal(calls,1);policy.dispose();
+    let reader;
+    try {
+      reader=(await fetch('/book.pdf',{headers:{Range:'bytes=0-3'},signal:owner.signal})).body.getReader();
+      const rejected=assert.rejects(reader.read(),error=>error===closed);
+      const control=await started.promise;
+      if (chunkReady) {
+        // Let the upstream read fulfill, but close before publication.
+        control.enqueue(Uint8Array.of(1,2));
+        queueMicrotask(()=>owner.abort(closed));
+      } else owner.abort(closed);
+      await rejected;await turn();
+      assert.equal(cancels,1);assert.equal(calls,1);assert.equal(body.locked,false);
+      assert.equal(policy.timings[0].bytes,0);assert.equal(policy.timings[0].error,'cancelled');
+    } finally {reader?.releaseLock();policy.dispose();}
   }
   // A consumer may cancel its stream directly without aborting its caller.
   // Wait until an upstream read is pending so this cannot pass at admission.
@@ -823,6 +863,361 @@ try {
       if (reason) assert.equal(upstreamSignal.reason,reason);
       else assert.equal(upstreamSignal.reason.name,'AbortError');
     } finally {reader.releaseLock();policy.dispose();}
+  }
+  // Limits and identity encoding must be checked before consuming a 206.
+  for (const [name,total,headers,error] of [
+    ['complete body over limit',4,{ETag:'"A"'},'READER_RESOURCE_LIMIT'],
+    ['partial document over rangeLimit',9,{ETag:'"A"'},'READER_RESOURCE_LIMIT'],
+    ['encoded byte offsets',8,{ETag:'"A"','Content-Encoding':'gzip'},'PDF_RANGE_INVALID'],
+    ['partial without a validator',8,{},null],
+    ['partial within rangeLimit',8,{ETag:'"A"','Content-Encoding':'identity'},null],
+  ]) {
+    const allowed=name==='partial within rangeLimit';
+    let pulls=0,cancels=0;
+    globalThis.fetch=async (_url,init)=>{
+      assert.equal(new Headers(init.headers).get('Range'),'bytes=0-3');
+      return new Response(new ReadableStream({
+        pull(control){pulls++;control.enqueue(Uint8Array.of(1,2,3,4));control.close();},
+        cancel(){cancels++;}
+      },{highWaterMark:0}),{status:206,headers:{'Content-Range':`bytes 0-3/${total}`,...headers}});
+    };
+    const pending=preparePdfInitialRange(options,{signal:new AbortController().signal,limit:3,rangeLimit:8,
+      rangeCache:null,readBytes:(response,length)=>{assert.equal(length,4,name);return readBytes(response);}});
+    if (error) await assert.rejects(pending,{message:error},name);
+    else if (allowed) {
+      const first=await pending;
+      assert.equal(first.total,8);assert.equal(first.complete,false);
+      assert.deepEqual([...first.bytes],[1,2,3,4]);first.cancelInitial();
+    } else assert.equal(await pending,null,name);
+    assert.equal(pulls,Number(allowed),name);assert.equal(cancels,Number(!allowed),name);
+  }
+
+  // Optional cache failures cannot suppress a fresh read or hand out stale
+  // bytes. When present, revalidation and demand both bypass the HTTP cache.
+  for (const failed of ['version','get','put']) {
+    const data=Uint8Array.of(1,2,3,4,5,6,7,8),requests=[];
+    const cache=createPdfRangeCache(), faults=[];
+    if (failed!=='put') cache.put(options.url,0,Uint8Array.of(99,99,99,99),{etag:'"A"',total:8});
+    const rangeCache={...cache,[failed](...args){faults.push(args[1]);throw Error('optional cache unavailable');}};
+    globalThis.fetch=async (_url,init)=>{
+      assert.equal(init.cache,'no-store');
+      const header=new Headers(init.headers).get('Range');requests.push(header);
+      const [,begin,last]=/^bytes=(\d+)-(\d+)$/.exec(header).map(Number);
+      return rangeResponse(data,begin,last+1);
+    };
+    const policy=createPdfFetchPolicy();policy.add([options.url]);
+    let opened;
+    try {
+      opened=await openPdfRangeTask(pdfjs,options,{signal:new AbortController().signal,readBytes,limit:8,rangeCache});
+      const {range}=await opened.promise;
+      assert.deepEqual([...range.initialData],[1,2,3,4],failed);
+      range.requestDataRange(4,8);await turn();
+      assert.deepEqual(range.received,[{begin:4,bytes:[5,6,7,8]}],failed);
+      assert.deepEqual(requests,failed==='get'?['bytes=0-0','bytes=0-3','bytes=4-7']:['bytes=0-3','bytes=4-7'],failed);
+      assert.deepEqual(faults,failed==='version'?[0]:[0,4],failed);
+    } finally {try {await opened?.destroy();} finally {policy.dispose();}}
+  }
+
+  // The tail reader counts actual bytes, not chunks or just the declared
+  // length. Discard malformed speculative bodies and fetch the exact demand.
+  for (const fault of [null,'length','empty','overrun']) {
+    const data=Uint8Array.from({length:20},(_,i)=>i+1),requests=[];
+    let pulls=0,cancels=0,body;
+    globalThis.fetch=async (_url,init)=>{
+      const header=new Headers(init.headers).get('Range');requests.push(header);
+      if (header==='bytes=0-3') return rangeResponse(data,0,4);
+      if (header==='bytes=16-19') return rangeResponse(data,16,20);
+      assert.equal(header,'bytes=12-19');
+      body=fault==='empty'?null:new ReadableStream({
+        pull(control){
+          pulls++;
+          if (fault==='overrun') control.enqueue(data.slice(11));
+          else {control.enqueue(new Uint8Array(0));control.enqueue(data.slice(12));control.close();}
+        },
+        cancel(){cancels++;if (fault==='overrun') throw Error('tail cleanup failed');}
+      },{highWaterMark:0});
+      return new Response(body,{status:206,headers:{ETag:'"A"','Content-Range':'bytes 12-19/20',
+        'Content-Length':fault==='length'?'9':'8'}});
+    };
+    const cache=createPdfRangeCache(),errors=[];
+    const hooks={signal:new AbortController().signal,limit:20,rangeCache:cache,readBytes,onError:error=>errors.push(error)};
+    const first=await preparePdfInitialRange(options,hooks);
+    let opened;
+    try {
+      const tail=await first.tail.promise;
+      if (fault) assert.equal(tail,null,fault);
+      else assert.deepEqual(tail.bytes,data.slice(12));
+      assert.equal(pulls,Number(!fault || fault==='overrun'),fault);
+      assert.equal(cancels,Number(fault==='length' || fault==='overrun'),fault);
+      if (body) assert.equal(body.locked,false,fault);
+      assert.equal(cache.byteLength,fault?4:12,'only exact, validated ranges may enter the cache');
+      opened=await openPdfRangeTask(pdfjs,options,{...hooks,initial:Promise.resolve(first)});
+      const {range}=await opened.promise;
+      range.requestDataRange(16,20);await turn();
+      assert.deepEqual(range.received,[{begin:16,bytes:[17,18,19,20]}],fault);
+      assert.deepEqual(requests,fault?['bytes=0-3','bytes=12-19','bytes=16-19']:['bytes=0-3','bytes=12-19'],fault);
+      assert.deepEqual(errors,[]);
+      if (!fault) {
+        range.requestDataRange(18,17);await turn();
+        assert.deepEqual(errors.map(error=>error.message),['PDF_RANGE_INVALID']);
+        assert.equal(range.received.length,1,'a reversed demand cannot publish tail bytes');
+        assert.deepEqual(requests,['bytes=0-3','bytes=12-19'],'a reversed demand cannot fall back to the network');
+      }
+    } finally {first.cancelInitial();await opened?.destroy();}
+  }
+
+  // An engine without range support owns the original options. A range
+  // engine, by contrast, cannot open a partial handoff missing its version.
+  {
+    globalThis.fetch=()=>assert.fail('neither handoff should make a network request');
+    const hooks={signal:new AbortController().signal,limit:8,rangeCache:null,readBytes};
+    const plainTask={promise:Promise.resolve('plain document'),destroy() {}};
+    const opened=await openPdfRangeTask({getDocument(input){assert.equal(input,options);return plainTask;}},options,hooks);
+    assert.equal(opened,plainTask);
+    const cancelled=[];
+    const initial=Promise.resolve({bytes:Uint8Array.of(1,2,3,4),complete:false,cancelInitial:error=>cancelled.push(error)});
+    await assert.rejects(openPdfRangeTask({...pdfjs,getDocument:()=>assert.fail('unvalidated handoff reached PDF.js')},
+      options,{...hooks,initial}),error=>{
+      assert.equal(error.message,'PDF_RANGE_INVALID');
+      assert.deepEqual(cancelled,[error]);
+      return true;
+    });
+  }
+  // Close while a demand admission is pending. A permit arriving after the
+  // close must be returned, with no native request or late PDF.js delivery.
+  {
+    const owner=new AbortController(),permit=Promise.withResolvers(),admissions=[],requests=[],errors=[];
+    let released=0;
+    globalThis.fetch=async (_url,init)=>{
+      requests.push(new Headers(init.headers).get('Range'));
+      return rangeResponse(Uint8Array.of(1,2,3,4,5,6,7,8),0,4);
+    };
+    const opened=await openPdfRangeTask(pdfjs,options,{signal:owner.signal,limit:8,rangeCache:null,readBytes,
+      admitRange(signal){admissions.push(signal);return permit.promise;},onError:error=>errors.push(error)});
+    try {
+      const {range}=await opened.promise;
+      assert.deepEqual(admissions,[],'bootstrap does not use a demand permit');
+      range.requestDataRange(4,8);await turn();
+      assert.equal(admissions.length,1);assert.equal(admissions[0].aborted,false);
+      owner.abort();permit.resolve(()=>{released++;});await turn();
+      assert.equal(admissions[0].aborted,true);assert.equal(released,1);
+      assert.deepEqual(requests,['bytes=0-3']);assert.deepEqual(range.received,[]);assert.deepEqual(errors,[]);
+    } finally {permit.resolve(()=>{});await opened.destroy();}
+  }
+
+  // An overrun after a good chunk is fatal, even if cancelling the source
+  // fails. PDF.js receives a transferable buffer without backing padding.
+  {
+    const backing=Uint8Array.of(90,1,2,91),requests=[],cancels=[];
+    const body=new ReadableStream({start(control){
+      control.enqueue(backing.subarray(1,3));control.enqueue(Uint8Array.of(3,4,5));
+    },cancel(reason){cancels.push(reason);throw Error('upstream cleanup failed');}},{highWaterMark:0});
+    globalThis.fetch=async (request,init)=>{
+      requests.push(request);assert.equal(init.cache,'no-store');
+      return new Response(body,{status:206,headers:{ETag:'"A"','Content-Range':'bytes 0-3/4'}});
+    };
+    const policy=createPdfFetchPolicy();policy.add([options.url]);
+    const request=new Request(options.url,{cache:'reload',headers:{Range:'bytes=0-3'}});
+    let reader;
+    try {
+      reader=(await fetch(request)).body.getReader();
+      const {value}=await reader.read();
+      assert.deepEqual([...new Uint8Array(value.buffer)],[1,2]);
+      structuredClone(value,{transfer:[value.buffer]});
+      assert.deepEqual([...backing],[90,1,2,91]);
+      await assert.rejects(reader.read(),/PDF_RANGE_INVALID/);await turn();
+      assert.deepEqual(requests,[request]);assert.equal(request.cache,'reload');
+      assert.equal(cancels.length,1);assert.equal(body.locked,false);
+      const [timing]=policy.timings;
+      assert.deepEqual(timing.range,[0,3]);assert.equal(timing.bytes,5);assert.equal(timing.error,'failure');
+      timing.range[0]=99;timing.bytes=0;
+      assert.deepEqual(policy.timings[0].range,[0,3]);assert.equal(policy.timings[0].bytes,5);
+    } finally {reader?.releaseLock();policy.dispose();}
+  }
+
+  // Invalid Retry-After falls back to the configured cooldown, and invalid
+  // priorities cannot overtake a real foreground demand in the paced queue.
+  {
+    const data=Uint8Array.of(1,2,3,4,5,6,7,8),calls=[];
+    let now=0,cancels=0;
+    globalThis.fetch=async (_url,init)=>{
+      const range=new Headers(init.headers).get('Range');calls.push(range);
+      if (calls.length===1) return new Response(new ReadableStream({
+        cancel(){cancels++;throw Error('429 cleanup failed');}
+      }),{status:429,headers:{'Retry-After':'invalid'}});
+      if (!range) return new Response(data,{headers:{'Content-Length':'8',ETag:'"A"'}});
+      const [,begin,last]=/^bytes=(\d+)-(\d+)$/.exec(range).map(Number);
+      return rangeResponse(data,begin,last+1);
+    };
+    mock.timers.enable({apis:['setTimeout']});
+    const policy=createPdfFetchPolicy({rateLimitDelayMs:30,rateLimitSpacingMs:10});
+    try {
+      mock.method(performance,'now',()=>now);
+      policy.add([options.url]);
+      const read=range=>fetch(options.url,range?{headers:{Range:range}}:undefined).then(readBytes);
+      const replay=read(null);
+      void replay.catch(()=>{});
+      await turn();
+      assert.equal(policy.queuedAdmissions,1);assert.equal(cancels,1);
+      const values=Promise.all([replay,read('bytes=0-3'),read('bytes=4-7')]);
+      void values.catch(()=>{});
+      await turn();
+      assert.equal(policy.queuedAdmissions,3);
+      policy.prioritizeRange(2,2);
+      policy.prioritizeRange(0,4,'https://[');
+      policy.prioritizeRange(4,8,options.url);
+      now=29;mock.timers.tick(29);await turn();assert.deepEqual(calls,[null]);
+      now=30;mock.timers.tick(1);await turn();assert.deepEqual(calls,[null,'bytes=4-7']);
+      now=40;mock.timers.tick(10);await turn();assert.deepEqual(calls,[null,'bytes=4-7',null]);
+      now=50;mock.timers.tick(10);await turn();assert.deepEqual(calls,[null,'bytes=4-7',null,'bytes=0-3']);
+      assert.deepEqual(await values,[data,data.slice(0,4),data.slice(4)]);
+      assert.equal(policy.queuedAdmissions,0);
+      assert.deepEqual(policy.timings.map(row=>[row.status,row.range]),[[429,null],[206,[4,7]],[200,null],[206,[0,3]]]);
+    } finally {policy.dispose();mock.restoreAll();mock.timers.reset();}
+  }
+
+  // A native fetch may settle after the caller has gone away. Cancel even a
+  // late response whose body cleanup fails, and never consume or replay it.
+  {
+    const owner=new AbortController(),started=Promise.withResolvers(),headers=Promise.withResolvers();
+    const closed=new DOMException('closed before headers','AbortError');
+    let calls=0,cancels=0,pulls=0;
+    globalThis.fetch=(_url,init)=>{calls++;started.resolve(init.signal);return headers.promise;};
+    const policy=createPdfFetchPolicy();policy.add([options.url]);
+    try {
+      const result=fetch(options.url,{headers:{Range:'bytes=0-3'},signal:owner.signal});
+      const rejected=assert.rejects(result,error=>error===closed);
+      const active=await started.promise;
+      owner.abort(closed);await rejected;
+      assert.equal(active.reason,closed);
+      const [timing]=policy.timings;
+      assert.equal(timing.error,'cancelled');assert.equal(timing.headersMs,timing.totalMs);assert.equal(timing.bytes,0);
+      headers.resolve(new Response(new ReadableStream({
+        pull(){pulls++;},cancel(){cancels++;throw Error('late cleanup failed');}
+      },{highWaterMark:0}),{status:206,headers:{ETag:'"A"','Content-Range':'bytes 0-3/4'}}));
+      await turn();
+      assert.equal(calls,1);assert.equal(pulls,0);assert.equal(cancels,1);assert.equal(policy.identity,null);
+    } finally {policy.dispose();}
+  }
+  // Close at the header/body handoff, after the upstream reader is acquired
+  // but before the wrapped response arrives. No bytes may escape the close.
+  {
+    const owner=new AbortController(),started=Promise.withResolvers();
+    const closed=new DOMException('closed at header handoff','AbortError');
+    let pulls=0,cancels=0,calls=0;
+    const body=new ReadableStream({pull(){pulls++;},cancel(){cancels++;}},{highWaterMark:0});
+    globalThis.fetch=async()=>{
+      calls++;started.resolve();
+      return new Response(body,{status:206,headers:{ETag:'"A"','Content-Range':'bytes 0-3/4'}});
+    };
+    const policy=createPdfFetchPolicy();policy.add([options.url]);
+    try {
+      let delivered=false;
+      const pending=fetch(options.url,{headers:{Range:'bytes=0-3'},signal:owner.signal})
+        .then(response=>{delivered=true;return response.arrayBuffer();});
+      void pending.catch(()=>{});
+      await started.promise;
+      for (let i=0;i<16 && !body.locked;i++) await Promise.resolve();
+      assert.equal(body.locked,true);assert.equal(delivered,false);
+      owner.abort(closed);
+      await assert.rejects(pending,error=>error===closed);await turn();
+      assert.equal(pulls,0);assert.equal(cancels,1);assert.equal(calls,1);assert.equal(body.locked,false);
+    } finally {policy.dispose();}
+  }
+
+  // Prepared opening ranges are consumed in pieces. Retry only the failed
+  // piece, without a second speculative request or rereading successful bytes.
+  for (const mode of ['prepared','indirect-length','no-opt-in']) {
+    const length=mode==='indirect-length'?'500 0 R':'500';
+    const source=Uint8Array.from({length:2048},(_,i)=>i%251),requests=[];
+    source.set(new TextEncoder().encode(`%PDF-1.5\n1 0 obj\n<</Linearized 1/L 2048/E 400>>\nendobj\n2 0 obj\n<< /Length ${length} >>\nstream\n`));
+    globalThis.fetch=async (_url,init)=>{
+      const range=new Headers(init.headers).get('Range');requests.push(range);
+      if (range==='bytes=384-511') return new Response(null,{status:503});
+      const [,begin,last]=/^bytes=(\d+)-(\d+)$/.exec(range).map(Number);
+      return rangeResponse(source,begin,last+1);
+    };
+    const opts={...options,rangeChunkSize:128};
+    const hooks={signal:new AbortController().signal,readBytes,limit:source.length,rangeCache:null};
+    const prepared=mode==='prepared';
+    const first=await preparePdfInitialRange(opts,{...hooks,canPrefetchFirstPage:()=>prepared});
+    let opened;
+    try {
+      const before=['bytes=0-127','bytes=1792-2047',...(prepared?['bytes=128-383','bytes=384-511']:[])];
+      assert.deepEqual(requests,before,mode);
+      const opening=mode==='no-opt-in'?{}:{canPrefetchOpening:()=>true};
+      opened=await openPdfRangeTask(pdfjs,opts,{...hooks,initial:Promise.resolve(first),...opening});
+      const {range}=await opened.promise;
+      assert.deepEqual(requests,before,`${mode}: no redundant or unbounded opening requests`);
+      range.requestDataRange(380,388);await turn();
+      assert.deepEqual(requests,[...before,prepared?'bytes=384-387':'bytes=380-387'],mode);
+      assert.deepEqual(range.received,[{begin:380,bytes:[...source.subarray(380,388)]}],mode);
+      if (prepared) {
+        range.requestDataRange(390,392);await turn();
+        assert.equal(requests.at(-1),'bytes=390-391');
+        assert.deepEqual(range.received.at(-1),{begin:390,bytes:[...source.subarray(390,392)]});
+      }
+    } finally {first.cancelInitial();await opened?.destroy();}
+  }
+
+  // A failed PDF.js load must tear down pending range I/O even before the
+  // caller can destroy the task. If range validation caused the failure,
+  // keep that error rather than throwing from asynchronous engine cleanup.
+  for (const loadRejects of [false,true]) {
+    const source=Uint8Array.of(1,2,3,4,5,6,7,8),loading=Promise.withResolvers(),started=Promise.withResolvers();
+    const cause=new Error('PDF.js load failed'),errors=[];
+    let destroys=0;
+    globalThis.fetch=async (_url,init)=>{
+      if (new Headers(init.headers).get('Range')==='bytes=0-3') return rangeResponse(source,0,4);
+      started.resolve(init.signal);
+      if (!loadRejects) return rangeResponse(source,4,8,'"B"');
+      return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
+    };
+    let range;
+    const engine={...pdfjs,getDocument(opts){
+      range=opts.range;
+      return {promise:loadRejects?loading.promise:Promise.resolve(opts),
+        async destroy(){if (++destroys===1 && !loadRejects) throw Error('engine cleanup failed');}};
+    }};
+    const opened=await openPdfRangeTask(engine,options,{signal:new AbortController().signal,readBytes,
+      limit:source.length,rangeCache:null,onError:error=>errors.push(error)});
+    try {
+      range.requestDataRange(4,8);
+      const signal=await started.promise;
+      if (loadRejects) {
+        loading.reject(cause);
+        await assert.rejects(opened.promise,error=>error===cause);
+      }
+      await turn();
+      assert.equal(signal.aborted,true);assert.deepEqual(range.received,[]);
+      if (loadRejects) {assert.deepEqual(errors,[]);assert.equal(destroys,0);}
+      else {assert.equal(errors.length,1);assert.match(errors[0].message,/PDF_SOURCE_CHANGED/);assert.equal(destroys,1);}
+    } finally {await opened.destroy();}
+  }
+
+  // Untracked or unparsable URLs are still the original fetch's responsibility.
+  // Tracked request diagnostics retain at most the newest 64 records.
+  {
+    const other=new URL('/not-the-book',options.url),passthrough={method:'HEAD',cache:'reload'};
+    const invalid='https://[',invalidUrl=new TypeError('invalid URL');
+    let delegated=0;
+    globalThis.fetch=async (input,init)=>{
+      if (input===other || input===invalid) {
+        assert.equal(init,passthrough);delegated++;
+        if (input===invalid) throw invalidUrl;
+        return new Response(null,{status:429});
+      }
+      assert.equal(input,options.url);assert.equal(init.cache,'no-store');
+      return new Response(null,{status:200,headers:{'Server-Timing':init.headers['X-Request']}});
+    };
+    const policy=createPdfFetchPolicy();policy.add([options.url]);
+    try {
+      assert.equal((await fetch(other,passthrough)).status,429);
+      await assert.rejects(fetch(invalid,passthrough),error=>error===invalidUrl);
+      assert.equal(delegated,2);assert.equal(policy.timings.length,0);
+      for (let i=0;i<65;i++) await fetch(options.url,{method:'HEAD',headers:{'X-Request':`req${i};dur=0`}});
+      assert.deepEqual(policy.timings.map(row=>row.serverTiming),Array.from({length:64},(_,i)=>`req${i+1};dur=0`));
+    } finally {policy.dispose();}
   }
   console.log('PDF network contracts: cache identity, safe revalidation and live cancellation passed');
 } finally {

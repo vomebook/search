@@ -336,6 +336,14 @@ test('encoding detection handles BOMs, valid UTF-8, UTF-16 heuristics and legacy
   } finally {f.restore();}
 });
 
+test('legacy decoding preserves control bytes and layout whitespace',async t=>{
+  const f=fixture(); t.after(f.restore);
+  // Windows-1251 for «Привет», with a literal control character and legal whitespace.
+  const bytes=Uint8Array.of(0x01,0x09,0x0a,0x0d,0xcf,0xf0,0xe8,0xe2,0xe5,0xf2);
+  await f.context.renderPlainText(responseChunks([bytes]));
+  assert.equal(f.context.content.textContent,'\u0001\t\n\rПривет');
+});
+
 test('plain fallback preserves Unicode replacement characters and enforces actual byte limit',async()=>{
   const f=fixture({limit:64});try {
     const bytes=new TextEncoder().encode('literal � and 中文');
@@ -654,13 +662,20 @@ test('Chinese UTF-8 preview is bounded and keeps authoritative stream text exact
       assert.equal(pre.textContent,'中文首'+giant+'更多'+'尾'.repeat(22500));
     }
     {
+      f.context.extension='txt';
       const {controller,task,pre}=open();
       const firstBytes=Uint8Array.of(0x61,0x62,0x63,0x64,0xe0,0x4e);
-      const tail=Uint8Array.of(0x41,0,0x42,0,0x43,0,0x44,0,0x45,0,0x46,0);
+      const heading='第一章 重新解码', suffix=`\r\n${heading}\r\nASCII body text`;
+      // The ASCII preview has already stopped at 0xe0 when the later NULs
+      // determine UTF-16LE. Rebuild both the text and the outline from byte zero.
       controller.enqueue(firstBytes); await tick();
       assert.equal(pre.textContent,'abcd');
-      controller.enqueue(tail); controller.close(); await task;
-      assert.equal(pre.textContent,new TextDecoder('utf-16le').decode(Uint8Array.from([...firstBytes,...tail])));
+      f.context.searchState.query=heading;
+      controller.enqueue(Buffer.from(suffix,'utf16le')); controller.close(); await task;
+      assert.equal(pre.textContent,new TextDecoder('utf-16le').decode(firstBytes)+suffix);
+      assert.deepEqual(f.context.toc.map(({depth,label,target})=>[depth,label,target.textContent]),
+        [[0,heading,heading]]);
+      assert.deepEqual(f.events.filter(e=>e==='search'||e==='clear'),['search','clear','search','clear']);
     }
   } finally {f.restore();}
 });

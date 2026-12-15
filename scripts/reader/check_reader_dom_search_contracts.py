@@ -22,27 +22,35 @@ CONTRACTS = {
 }
 
 
-def valid_output(stdout, stderr, browser, digest):
-    """Require exactly one success per named test and matching browser marker."""
-    if browser not in ('chromium', 'firefox') or not re.fullmatch(r'[0-9a-f]{64}', digest):
-        return False
-    markers = stdout.splitlines()
+def completed_contracts(stdout, browser, digest):
     pattern = rf'DOM_SEARCH_CONTRACT_COMPLETED {browser} ([A-Za-z][A-Za-z0-9_]*) {digest}'
-    matches = [re.fullmatch(pattern, line) for line in markers]
-    if any(match is None for match in matches):
-        return False
-    completed = {match[1] for match in matches if match is not None}
-    if len(completed) != len(markers) or not set(CONTRACTS.values()) <= completed:
-        return False
+    completed = set()
+    for line in stdout.splitlines():
+        match = re.fullmatch(pattern, line)
+        if match is None or match[1] in completed:
+            return None
+        completed.add(match[1])
+    return completed if set(CONTRACTS.values()) <= completed else None
+
+
+def valid_test_log(stderr, count):
     lines = stderr.splitlines()
     expected_tests = {f'{name} ({TEST_MODULE}.ReaderDomSearchContracts.{name}) ... ok' for name in CONTRACTS}
     passed_test = re.compile(rf'(test_\w+) \({re.escape(TEST_MODULE)}\.ReaderDomSearchContracts\.\1\) \.\.\. ok')
     found = [line for line in lines if passed_test.fullmatch(line)]
-    if len(found) != len(set(found)) or len(found) != len(completed) or not expected_tests <= set(found):
+    if len(found) != len(set(found)) or len(found) != count or not expected_tests <= set(found):
         return False
     summaries = [line for line in lines if re.fullmatch(rf'Ran {len(found)} tests in \d+(?:\.\d+)?s', line)]
     allowed = set(found) | {'', '-' * 70, 'OK'} | set(summaries)
     return (len(summaries) == 1 and lines.count('OK') == 1 and all(line in allowed for line in lines))
+
+
+def valid_output(stdout, stderr, browser, digest):
+    """Require exactly one success per named test and matching browser marker."""
+    if browser not in ('chromium', 'firefox') or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        return False
+    completed = completed_contracts(stdout, browser, digest)
+    return completed is not None and valid_test_log(stderr, len(completed))
 
 
 def run_browser(browser, digest):

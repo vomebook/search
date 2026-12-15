@@ -5,21 +5,25 @@
     /** @param {string[]} a @param {string[]} b */
     const sameValues = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
 
+/** @param {VoiceOfMLFilterFolder[]} tree @param {Record<string, boolean>} collapsed */
+function topFolderBranchState(tree, collapsed) {
+  let enabled = false;
+  // Only top-level branches can make the bulk control expanded.
+  for (const node of tree || []) {
+    if (!node.children?.length) continue;
+    enabled = true;
+    if (!collapsed[node.path]) return { enabled, expanded: true };
+  }
+  return { enabled, expanded: false };
+}
+
 /** @param {boolean} [loading] */
 function updateFolderTreeControls(loading = false) {
   const button = deps.toggleAll;
   if (!button) return;
   const { mode, tree, collapsed } = deps.readView();
-  let enabled = false, expanded = false;
-  // Only top-level branches can make the bulk control expanded.
-  if (!loading && mode === "repo") for (const node of tree || []) {
-    if (!node.children?.length) continue;
-    enabled = true;
-    if (!collapsed[node.path]) {
-      expanded = true;
-      break;
-    }
-  }
+  const { enabled, expanded } = !loading && mode === "repo"
+    ? topFolderBranchState(tree, collapsed) : { enabled: false, expanded: false };
   button.disabled = !enabled;
   button.textContent = expanded ? "收起" : "展开";
   button.setAttribute("aria-expanded", String(expanded));
@@ -199,6 +203,12 @@ function getFolderSelectionLookup(subtreeSet, selfSet) {
   return folderSelectionMemo.lookup;
 }
 
+/** @param {VoiceOfMLFilterFolder} node @param {Set<string>} subtreeSet @param {Set<string>} selfSet */
+function selectFolderContents(node, subtreeSet, selfSet) {
+  if (node.hasDirectFiles) selfSet.add(node.path);
+  for (const child of node.children || []) subtreeSet.add(child.path);
+}
+
 // Split covering ancestors before removing a branch or its direct files.
 /** @param {string} path @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {boolean} [includeSelf] @param {VoiceOfMLFilterFolder[] | null | undefined} [nodes] */
 function splitFolderSelection(path, subtreeSet, selfSet, includeSelf = false, nodes = deps.readView().tree) {
@@ -206,8 +216,7 @@ function splitFolderSelection(path, subtreeSet, selfSet, includeSelf = false, no
     if (!node.isRoot && node.path !== path && !path.startsWith(node.path + "/")) continue;
     if (subtreeSet.has(node.path) && (includeSelf || node.path !== path)) {
       subtreeSet.delete(node.path);
-      if (node.hasDirectFiles) selfSet.add(node.path);
-      for (const child of node.children || []) subtreeSet.add(child.path);
+      selectFolderContents(node, subtreeSet, selfSet);
     }
     if (node.path !== path) splitFolderSelection(path, subtreeSet, selfSet, includeSelf, node.children);
   }
@@ -222,10 +231,7 @@ function setNodeSubtreeSelection(node, enabled, subtreeSet, selfSet) {
   for (const path of selfSet) if (contains(path)) selfSet.delete(path);
   if (!enabled) return;
   if (!node.isRoot) subtreeSet.add(node.path);
-  else {
-    if (node.hasDirectFiles) selfSet.add(node.path);
-    for (const child of node.children || []) subtreeSet.add(child.path);
-  }
+  else selectFolderContents(node, subtreeSet, selfSet);
 }
 
 /** @param {Set<string>} subtreeSet @param {Set<string>} selfSet */
@@ -241,6 +247,18 @@ function normalizeFolderSelection(subtreeSet, selfSet) {
   return { tree, lookup };
 }
 
+/** @param {VoiceOfMLFolderSelectionNode} node @param {string} path @param {VoiceOfMLFolderSelectionNode[] | null | undefined} children */
+function childrenFollowFolderPath(node, path, children) {
+  if (!children?.length) return true;
+  if (!node.isRoot && !node.hasChildren) return false;
+  const prefix = path ? path + "/" : "";
+  for (const {path: childPath} of children) {
+    if (typeof childPath !== "string" || childPath.length <= prefix.length ||
+        childPath.lastIndexOf("/") !== prefix.length - 1 || !childPath.startsWith(prefix)) return false;
+  }
+  return true;
+}
+
 /** @param {ReturnType<typeof normalizeFolderSelection>} normalized */
 function hasCanonicalSelectionPaths({tree, lookup}) {
   // Inheritance follows tree edges, but pruning follows slash prefixes.
@@ -250,13 +268,7 @@ function hasCanonicalSelectionPaths({tree, lookup}) {
     const { path, children } = node;
     if (typeof path !== "string" || Boolean(node.isRoot) !== !path || paths.has(path)) return false;
     paths.add(path);
-    if (!children?.length) continue;
-    if (!node.isRoot && !node.hasChildren) return false;
-    const prefix = path ? path + "/" : "";
-    for (const {path: childPath} of children) {
-      if (typeof childPath !== "string" || childPath.length <= prefix.length ||
-          childPath.lastIndexOf("/") !== prefix.length - 1 || !childPath.startsWith(prefix)) return false;
-    }
+    if (!childrenFollowFolderPath(node, path, children)) return false;
   }
   return true;
 }
@@ -276,9 +288,14 @@ function persistFolderSelection(subtreeSet, selfSet) {
   const nextMemo = deps.container && tree?.length
     ? { ...normalized, subtrees: subtrees.slice(), selfs: selfs.slice(), canonical: memo?.tree === tree && memo.canonical } : null;
   deps.commitSelection(subtrees, selfs);
+  retainCommittedSelectionLookup(memo, nextMemo, before, normalized);
+}
+
+/** @param {typeof folderSelectionMemo} memo @param {typeof folderSelectionMemo} nextMemo @param {{subtrees: string[], selfs: string[]} | null} before @param {ReturnType<typeof normalizeFolderSelection>} normalized */
+function retainCommittedSelectionLookup(memo, nextMemo, before, normalized) {
   if (!nextMemo || folderSelectionMemo !== memo) return;
   const view = deps.readView();
-  if (view.tree !== tree || !sameValues(nextMemo.subtrees, view.subtrees) || !sameValues(nextMemo.selfs, view.selfs)) return;
+  if (view.tree !== normalized.tree || !sameValues(nextMemo.subtrees, view.subtrees) || !sameValues(nextMemo.selfs, view.selfs)) return;
   // An unchanged selection needs no topology scan. When normalization changes it,
   // promoted branches already have full descendants and pruned entries stay covered
   // on a canonical tree. A successful proof lasts until render or tree replacement.
@@ -315,15 +332,37 @@ function cancelFolderTreeRendering(root = null) {
   if (!folderTreeRenderQueue.length) { if (folderTreeRenderTimer !== null) clearTimeout(folderTreeRenderTimer); folderTreeRenderTimer = null; }
 }
 
+/** @param {VoiceOfMLFolderElement} container */
+function isFolderBranchVisible(container) {
+  for (let parent = /** @type {VoiceOfMLFolderElement | null} */ (container); parent && parent !== deps.container; parent = /** @type {VoiceOfMLFolderElement | null} */ (parent.parentElement)) {
+    if (parent._folderNode && deps.readView().collapsed[parent._folderNode.path]) return false;
+  }
+  return true;
+}
+
 /** @param {VoiceOfMLFolderElement} root */
 function resumeFolderTreeRendering(root) {
   for (const container of /** @type {NodeListOf<VoiceOfMLFolderElement>} */ (root.querySelectorAll(".tree-children"))) {
     if (!container.isConnected || container._childrenRendered || container._renderTask || !container._folderNode) continue;
-    let visible = true;
-    for (let parent = /** @type {VoiceOfMLFolderElement | null} */ (container); parent && parent !== deps.container; parent = /** @type {VoiceOfMLFolderElement | null} */ (parent.parentElement)) {
-      if (parent._folderNode && deps.readView().collapsed[parent._folderNode.path]) { visible = false; break; }
-    }
-    if (visible) renderFilterTreeNodes(container, container._folderNode.children || [], container._folderDepth || 0);
+    if (isFolderBranchVisible(container)) renderFilterTreeNodes(container, container._folderNode.children || [], container._folderDepth || 0);
+  }
+}
+
+/** @param {VoiceOfMLFolderRenderTask} task */
+function retireFolderRenderTask(task) {
+  if (task.container.isConnected && task.tree === deps.readView().tree && task.route === deps.readView().routeId) {
+    if (task.index !== task.nodes.length) return false;
+    task.container._childrenRendered = true;
+  }
+  task.container._renderTask = null;
+  folderTreeRenderQueue.shift();
+  return true;
+}
+
+/** @param {Set<VoiceOfMLFolderElement>} changed */
+function growExpandingFolderBranches(changed) {
+  for (const container of changed) if (container._transitionCleanup && !deps.readView().collapsed[container._folderNode?.path || ""]) {
+    container.style.height = container.scrollHeight + "px";
   }
 }
 
@@ -340,21 +379,13 @@ function drainFolderTreeRendering() {
     for (let count = 0; folderTreeRenderQueue.length && count < 32 && performance.now() - started < 4; ) {
       const task = folderTreeRenderQueue[0];
       if (!task) break;
-      if (!task.container.isConnected || task.tree !== deps.readView().tree || task.route !== deps.readView().routeId) {
-        task.container._renderTask = null; folderTreeRenderQueue.shift(); continue;
-      }
-      if (task.index === task.nodes.length) {
-        task.container._childrenRendered = true; task.container._renderTask = null;
-        folderTreeRenderQueue.shift(); continue;
-      }
+      if (retireFolderRenderTask(task)) continue;
       const node = task.nodes[task.index++];
       if (!node) continue;
       appendFilterTreeNode(task.container, node, task.depth, subtreeSet, selfSet, lookup);
       changed.add(task.container); count++;
     }
-    for (const container of changed) if (container._transitionCleanup && !deps.readView().collapsed[container._folderNode?.path || ""]) {
-      container.style.height = container.scrollHeight + "px";
-    }
+    growExpandingFolderBranches(changed);
   } finally { folderTreeRenderActive = false; }
   if (folderTreeRenderQueue.length) folderTreeRenderTimer = setTimeout(drainFolderTreeRendering, 0);
 }
@@ -368,6 +399,15 @@ function renderFilterTreeNodes(container, nodes, depth) {
   if (!folderTreeRenderActive) drainFolderTreeRendering();
 }
 
+/** @param {VoiceOfMLFilterFolder} node @param {boolean | null | undefined} has @param {boolean} collapsed */
+function folderRowMarkup(node, has, collapsed) {
+  return (has ? ('<button type="button" class="tree-toggle' + (collapsed ? '' : ' expanded') + '" aria-label="' + (collapsed ? '展开子文件夹' : '收起子文件夹') + '" title="' + (collapsed ? '展开' : '收起') + '"><span class="tree-toggle-glyph" aria-hidden="true"></span></button>') : '<span class="tree-toggle-placeholder"></span>') +
+      '<input type="checkbox" value="' + deps.escape(node.path) + '">' +
+      '<span class="folder-name" title="' + deps.escape(node.name) + '">' + deps.escape(node.name) + '</span>' +
+      (node.showSelfToggle ? '<button type="button" class="folder-self-toggle" data-path="' + deps.escape(node.path) + '">本层文件</button>' : '') +
+    '<span class="folder-count">' + (node.count || 0).toLocaleString() + '</span>';
+}
+
 /** @param {VoiceOfMLFolderElement} container @param {VoiceOfMLFilterFolder} node @param {number} depth @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {Map<VoiceOfMLFolderSelectionNode, VoiceOfMLFolderSelectionState>} lookup */
 function appendFilterTreeNode(container, node, depth, subtreeSet, selfSet, lookup) {
     const has = node.children && node.children.length > 0;
@@ -376,12 +416,8 @@ function appendFilterTreeNode(container, node, depth, subtreeSet, selfSet, looku
     row.style.setProperty("--fdepth", String(depth));
     row.dataset.path = node.path;
     row._folderNode = node;
-    var collapsed = !!deps.readView().collapsed[node.path];
-    row.innerHTML = (has ? ('<button type="button" class="tree-toggle' + (collapsed ? '' : ' expanded') + '" aria-label="' + (collapsed ? '展开子文件夹' : '收起子文件夹') + '" title="' + (collapsed ? '展开' : '收起') + '"><span class="tree-toggle-glyph" aria-hidden="true"></span></button>') : '<span class="tree-toggle-placeholder"></span>') +
-      '<input type="checkbox" value="' + deps.escape(node.path) + '">' +
-      '<span class="folder-name" title="' + deps.escape(node.name) + '">' + deps.escape(node.name) + '</span>' +
-      (node.showSelfToggle ? '<button type="button" class="folder-self-toggle" data-path="' + deps.escape(node.path) + '">本层文件</button>' : '') +
-      '<span class="folder-count">' + (node.count || 0).toLocaleString() + '</span>';
+    const collapsed = !!deps.readView().collapsed[node.path];
+    row.innerHTML = folderRowMarkup(node, has, collapsed);
     const toggle = row.querySelector(/** @type {"button"} */ (".tree-toggle"));
     row.querySelector('input')?.setAttribute('aria-label', '选择文件夹：' + node.path);
     row.querySelector('.folder-self-toggle')?.setAttribute('aria-label', '本层文件：' + node.path);
