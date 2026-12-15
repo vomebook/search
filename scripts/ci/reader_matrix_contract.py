@@ -325,7 +325,10 @@ PARALLEL_STEP_NAMES = {
 }
 
 
-PARALLEL_WORKERS = {'Check DjVu-only streams and image memory eviction': 1}
+PARALLEL_WORKERS = {
+    'Check initial payload routing in both browsers': 1,
+    'Check random reader pools and UI responsiveness': 1,
+}
 
 
 def parallel_wrapper(job, commands, workers=4):
