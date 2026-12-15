@@ -235,7 +235,7 @@ jobs:
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'loading' }}
         run: |
           set -euo pipefail
-          python3 -B scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B scripts/ci/run_parallel_commands.py --workers 1 <<'EOF'
           node tests/reader/djvu/test_reader_djvu_only.mjs
           node tests/reader/djvu/test_reader_djvu_png.mjs
           node tests/reader/pdf-v3/test_reader_v3_ocr_retained.mjs
@@ -869,7 +869,7 @@ jobs:
         working-directory: huggingface-search
         run: |
           set -euo pipefail
-          python3 -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 1 <<'EOF'
           node tests/reader/djvu/test_reader_djvu_only.mjs
           node tests/reader/djvu/test_reader_djvu_png.mjs
           node tests/reader/pdf-v3/test_reader_v3_ocr_retained.mjs
