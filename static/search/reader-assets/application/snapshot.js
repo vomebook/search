@@ -36,6 +36,23 @@ function applyReaderAsset(record, repo, relativePath, originalLink) {
   return fields ? Object.assign({}, record, fields, { DownloadLink: originalLink }) : record;
 }
 
+/** @param {string} key @param {ReaderAssetDependencies} deps
+ * @returns {{sourceRepo: string, converted: VoiceOfMLResultRecord} | null} */
+function convertSnapshotKey(key, deps) {
+  const separator = key.indexOf("\0");
+  if (separator <= 0) return null;
+  const sourceRepo = key.substring(0, separator);
+  const relativePath = key.substring(separator + 1);
+  const parts = relativePath.split("/");
+  const filename = parts.pop() || "";
+  const dot = filename.lastIndexOf(".");
+  if (!(sourceRepo.startsWith("VoiceOfML/") && dot > 0 && !parts.some(function(part) { return !part || part === "." || part === ".."; }))) return null;
+  const record = { Repo: sourceRepo, File: filename.substring(0, dot), Extension: filename.substring(dot + 1), Folder: parts, HasTxt: false };
+  const originalLink = deps.buildRecordLink(record);
+  const converted = applyReaderAsset(record, sourceRepo, relativePath, originalLink);
+  return converted !== record ? { sourceRepo, converted } : null;
+}
+
 /** @param {string} [repo] @returns {Promise<VoiceOfMLResultRecord[]>} */
 async function getConvertedReaderRecords(repo) {
   // The sidecar can have tens of thousands of entries. Build one complete
@@ -54,22 +71,10 @@ async function getConvertedReaderRecords(repo) {
         for (let i = 0; i < keys.length; i++) {
           if (state.assets !== snapshot) return;
           const key = /** @type {string} */ (keys[i]);
-          const separator = key.indexOf("\0");
-          if (separator > 0) {
-            const sourceRepo = key.substring(0, separator);
-            const relativePath = key.substring(separator + 1);
-            const parts = relativePath.split("/");
-            const filename = parts.pop() || "";
-            const dot = filename.lastIndexOf(".");
-            if (sourceRepo.startsWith("VoiceOfML/") && dot > 0 && !parts.some(function(part) { return !part || part === "." || part === ".."; })) {
-              const record = { Repo: sourceRepo, File: filename.substring(0, dot), Extension: filename.substring(dot + 1), Folder: parts, HasTxt: false };
-              const originalLink = deps.buildRecordLink(record);
-              const converted = applyReaderAsset(record, sourceRepo, relativePath, originalLink);
-              if (converted !== record) {
-                all.push(converted);
-                (byRepo[sourceRepo] || (byRepo[sourceRepo] = [])).push(converted);
-              }
-            }
+          const item = convertSnapshotKey(key, deps);
+          if (item) {
+            all.push(item.converted);
+            (byRepo[item.sourceRepo] || (byRepo[item.sourceRepo] = [])).push(item.converted);
           }
           if ((i + 1) % CONVERTED_READER_BATCH_SIZE === 0 && i + 1 < keys.length) {
             await scheduling.yieldConvertedReaderBuild();

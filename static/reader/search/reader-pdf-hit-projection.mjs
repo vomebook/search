@@ -50,11 +50,15 @@ export function paintTextHit(shell, boxes, hit = null) {
   }
 }
 
-/** @param {import('../../../typings/reader-book-text-strict').Shell} shell @param {{start: number, length: number} | null} hit @returns {import('../../../typings/reader-book-text-strict').Box[] | null} */
-function positionedHitBoxes(shell, hit) {
-  const layer = shell.querySelector('.reader-pdf-text[data-text-generation]');
-  if (!layer || !hit || !Number.isSafeInteger(hit.start) || hit.start < 0 ||
-      !Number.isSafeInteger(hit.length) || hit.length < 1) return null;
+/** @param {{start: number, length: number} | null} hit @returns {hit is {start: number, length: number}} */
+function validPdfHit(hit) {
+  if (!hit) return false;
+  return Number.isSafeInteger(hit.start) && hit.start >= 0 &&
+    Number.isSafeInteger(hit.length) && hit.length >= 1;
+}
+
+/** @param {import('../../../typings/reader-book-text-strict').Shell} shell @param {NonNullable<ReturnType<import('../../../typings/reader-book-text-strict').Shell['querySelector']>>} layer @param {{start: number, length: number}} hit @returns {import('../../../typings/reader-book-text-strict').Box[] | null} */
+function pdfHitTextBoxes(shell, layer, hit) {
   const walker = layer.ownerDocument.createTreeWalker(layer, 4);
   let offset = 0;
   /** @type {[import('../../../typings/reader-book-text-strict').TextNode, number] | null} */
@@ -83,4 +87,11 @@ function positionedHitBoxes(shell, hit) {
     Math.min(1, (rect.right - bounds.left) / bounds.width), Math.min(1, (rect.bottom - bounds.top) / bounds.height)
   ] })).filter(({ box: [left, top, right, bottom] }) => left !== undefined && top !== undefined &&
     right !== undefined && bottom !== undefined && right > left && bottom > top);
+}
+
+/** @param {import('../../../typings/reader-book-text-strict').Shell} shell @param {{start: number, length: number} | null} hit @returns {import('../../../typings/reader-book-text-strict').Box[] | null} */
+function positionedHitBoxes(shell, hit) {
+  const layer = shell.querySelector('.reader-pdf-text[data-text-generation]');
+  if (!layer || !validPdfHit(hit)) return null;
+  return pdfHitTextBoxes(shell, layer, hit);
 }

@@ -102,6 +102,18 @@
         return subscription;
       }
 
+      /** @param {Response} response @param {{error?: unknown}} data @returns {string} */
+      function checkFailureMessage(response, data) {
+        return (typeof data.error === "string" && data.error) ||
+          (response.ok ? "下载检查失败，请重试" : `下载检查失败（HTTP ${response.status}），请重试`);
+      }
+
+      /** @param {unknown} error @returns {unknown} */
+      function checkFailureResult(error) {
+        const failure = /** @type {{name?: unknown, message?: unknown} | null | undefined} */ (error);
+        return failure?.name === "AbortError" ? "下载检查超时，请重试" : failure?.message || "下载失败，请稍后重试";
+      }
+
       /** @param {DownloadQueueItem} item */
       async function runDownloadCheck({ link, entry, resolve }) {
         const controller = entry.controller;
@@ -115,16 +127,14 @@
           })) ?? {};
           if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
           if (!response.ok || data.ok !== true)
-            throw new Error((typeof data.error === "string" && data.error) ||
-              (response.ok ? "下载检查失败，请重试" : `下载检查失败（HTTP ${response.status}），请重试`));
+            throw new Error(checkFailureMessage(response, data));
           entry.expires = Date.now() + 30000;
           const cached = Array.from(downloadChecks).filter(([, value]) => value.expires);
           while (cached.length > 64) downloadChecks.delete(/** @type {[string, DownloadCheckEntry]} */ (cached.shift())[0]);
           resolve(true);
         } catch (error) {
           if (downloadChecks.get(link) === entry) downloadChecks.delete(link);
-          const failure = /** @type {{name?: unknown, message?: unknown} | null | undefined} */ (error);
-          resolve(failure?.name === "AbortError" ? "下载检查超时，请重试" : failure?.message || "下载失败，请稍后重试");
+          resolve(checkFailureResult(error));
         } finally {
           clearTimeout(timer);
           activeDownloadChecks--;

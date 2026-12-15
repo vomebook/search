@@ -24,7 +24,10 @@
     "check:static": "npm run lint && npm run markup && npm run types && python3 -B scripts/check_strict_inventory.py --self-test && python3 -B scripts/check_strict_inventory.py && python3 -B quality/check_complexity_v2.py --scope frontend"
   },
   "_overrideNote": "Pin the patched minimatch version within ESLint's supported range; rerun checker regressions when updating ESLint.",
-  "overrides": { "minimatch": "11.0.9" },
+  "overrides": {
+    "minimatch": "11.0.13",
+    "cross-spawn": "7.1.2"
+  },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.6",

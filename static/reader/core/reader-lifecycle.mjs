@@ -105,20 +105,47 @@ export function createReaderLifecycle(readerContext) {
     return readerContext.readerRuntime.setStage(stage);
   }
 
+  /** @param {unknown} error @returns {unknown} */
+  function readerErrorCode(error) {
+    return (/** @type {{code?: unknown} | null | undefined} */ (error))?.code;
+  }
+
+  /** @param {unknown} code */
+  function isDirectReaderErrorCode(code) {
+    return (/** @type {unknown[]} */ (["READER_ENGINE_NETWORK", "READER_RESTORE", "READER_PDF_TRANSPORT", "READER_CHAPTER_MANIFEST_TRANSIENT"]))
+      .includes(code);
+  }
+
+  /** @param {unknown} error */
+  function isInterruptedDocumentError(error) {
+    return readerErrorCode(error) === "READER_BODY_INTERRUPTED" &&
+      ["text", "markdown", "html"].includes(readerContext.capability?.mode || "");
+  }
+
+  /** @param {unknown} error */
+  function readerErrorValue(error) {
+    return `${(/** @type {{name?: unknown} | null | undefined} */ (error))?.name || ""} ${(/** @type {{message?: unknown} | null | undefined} */ (error))?.message || error || ""}`;
+  }
+
+  /** @param {string} value */
+  function isNetworkReaderError(value) {
+    return /AbortError|timeout|network|fetch|HTTP[\s_]*\d+/i.test(value);
+  }
+
+  /** @param {string} value */
+  function isCorruptReaderError(value) {
+    return /EPUB_INVALID|corrupt|damage|truncated|central directory|end of data|invalid zip/i.test(value);
+  }
+
   /** @param {unknown} error @param {string} [fallback] */
   function classifyReaderError(error, fallback = "READER_PARSE") {
-    if ((/** @type {{code?: unknown} | null | undefined} */ (error))?.code === "READER_PDF_RATE_LIMIT") return "READER_PDF_TRANSPORT";
-    if ((/** @type {unknown[]} */ (["READER_ENGINE_NETWORK", "READER_RESTORE", "READER_PDF_TRANSPORT", "READER_CHAPTER_MANIFEST_TRANSIENT"]))
-      .includes((/** @type {{code?: unknown} | null | undefined} */ (error))?.code)) return (/** @type {{code?: unknown}} */ (error)).code;
-    if ((/** @type {{code?: unknown} | null | undefined} */ (error))?.code === "DJVU_RANGE_TRANSIENT") return "READER_DJVU_TRANSPORT";
-    if ((/** @type {{code?: unknown} | null | undefined} */ (error))?.code === "READER_BODY_INTERRUPTED" &&
-        ["text", "markdown", "html"].includes(readerContext.capability?.mode || "")) return "READER_DOCUMENT_INTERRUPTED";
-    const value = `${(/** @type {{name?: unknown} | null | undefined} */ (error))?.name || ""} ${(/** @type {{message?: unknown} | null | undefined} */ (error))?.message || error || ""}`;
-    if (/AbortError|timeout|network|fetch|HTTP[\s_]*\d+/i.test(value)) return "READER_NETWORK";
-    if (
-      /EPUB_INVALID|corrupt|damage|truncated|central directory|end of data|invalid zip/i.test(value)
-    )
-      return "READER_CORRUPT";
+    if (readerErrorCode(error) === "READER_PDF_RATE_LIMIT") return "READER_PDF_TRANSPORT";
+    if (isDirectReaderErrorCode(readerErrorCode(error))) return (/** @type {{code?: unknown}} */ (error)).code;
+    if (readerErrorCode(error) === "DJVU_RANGE_TRANSIENT") return "READER_DJVU_TRANSPORT";
+    if (isInterruptedDocumentError(error)) return "READER_DOCUMENT_INTERRUPTED";
+    const value = readerErrorValue(error);
+    if (isNetworkReaderError(value)) return "READER_NETWORK";
+    if (isCorruptReaderError(value)) return "READER_CORRUPT";
     return fallback;
   }
 
@@ -163,6 +190,43 @@ export function createReaderLifecycle(readerContext) {
     VoiceOfMLReaderStore.dispose?.();
   }
 
+  /** @param {string} code @param {string} message */
+  function failureDescription(code, message) {
+    return code === "READER_DOCUMENT_INTERRUPTED"
+      ? "正文下载中断，原阅读进度已保留。请重试加载完整文件。"
+      : code === "READER_CHAPTER_MANIFEST_TRANSIENT" ? "章节列表暂时无法加载，请重试加载。"
+      : code === "READER_DJVU_TRANSPORT" ? "DjVu 数据暂时无法读取，请重试加载整本文件。"
+      : message;
+  }
+
+  /** @param {string} code @param {boolean} waitForProgress */
+  function shouldOfferErrorRetry(code, waitForProgress) {
+    return waitForProgress || ["READER_ENGINE_NETWORK", "READER_RESTORE", "READER_CHAPTER_MANIFEST_TRANSIENT"].includes(code);
+  }
+
+  /** @param {Element} surface @param {boolean} waitForProgress */
+  function appendErrorRetry(surface, waitForProgress) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "text-button";
+    retry.id = "reader-engine-retry";
+    retry.textContent = "重试加载";
+    // Reopen this reader, not a source or return URL. A new load also
+    // creates a fresh decoder rather than reusing a failed worker.
+    retry.addEventListener("click", async () => {
+      if (waitForProgress) {
+        let timer;
+        try {
+          await Promise.race([readerContext.progressSaveChain.catch(() => {}),
+            new Promise(resolve => { timer = setTimeout(resolve, 500); })]);
+        } finally { clearTimeout(timer); }
+        if (readerContext.readerLifecycle.disposed) return;
+      }
+      location.reload();
+    });
+    surface.append(document.createElement("br"), retry);
+  }
+
   /** @param {string} message @param {string} [code] */
   function fail(message, code = "READER_PARSE") {
     if (readerContext.readerLifecycle.disposed || readerContext.readerAbortController.signal.aborted) return;
@@ -180,37 +244,13 @@ export function createReaderLifecycle(readerContext) {
     readerContext.content.dataset.errorCode = code;
     // The error surface also ends loading, without marking restoration ready.
     readerContext.markReaderContentReady();
-    const description = code === "READER_DOCUMENT_INTERRUPTED"
-      ? "正文下载中断，原阅读进度已保留。请重试加载完整文件。"
-      : code === "READER_CHAPTER_MANIFEST_TRANSIENT" ? "章节列表暂时无法加载，请重试加载。"
-      : code === "READER_DJVU_TRANSPORT" ? "DjVu 数据暂时无法读取，请重试加载整本文件。"
-      : message;
+    const description = failureDescription(code, message);
     const visibleMessage = `${description} [${readerContext.readerLifecycle.stage}]`;
     readerContext.content.innerHTML = `<div class="reader-error" role="alert"></div>`;
     const surface = /** @type {Element} */ (readerContext.content.querySelector(".reader-error"));
     surface.textContent = visibleMessage;
     const waitForProgress = closePanel || code === "READER_DOCUMENT_INTERRUPTED";
-    if (waitForProgress || ["READER_ENGINE_NETWORK", "READER_RESTORE", "READER_CHAPTER_MANIFEST_TRANSIENT"].includes(code)) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "text-button";
-      retry.id = "reader-engine-retry";
-      retry.textContent = "重试加载";
-      // Reopen this reader, not a source or return URL. A new load also
-      // creates a fresh decoder rather than reusing a failed worker.
-      retry.addEventListener("click", async () => {
-        if (waitForProgress) {
-          let timer;
-          try {
-            await Promise.race([readerContext.progressSaveChain.catch(() => {}),
-              new Promise(resolve => { timer = setTimeout(resolve, 500); })]);
-          } finally { clearTimeout(timer); }
-          if (readerContext.readerLifecycle.disposed) return;
-        }
-        location.reload();
-      });
-      surface.append(document.createElement("br"), retry);
-    }
+    if (shouldOfferErrorRetry(code, waitForProgress)) appendErrorRetry(surface, waitForProgress);
     readerContext.status.textContent = "无法打开";
   }
 

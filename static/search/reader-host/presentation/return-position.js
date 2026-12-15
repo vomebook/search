@@ -65,10 +65,8 @@
       restore();
       if (scroll === saved) requestAnimationFrame(() => requestAnimationFrame(restore));
     }
-    /** @param {ReaderReturnPosition} saved */
-    function restoreReaderReturnFocus(saved) {
-      if (saved.route !== location.href || saved.viewKey !== deps.getViewKey()) return;
-      const { focus, resultFocus } = saved;
+    /** @param {ReaderReturnPosition['focus']} focus @param {ReaderReturnPosition['resultFocus']} resultFocus */
+    function readerReturnFocusElement(focus, resultFocus) {
       let element = focus && document.getElementById(focus.id);
       if (resultFocus && typeof resultFocus.key === "string" && resultFocus.key &&
           Number.isInteger(resultFocus.index) && resultFocus.index >= 0) {
@@ -78,12 +76,30 @@
           (matches.length === 1 ? matches[0] : null);
         element = row?.querySelector('button[data-action="read"]') || null;
       }
-      if (!element || (document.activeElement !== document.body && document.activeElement !== element)) return;
-      element.focus({ preventScroll: true });
-      if (focus && !resultFocus && element instanceof HTMLInputElement && Number.isInteger(focus.start) && Number.isInteger(focus.end) &&
+      return element;
+    }
+    /** @param {HTMLElement} element @param {ReaderReturnPosition['focus']} focus */
+    function restoreReturnSelection(element, focus) {
+      if (focus && element instanceof HTMLInputElement && Number.isInteger(focus.start) && Number.isInteger(focus.end) &&
           focus.direction && ["forward", "backward", "none"].includes(focus.direction)) {
         try { element.setSelectionRange(focus.start, focus.end, focus.direction); } catch (_) {}
       }
+    }
+
+    /** @param {ReaderReturnPosition} saved */
+    function restoreReaderReturnFocus(saved) {
+      if (saved.route !== location.href || saved.viewKey !== deps.getViewKey()) return;
+      const { focus, resultFocus } = saved;
+      const element = readerReturnFocusElement(focus, resultFocus);
+      if (!element || (document.activeElement !== document.body && document.activeElement !== element)) return;
+      element.focus({ preventScroll: true });
+      if (!resultFocus) restoreReturnSelection(element, focus);
+    }
+
+    /** @param {ReaderReturnPosition | undefined} saved @returns {saved is ReaderReturnPosition} */
+    function validHandoffPosition(saved) {
+      return !!saved && saved.route === location.href && saved.viewKey === deps.getViewKey() &&
+        Number.isInteger(saved.index) && !(saved.index < 0) && Number.isFinite(saved.offset) && Number.isFinite(saved.top);
     }
 
     /** @param {ReturnType<SearchReaderNavigationApi['createNavigation']>} navigation */
@@ -100,8 +116,7 @@
         const token = url.searchParams.get("nav");
         if (!token || sessionStorage.getItem("reader-return:" + token) !== location.href) return;
         saved = current.returnScroll;
-        if (!saved || saved.route !== location.href || saved.viewKey !== deps.getViewKey() ||
-            !Number.isInteger(saved.index) || saved.index < 0 || !Number.isFinite(saved.offset) || !Number.isFinite(saved.top)) return;
+        if (!validHandoffPosition(saved)) return;
       } catch (_) { return; }
       const position = saved;
       const route = location.href;

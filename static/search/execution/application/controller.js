@@ -36,10 +36,41 @@
         deps.retry(undefined, false);
       });
     }
+    /** @param {Error} err @param {boolean | undefined} append @param {number} id @param {boolean} allowFallback @param {{ pagingError: Error | null }} state */
+    function localFailure(err, append, id, allowFallback, state) {
+      console.error("Local Worker search failed:", err);
+      if (!currentLocal(id)) return;
+      if (err.name === "AbortError") return;
+      state.pagingError = err;
+      if (append) {
+        deps.update({ page: Math.max(1, deps.readView()._loadedPage) });
+        return;
+      }
+      deps.update({ dataLoaded: false });
+      if (allowFallback && deps.readView().apiAvailable) {
+        deps.setLocalMode(false);
+        deps.syncURL();
+        deps.notify("本地搜索不可用，正在切换在线搜索...");
+        deps.update({ isLoading: false });
+        deps.retry(undefined, false);
+      } else {
+        unavailable(false);
+        deps.notify("本地搜索不可用");
+      }
+    }
+    /** @param {boolean | undefined} append @param {number} id @param {{ pagingSucceeded: boolean, pagingError: Error | null }} state */
+    function finishLocal(append, id, state) {
+      if (!currentLocal(id)) return;
+      deps.update({ isLoading: false, resultsSkeletonActive: false });
+      if (!append) deps.visualLoading(false);
+      else deps.updateStatus();
+      if (append && (state.pagingSucceeded || state.pagingError)) deps.finishPaging(state.pagingSucceeded, state.pagingError);
+      else deps.updatePaging();
+    }
     /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {boolean} [allowFallback] */
     async function local(params, append, id, allowFallback = true) {
-      let pagingSucceeded = false;
-      let pagingError = null;
+      /** @type {{ pagingSucceeded: boolean, pagingError: Error | null }} */
+      const state = { pagingSucceeded: false, pagingError: null };
       if (!currentLocal(id)) return;
       try {
         const data = await (deps.pendingLocal(params.page, append) || deps.searchLocal(params));
@@ -47,39 +78,14 @@
         if (append && !data.results.length && deps.readView().resultCount < data.total) throw new Error("EMPTY_LOCAL_PAGE");
         if (!deps.applyPage(data, append)) return;
         deps.update({ page: deps.readView()._loadedPage });
-        pagingSucceeded = true;
+        state.pagingSucceeded = true;
         deps.renderPage(append);
         deps.prefetch();
         deps.syncURL();
       } catch (error) {
-        const err = /** @type {Error} */ (error);
-        console.error("Local Worker search failed:", err);
-        if (!currentLocal(id)) return;
-        if (err.name === "AbortError") return;
-        pagingError = err;
-        if (append) {
-          deps.update({ page: Math.max(1, deps.readView()._loadedPage) });
-          return;
-        }
-        deps.update({ dataLoaded: false });
-        if (allowFallback && deps.readView().apiAvailable) {
-          deps.setLocalMode(false);
-          deps.syncURL();
-          deps.notify("本地搜索不可用，正在切换在线搜索...");
-          deps.update({ isLoading: false });
-          deps.retry(undefined, false);
-        } else {
-          unavailable(false);
-          deps.notify("本地搜索不可用");
-        }
+        localFailure(/** @type {Error} */ (error), append, id, allowFallback, state);
       } finally {
-        if (currentLocal(id)) {
-          deps.update({ isLoading: false, resultsSkeletonActive: false });
-          if (!append) deps.visualLoading(false);
-          else deps.updateStatus();
-          if (append && (pagingSucceeded || pagingError)) deps.finishPaging(pagingSucceeded, pagingError);
-          else deps.updatePaging();
-        }
+        finishLocal(append, id, state);
       }
     }
     /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {number} intent @param {boolean} allowFallback */

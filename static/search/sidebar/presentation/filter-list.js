@@ -3,6 +3,33 @@
   /** @param {VoiceOfMLFilterListDependencies} deps */
   function create(deps) {
     let otherCollapsed = true;
+/** @param {VoiceOfMLFilterCount[]} rest @param {Set<string>} selection */
+function otherState(rest, selection) {
+  let count = 0;
+  for (const {name} of rest) if (selection.has(name)) count++;
+  return { checked: count === rest.length, indeterminate: count > 0 && count < rest.length };
+}
+
+/** @param {VoiceOfMLFilterItem} item @param {Set<string>} selection */
+function extensionCheckbox(item, selection) {
+  return '<label class="filter-checkbox-item"><input type="checkbox" value="' + deps.escape(item.key) + '" ' + (selection.has(item.key) ? 'checked' : '') + '><span>' + deps.escape(item.label) + '</span><span class="checkbox-count">' + (item.count || 0).toLocaleString() + '</span></label>';
+}
+
+/** @param {VoiceOfMLFilterCount[]} rest @param {Set<string>} selection @param {boolean} checked */
+function otherExtensionGroup(rest, selection, checked) {
+  const total = rest.reduce((sum, item) => sum + (item.count || 0), 0);
+  const collapsed = otherCollapsed;
+  const html = [
+    '<div class="filter-folder-item ext-other-row" style="--fdepth:0"><input type="checkbox" value="__OTHER__" ' + (checked ? 'checked' : '') + '><span class="ext-other-spacer" aria-hidden="true"></span><button type="button" class="ext-other-toggle" aria-expanded="' + (collapsed ? 'false' : 'true') + '">其他 (' + rest.length + '种)<span class="folder-count">' + total.toLocaleString() + '</span></button></div>',
+    '<div class="tree-children ext-other-children" style="display:' + (collapsed ? 'none' : 'block') + '">',
+  ];
+  for (const child of rest.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+    html.push('<label class="filter-folder-item" style="--fdepth:1"><span class="tree-toggle-placeholder"></span><input type="checkbox" value="' + deps.escape(child.name) + '" ' + (selection.has(child.name) ? 'checked' : '') + '><span class="folder-name">.' + deps.escape(child.name) + '</span><span class="folder-count">' + (child.count || 0).toLocaleString() + '</span></label>');
+  }
+  html.push('</div>');
+  return html.join("");
+}
+
 /** @param {HTMLElement} container @param {VoiceOfMLFilterItem[]} items @param {VoiceOfMLFilterCount[]} rest @param {string[]} selected @param {(values: string[]) => void} onChange */
 function renderExtensionTree(container, items, rest, selected, onChange) {
   if (items.length === 0 && rest.length === 0) {
@@ -10,29 +37,11 @@ function renderExtensionTree(container, items, rest, selected, onChange) {
     return;
   }
   const selectedSet = new Set(selected);
-  /** @param {Set<string>} selection */
-  function otherState(selection) {
-    let count = 0;
-    for (const {name} of rest) if (selection.has(name)) count++;
-    return { checked: count === rest.length, indeterminate: count > 0 && count < rest.length };
-  }
-  const initialOther = otherState(selectedSet);
-  var html = [];
-  for (const item of items) {
-    html.push('<label class="filter-checkbox-item"><input type="checkbox" value="' + deps.escape(item.key) + '" ' + (selectedSet.has(item.key) ? 'checked' : '') + '><span>' + deps.escape(item.label) + '</span><span class="checkbox-count">' + (item.count || 0).toLocaleString() + '</span></label>');
-  }
-  if (rest.length > 0) {
-    const total = rest.reduce((sum, item) => sum + (item.count || 0), 0);
-    const collapsed = otherCollapsed;
-    html.push('<div class="filter-folder-item ext-other-row" style="--fdepth:0"><input type="checkbox" value="__OTHER__" ' + (initialOther.checked ? 'checked' : '') + '><span class="ext-other-spacer" aria-hidden="true"></span><button type="button" class="ext-other-toggle" aria-expanded="' + (collapsed ? 'false' : 'true') + '">其他 (' + rest.length + '种)<span class="folder-count">' + total.toLocaleString() + '</span></button></div>');
-    html.push('<div class="tree-children ext-other-children" style="display:' + (collapsed ? 'none' : 'block') + '">');
-    var restSorted = rest.slice().sort(function(a, b) { return a.name.localeCompare(b.name); });
-    for (const child of restSorted) {
-      html.push('<label class="filter-folder-item" style="--fdepth:1"><span class="tree-toggle-placeholder"></span><input type="checkbox" value="' + deps.escape(child.name) + '" ' + (selectedSet.has(child.name) ? 'checked' : '') + '><span class="folder-name">.' + deps.escape(child.name) + '</span><span class="folder-count">' + (child.count || 0).toLocaleString() + '</span></label>');
-    }
-    html.push('</div>');
-  }
-  container.innerHTML = html.join("");
+  const initialOther = otherState(rest, selectedSet);
+  let html = "";
+  for (const item of items) html += extensionCheckbox(item, selectedSet);
+  if (rest.length > 0) html += otherExtensionGroup(rest, selectedSet, initialOther.checked);
+  container.innerHTML = html;
   const parent = /** @type {HTMLInputElement | null} */ (container.querySelector('input[value="__OTHER__"]'));
   if (parent) {
     parent.setAttribute('aria-label', '选择其他文件类型');
@@ -51,7 +60,7 @@ function renderExtensionTree(container, items, rest, selected, onChange) {
       container.querySelectorAll(/** @type {'input'} */ ('input[type="checkbox"]')).forEach(function(input) {
         if (input.value !== "__OTHER__") input.checked = nextSet.has(input.value);
       });
-      if (parent) Object.assign(parent, otherState(nextSet));
+      if (parent) Object.assign(parent, otherState(rest, nextSet));
       onChange(Array.from(nextSet));
     });
   });

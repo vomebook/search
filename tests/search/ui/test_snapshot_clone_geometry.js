@@ -24,6 +24,10 @@ function fixture(source, root) {
   c.refreshVirtualAfterAppend=update=>{assert.strictEqual(update,false);c.refreshes++;c.ensureHeightTree();};
   vm.createContext(c);
   installClassicSearchModules(root, c);
+  // Classic modules own part of the snapshot geometry now; build the same
+  // instance the host builds before the extracted host wrappers delegate to it.
+  const geometryAlias=source.match(/^const snapshotGeometry = globalThis\.VoiceOfMLSearchSnapshotGeometry\.create\([^]*?^\}\);$/m);
+  if(geometryAlias) vm.runInContext(geometryAlias[0],c);
   c.resultSnapshots = c.VoiceOfMLResultSnapshots.create({cloneResult: record => c.cloneSearchResult(record),
     measurementKey: () => c.getHeightMeasurementKey(),
     materialized: (task, index, key) => c.materializedSnapshotRow(task, index, key),

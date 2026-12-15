@@ -55,3 +55,25 @@ test('buffered header limit fails before accessing the response body', async () 
     assert.deepEqual(events,[['header',response,4]]);
   } finally {globalThis.document=old.document;globalThis.VoiceOfMLReaderSecurity=old.security;}
 });
+
+test('VCF header rejection survives a failed stream cancellation without publishing text', async t => {
+  const old={document:globalThis.document,security:globalThis.VoiceOfMLReaderSecurity};
+  t.after(()=>{globalThis.document=old.document;globalThis.VoiceOfMLReaderSecurity=old.security;});
+  const limit=64*1024, failure=new Error('header limit'), cancelError=new Error('cancel failed');
+  let cancelled=0;
+  const response=new Response(new ReadableStream({cancel(){cancelled++;throw cancelError;}}),
+    {headers:{'Content-Length':limit+1}});
+  globalThis.document={createElement:()=>({className:''})};
+  globalThis.VoiceOfMLReaderSecurity={LIMITS:{documentBytes:2*limit},assertResponseSize(candidate,max){
+    assert.equal(candidate,response);
+    assert.equal(max,limit);
+    assert.ok(Number(candidate.headers.get('content-length'))>max);
+    throw failure;
+  }};
+  const context={extension:'vcf',assertReaderActive(){},content:{appendChild(){assert.fail('partial VCF');}}};
+  await assert.rejects(createReaderTextFormat(context).renderPlainText(response), error=>error===failure);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(cancelled,1);
+  assert.equal(response.bodyUsed,true);
+  assert.equal(response.body.locked,false);
+});

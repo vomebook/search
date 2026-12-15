@@ -87,6 +87,12 @@ export function createReaderSource(readerContext) {
     return readerContext.readerDownloadApiUrl(`/api/download?file=${encodeURIComponent(readerOriginalFilename(filename || "file"))}&link=${encodeURIComponent(link || "")}`);
   }
 
+  /** @param {Response} response @param {unknown} result */
+  function assertDownloadApproved(response, result) {
+    if (!response.ok || !isRecord(result) || result.ok !== true)
+      throw new Error(isRecord(result) && typeof result.error === "string" && result.error || "下载检查失败，请重试");
+  }
+
   let readerDownloadAttempt = 0;
 
   /** @param {Event} event */
@@ -109,8 +115,7 @@ export function createReaderSource(readerContext) {
       const response = await fetch(checkUrl, { signal: controller.signal, cache: "no-store" });
       /** @type {unknown} */
       const result = await response.json().catch(() => null);
-      if (!response.ok || !isRecord(result) || result.ok !== true)
-        throw new Error(isRecord(result) && typeof result.error === "string" && result.error || "下载检查失败，请重试");
+      assertDownloadApproved(response, result);
       if (readerContext.readerLifecycle.disposed) return;
       const frame = document.createElement("iframe");
       frame.hidden = true;
@@ -146,6 +151,12 @@ export function createReaderSource(readerContext) {
       : url;
   }
 
+  /** @param {unknown} error */
+  function isRetryableEarlyResolveError(error) {
+    const name = errorField(error, "name");
+    return name === "TimeoutError" || name === "TypeError";
+  }
+
   /** @param {string} id */
   async function resolveReaderId(id) {
     const endpoint = `https://voiceofml-search.hf.space/api/reader-resolve?id=${encodeURIComponent(id)}`;
@@ -159,8 +170,7 @@ export function createReaderSource(readerContext) {
         try { result = await readerContext.awaitReader(early.promise); }
         catch (error) {
           readerContext.assertReaderActive();
-          const name = errorField(error, "name");
-          if (name !== "TimeoutError" && name !== "TypeError") throw error;
+          if (!isRetryableEarlyResolveError(error)) throw error;
           continue;
         }
         finally { untrack(); early.dispose(); }
@@ -184,6 +194,16 @@ export function createReaderSource(readerContext) {
     throw new Error("Reader ID resolution failed");
   }
 
+  function readerDocumentTitle() {
+    const title = String(readerContext.resolvedReaderData?.title || readerContext.params.get("title") || readerContext.sourceName).trim();
+    const suffix = String(
+      readerContext.resolvedReaderData?.original_extension || (readerContext.extension === "pdf-pages" ? "pdf" : readerContext.extension)
+    )
+      .toLowerCase()
+      .replace(/^\./, "");
+    return title + (suffix && !title.toLowerCase().endsWith(`.${suffix}`) ? `.${suffix}` : "");
+  }
+
   /** @param {unknown} input */
   function applyReaderMetadata(input) {
     const data = input == null ? null : parseMetadata(input);
@@ -193,13 +213,7 @@ export function createReaderSource(readerContext) {
     if (data?.ReaderOcrManifest || data?.ocr_manifest)
       readerContext.ocrManifestUrl = /** @type {string} */ (data.ReaderOcrManifest || data.ocr_manifest);
     readerContext.readerRuntime.update("source", { metadata: readerContext.resolvedReaderData });
-    const title = String(readerContext.resolvedReaderData?.title || readerContext.params.get("title") || readerContext.sourceName).trim();
-    const suffix = String(
-      readerContext.resolvedReaderData?.original_extension || (readerContext.extension === "pdf-pages" ? "pdf" : readerContext.extension)
-    )
-      .toLowerCase()
-      .replace(/^\./, "");
-    const value = title + (suffix && !title.toLowerCase().endsWith(`.${suffix}`) ? `.${suffix}` : "");
+    const value = readerDocumentTitle();
     readerContext.updateDocumentState({ title: value });
     // Prefer the exact original name when metadata supplies it. The display
     // title can omit a repeated suffix or normalize meaningful whitespace.
@@ -228,36 +242,35 @@ export function createReaderSource(readerContext) {
     }
   }
 
-  /** @param {unknown} input */
-  function applyReaderPathMetadata(input) {
-    const data = input == null ? null : parseMetadata(input);
-    const folder = Array.isArray(data?.folder) ? data.folder.join("/") : String(data?.folder || "");
-    const value = String(
-      data?.path || [data?.repo, folder].filter(Boolean).join("/") || readerContext.readerPathLabel
-    ).replace(/^\/+|\/+$/g, "");
-    readerContext.folderNavigationTarget = null;
+  /** @param {URLSearchParams} query */
+  function mirrorDirectFolderFilter(query) {
+    // Legacy explicit targets only carry the direct-folder filter. Keep
+    // that filter authoritative and mirror it into the sidebar route.
+    const direct = query.getAll("folder_self");
+    if (direct.length !== 1 || query.has("folder_subtree") || query.has("folder")) return false;
+    if (direct[0]) query.set("path", direct[0]);
+    else query.delete("path");
+    return true;
+  }
+
+  function applyExplicitFolderTarget() {
     try {
       const target = new URL(readerContext.folderReturnUrl, location.origin);
-      if (
-        readerContext.folderReturnUrl &&
-        target.origin === location.origin &&
-        target.pathname === "/search/" &&
-        target.hash.startsWith("#/")
-      ) {
-        // Legacy explicit targets only carry the direct-folder filter. Keep
-        // that filter authoritative and mirror it into the sidebar route.
-        const split = target.hash.indexOf("?");
-        const route = split < 0 ? target.hash : target.hash.slice(0, split);
-        const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
-        const direct = query.getAll("folder_self");
-        if (direct.length === 1 && !query.has("folder_subtree") && !query.has("folder")) {
-          if (direct[0]) query.set("path", direct[0]);
-          else query.delete("path");
-          target.hash = route + (query.size ? "?" + query.toString() : "");
-        }
-        readerContext.folderNavigationTarget = target;
-      }
+      if (!readerContext.folderReturnUrl || target.origin !== location.origin ||
+          target.pathname !== "/search/" || !target.hash.startsWith("#/")) return;
+      const split = target.hash.indexOf("?");
+      const route = split < 0 ? target.hash : target.hash.slice(0, split);
+      const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
+      if (mirrorDirectFolderFilter(query))
+        target.hash = route + (query.size ? "?" + query.toString() : "");
+      readerContext.folderNavigationTarget = target;
     } catch (_) {}
+  }
+
+  /** @param {ReaderMetadata | null} data @param {string} folder */
+  function updateFolderNavigationTarget(data, folder) {
+    readerContext.folderNavigationTarget = null;
+    applyExplicitFolderTarget();
     if (!readerContext.folderNavigationTarget && data?.repo) {
       readerContext.folderNavigationTarget = new URL("/search/", location.origin);
       const query = new URLSearchParams();
@@ -268,10 +281,10 @@ export function createReaderSource(readerContext) {
       readerContext.folderNavigationTarget.hash =
         "#/" + encodeURIComponent(String(data.repo)) + (query.size ? "?" + query.toString() : "");
     }
-    readerContext.readerPath.textContent = value;
-    readerContext.readerPath.hidden = !value;
-    readerContext.readerPath.disabled = !readerContext.folderNavigationTarget;
-    readerContext.readerPath.setAttribute("aria-label", `筛选文件夹：${value}`);
+  }
+
+  /** @param {string} value */
+  function updatePanelPath(value) {
     const panelPath = /** @type {HTMLButtonElement | null} */ (document.querySelector("#reader-panel-path"));
     if (panelPath) {
       const folderLabel = value || "不可用";
@@ -282,27 +295,50 @@ export function createReaderSource(readerContext) {
     }
   }
 
+  /** @param {unknown} input */
+  function applyReaderPathMetadata(input) {
+    const data = input == null ? null : parseMetadata(input);
+    const folder = Array.isArray(data?.folder) ? data.folder.join("/") : String(data?.folder || "");
+    const value = String(
+      data?.path || [data?.repo, folder].filter(Boolean).join("/") || readerContext.readerPathLabel
+    ).replace(/^\/+|\/+$/g, "");
+    updateFolderNavigationTarget(data, folder);
+    readerContext.readerPath.textContent = value;
+    readerContext.readerPath.hidden = !value;
+    readerContext.readerPath.disabled = !readerContext.folderNavigationTarget;
+    readerContext.readerPath.setAttribute("aria-label", `筛选文件夹：${value}`);
+    updatePanelPath(value);
+  }
+
+  /** @param {URL} url */
+  function isBucketProxySource(url) {
+    const bucketPath = url.searchParams.get("path") || "";
+    return url.origin === "https://voiceofml-search.hf.space" &&
+      url.pathname === "/api/reader-bucket-resource" &&
+      url.searchParams.getAll("path").length === 1 &&
+      [...url.searchParams.keys()].every((key) => key === "path") &&
+      (VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/pdf-pages-v2") ||
+       VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/reader-assets-v2"));
+  }
+
+  /** @param {URL} url */
+  function directBucketPrefix(url) {
+    const pdfPrefix = "/buckets/vomebook/pdf-pages-v2/resolve/";
+    const assetPrefix = "/buckets/vomebook/reader-assets-v2/resolve/";
+    if (url.protocol === "https:" && url.hostname === "huggingface.co" &&
+        (url.pathname.startsWith(pdfPrefix) || url.pathname.startsWith(assetPrefix)) && !url.search)
+      return url.pathname.startsWith(pdfPrefix) ? pdfPrefix : assetPrefix;
+    return null;
+  }
+
   /** @param {string} raw */
   function validSource(raw) {
     try {
       const url = new URL(raw);
       if (url.username || url.password || url.hash) return false;
-      const bucketPath = url.searchParams.get("path") || "";
-      if (
-        url.origin === "https://voiceofml-search.hf.space" &&
-        url.pathname === "/api/reader-bucket-resource" &&
-        url.searchParams.getAll("path").length === 1 &&
-        [...url.searchParams.keys()].every((key) => key === "path") &&
-         (VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/pdf-pages-v2") ||
-          VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/reader-assets-v2"))
-      )
-        return true;
-      if (url.protocol === "https:" && url.hostname === "huggingface.co" &&
-          (url.pathname.startsWith("/buckets/vomebook/pdf-pages-v2/resolve/") ||
-           url.pathname.startsWith("/buckets/vomebook/reader-assets-v2/resolve/")) && !url.search) {
-        const prefix = url.pathname.startsWith("/buckets/vomebook/pdf-pages-v2/resolve/")
-          ? "/buckets/vomebook/pdf-pages-v2/resolve/"
-          : "/buckets/vomebook/reader-assets-v2/resolve/";
+      if (isBucketProxySource(url)) return true;
+      const prefix = directBucketPrefix(url);
+      if (prefix) {
         const path = decodeURIComponent(url.pathname.slice(prefix.length));
         const bucket = prefix.includes("pdf-pages-v2") ? "vomebook/pdf-pages-v2" : "vomebook/reader-assets-v2";
         return VoiceOfMLReader.isBucketPath(path, true, bucket);

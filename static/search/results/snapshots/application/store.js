@@ -17,14 +17,18 @@
     let displayed = null;
     let revision = 0;
 
+    /** @param {SearchDisplayedView | null} previous @param {Omit<SearchSnapshotView, 'revision'>} view */
+    function sameDisplayedView(previous, view) {
+      return !!previous && previous.key === view.key && previous.results === view.results &&
+        previous.length === view.results.length && previous.total === view.total && previous.loadedPage === view.loadedPage &&
+        previous.pageCache === view.pageCache && previous.window === view.window && previous.resultBackend === view.resultBackend;
+    }
     /** @param {Omit<SearchSnapshotView, 'revision'>} view @param {number} pageSize */
     function publish(view, pageSize) {
       if (view.loadedPage < 1) return;
       const previous = displayed;
-      const unchanged = previous && previous.key === view.key && previous.results === view.results &&
-        previous.length === view.results.length && previous.total === view.total && previous.loadedPage === view.loadedPage &&
-        previous.pageCache === view.pageCache && previous.window === view.window && previous.resultBackend === view.resultBackend;
-      displayed = { ...view, length: view.results.length, revision: unchanged ? previous.revision : ++revision };
+      const unchanged = sameDisplayedView(previous, view);
+      displayed = { ...view, length: view.results.length, revision: unchanged ? /** @type {SearchDisplayedView} */ (previous).revision : ++revision };
       if (view.results.length <= pageSize && !budget.has(view.results)) budget.measure(view.results, !!view.window);
     }
 
@@ -41,13 +45,17 @@
         (length !== saved.results.length || loadedPage !== saved.loadedPage);
     }
 
+    /** @param {SearchDisplayedView | null} view @param {string} key @param {SearchResultSnapshot | undefined} saved */
+    function hasStaleWindow(view, key, saved) {
+      return (view?.key === key && (view.window?.invalid || view.window?.preview)) || saved?.window?.invalid;
+    }
     /** @param {string | undefined} key @param {SearchDisplayedCapture} capture */
     function saveDisplayed(key, capture) {
       const view = displayed;
       key ??= view?.key;
       if (key === undefined) return null;
       const saved = snapshots.get(key);
-      if ((view?.key === key && (view.window?.invalid || view.window?.preview)) || saved?.window?.invalid) {
+      if (hasStaleWindow(view, key, saved)) {
         // Retain the position, not stale or still-unverified rows.
         snapshots.delete(key);
         return null;
@@ -91,27 +99,9 @@
       }
       while (snapshots.size > policy.MAX) snapshots.delete(/** @type {string} */ (snapshots.keys().next().value));
     }
-    /** @param {SearchSnapshotView} view @param {SearchSnapshotScroll | null} position @param {SearchSnapshotGeometry} geometry */
-    function save(view, position, geometry) {
-      const key = view.key, restoring = cloneSources.get(view.results);
-      if (restoring?.key === key) {
-        if (position) restoring.scroll = { ...position, viewKey: key };
-        restoring.savedAt = Date.now();
-        return restoring;
-      }
-      const existing = snapshots.get(key), source = existing && sources.get(existing);
-      const signature = `${view.revision}:${geometry.revision}:${geometry.measurementKey}`;
-      if (existing && source?.signature === signature) {
-        if (position) existing.scroll = { ...position, viewKey: key };
-        existing.savedAt = Date.now();
-        snapshots.delete(key); snapshots.set(key, existing);
-        return existing;
-      }
-      const resultsBytes = budget.measure(view.results, !!view.window);
-      if (resultsBytes > policy.BYTES_MAX) { snapshots.delete(key); return null; }
-      const heights = budget.captureHeights(geometry.heightCache);
-      /** @type {SearchResultSnapshot} */
-      const snapshot = {
+    /** @param {SearchSnapshotView} view @param {string} key @param {SearchSnapshotScroll | null} position @param {SearchSnapshotGeometry} geometry @returns {SearchResultSnapshot} */
+    function createSnapshot(view, key, position, geometry) {
+      return {
         version: policy.VERSION, key, results: [], total: view.total,
         loadedPage: view.loadedPage, pageCache: copyPageCache(view.pageCache),
         ...(view.resultBackend === undefined ? {} : { resultBackend: view.resultBackend }),
@@ -120,10 +110,38 @@
         estimatedHeight: geometry.estimatedHeight, heightCache: [], heightRecords: [],
         scroll: position ? { ...position, viewKey: key } : { index: 0, offset: 0, viewKey: key }, savedAt: Date.now()
       };
+    }
+    /** @param {SearchResultSnapshot | undefined} existing @param {SearchSnapshotSource | undefined} source @param {SearchSnapshotView} view @returns {unknown[]} */
+    function savedResults(existing, source, view) {
+      return existing && source?.revision === view.revision ? existing.results : view.results.map(host.cloneResult);
+    }
+    /** @param {SearchResultSnapshot} snapshot @param {string} key @param {SearchSnapshotScroll | null} position */
+    function touchSnapshot(snapshot, key, position) {
+      if (position) snapshot.scroll = { ...position, viewKey: key };
+      snapshot.savedAt = Date.now();
+    }
+    /** @param {SearchSnapshotView} view @param {SearchSnapshotScroll | null} position @param {SearchSnapshotGeometry} geometry */
+    function save(view, position, geometry) {
+      const key = view.key, restoring = cloneSources.get(view.results);
+      if (restoring?.key === key) {
+        touchSnapshot(restoring, key, position);
+        return restoring;
+      }
+      const existing = snapshots.get(key), source = existing && sources.get(existing);
+      const signature = `${view.revision}:${geometry.revision}:${geometry.measurementKey}`;
+      if (existing && source?.signature === signature) {
+        touchSnapshot(existing, key, position);
+        snapshots.delete(key); snapshots.set(key, existing);
+        return existing;
+      }
+      const resultsBytes = budget.measure(view.results, !!view.window);
+      if (resultsBytes > policy.BYTES_MAX) { snapshots.delete(key); return null; }
+      const heights = budget.captureHeights(geometry.heightCache);
+      const snapshot = createSnapshot(view, key, position, geometry);
       snapshot.bytes = resultsBytes + heights.bytes + new TextEncoder().encode(JSON.stringify(snapshot)).byteLength + 256;
       snapshots.delete(key);
       if (snapshot.bytes > policy.BYTES_MAX) return null;
-      snapshot.results = existing && source?.revision === view.revision ? existing.results : view.results.map(host.cloneResult);
+      snapshot.results = savedResults(existing, source, view);
       snapshot.heightCache = heights.entries;
       snapshots.set(key, snapshot);
       sources.set(snapshot, { signature, revision: view.revision, resultsBytes });

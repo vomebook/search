@@ -37,29 +37,38 @@ export function createReaderBookmarks(readerContext) {
       const readerUrl = state?.voiceReaderOverlay && cleanMatchingUrl(state.readerUrl);
       owner.history.replaceState(readerUrl ? { ...state, readerUrl } : state, "", url);
     };
+    function cleanOverlayHistory() {
+      try {
+        if (
+          readerContext.isReaderOverlayFrame() &&
+          /** @type {{ voiceReaderOverlay?: boolean } | null} */ (window.parent.history.state)?.voiceReaderOverlay === true &&
+          cleanMatchingUrl(/** @type {{ readerUrl?: unknown }} */ (window.parent.history.state).readerUrl)
+        )
+          cleanHistory(window.parent);
+      } catch (_) {}
+    }
+    function cleanStoredNavigation() {
+      try {
+        const saved = /** @type {{ readerUrl?: unknown, shareUrl?: unknown } | null} */ (JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null"));
+        const readerUrl = cleanMatchingUrl(saved?.readerUrl),
+          shareUrl = cleanMatchingUrl(saved?.shareUrl);
+        if (readerUrl && shareUrl)
+          sessionStorage.setItem(
+            "reader-navigation-current",
+            JSON.stringify({ ...saved, readerUrl, shareUrl })
+          );
+      } catch (_) {}
+    }
+    function cleanWindowHistory() {
+      try {
+        cleanHistory(window);
+      } catch (_) {}
+    }
     // Clean only this navigation, not a bookmark-ID cache. A new deliberate click
     // can reuse the same bookmark; overlay reload/Back uses the cleaned records.
-    try {
-      if (
-        readerContext.isReaderOverlayFrame() &&
-        /** @type {{ voiceReaderOverlay?: boolean } | null} */ (window.parent.history.state)?.voiceReaderOverlay === true &&
-        cleanMatchingUrl(/** @type {{ readerUrl?: unknown }} */ (window.parent.history.state).readerUrl)
-      )
-        cleanHistory(window.parent);
-    } catch (_) {}
-    try {
-      const saved = /** @type {{ readerUrl?: unknown, shareUrl?: unknown } | null} */ (JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null"));
-      const readerUrl = cleanMatchingUrl(saved?.readerUrl),
-        shareUrl = cleanMatchingUrl(saved?.shareUrl);
-      if (readerUrl && shareUrl)
-        sessionStorage.setItem(
-          "reader-navigation-current",
-          JSON.stringify({ ...saved, readerUrl, shareUrl })
-        );
-    } catch (_) {}
-    try {
-      cleanHistory(window);
-    } catch (_) {}
+    cleanOverlayHistory();
+    cleanStoredNavigation();
+    cleanWindowHistory();
     readerContext.params.delete("bookmark");
     readerContext.params.delete("bookmark_source");
   }
@@ -221,53 +230,95 @@ export function createReaderBookmarks(readerContext) {
     }
   }
 
-  function captureBookmarkSnapshot() {
-    if (readerContext.mediaElement) {
-      const time = Number.isFinite(readerContext.mediaElement.currentTime) ? readerContext.mediaElement.currentTime : 0;
-      return {
-        locator: `media:${Math.round(time * 10) / 10}`,
-        label: `时间 ${readerContext.formatMediaTime(time)}`,
-        excerpt: "",
-        progress: readerContext.mediaElement.duration ? Math.round((time / readerContext.mediaElement.duration) * 1000) / 10 : 0,
-        mediaTime: time,
-        page: 0,
-        pageOffset: 0,
-        scrollTop: 0,
-        htmlScrollTop: 0
-      };
-    }
-    readerContext.syncCurrentPageFromMarker();
-    const chapterPosition = readerContext.captureChapterPosition();
-    const mode = readerContext.capability.mode;
+  /** @param {HTMLMediaElement} media */
+  function captureMediaBookmarkSnapshot(media) {
+    const time = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+    return {
+      locator: `media:${Math.round(time * 10) / 10}`,
+      label: `时间 ${readerContext.formatMediaTime(time)}`,
+      excerpt: "",
+      progress: media.duration ? Math.round((time / media.duration) * 1000) / 10 : 0,
+      mediaTime: time,
+      page: 0,
+      pageOffset: 0,
+      scrollTop: 0,
+      htmlScrollTop: 0
+    };
+  }
+
+  /** @param {string | null | undefined} mode */
+  function captureBookmarkGeometry(mode) {
     const shell = readerContext.documentState.pageCount ? readerContext.pageAtMarker() : null;
     const page = Number(shell?.dataset.page) || readerContext.documentState.page;
     const scrollTop = readerContext.viewport.scrollTop;
     const pageOffset = shell ? Math.max(0, scrollTop - readerContext.readerPageScrollTop(shell)) : 0;
     const pageHeight = shell && pdfModes.has(mode) ? shell.getBoundingClientRect().height : 0;
     const pageOffsetFraction = pageHeight > 0 ? Math.min(1, pageOffset / pageHeight) : undefined;
+    return { page, scrollTop, pageOffset, pageOffsetFraction };
+  }
+
+  /** @param {string | null | undefined} mode */
+  function captureBookmarkContext(mode) {
     const progress = readerContext.readerProgressPercent();
     const htmlScrollTop = readerContext.htmlFrame?.contentWindow?.scrollY ?? 0;
-    const pagedDocument = readerContext.documentState.pageCount && mode !== "text" && mode !== "markdown";
-    const locator = chapterPosition
-      ? `chapter:${chapterPosition.chapterIndex}:${Math.round(chapterPosition.chapterOffset)}`
-      : pagedDocument
-          ? `page:${page}:${Math.round(pageOffset)}`
-          : `progress:${progress}:${Math.round(readerContext.htmlFrame ? htmlScrollTop : scrollTop)}`;
+    const pagedDocument = Boolean(readerContext.documentState.pageCount) &&
+      mode !== "text" && mode !== "markdown";
+    return { progress, htmlScrollTop, pagedDocument };
+  }
+
+  /**
+   * @param {import('../../../typings/reader-progress-strict').ChapterPosition | null} chapterPosition
+   * @param {boolean} pagedDocument
+   * @param {{ page: number, pageOffset: number, progress: number, htmlScrollTop: number, scrollTop: number }} position
+   */
+  function bookmarkLocator(chapterPosition, pagedDocument, position) {
+    if (chapterPosition)
+      return `chapter:${chapterPosition.chapterIndex}:${Math.round(chapterPosition.chapterOffset)}`;
+    if (pagedDocument) return `page:${position.page}:${Math.round(position.pageOffset)}`;
+    const scroll = readerContext.htmlFrame ? position.htmlScrollTop : position.scrollTop;
+    return `progress:${position.progress}:${Math.round(scroll)}`;
+  }
+
+  /** @param {boolean} pagedDocument @param {number} page @param {number} progress */
+  function bookmarkLabel(pagedDocument, page, progress) {
+    return pagedDocument
+      ? `第 ${page} / ${readerContext.documentState.pageCount} 页`
+      : `阅读进度 ${progress.toFixed(1)}%`;
+  }
+
+  function captureDocumentBookmarkSnapshot() {
+    readerContext.syncCurrentPageFromMarker();
+    const chapterPosition = readerContext.captureChapterPosition();
+    const mode = readerContext.capability.mode;
+    const geometry = captureBookmarkGeometry(mode);
+    const detail = captureBookmarkContext(mode);
+    const locator = bookmarkLocator(chapterPosition, detail.pagedDocument, {
+      page: geometry.page,
+      pageOffset: geometry.pageOffset,
+      progress: detail.progress,
+      htmlScrollTop: detail.htmlScrollTop,
+      scrollTop: geometry.scrollTop
+    });
+    const label = bookmarkLabel(detail.pagedDocument, geometry.page, detail.progress);
     return {
       locator,
-      label: pagedDocument
-        ? `第 ${page} / ${readerContext.documentState.pageCount} 页`
-        : `阅读进度 ${progress.toFixed(1)}%`,
+      label,
       excerpt: readerContext.bookmarkExcerpt(),
-      progress,
-      page: pagedDocument ? page : 0,
-      pageOffset,
-      ...(pageOffsetFraction === undefined ? {} : { pageOffsetFraction }),
-      scrollTop,
-      htmlScrollTop,
+      progress: detail.progress,
+      page: detail.pagedDocument ? geometry.page : 0,
+      pageOffset: geometry.pageOffset,
+      ...(geometry.pageOffsetFraction === undefined ? {} : { pageOffsetFraction: geometry.pageOffsetFraction }),
+      scrollTop: geometry.scrollTop,
+      htmlScrollTop: detail.htmlScrollTop,
       ...captureHtmlDisclosure(readerContext.htmlFrame),
       ...(chapterPosition || {})
     };
+  }
+
+  function captureBookmarkSnapshot() {
+    const media = readerContext.mediaElement;
+    if (media) return captureMediaBookmarkSnapshot(media);
+    return captureDocumentBookmarkSnapshot();
   }
 
   /** @param {boolean} open */
@@ -287,15 +338,17 @@ export function createReaderBookmarks(readerContext) {
     }
   }
 
-  /** @param {HTMLElement} [invoker] @param {import('../../../typings/reader-store-strict').BookmarkEntry | null} [entry] */
-  function openBookmarkPopover(invoker = readerContext.bookmarkRibbon, entry = null) {
-    if (!entry && readerContext.pdfDocument?._pdfInfo?.readerPageCountPending) return;
-    if (!readerContext.bookmarkPopover.hidden) return;
-    readerContext.nextReaderGeneration("bookmark-dialog");
-    readerContext.bookmarkInvoker = invoker;
-    readerContext.pendingBookmarkSnapshot = entry ? null : readerContext.captureBookmarkSnapshot();
-    readerContext.updatePanelState({ editingBookmark: entry ? { ...entry } : null });
-    const snapshot = /** @type {import('../../../typings/reader-store-strict').BookmarkEntry | import('../../../typings/reader-bookmarks-strict').BookmarkSnapshot} */ (entry || readerContext.pendingBookmarkSnapshot);
+  /** @param {import('../../../typings/reader-store-strict').BookmarkEntry | null} entry */
+  function canOpenBookmarkPopover(entry) {
+    if (!entry && readerContext.pdfDocument?._pdfInfo?.readerPageCountPending) return false;
+    return readerContext.bookmarkPopover.hidden;
+  }
+
+  /**
+   * @param {import('../../../typings/reader-store-strict').BookmarkEntry | null} entry
+   * @param {import('../../../typings/reader-store-strict').BookmarkEntry | import('../../../typings/reader-bookmarks-strict').BookmarkSnapshot} snapshot
+   */
+  function fillBookmarkPopover(entry, snapshot) {
     /** @type {HTMLElement} */ (document.querySelector("#bookmark-prompt")).textContent = entry
       ? `编辑书签 · ${entry.label}`
       : `在${snapshot.label}添加书签？`;
@@ -304,6 +357,17 @@ export function createReaderBookmarks(readerContext) {
     const save = /** @type {HTMLButtonElement} */ (document.querySelector("#bookmark-add"));
     save.textContent = entry ? "保存书签" : "添加书签";
     save.disabled = false;
+  }
+
+  /** @param {HTMLElement} [invoker] @param {import('../../../typings/reader-store-strict').BookmarkEntry | null} [entry] */
+  function openBookmarkPopover(invoker = readerContext.bookmarkRibbon, entry = null) {
+    if (!canOpenBookmarkPopover(entry)) return;
+    readerContext.nextReaderGeneration("bookmark-dialog");
+    readerContext.bookmarkInvoker = invoker;
+    readerContext.pendingBookmarkSnapshot = entry ? null : readerContext.captureBookmarkSnapshot();
+    readerContext.updatePanelState({ editingBookmark: entry ? { ...entry } : null });
+    const snapshot = /** @type {import('../../../typings/reader-store-strict').BookmarkEntry | import('../../../typings/reader-bookmarks-strict').BookmarkSnapshot} */ (entry || readerContext.pendingBookmarkSnapshot);
+    fillBookmarkPopover(entry, snapshot);
     readerContext.bookmarkPopover.hidden = false;
     invoker.setAttribute("aria-expanded", "true");
     invoker.setAttribute("aria-controls", readerContext.bookmarkPopover.id);

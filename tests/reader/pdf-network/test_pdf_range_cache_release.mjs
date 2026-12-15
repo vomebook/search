@@ -11,6 +11,11 @@ import test from 'node:test';
 
 const root = process.cwd();
 const resources = createRequire(import.meta.url)('../../../static/reader-resources.js');
+// Production composes the classic search host modules into app.js before the
+// content-addressed build; reproduce that composition here so the release
+// assertions inspect the same bundle the browser runs.
+const composedApp = ['reader-resources.js','reader/core/reader-contract.js',...resources.searchHostFiles,'app.js']
+  .map(file => readFileSync(join(root,'static',file),'utf8')).join('\n;\n');
 const cache = 'reader/pdf/reader-pdf-range-cache.mjs';
 const hints = 'reader/pdf/reader-pdf-range-hints.mjs';
 const network = 'reader/pdf/reader-pdf-network.mjs';
@@ -43,8 +48,9 @@ test('PDF range dependencies are built before the network consumer and pinned fo
       const files = resources.buildFiles(project);
       for (const file of files) {
         const target=join(assets,file); mkdirSync(dirname(target),{recursive:true});
-        const fixture=[cache,hints,network,'reader-resources.js','app.js','reader/pdf/pdf-worker-wrapper.mjs',
-          'reader/pdf/reader-engine-preload.js','reader/pdf/reader-djvu-engine-worker.mjs'].includes(file)
+        const fixture = file === 'app.js' ? Buffer.from(composedApp)
+          : [cache,hints,network,'reader-resources.js','reader/pdf/pdf-worker-wrapper.mjs',
+            'reader/pdf/reader-engine-preload.js','reader/pdf/reader-djvu-engine-worker.mjs'].includes(file)
           ? readFileSync(join(root,'static',file)) : Buffer.from('');
         writeFileSync(target,fixture);
       }
@@ -68,8 +74,8 @@ test('PDF range dependencies are built before the network consumer and pinned fo
         return {path:(directory==='.'?'':directory+'/')+hashed,text:readFileSync(join(assets,directory,hashed),'utf8')};
       };
       const base=project==='github'?'/search/static/':'/static/';
-      const app=built('app.js').text;
-      const expression=app.match(/(?:var|const) engineAssets = ([^;]+);/)[1];
+      const bundled=built('app.js').text;
+      const expression=bundled.match(/(?:var|const) engineAssets = ([^;]+);/)[1];
       assert.doesNotMatch(expression,/\.engineAssets\(|\?reader-v1/,'build must inline the suffix-free warming call');
       assert.ok(expression.includes('djvuSelectedAssets'),'build must preserve runtime architecture choice');
       const sw=readFileSync(join(output,'sw.js'),'utf8');

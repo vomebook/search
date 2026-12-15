@@ -36,12 +36,11 @@
       return { node, offset: rect.top - viewportRect.top, generation };
     }
 
-    function capture() {
-      if (disposed) return null;
-      const viewportRect = viewport.getBoundingClientRect();
-      const marker = viewportRect.top + 8;
+    /** @param {Element[]} nodes @param {number} marker @param {DOMRect} viewportRect
+     * @returns {[Element | null, number]} */
+    function findAnchor(nodes, marker, viewportRect) {
       let selected = null, distance = Infinity, height = Infinity, offset = 0;
-      for (const node of candidates()) {
+      for (const node of nodes) {
         if (!node?.isConnected) continue;
         const rect = node.getBoundingClientRect();
         if (!(rect.height > 0 && rect.bottom > marker && rect.top < viewportRect.bottom)) continue;
@@ -52,6 +51,14 @@
         height = rect.height;
         offset = rect.top - viewportRect.top;
       }
+      return [selected, offset];
+    }
+
+    function capture() {
+      if (disposed) return null;
+      const viewportRect = viewport.getBoundingClientRect();
+      const marker = viewportRect.top + 8;
+      const [selected, offset] = findAnchor(candidates(), marker, viewportRect);
       if (selected?.isConnected) anchor = { node: selected, offset, generation };
       return anchor;
     }

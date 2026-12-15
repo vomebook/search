@@ -25,6 +25,49 @@ function css(file, text, label = "") {
   }
 }
 
+function textChildren(node) {
+  return (node.childNodes || []).filter(child => child.nodeName === "#text").map(child => child.value).join("");
+}
+
+function checkAttributes(file, ids, node, label) {
+  for (const attribute of node.attrs || []) {
+    if (attribute.name === "id" && attribute.value) {
+      if (ids.has(attribute.value)) report(file, `${label}duplicate id ${JSON.stringify(attribute.value)}`);
+      ids.add(attribute.value);
+    }
+    if (attribute.name === "style") css(file, `x{${attribute.value}}`, label);
+  }
+}
+
+function checkStyleElement(file, node, label) {
+  if (node.tagName !== "style") return;
+  css(file, textChildren(node), label);
+}
+
+function checkInlineScript(file, node, label) {
+  const attrs = node.attrs || [];
+  if (node.tagName !== "script" || attrs.some(attribute => attribute.name === "src")) return;
+  const type = attrs.find(attribute => attribute.name === "type")?.value.toLowerCase() || "";
+  const text = textChildren(node);
+  if (type === "application/ld+json") {
+    try { JSON.parse(text); count++; }
+    catch (error) { report(file, `${label}invalid JSON-LD: ${error.message}`); }
+  } else if (!type || ["text/javascript", "application/javascript", "module"].includes(type)) {
+    try { espree.parse(text, { ecmaVersion: "latest", sourceType: type === "module" ? "module" : "script" }); count++; }
+    catch (error) { report(file, `${label}inline JavaScript ${error.lineNumber}:${error.column}: ${error.message}`); }
+  } else report(file, `${label}unrecognized inline script type ${JSON.stringify(type)}`);
+}
+
+function visitMarkupNode(file, ids, node) {
+  const loc = node.sourceCodeLocation?.startTag;
+  const label = loc ? `HTML ${loc.startLine}:${loc.startCol}: ` : "";
+  checkAttributes(file, ids, node, label);
+  checkStyleElement(file, node, label);
+  checkInlineScript(file, node, label);
+  for (const child of node.childNodes || []) visitMarkupNode(file, ids, child);
+  if (node.content) visitMarkupNode(file, ids, node.content);
+}
+
 function html(file) {
   const ids = new Set();
   const document = parse(fs.readFileSync(file, "utf8"), {
@@ -32,33 +75,7 @@ function html(file) {
     onParseError(error) { report(file, `HTML ${error.startLine}:${error.startCol}: ${error.code}`); }
   });
   count++;
-  function visit(node) {
-    const loc = node.sourceCodeLocation?.startTag;
-    const label = loc ? `HTML ${loc.startLine}:${loc.startCol}: ` : "";
-    for (const attribute of node.attrs || []) {
-      if (attribute.name === "id" && attribute.value) {
-        if (ids.has(attribute.value)) report(file, `${label}duplicate id ${JSON.stringify(attribute.value)}`);
-        ids.add(attribute.value);
-      }
-      if (attribute.name === "style") css(file, `x{${attribute.value}}`, label);
-    }
-    if (node.tagName === "style") css(file,
-      (node.childNodes || []).filter(child => child.nodeName === "#text").map(child => child.value).join(""), label);
-    if (node.tagName === "script" && !(node.attrs || []).some(attribute => attribute.name === "src")) {
-      const type = (node.attrs || []).find(attribute => attribute.name === "type")?.value.toLowerCase() || "";
-      const text = (node.childNodes || []).filter(child => child.nodeName === "#text").map(child => child.value).join("");
-      if (type === "application/ld+json") {
-        try { JSON.parse(text); count++; }
-        catch (error) { report(file, `${label}invalid JSON-LD: ${error.message}`); }
-      } else if (!type || ["text/javascript", "application/javascript", "module"].includes(type)) {
-        try { espree.parse(text, { ecmaVersion: "latest", sourceType: type === "module" ? "module" : "script" }); count++; }
-        catch (error) { report(file, `${label}inline JavaScript ${error.lineNumber}:${error.column}: ${error.message}`); }
-      } else report(file, `${label}unrecognized inline script type ${JSON.stringify(type)}`);
-    }
-    for (const child of node.childNodes || []) visit(child);
-    if (node.content) visit(node.content);
-  }
-  visit(document);
+  visitMarkupNode(file, ids, document);
 }
 
 function visitDirectory(directory) {

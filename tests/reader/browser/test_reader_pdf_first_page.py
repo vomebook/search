@@ -682,9 +682,10 @@ class PdfFirstPageTests(unittest.TestCase):
             page=context.new_page()
             def trace_ranges(route):
                 script=route.fetch().text()
-                needle='const prioritizeRange = ({begin,end} = {}) => {'
-                self.assertIn(needle,script)
-                script=script.replace(needle,needle+'''\n      (window.__promoted ||= []).push([begin,end]);''')
+                # Observe the actual foreground promotion, after the bounds check.
+                needle='ratePriority?.(begin,end);'
+                self.assertEqual(script.count(needle),1,'foreground priority handoff must exist exactly once')
+                script=script.replace(needle,'''(window.__promoted ||= []).push([begin,end]);\n      '''+needle,1)
                 route.fulfill(content_type='text/javascript',body=script)
             page.route('**/static/reader/pdf/reader-pdf-network.mjs*',trace_ranges)
             self.open(page,source)

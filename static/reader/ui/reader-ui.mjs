@@ -29,56 +29,123 @@ export function createReaderUi(readerContext) {
     }
   }
 
-  /** @param {string} theme @param {boolean} [persist] @param {boolean} [animate] */
-  function applyReaderTheme(theme, persist = true, animate = true) {
-    const anchor = readerContext.chapterScrollAnchors.capture();
+  /** @param {boolean} animate */
+  function prepareThemeTransition(animate) {
+    clearTimeout(readerContext.themeAnimationTimer);
     if (animate) {
-      clearTimeout(readerContext.themeAnimationTimer);
       document.documentElement.classList.add("theme-transition");
       void document.documentElement.offsetWidth;
-    } else {
-      clearTimeout(readerContext.themeAnimationTimer);
-      document.documentElement.classList.remove("theme-transition");
-      readerContext.readerThemeToggle.classList.remove("is-changing");
+      return;
     }
-    readerContext.readerTheme = theme === "light" ? "light" : "dark";
-    document.documentElement.dataset.theme = readerContext.readerTheme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", readerContext.readerTheme === "light" ? "#f4f5f6" : "#111315");
+    document.documentElement.classList.remove("theme-transition");
+    readerContext.readerThemeToggle.classList.remove("is-changing");
+  }
+
+  function updateThemeMeta() {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute(
+      "content",
+      readerContext.readerTheme === "light" ? "#f4f5f6" : "#111315"
+    );
+  }
+
+  function applyThemeToHtmlFrame() {
     const frame = readerContext.htmlFrame;
     const frameRoot = frame?.contentDocument?.documentElement;
     if (frame && frameRoot?.hasAttribute("data-reader-theme")) {
       frameRoot.dataset.readerTheme = readerContext.readerTheme;
       readerContext.repairHtmlContrast(frame);
     }
-    readerContext.readerThemeToggle.innerHTML = readerContext.readerTheme === "dark" ? readerContext.THEME_MOON_ICON : readerContext.THEME_SUN_ICON;
-    if (animate) {
-      readerContext.readerThemeToggle.classList.remove("is-changing");
-      void readerContext.readerThemeToggle.offsetWidth;
-      readerContext.readerThemeToggle.classList.add("is-changing");
-      readerContext.themeAnimationTimer = setTimeout(() => {
-        document.documentElement.classList.remove("theme-transition");
-        readerContext.readerThemeToggle.classList.remove("is-changing");
-      }, 280);
-    }
-    readerContext.readerThemeToggle.title = readerContext.readerTheme === "dark" ? "切换到白天模式" : "切换到夜间模式";
+  }
+
+  function updateThemeToggleIcon() {
+    readerContext.readerThemeToggle.innerHTML =
+      readerContext.readerTheme === "dark" ? readerContext.THEME_MOON_ICON : readerContext.THEME_SUN_ICON;
+  }
+
+  function finishThemeTransition() {
+    document.documentElement.classList.remove("theme-transition");
+    readerContext.readerThemeToggle.classList.remove("is-changing");
+  }
+
+  function startThemeToggleAnimation() {
+    readerContext.readerThemeToggle.classList.remove("is-changing");
+    void readerContext.readerThemeToggle.offsetWidth;
+    readerContext.readerThemeToggle.classList.add("is-changing");
+    readerContext.themeAnimationTimer = setTimeout(finishThemeTransition, 280);
+  }
+
+  function updateThemeToggleAccessibility() {
+    readerContext.readerThemeToggle.title =
+      readerContext.readerTheme === "dark" ? "切换到白天模式" : "切换到夜间模式";
     readerContext.readerThemeToggle.setAttribute("aria-label", readerContext.readerThemeToggle.title);
     readerContext.readerThemeToggle.setAttribute("aria-pressed", String(readerContext.readerTheme === "light"));
-    if (persist) {
-      try { localStorage.setItem("theme", readerContext.readerTheme); } catch (_) {}
-    }
+  }
+
+  /** @param {boolean} persist */
+  function persistReaderTheme(persist) {
+    if (!persist) return;
+    try { localStorage.setItem("theme", readerContext.readerTheme); } catch (_) {}
+  }
+
+  /** @param {string} theme @param {boolean} [persist] @param {boolean} [animate] */
+  function applyReaderTheme(theme, persist = true, animate = true) {
+    const anchor = readerContext.chapterScrollAnchors.capture();
+    prepareThemeTransition(animate);
+    readerContext.readerTheme = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = readerContext.readerTheme;
+    updateThemeMeta();
+    applyThemeToHtmlFrame();
+    updateThemeToggleIcon();
+    if (animate) startThemeToggleAnimation();
+    updateThemeToggleAccessibility();
+    persistReaderTheme(persist);
     readerContext.chapterScrollAnchors.restore(anchor);
+  }
+
+  function captureZoomPdfAnchor() {
+    const pdfMode = ["pdf", "pdf-pages", "image-pages"].includes(
+      readerContext.capability.mode || "unsupported"
+    );
+    const anchor = pdfMode ? readerContext.pageAtMarker() : null;
+    const bounds = anchor?.getBoundingClientRect();
+    const offset = bounds
+      ? (readerContext.viewport.getBoundingClientRect().top - bounds.top) / Math.max(1, bounds.height)
+      : 0;
+    const viewport = readerContext.viewport;
+    const atEnd = !!bounds && viewport.scrollTop > 0 &&
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2;
+    return { anchor, offset, atEnd };
+  }
+
+  /** @param {HTMLElement | null} anchor @param {number} offset @param {boolean} atEnd */
+  function restoreZoomPdfPosition(anchor, offset, atEnd) {
+    if (!anchor || !anchor.isConnected) return;
+    const viewport = readerContext.viewport;
+    if (atEnd) {
+      viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+      return;
+    }
+    const bounds = anchor.getBoundingClientRect();
+    viewport.scrollTop += bounds.top - viewport.getBoundingClientRect().top + offset * bounds.height;
+  }
+
+  function applyZoomToContent() {
+    if (readerContext.htmlFrame && readerContext.htmlFrame.contentDocument)
+      readerContext.htmlFrame.contentDocument.documentElement.style.zoom = String(readerContext.documentState.zoom);
+    if (readerContext.pdfDocument) readerContext.rerenderVisiblePdfPages();
+  }
+
+  /** @param {number} normalized @param {boolean} persist */
+  function persistReaderZoom(normalized, persist) {
+    if (!persist) return;
+    readerContext.zoomChangedByUser = true;
+    try { localStorage.setItem("reader-zoom", String(normalized)); } catch (_) {}
   }
 
   /** @param {number} percent @param {boolean} [persist] */
   function setZoom(percent, persist = true) {
     const anchor = readerContext.chapterScrollAnchors.capture();
-    const mode = readerContext.capability.mode;
-    const pdfAnchor = mode === "pdf" || mode === "pdf-pages" || mode === "image-pages"
-      ? readerContext.pageAtMarker() : null;
-    const pdfBounds = pdfAnchor?.getBoundingClientRect();
-    const pdfOffset = pdfBounds ? (readerContext.viewport.getBoundingClientRect().top - pdfBounds.top) / Math.max(1, pdfBounds.height) : 0;
-    const pdfAtEnd = !!pdfBounds && readerContext.viewport.scrollTop > 0 &&
-      readerContext.viewport.scrollHeight - readerContext.viewport.clientHeight - readerContext.viewport.scrollTop <= 2;
+    const pdf = captureZoomPdfAnchor();
     const normalized = VoiceOfMLReader.clampNumber(percent, 25, 400, 100);
     const horizontalCenter = readerContext.viewport.scrollWidth
       ? (readerContext.viewport.scrollLeft + readerContext.viewport.clientWidth / 2) / readerContext.viewport.scrollWidth
@@ -87,21 +154,10 @@ export function createReaderUi(readerContext) {
     readerContext.content.style.setProperty("--reader-zoom", String(readerContext.documentState.zoom));
     readerContext.zoomInput.value = String(normalized);
     readerContext.pdfShellWindow?.resize();
-    if (pdfAnchor?.isConnected) {
-      if (pdfAtEnd) readerContext.viewport.scrollTop = readerContext.viewport.scrollHeight - readerContext.viewport.clientHeight;
-      else {
-        const bounds = pdfAnchor.getBoundingClientRect();
-        readerContext.viewport.scrollTop += bounds.top - readerContext.viewport.getBoundingClientRect().top + pdfOffset * bounds.height;
-      }
-    }
-    if (readerContext.htmlFrame && readerContext.htmlFrame.contentDocument)
-      readerContext.htmlFrame.contentDocument.documentElement.style.zoom = String(readerContext.documentState.zoom);
-    if (readerContext.pdfDocument) readerContext.rerenderVisiblePdfPages();
+    restoreZoomPdfPosition(pdf.anchor, pdf.offset, pdf.atEnd);
+    applyZoomToContent();
     readerContext.viewport.scrollLeft = horizontalCenter * readerContext.viewport.scrollWidth - readerContext.viewport.clientWidth / 2;
-    if (persist) {
-      readerContext.zoomChangedByUser = true;
-      try { localStorage.setItem("reader-zoom", String(normalized)); } catch (_) {}
-    }
+    persistReaderZoom(normalized, persist);
     readerContext.chapterScrollAnchors.restore(anchor);
     if (persist) readerContext.scheduleSave();
   }
@@ -140,10 +196,14 @@ export function createReaderUi(readerContext) {
     }
   }
 
-  /** @param {HTMLElement} view @param {{resetScroll?: boolean}} [options] */
-  function filterPanel(view, {resetScroll = true} = {}) {
+  /** @param {HTMLElement} view @returns {string} */
+  function panelFilterQuery(view) {
     const input = /** @type {HTMLInputElement} */ (view.querySelector(".panel-search"));
-    const query = input.hidden ? "" : (input.value || "").trim().toLowerCase();
+    return input.hidden ? "" : (input.value || "").trim().toLowerCase();
+  }
+
+  /** @param {HTMLElement} view @returns {HTMLElement} */
+  function ensurePanelFilterStatus(view) {
     let status = /** @type {HTMLElement | null} */ (view.querySelector(".panel-filter-empty"));
     if (!status) {
       status = document.createElement("div");
@@ -153,25 +213,11 @@ export function createReaderUi(readerContext) {
       status.hidden = true;
       view.appendChild(status);
     }
-    const state = view.id === "toc-panel" ? readerContext.tocVirtualState : null;
-    if (state) {
-      // Filter the full logical TOC, not just the currently mounted window.
-      if (query === state.query) {
-        status.hidden = !query || state.matches.length > 0;
-        return;
-      }
-      readerContext.clearSearchHighlights(view);
-      state.query = query;
-      state.matches = [];
-      state.entries.forEach((entry, index) => {
-        if (!query || entry.label.toLowerCase().includes(query)) state.matches.push(index);
-      });
-      state.list.style.height = `${state.matches.length * readerContext.TOC_VIRTUAL_ROW_HEIGHT}px`;
-      if (resetScroll) state.panelView.scrollTop = 0;
-      state.render();
-      status.hidden = !query || state.matches.length > 0;
-      return;
-    }
+    return status;
+  }
+
+  /** @param {HTMLElement} view @param {string} query @param {HTMLElement} status */
+  function filterVisiblePanelItems(view, query, status) {
     readerContext.clearSearchHighlights(view);
     const items = /** @type {NodeListOf<HTMLElement>} */ (view.querySelectorAll(".panel-item"));
     if (!query) {
@@ -195,6 +241,73 @@ export function createReaderUi(readerContext) {
     status.hidden = count > 0 || !!view.querySelector(".panel-list > .panel-empty");
   }
 
+  /** @param {HTMLElement} view @param {{resetScroll?: boolean}} [options] */
+  function filterPanel(view, {resetScroll = true} = {}) {
+    const query = panelFilterQuery(view);
+    const status = ensurePanelFilterStatus(view);
+    const state = view.id === "toc-panel" ? readerContext.tocVirtualState : null;
+    if (state) {
+      // Filter the full logical TOC, not just the currently mounted window.
+      if (query === state.query) {
+        status.hidden = !query || state.matches.length > 0;
+        return;
+      }
+      readerContext.clearSearchHighlights(view);
+      state.query = query;
+      state.matches = [];
+      state.entries.forEach((entry, index) => {
+        if (!query || entry.label.toLowerCase().includes(query)) state.matches.push(index);
+      });
+      state.list.style.height = `${state.matches.length * readerContext.TOC_VIRTUAL_ROW_HEIGHT}px`;
+      if (resetScroll) state.panelView.scrollTop = 0;
+      state.render();
+      status.hidden = !query || state.matches.length > 0;
+      return;
+    }
+    filterVisiblePanelItems(view, query, status);
+  }
+
+  function panelToSelectOnOpen() {
+    if (readerContext.panelState.selected === "full-search") return "full-search";
+    if (readerContext.mediaElement) return "media";
+    return "toc";
+  }
+
+  /** @param {HTMLElement} panel */
+  function focusPanelControl(panel) {
+    /** @type {HTMLElement} */ (panel.querySelector('#full-search-view:not([hidden]) input') ||
+      panel.querySelector('.reader-panel-tabs button[aria-selected="true"]:not([hidden])') ||
+      panel.querySelector('#history-close')).focus({ preventScroll: true });
+  }
+
+  /** @param {HTMLElement} panel @param {boolean} focusPanel */
+  function openPanelView(panel, focusPanel) {
+    readerContext.readerPanelInteractionSerial++;
+    panel.hidden = false;
+    panel.inert = false;
+    void panel.offsetWidth;
+    panel.classList.add("is-open");
+    readerContext.selectPanel(panelToSelectOnOpen());
+    readerContext.updateTocCurrentMark();
+    readerContext.readerUiHistoryState =
+      readerContext.panelState.selected === "full-search" ? "full-search" : "panel";
+    // Only an explicit keyboard/assistive activation moves focus. Automatic
+    // directory discovery and ordinary pointer opening leave reading alone.
+    if (focusPanel) focusPanelControl(panel);
+  }
+
+  /** @param {HTMLElement} panel @param {boolean} restoreFocus @param {boolean} focusWasInside */
+  function closePanelView(panel, restoreFocus, focusWasInside) {
+    panel.classList.remove("is-open");
+    panel.inert = true;
+    readerContext.panelAnimationTimer = setTimeout(() => {
+      if (!panel.classList.contains("is-open")) panel.hidden = true;
+    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 190);
+    readerContext.readerUiHistoryState = "base";
+    if (restoreFocus || focusWasInside)
+      /** @type {HTMLElement} */ (document.querySelector("#history")).focus({ preventScroll: true });
+  }
+
   /** @param {boolean} open @param {boolean} [restoreFocus] @param {boolean} [focusPanel] */
   function setReaderPanelOpen(open, restoreFocus = false, focusPanel = false) {
     readerContext.readerRuntime.update("panel", { open });
@@ -202,29 +315,8 @@ export function createReaderUi(readerContext) {
     const focusWasInside = panel.contains(document.activeElement);
     clearTimeout(readerContext.panelAnimationTimer);
     /** @type {HTMLElement} */ (document.querySelector("#history")).setAttribute("aria-expanded", String(open));
-    if (open) {
-      readerContext.readerPanelInteractionSerial++;
-      panel.hidden = false;
-      panel.inert = false;
-      void panel.offsetWidth;
-      panel.classList.add("is-open");
-      readerContext.selectPanel(readerContext.panelState.selected === "full-search" ? "full-search" : readerContext.mediaElement ? "media" : "toc");
-      readerContext.updateTocCurrentMark();
-      readerContext.readerUiHistoryState = readerContext.panelState.selected === "full-search" ? "full-search" : "panel";
-      // Only an explicit keyboard/assistive activation moves focus. Automatic
-      // directory discovery and ordinary pointer opening leave reading alone.
-      if (focusPanel) /** @type {HTMLElement} */ (panel.querySelector('#full-search-view:not([hidden]) input') ||
-        panel.querySelector('.reader-panel-tabs button[aria-selected="true"]:not([hidden])') ||
-        panel.querySelector('#history-close')).focus({ preventScroll: true });
-      return;
-    }
-    panel.classList.remove("is-open");
-    panel.inert = true;
-    readerContext.panelAnimationTimer = setTimeout(() => {
-      if (!panel.classList.contains("is-open")) panel.hidden = true;
-    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 190);
-    readerContext.readerUiHistoryState = "base";
-    if (restoreFocus || focusWasInside) /** @type {HTMLElement} */ (document.querySelector("#history")).focus({ preventScroll: true });
+    if (open) openPanelView(panel, focusPanel);
+    else closePanelView(panel, restoreFocus, focusWasInside);
   }
 
   /** @param {HTMLElement} button @param {boolean} open */
@@ -248,12 +340,14 @@ export function createReaderUi(readerContext) {
     button.focus();
   }
 
+  /** @param {string} name @returns {string} */
+  function selectablePanelName(name) {
+    if (name === "media" && readerContext.mediaTab.hidden) return "bookmarks";
+    return name;
+  }
+
   /** @param {string} name */
-  function selectPanel(name) {
-    if (name === "media" && readerContext.mediaTab.hidden) name = "bookmarks";
-    if (readerContext.panelState.open && name !== readerContext.panelState.selected)
-      readerContext.readerPanelInteractionSerial++;
-    readerContext.updatePanelState({ selected: name });
+  function updatePanelTabList(name) {
     if (readerContext.progressTools) readerContext.progressTools.hidden = !["toc", "media"].includes(name);
     for (const button of /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll(".reader-panel-tabs button"))) {
       const selected = button.dataset.panel === name;
@@ -266,16 +360,40 @@ export function createReaderUi(readerContext) {
       button.setAttribute("aria-selected", String(selected));
       button.tabIndex = selected ? 0 : -1;
     }
+  }
+
+  /** @param {string} name */
+  function updatePanelViewVisibility(name) {
     for (const view of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(".reader-panel-view")))
       view.hidden = view.dataset.panelView !== name;
+  }
+
+  /** @param {string} name */
+  function updatePanelHistoryState(name) {
     if (name === "full-search") readerContext.readerUiHistoryState = "full-search";
     else if (readerContext.panelState.open) readerContext.readerUiHistoryState = "panel";
+  }
+
+  /** @param {string} name */
+  function renderSelectedPanel(name) {
     if (name === "bookmarks") readerContext.renderBookmarks();
     if (name === "history") readerContext.renderHistory();
     if (name === "media" && readerContext.mediaElement)
       /** @type {HTMLElement} */ (readerContext.mediaPanel.querySelector(".media-panel-time")).textContent =
         `${readerContext.formatMediaTime(readerContext.mediaElement.currentTime)} / ${readerContext.formatMediaTime(readerContext.mediaElement.duration)}`;
     readerContext.updateProgressTools();
+  }
+
+  /** @param {string} name */
+  function selectPanel(name) {
+    name = selectablePanelName(name);
+    if (readerContext.panelState.open && name !== readerContext.panelState.selected)
+      readerContext.readerPanelInteractionSerial++;
+    readerContext.updatePanelState({ selected: name });
+    updatePanelTabList(name);
+    updatePanelViewVisibility(name);
+    updatePanelHistoryState(name);
+    renderSelectedPanel(name);
   }
 
   async function renderHistory() {

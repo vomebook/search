@@ -22,6 +22,8 @@ assert.equal(choosePdfRangeChunkSize(null,large),chunk);
 assert.equal(choosePdfRangeChunkSize(encode(tree(sparse.slice(0,127))),large),chunk);
 assert.equal(choosePdfRangeChunkSize(encode(tree(sparse,159)),large),chunk);
 assert.equal(choosePdfRangeChunkSize(encode(tree([...sparse.slice(0,159),sparse[0]])),large),chunk);
+assert.equal(choosePdfRangeChunkSize(encode(tree([...sparse.slice(0,-1),Number.MAX_SAFE_INTEGER+1])),large),chunk,
+  'an unsafe page ref cannot justify adaptive chunks');
 assert.equal(choosePdfRangeChunkSize(encode(tree(sparse).replace(' 10 0 R',' INVALID 10 0 R')),large),chunk);
 const fakeStream = encode('%PDF-1.7\n1 0 obj\n<</Length 20>>\nstream\n'+tree(sparse)+'\nendstream\nendobj');
 assert.equal(choosePdfRangeChunkSize(fakeStream,large),chunk,
@@ -90,10 +92,13 @@ assert.equal(firstImageSectionEnd(null,total,chunk),0);
 for (const [problem, prefix] of [
   ['no PDF header', image.replace('%PDF-1.7', 'not a PDF')],
   ['linearized document uses its separate hint', image.replace('%PDF-1.7','%PDF-1.7\n0 0 obj\n<</Linearized 1>>\nendobj')],
+  ['incomplete image dictionary', image.replace('600000>>\nstream','600000\nstream')],
   ['empty image stream', image.replace('/Length 600000','/Length 0')],
   ['image still fits within the initial chunk', image.replace('/Length 600000','/Length 128')],
   ['image exceeds the bounded read-ahead', image.replace('/Length 600000',`/Length ${chunk*4}`)],
+  ['no preceding Page', image.replace('/Type/Page','/Type/Pages')],
   ['missing resource dictionary', image.replace('/Resources 4 0 R','/Resources 8 0 R')],
+  ['no XObject resource', image.replace('/XObject','/Other')],
   ['duplicate resource dictionary', image.replace('1 0 obj', '4 0 obj\n<</XObject<</Im2 2 0 R>>>>\nendobj\n1 0 obj')],
 ]) {
   assert.equal(firstImageSectionEnd(encode(prefix),total,chunk),0,problem);
@@ -109,6 +114,11 @@ const longPrefix = '%PDF-1.7\n%binary-comment\n1 0 obj<</Title (escaped \\) >> c
 assert.ok(encode(longPrefix).length > 16384);
 assert.equal(choosePdfRangeChunkSize(encode(longPrefix),large),PDF_LARGE_FLAT_CHUNK_BYTES);
 assert.equal(isFirstPageCandidate(encode(longPrefix),large,PDF_LARGE_FLAT_CHUNK_BYTES),true);
+// The title and stream precede the tree, so another 61 objects put it 64th.
+const padObjects = count => Array.from({length:count},(_,i)=>`${i+50} 0 obj<<>>\nendobj\n`).join('');
+const positionTree = count => encode(longPrefix.replace('1 0 obj',padObjects(count)+'1 0 obj'));
+assert.equal(choosePdfRangeChunkSize(positionTree(61),large),PDF_LARGE_FLAT_CHUNK_BYTES);
+assert.equal(choosePdfRangeChunkSize(positionTree(62),large),chunk,'the 65th object cannot supply a flat-tree hint');
 assert.equal(choosePdfRangeChunkSize(encode(longPrefix.slice(0,16384)),large),chunk);
 assert.equal(choosePdfRangeChunkSize(encode(longPrefix.replace('42552 0 R','10002 0 R')),large),chunk);
 assert.equal(choosePdfRangeChunkSize(encode(longPrefix.replace('10019 0 R','1 0 R')),large),chunk);

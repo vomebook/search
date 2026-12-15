@@ -18,6 +18,11 @@
     return { mode: parts.length === 0 ? "global" : "repo", repo: parts[0] || null, params };
   }
 
+  /** @param {URLSearchParams} sp @param {boolean} enabled @param {string} key @param {string} value */
+  function setParam(sp, enabled, key, value) {
+    if (enabled) sp.set(key, value);
+  }
+
   /** @param {VoiceOfMLRouteState} state @param {(value: number) => string | null} formatSize @param {VoiceOfMLRouteOptions} [options] */
   function buildParams(state, formatSize, { includeQuery = true, displaySizes = false } = {}) {
     const sp = new URLSearchParams();
@@ -27,14 +32,14 @@
     const sizeValue = displaySizes ? formatSize : String;
     if (state.filterMinSize !== null) sp.set("min_size", String(sizeValue(state.filterMinSize)));
     if (state.filterMaxSize !== null) sp.set("max_size", String(sizeValue(state.filterMaxSize)));
-    if (!state.searchFolders) sp.set("search_folders", "false");
-    if (!state.exact) sp.set("exact", "0");
-    if (!state.useLocalMode) sp.set("local", "0");
-    if (!state.recordHistory) sp.set("history", "0");
-    if (!state.useMirrorLinks) sp.set("mirror", "0");
-    if (!state.leftSidebarOpen) sp.set("sidebar", "0");
-    if (state.rightSidebarOpen) sp.set("filters", "1");
-    if (state.wide) sp.set("wide", "1");
+    setParam(sp, !state.searchFolders, "search_folders", "false");
+    setParam(sp, !state.exact, "exact", "0");
+    setParam(sp, !state.useLocalMode, "local", "0");
+    setParam(sp, !state.recordHistory, "history", "0");
+    setParam(sp, !state.useMirrorLinks, "mirror", "0");
+    setParam(sp, !state.leftSidebarOpen, "sidebar", "0");
+    setParam(sp, state.rightSidebarOpen, "filters", "1");
+    setParam(sp, state.wide, "wide", "1");
     return sp;
   }
 
