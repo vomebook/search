@@ -878,8 +878,8 @@ for (const [site, workerSource, prefix] of [
       url('vendor/zip.715a4067bb71.js'), url('vendor/LICENSE_zipjs.1b7ebc8d7889.txt'),
       url('vendor/ruffle.26036a945670.js')];
     const historical = url('reader/older.222222222222.mjs');
-    const current = ['vendor/ruffle/release-dc9e7407549a/ruffle.js',
-      'vendor/ruffle/release-dc9e7407549a/172de42e6619eac8f371.wasm',
+    const current = ['vendor/ruffle/release-33e36db218a6/ruffle.js',
+      'vendor/ruffle/release-33e36db218a6/ruffle_web_bg.QDRSAAAZ.wasm',
       'vendor/djvu-rs-reader/release-a03526f445b4-a99c0e299e95/simd128/djvu_rs_bg.wasm'].map(url);
     const entries = urls => new Map(urls.map(href => [href, response('cached:' + href)]));
     const previousSource = workerSource.replace('"development"', '"reader-old"');

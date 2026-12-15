@@ -723,10 +723,10 @@ test("reader uses original files and lazy PDF canvas rendering", async () => {
   assert.match(vendorScript, /pdfGroups = new Set\(\["cmaps", "standard_fonts", "wasm"\]\)/);
   assert.match(vendorScript, /7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa/);
   assert.match(vendorScript, /3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440/);
-  assert.match(vendorScript, /marked@18\.2\.1\/lib\/marked\.umd\.js/);
-  assert.match(vendorScript, /bb95d4c15f1289f78486eaacebf3bb18688475ed58a040ef762ed49337090542/);
-  assert.match(vendorScript, /dompurify@3\.4\.18/);
-  assert.match(vendorScript, /8053ee2a6a09f9d50f7fcd6fb7f07072f52c7f3fa9aa12147cab4feaf65ee970/);
+  assert.match(vendorScript, /marked@18\.4\.2\/lib\/marked\.umd\.js/);
+  assert.match(vendorScript, /ea991c98719f156fce04f95081916679f274f1e5c54ae37f33df69daf162b70e/);
+  assert.match(vendorScript, /dompurify@3\.5\.1/);
+  assert.match(vendorScript, /a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64/);
   assert.doesNotMatch(vendorScript, /@zip\.js\/zip\.js|LICENSE_zipjs\.txt/);
   assert.doesNotMatch(vendorScript, /writeFileSync\(join\(output, target\)\)/);
   for (const path of ["pdf.min.mjs", "pdf.worker.min.mjs", "marked.min.js", "purify.min.js"]) assert.ok(!sw.includes("static/vendor/" + path));
@@ -846,8 +846,8 @@ test("deployment workflow builds and uploads minified static artifacts", () => {
   assert.match(prepare, /fetch_reader_assets\.mjs" _site\/data\/reader_assets\.json\.gz "\$\{reader_args\[@\]\}"\s+SEARCH_TEST_DATA_DIR=_site\/data node tests\/search\/data\/test_data_integrity\.js\s+SEARCH_TEST_DATA_DIR=_site\/data node tests\/search\/data\/test_corpus_oracle\.js/);
   assert.ok(prepare.indexOf("node tests/search/data/test_corpus_oracle.js") < prepare.indexOf("uses: actions/upload-pages-artifact"));
   assert.match(sourceGates, /^node tests\/reader\/pdf-v3\/test_dataset_primary_policy\.mjs$/m);
-  assert.match(workflow, /node-version: '26\.13\.1'/);
-  assert.match(prepare, /uses: actions\/setup-python@v7\s*\n\s*with:\s*\n\s*python-version: '3\.15\.2'/);
+  assert.match(workflow, /node-version: '26\.15\.0'/);
+  assert.match(prepare, /uses: actions\/setup-python@v7\s*\n\s*with:\s*\n\s*python-version: '3\.15\.3'/);
   assert.ok(prepare.indexOf("uses: actions/setup-python@v7") < prepare.indexOf("python3 scripts/build/seo.py"));
   assert.match(workflow, /name: Validate source JavaScript syntax[\s\S]*node --check static\/reader\/pdf\/reader-pdf-text\.js/);
   assert.ok(prepare.includes("working-directory: ${{ steps.intent.outputs.reader == 'true' && '.pages-code' || '.' }}"));
@@ -941,8 +941,8 @@ test("full release gates run on the exact candidate; Reader can skip only after 
     ["Install Playwright Chromium system libraries", 15], ["Install Playwright Chromium browser", 15],
     ["Check content-addressed PDF opening", 30],
   ]) assert.ok(prepare.includes(`- name: ${name}\n        if: steps.intent.outputs.reader == 'false'\n        timeout-minutes: ${timeout}`), name);
-  assert.match(prepare, /key: \$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.pdf-distro\.outputs\.version \}\}-playwright-1\.65\.2-chromium/);
-  assert.match(prepare, /python3 -m pip install playwright==1\.65\.2 pypdf==7\.1\.1/);
+  assert.match(prepare, /key: \$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.pdf-distro\.outputs\.version \}\}-playwright-1\.66\.0-chromium/);
+  assert.match(prepare, /python3 -m pip install playwright==1\.66\.0 pypdf==7\.4\.0/);
   assert.match(prepare, /python3 -m playwright install-deps chromium/);
   assert.match(prepare, /python3 -m playwright install chromium/);
   const pdfChecks = [

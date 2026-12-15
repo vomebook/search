@@ -12,7 +12,7 @@ assert.ok(!Object.values(resources.vendors).some(vendor => vendor.file === files
 assert.doesNotMatch(fs.readFileSync(new URL('../../../static/reader.html', import.meta.url), 'utf8'), /https:\/\/unpkg\.com\b/);
 for (const base of ['/static/', '/search/static/', './']) {
   const assets = resources.ruffleAssets(base);
-  assert.deepEqual(assets, files.slice(0, 5).map(file => `${base}${resources.ruffleArchive.directory}/${file}`));
+  assert.deepEqual(assets, files.slice(0, 3).map(file => `${base}${resources.ruffleArchive.directory}/${file}`));
   assert.equal(new URL(assets[1], 'https://example.test/reader.html').pathname,
     new URL(files[1], new URL(assets[0], 'https://example.test/reader.html')).pathname);
 }

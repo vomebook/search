@@ -4,7 +4,7 @@ const assert = require('assert');
 
 (async () => {
   const origin = 'https://example.test';
-  const current = '/search/static/vendor/ruffle/release-dc9e7407549a/ruffle.js';
+  const current = '/search/static/vendor/ruffle/release-33e36db218a6/ruffle.js';
   const old = '/search/static/vendor/ruffle/release-aaaaaaaaaaaa/172de42e6619eac8f371.wasm';
   const stores = new Map();
   const key = request => new URL(request.url || request, origin).href;

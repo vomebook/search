@@ -19,14 +19,14 @@
       sha256: "43710009ea26bfbcb615524946e46e3aaf8ad927514f5e465e8ff6d18044ffe9"
     },
     marked: {
-      url: "https://cdn.jsdelivr.net/npm/marked@18.2.1/lib/marked.umd.js",
+      url: "https://cdn.jsdelivr.net/npm/marked@18.4.2/lib/marked.umd.js",
       file: "marked.min.js",
-      sha256: "bb95d4c15f1289f78486eaacebf3bb18688475ed58a040ef762ed49337090542"
+      sha256: "ea991c98719f156fce04f95081916679f274f1e5c54ae37f33df69daf162b70e"
     },
     purify: {
-      url: "https://cdn.jsdelivr.net/npm/dompurify@3.4.18/dist/purify.min.js",
+      url: "https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js",
       file: "purify.min.js",
-      sha256: "8053ee2a6a09f9d50f7fcd6fb7f07072f52c7f3fa9aa12147cab4feaf65ee970"
+      sha256: "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64"
     }
   };
   for (const vendor of Object.values(vendors)) {
@@ -39,20 +39,19 @@
       vendor.file.slice(dot);
     Object.freeze(vendor);
   }
-  // Keep the upstream filenames together: Ruffle's webpack loader resolves its
-  // core chunks and WASM relative to ruffle.js, not relative to the page.
+  // Keep the upstream filenames together: Ruffle resolves its WASM binaries
+  // relative to ruffle.js, not relative to the page.
   const ruffleArchive = Object.freeze({
-    url: "https://registry.npmjs.org/@ruffle-rs/ruffle/-/ruffle-0.7.1.tgz",
-    sha256: "dc9e7407549a91accc41a14932b0b9d9a9d51a3742ce6f020888c8a76682b157",
-    directory: "vendor/ruffle/release-dc9e7407549a",
+    url: "https://registry.npmjs.org/@ruffle-rs/ruffle/-/ruffle-0.8.0.tgz",
+    sha256: "33e36db218a69723bf9263ccaddcabf2a8cf59d4634e28fa89a60d6969357363",
+    directory: "vendor/ruffle/release-33e36db218a6",
     files: Object.freeze([
-      "ruffle.js", "core.ruffle.16d61072ac7fdc4d5013.js",
-      "core.ruffle.994eeef0a471a88cd0e3.js", "172de42e6619eac8f371.wasm",
-      "878d548199cddef07035.wasm", "LICENSE_APACHE", "LICENSE_MIT"
+      "ruffle.js", "ruffle_web_bg.QDRSAAAZ.wasm",
+      "ruffle_web-wasm_mvp_bg.UMWKJ7EM.wasm", "LICENSE_APACHE", "LICENSE_MIT"
     ])
   });
   /** @param {string} base */
-  const ruffleAssets = (base) => ruffleArchive.files.slice(0, 5).map(file => base + ruffleArchive.directory + "/" + file);
+  const ruffleAssets = (base) => ruffleArchive.files.slice(0, 3).map(file => base + ruffleArchive.directory + "/" + file);
   const pdfArchive = Object.freeze({
     url: "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz",
     sha256: "7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa"
