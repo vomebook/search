@@ -778,9 +778,10 @@ export function createReaderHtmlFormat(readerContext) {
 
   /** @param {DocumentFragment} root */
   function markLegacyLayoutTables(root) {
-    const shell = 'table[border="0"]:not([role]:not([role="presentation"],[role="none"]))' +
+    const layout = 'table:not([role]:not([role="presentation"],[role="none"]))' +
       ':not([data-reader-legacy-article], [data-reader-legacy-article] *)' +
       ':not(:has(> caption, > thead, > tfoot, > tbody > tr > :is(th,td[headers],td[scope])))';
+    const shell = `${layout}[border="0"]`;
     // A single-cell frame can hold an entire article and its independent data tables.
     const article = `${shell}[width]:has(> tbody:only-child > tr:only-child > td:only-child p)`;
     root.querySelectorAll(article).forEach(table => table.setAttribute("data-reader-layout-table", "single"));
@@ -796,6 +797,44 @@ export function createReaderHtmlFormat(readerContext) {
       if (!row.matches(':has(> td:nth-child(3)):not(:has(> td:not([width$="%"])))')) continue;
       table.setAttribute("data-reader-layout-table", "columns");
     }
+
+    // Older pages often wrap an article or whole site in fixed-width,
+    // multi-row layout shells. Mark those shells without flattening semantic
+    // or data tables, which keep their own horizontal scroll regions.
+    const fresh = `${layout}:not([data-reader-layout-table])`;
+    const fixed = `${fresh}:is([width]:not([width$="%"]),` +
+      ' [style*="width" i]:not([style*="min-width" i]):not([style*="max-width" i]))';
+    const nested = `${fixed}:has(> tbody > tr > td table)`;
+    root.querySelectorAll(nested).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
+    const stacked = `${fixed}:has(> tbody > tr:nth-child(2)):not(:has(> tbody > tr > td:nth-child(2)))`;
+    root.querySelectorAll(stacked).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
+    const colspan = `${fixed}:has(> tbody > tr > td[colspan])` +
+      ':has(p, h1, h2, h3, h4, h5, h6, article, section, blockquote, ul, ol, pre)';
+    root.querySelectorAll(colspan).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
+    const fixedColumns = `${fresh}:is([border="0"], :not([border]))` +
+      ':is([width]:not([width$="%"]), [style*="width" i]:not([style*="min-width" i]):not([style*="max-width" i]))' +
+      ':has(> tbody:only-child > tr:only-child > td:nth-child(2))' +
+      ':not(:has(> tbody:only-child > tr:only-child > td:nth-child(9)))';
+    root.querySelectorAll(fixedColumns).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "columns"));
+    const frame = `${fixed}[border="0"]:has(> tbody:only-child > tr:only-child > td:only-child)`;
+    root.querySelectorAll(frame).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
+    const borderedFrame = `${fresh}[width][border]:not([width$="%"]):not([border="0"])` +
+      ':has(> tbody:only-child > tr:only-child > td:only-child)';
+    root.querySelectorAll(borderedFrame).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
+    const emptyFrame = `${fresh}[width]:not([width$="%"]):has(> tbody:only-child > tr:only-child > td:only-child)` +
+      ':not(:has(p, a, img, table, br, ul, ol, pre, blockquote, div, h1, h2, h3, h4, h5, h6))';
+    root.querySelectorAll(emptyFrame).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
+    const mixed = `${fixed}:is([border="0"], :not([border])):has(> tbody > tr > td)` +
+      ':not(:has(> tbody:only-child > tr:only-child > td:only-child))';
+    root.querySelectorAll(mixed).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
   }
 
   const legacyArticleCell = "table.center_tdbgall > tbody > tr > td.main_tdbgall > table.tdbg_top_left_right > tbody > tr > td.main_tdbg_760";
