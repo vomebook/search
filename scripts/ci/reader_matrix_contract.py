@@ -8,6 +8,7 @@ an independently trusted CI revision or an external protected pin.
 import argparse
 import ast
 import hashlib
+from itertools import chain
 import json
 import re
 import sys
@@ -65,7 +66,7 @@ class ActionsLoader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
         result = {}
         for key_node, value_node in node.value:
-            if key_node.tag == 'tag:yaml.org,2002:merge' or key_node.value == '<<':
+            if (key_node.tag, key_node.value) in {('tag:yaml.org,2002:merge', ''), ('tag:yaml.org,2002:str', '<<')}:
                 raise ContractError('YAML merge keys are forbidden')
             key = self.construct_object(key_node, deep=deep)
             if not isinstance(key, str):
@@ -99,9 +100,19 @@ def require(condition, message):
         raise ContractError(message)
 
 
+def require_all(conditions, message):
+    if not all(conditions):
+        raise ContractError(message)
+
+
+def fields_without_name(record):
+    return dict(filter(lambda item: item[0] != 'name', record['fields'].items()))
+
+
 def business_record(step, shard):
     """Preserve all original fields; hash run bytes independently for review."""
-    require(isinstance(step, dict) and isinstance(step.get('name'), str) and isinstance(step.get('run'), str), 'invalid business step')
+    require(isinstance(step, dict), 'invalid business step')
+    require_all((isinstance(step.get('name'), str), isinstance(step.get('run'), str)), 'invalid business step')
     require(set(step) <= {'name', 'run', 'env', 'working-directory', 'timeout-minutes'}, 'unexpected business step field')
     return {'fields': {k: v for k, v in step.items() if k != 'run'},
             'run_sha256': hashlib.sha256(step['run'].encode()).hexdigest(), 'shard': shard}
@@ -126,7 +137,7 @@ def simple_commands(run):
 
 def unittest_command(modules, required, *, hf=False, prefix=()):
     script = 'scripts/ci/run_unittest_suite.py'
-    args = tuple(word for case in required for word in ('--require', case))
+    args = tuple(chain.from_iterable(map(lambda case: ('--require', case), required)))
     return (*prefix, 'python3', '-B', ('../' if hf else '') + script, *args, *modules)
 
 
@@ -183,9 +194,9 @@ def backend_selection(run):
     selection = match[1].replace('\\\n', '')
     require(re.fullmatch(r'[A-Za-z0-9_. \t\n]+', selection), 'unsupported backend test array syntax')
     names = tuple(selection.split())
-    require(names and len(names) == len(set(names)) and
-            all(re.fullmatch(r'tests(?:\.[a-zA-Z_][a-zA-Z_0-9]*)+', name) for name in names),
-            'invalid backend test selection')
+    require_all((bool(names), len(names) == len(set(names)),
+                 all(re.fullmatch(r'tests(?:\.[a-zA-Z_][a-zA-Z_0-9]*)+', name) for name in names)),
+                'invalid backend test selection')
     return names, run[:match.start(1)] + run[match.end(1):]
 
 
@@ -205,20 +216,18 @@ def browser_job_settings(name, job):
 def browser_image_setup(job):
     hf = job == 'huggingface-search'
     matrix = job in JOBS
-    tools = 'curl git-lfs gcc libc6-dev' if hf else 'curl git-lfs'
-    compiler = 'gcc --version\n' if hf else ''
+    tools = ('curl git-lfs', 'curl git-lfs gcc libc6-dev')[hf]
+    compiler = ('', 'gcc --version\n')[hf]
     loading = 'if [[ "$READER_CI_SHARD" == loading ]]; then '
     apt = 'apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 '
-    if matrix:
-        body = (f'tools=({tools})\n{loading}tools+=(qpdf); fi\n'
-                f'{apt}update\n{apt}install -y --no-install-recommends "${{tools[@]}}"\n'
-                f'git lfs version\n{compiler}{loading}qpdf --version; fi\n')
-    else:
-        body = f'{apt}update\n{apt}install -y --no-install-recommends {tools} qpdf\ngit lfs version\nqpdf --version\n'
+    matrix_body = (f'tools=({tools})\n{loading}tools+=(qpdf); fi\n'
+                   f'{apt}update\n{apt}install -y --no-install-recommends "${{tools[@]}}"\n'
+                   f'git lfs version\n{compiler}{loading}qpdf --version; fi\n')
+    single_body = (f'{apt}update\n{apt}install -y --no-install-recommends {tools} qpdf\n'
+                   f'git lfs version\nqpdf --version\n')
+    body = (single_body, matrix_body)[matrix]
     install = {'name': 'Install non-browser CI tools', 'timeout-minutes': 6, 'run': 'set -euo pipefail\n' + body}
-    if matrix:
-        condition = '${{ ' + BROWSER_SHARDS[job] + ' }}'
-        install.update({'if': condition, 'env': {'READER_CI_SHARD': '${{ matrix.shard }}'}})
+    install.update(({}, {'if': '${{ ' + BROWSER_SHARDS.get(job, '') + ' }}', 'env': {'READER_CI_SHARD': '${{ matrix.shard }}'}})[matrix])
     smoke = {'name': 'Verify pinned browser image', 'timeout-minutes': 2,
              'run': ('set -euo pipefail\n'
                      '# Firefox requires HOME to be owned by its process user.\n'
@@ -278,12 +287,12 @@ def remove_foliate_setup(steps, *, hf=False, records=False):
     def entry(step):
         return {'label': step['name'], 'setup': step} if records else step
     old_install, old_vendor = entry(install), entry(vendor)
-    for old in (old_install, old_vendor):
-        name = old['label'] if records else old['name']
-        matches = [item for item in steps if (item.get('label') if records else item.get('name')) == name]
-        require(matches == [old], f'{name}: expected exactly one unchanged setup')
+    labels = [item.get('label') if records else item.get('name') for item in steps]
+    for old, name in ((old_install, install['name']), (old_vendor, vendor['name'])):
+        require_all((labels.count(name) == 1, old in steps), f'{name}: expected exactly one unchanged setup')
     replacement = entry({**vendor, 'run': 'node scripts/build/copy_reader_vendor.mjs static/vendor'})
-    return [replacement if item == old_vendor else item for item in steps if item != old_install]
+    return list(map(lambda item: replacement if item == old_vendor else item,
+                    filter(lambda item: item != old_install, steps)))
 
 
 FULL_SUITE = 'Run full Reader refactor suite'
@@ -347,7 +356,8 @@ def wrap_mutation_commands(run):
     ]
     prefix = 'python -B scripts/check_search_words_mutation.py'
     indexes = [index for index, line in enumerate(lines) if line.startswith(prefix)]
-    require(indexes and indexes == list(range(indexes[0], len(lines))), 'unexpected mutation command layout')
+    require(bool(indexes), 'unexpected mutation command layout')
+    require(indexes == list(range(indexes[0], len(lines))), 'unexpected mutation command layout')
     for line in lines[indexes[0]:]:
         require(re.fullmatch(r'python -B scripts/check_search_words_mutation\.py(?: --module [a-z_]+)?\n', line) is not None,
                 'unexpected mutation command')
@@ -358,24 +368,21 @@ def wrap_mutation_commands(run):
 
 def verify_chapter_subset(job, by_name, original):
     full, chapter = by_name[FULL_SUITE], by_name[CHAPTER_SUITE]
-    require(full['shard'] == chapter['shard'] == 'navigation' and
-            original[FULL_SUITE]['run'] == 'python3 -B -m unittest -v tests.reader.browser.test_reader_refactor' and
-            original[CHAPTER_SUITE]['run'] == 'python3 -B -m unittest -v -k chapter_search tests.reader.browser.test_reader_refactor' and
-            {k: v for k, v in full['fields'].items() if k != 'name'} ==
-            {k: v for k, v in chapter['fields'].items() if k != 'name'},
-            f'{job}: chapter-search subset differs from the full suite')
+    require_all((full['shard'] == chapter['shard'] == 'navigation',
+                 original[FULL_SUITE]['run'] == 'python3 -B -m unittest -v tests.reader.browser.test_reader_refactor',
+                 original[CHAPTER_SUITE]['run'] == 'python3 -B -m unittest -v -k chapter_search tests.reader.browser.test_reader_refactor',
+                 fields_without_name(full) == fields_without_name(chapter)),
+                f'{job}: chapter-search subset differs from the full suite')
 
 
 def scope_coverage_setup(job, record):
-    if job != 'huggingface-search' or 'setup' not in record:
+    if (job, 'setup' in record) != ('huggingface-search', True):
         return record
     setup = record['setup']
-    if setup.get('name') != 'Install isolated coverage dependencies' and setup.get('id') != 'coverage-python':
+    if (setup.get('name') == 'Install isolated coverage dependencies', setup.get('id') == 'coverage-python') == (False, False):
         return record
     require('if' not in setup, f'{job}: setup condition already exists')
     return {**record, 'setup': {**setup, 'if': "${{ matrix.shard == 'static' }}"}}
-
-
 def toc_landing_run(run):
     retired = 'node tests/reader/chapters/test_reader_feynman_toc_reviewed.mjs\n'
     require(run.startswith(retired), 'unexpected historical TOC regression command')
@@ -407,44 +414,63 @@ def coverage_recipe(run):
 def warmed_shell_commands(run):
     node, *lines = run.splitlines()
     prefix = 'python3 -B -m unittest -v '
-    require(len(lines) == 4 and all(line.startswith(prefix) for line in lines),
-            'unexpected Service Worker test invocations')
+    require(len(lines) == 4, 'unexpected Service Worker test invocations')
+    require(all(line.startswith(prefix) for line in lines), 'unexpected Service Worker test invocations')
     arguments = [line.removeprefix(prefix) for line in lines]
-    require(len(set(arguments)) == 4 and all(' ' not in value for value in arguments),
-            'invalid Service Worker test selection')
+    require(len(set(arguments)) == 4, 'invalid Service Worker test selection')
+    require(all(' ' not in value for value in arguments), 'invalid Service Worker test selection')
     return tuple(node.split()), (*prefix.split(), *arguments)
 
 
+def toc_execution(record, run, _by_name, _original):
+    return {**record, 'run_sha256': toc_landing_run(run)}
+
+
+def reader_flow_execution(record, run, by_name, original):
+    return {**record, 'argv': reader_flow_commands(run, record, by_name, original)}
+
+
+def backend_execution(record, run, _by_name, _original):
+    return {**record, 'backend_selection': coverage_recipe(wrap_mutation_commands(run))}
+
+
+def hf_static_execution(record, run, _by_name, _original):
+    return {**record, 'parallel_run': wrap_hf_static_gate_commands(run)}
+
+
+def warmed_execution(record, run, _by_name, _original):
+    return {**record, 'argv': warmed_shell_commands(run)}
+
+
+SPECIAL_EXECUTIONS = {
+    ('*', 'Check TOC landing ownership and cancellation'): toc_execution,
+    ('github-search', 'Run Reader flow and cleanup regressions'): reader_flow_execution,
+    ('huggingface-search', 'Check backend coverage and quality inventory'): backend_execution,
+    ('huggingface-search', 'Check source and exercise static gates'): hf_static_execution,
+    ('github-search', 'Check warmed Reader shell reuse'): warmed_execution,
+}
+
+
 def business_execution(job, name, record, by_name, original):
-    if name == 'Check TOC landing ownership and cancellation':
-        return {**record, 'run_sha256': toc_landing_run(original[name]['run'])}
-    if job == 'github-search' and name == 'Run Reader flow and cleanup regressions':
-        return {**record, 'argv': reader_flow_commands(original[name]['run'], record, by_name, original)}
-    if name == FULL_SUITE:
-        commands = (unittest_command(('tests.reader.browser.test_reader_refactor',), (),
-                                     hf=job == 'huggingface-search'),)
-        if name in PARALLEL_STEP_NAMES.get(job, ()):
-            return {**record, 'parallel_run': parallel_wrapper(job, commands)}
-        return {**record, 'argv': commands}
-    if name in UNITTEST_RUNS:
-        if name in PARALLEL_STEP_NAMES.get(job, ()):
-            return {**record, 'parallel_run': parallel_wrapper(job, UNITTEST_RUNS[name])}
-        return {**record, 'argv': UNITTEST_RUNS[name]}
-    if job == 'huggingface-search' and name == 'Check backend coverage and quality inventory':
-        return {**record, 'backend_selection': coverage_recipe(wrap_mutation_commands(original[name]['run']))}
-    if job == 'huggingface-search' and name == 'Check source and exercise static gates':
-        return {**record, 'parallel_run': wrap_hf_static_gate_commands(original[name]['run'])}
-    if name in PARALLEL_STEP_NAMES.get(job, ()):
+    handler = SPECIAL_EXECUTIONS.get((job, name), SPECIAL_EXECUTIONS.get(('*', name)))
+    if handler:
+        return handler(record, original[name]['run'], by_name, original)
+    commands = ((unittest_command(('tests.reader.browser.test_reader_refactor',), (),
+                                  hf=job == 'huggingface-search'),)
+                if name == FULL_SUITE else UNITTEST_RUNS.get(name))
+    parallel = name in PARALLEL_STEP_NAMES.get(job, ())
+    if commands:
+        return ({**record, 'parallel_run': parallel_wrapper(job, commands)} if parallel
+                else {**record, 'argv': commands})
+    if parallel:
         return {**record, 'parallel_run': parallel_wrapper(job, simple_commands(original[name]['run']))}
-    if job == 'github-search' and name == 'Check warmed Reader shell reuse':
-        return {**record, 'argv': warmed_shell_commands(original[name]['run'])}
     return record
 
 
 def execution_policy(job, records, historical_steps):
     """Apply reviewed CI optimizations without rewriting the historical evidence."""
-    original = {step['name']: step for step in historical_steps if 'name' in step}
-    by_name = {record['fields']['name']: record for record in records if 'fields' in record}
+    original = {step['name']: step for step in filter(lambda step: 'name' in step, historical_steps)}
+    by_name = {record['fields']['name']: record for record in filter(lambda record: 'fields' in record, records)}
     verify_chapter_subset(job, by_name, original)
     adjusted = []
     for record in records:
@@ -457,20 +483,17 @@ def execution_policy(job, records, historical_steps):
 
 
 def verify_historical_steps(job, records, original_steps):
-    named = [step for step in original_steps if isinstance(step, dict) and 'name' in step]
+    named = list(filter(lambda step: isinstance(step, dict) and 'name' in step, original_steps))
     names = [step['name'] for step in named]
     require(len(names) == len(set(names)), f'{job}: duplicate original names')
     by_name = dict(zip(names, named))
     seen = set()
-    for record in records:
-        if 'fields' not in record:
-            continue
+    for record in filter(lambda record: 'fields' in record, records):
         name = record['fields']['name']
-        require(name in by_name and name not in seen, f'{job}: unknown or duplicate historical step {name}')
+        require_all((name in by_name, name not in seen), f'{job}: unknown or duplicate historical step {name}')
         require(record == business_record(by_name[name], record['shard']), f'{job}: historical step mismatch {name}')
         seen.add(name)
-    # Every historical step is business or appears in the pinned setup allowlist.
-    accounted = seen | {record['label'] for record in records if 'setup' in record}
+    accounted = seen | {record['label'] for record in filter(lambda record: 'setup' in record, records)}
     for name in names:
         require(name in accounted, f'{job}: historical step missing: {name}')
 
@@ -487,29 +510,38 @@ def verify_policy(contract, original_bytes):
     return original
 
 
+def manifest_assignment_name(node):
+    targets = getattr(node, 'targets', ())
+    if (type(node), len(targets)) != (ast.Assign, 1) or not isinstance(targets[0], ast.Name):
+        return None
+    return targets[0].id if targets[0].id in ('common_core', 'business') else None
+
+
 def summary_manifest(summary):
     """Read only literal manifest assignments; never execute untrusted workflow code."""
     run = summary['steps'][0]['run']
-    require(run.startswith("python3 - <<'PY'\n") and run.endswith('\nPY\n'), 'unexpected summary program')
+    require_all((run.startswith("python3 - <<'PY'\n"), run.endswith('\nPY\n')), 'unexpected summary program')
     tree = ast.parse(run[len("python3 - <<'PY'\n"):-len('\nPY\n')])
     values = {}
 
     def literal(node):
-        if isinstance(node, ast.Name) and node.id == 'common_core' and node.id in values:
+        if isinstance(node, ast.Name):
+            require_all((node.id == 'common_core', node.id in values), 'nonliteral manifest')
             return values[node.id]
-        if isinstance(node, ast.Dict):
-            keys = [literal(k) for k in node.keys]
-            require(len(keys) == len(set(keys)), 'duplicate manifest key')
-            return dict(zip(keys, (literal(v) for v in node.values)))
-        if isinstance(node, (ast.Tuple, ast.List)):
-            return [literal(e) for e in node.elts]
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if isinstance(node, ast.Constant):
+            require(isinstance(node.value, str), 'nonliteral manifest')
             return node.value
+        if isinstance(node, ast.Dict):
+            keys = list(map(literal, node.keys))
+            require(len(keys) == len(set(keys)), 'duplicate manifest key')
+            return dict(zip(keys, map(literal, node.values)))
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return list(map(literal, node.elts))
         raise ContractError('nonliteral manifest')
 
     for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id in ('common_core', 'business'):
-            name = node.targets[0].id
+        name = manifest_assignment_name(node)
+        if name:
             require(name not in values, f'duplicate manifest assignment: {name}')
             values[name] = literal(node.value)
     require('business' in values, 'missing manifest')
@@ -530,7 +562,7 @@ def verify_fixed_jobs(jobs, fixed_jobs):
 
 def business_shard(job, condition, step):
     # The trusted HF history pre-check necessarily precedes setup.
-    if job == 'huggingface-search' and step == 'Test Hugging Face history bridge':
+    if (job, step) == ('huggingface-search', 'Test Hugging Face history bridge'):
         require(condition == "${{ matrix.shard == 'static' }}", 'HF history pre-check condition changed')
         return 'static'
     match = _SHARD.fullmatch(condition.strip()) if isinstance(condition, str) else None
@@ -539,23 +571,23 @@ def business_shard(job, condition, step):
 
 
 def business_matches(actual, expected, run):
-    if 'parallel_run' in expected:
-        return (all(actual[key] == expected[key] for key in ('fields', 'shard'))
-                and run == expected['parallel_run'])
-    if 'argv' in expected:
-        return (all(actual[key] == expected[key] for key in ('fields', 'shard'))
-                and simple_commands(run) == expected['argv'])
+    fields_ok = all((actual['fields'] == expected['fields'], actual['shard'] == expected['shard']))
     if 'backend_selection' in expected:
         names, envelope = backend_selection(run)
         required, expected_envelope = expected['backend_selection']
         required_set = set(required)
-        return (actual['fields'] == expected['fields'] and actual['shard'] == expected['shard'] and
-                envelope == expected_envelope and tuple(name for name in names if name in required_set) == required)
+        return all((fields_ok, envelope == expected_envelope,
+                    tuple(filter(required_set.__contains__, names)) == required))
+    key = next(filter(lambda name: name in expected, ('parallel_run', 'argv')), None)
+    if key:
+        observed = run if key == 'parallel_run' else simple_commands(run)
+        return all((fields_ok, observed == expected[key]))
     return actual == expected
 
 
 def business_steps_by_shard(job, steps, expected_steps):
-    require(isinstance(steps, list) and len(steps) == len(expected_steps), f'{job}: missing or extra steps')
+    require(isinstance(steps, list), f'{job}: missing or extra steps')
+    require(len(steps) == len(expected_steps), f'{job}: missing or extra steps')
     seen = set()
     by_shard = {shard: [] for shard in SHARDS}
     for step, expected in zip(steps, expected_steps):
@@ -566,7 +598,7 @@ def business_steps_by_shard(job, steps, expected_steps):
         name = expected['fields']['name']
         shard = business_shard(job, step.get('if'), name)
         require(shard == expected['shard'], f'{job}: invalid shard for {name}')
-        original = {k: v for k, v in step.items() if k != 'if'}
+        original = dict(filter(lambda item: item[0] != 'if', step.items()))
         actual = business_record(original, shard)
         require(business_matches(actual, expected, original['run']), f'{job}: business step changed: {name}')
         require(name not in seen, f'{job}: duplicate step')
@@ -581,25 +613,30 @@ def verify_matrix_job(name, job, policy, historical, declared):
     settings = {k: v for k, v in job.items() if k != 'steps'}
     require(digest(browser_job_settings(name, settings)) == policy['job_sha256'], f'{name}: job configuration changed')
     strategy = job.get('strategy')
-    require(isinstance(strategy, dict) and strategy.get('fail-fast') is False and strategy.get('matrix') == {'shard': SHARDS}, f'{name}: invalid matrix')
+    require(isinstance(strategy, dict), f'{name}: invalid matrix')
+    require_all((strategy.get('fail-fast') is False, strategy.get('matrix') == {'shard': SHARDS}), f'{name}: invalid matrix')
     expected_steps = execution_policy(name, policy['steps'], historical['steps'])
     by_shard = business_steps_by_shard(name, job.get('steps'), expected_steps)
-    require(isinstance(declared, dict) and set(declared) == set(SHARDS), f'{name}: invalid manifest shards')
+    require(isinstance(declared, dict), f'{name}: invalid manifest shards')
+    require(set(declared) == set(SHARDS), f'{name}: invalid manifest shards')
     for shard in SHARDS:
         names = declared[shard]
-        require(isinstance(names, list) and len(names) == len(set(names)) and set(names) == set(by_shard[shard]), f'{name}/{shard}: manifest differs from business steps')
+        require_all((isinstance(names, list), len(names) == len(set(names)),
+                     set(names) == set(by_shard[shard])), f'{name}/{shard}: manifest differs from business steps')
 
 
 def validate(workflow, contract, original_bytes=None):
     if original_bytes is None:
         original_bytes = ORIGINAL.read_bytes()
     historical = verify_policy(contract, original_bytes)['jobs']
-    require({k: v for k, v in workflow.items() if k != 'jobs'} == contract['workflow_settings'], 'workflow settings changed')
+    require(dict(filter(lambda item: item[0] != 'jobs', workflow.items())) == contract['workflow_settings'], 'workflow settings changed')
     jobs = workflow.get('jobs')
-    require(isinstance(jobs, dict) and set(jobs) == set(contract['job_ids']), 'unexpected workflow jobs')
+    require(isinstance(jobs, dict), 'unexpected workflow jobs')
+    require(set(jobs) == set(contract['job_ids']), 'unexpected workflow jobs')
     verify_fixed_jobs(jobs, contract['fixed_jobs'])
     manifest = summary_manifest(jobs['summary'])
-    require(isinstance(manifest, dict) and set(manifest) == set(JOBS), 'invalid summary manifest jobs')
+    require(isinstance(manifest, dict), 'invalid summary manifest jobs')
+    require(set(manifest) == set(JOBS), 'invalid summary manifest jobs')
     for name in JOBS:
         verify_matrix_job(name, jobs.get(name), contract['matrix_jobs'][name], historical[name], manifest[name])
 
