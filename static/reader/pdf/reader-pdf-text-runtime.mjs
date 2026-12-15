@@ -474,13 +474,11 @@ export function createReaderPdfTextRuntime(readerContext) {
 
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
    * @param {AbortSignal | null} signal @param {(() => boolean) | undefined} ownsNativeResult */
-  async function preparePdfTextRender(shell, signal, ownsNativeResult) {
-    if (readerContext.ocrManifestUrl && !ownsNativeResult) {
-      await readerContext.renderPdfOcrText(shell);
-      // If a historical external text object disappeared or failed to load,
-      // the source's own text remains usable without creating another copy.
-      if (signal?.aborted || hasOcrText(shell)) return false;
-    }
+  async function preparePdfOcrTextRender(shell, signal, ownsNativeResult) {
+    await readerContext.renderPdfOcrText(shell);
+    // If a historical external text object disappeared or failed to load,
+    // the source's own text remains usable without creating another copy.
+    if (signal?.aborted || hasOcrText(shell)) return false;
     return canRenderNativePdfText(shell, ownsNativeResult);
   }
 
@@ -503,18 +501,26 @@ export function createReaderPdfTextRuntime(readerContext) {
     readerContext.highlightPdfText(shell);
   }
 
+  /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell
+   * @param {AbortSignal | null} signal @param {unknown} error */
+  function reportPdfTextFailure(shell, signal, error) {
+    if (!readerContext.readerAbortController.signal.aborted && !signal?.aborted)
+      console.warn(`PDF page ${shell.dataset.page} text extraction failed`, error);
+  }
+
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').PdfPage} page @param {import('../../../typings/reader-pdf-text-runtime-strict').Shell} shell @param {AbortSignal | null} [signal]
    * @param {() => boolean} [ownsNativeResult] */
   async function renderPdfText(page, shell, signal = null, ownsNativeResult) {
-    if (!await preparePdfTextRender(shell, signal, ownsNativeResult)) return;
+    if (readerContext.ocrManifestUrl && !ownsNativeResult) {
+      if (!await preparePdfOcrTextRender(shell, signal, ownsNativeResult)) return;
+    } else if (!canRenderNativePdfText(shell, ownsNativeResult)) return;
     const layer = /** @type {HTMLElement | null} */ (shell.querySelector(".reader-pdf-text"));
     if (!layer || typeof page.getTextContent !== "function") return;
     const epoch = shell._textEpoch || 0;
     try {
       await renderLoadedPdfText(page, shell, layer, signal, ownsNativeResult, epoch);
     } catch (error) {
-      if (!readerContext.readerAbortController.signal.aborted && !signal?.aborted)
-        console.warn(`PDF page ${shell.dataset.page} text extraction failed`, error);
+      reportPdfTextFailure(shell, signal, error);
     }
   }
 
