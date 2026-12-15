@@ -150,10 +150,17 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
+  /** @param {Element} meta */
+  function isMetaRefresh(meta) {
+    return meta.getAttribute("http-equiv")?.trim().toLowerCase() === "refresh";
+  }
+
   /** @param {Document} doc */
   function sanitizeReaderDocument(doc) {
     const blocked = "script,iframe,object,embed,base,form";
     for (const node of doc.querySelectorAll(blocked)) node.remove();
+    for (const meta of doc.querySelectorAll("meta"))
+      if (isMetaRefresh(meta)) meta.remove();
     for (const node of doc.querySelectorAll("*")) {
       if (retargetsSvgLink(node)) node.remove();
     }

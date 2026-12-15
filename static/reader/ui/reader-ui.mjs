@@ -129,6 +129,20 @@ export function createReaderUi(readerContext) {
     viewport.scrollTop += bounds.top - viewport.getBoundingClientRect().top + offset * bounds.height;
   }
 
+  /** @param {HTMLIFrameElement | null} frame */
+  function captureZoomHtmlPosition(frame) {
+    const win = frame?.contentWindow;
+    return win?.document ? { win, doc: win.document, scrollX: win.scrollX, scrollY: win.scrollY,
+      zoom: readerContext.documentState.zoom } : null;
+  }
+
+  /** @param {ReturnType<typeof captureZoomHtmlPosition>} position */
+  function restoreZoomHtmlPosition(position) {
+    if (!position || position.win.document !== position.doc) return;
+    const next = readerContext.documentState.zoom;
+    position.win.scrollTo(position.scrollX, position.scrollY * next / position.zoom);
+  }
+
   function applyZoomToContent() {
     if (readerContext.htmlFrame && readerContext.htmlFrame.contentDocument)
       readerContext.htmlFrame.contentDocument.documentElement.style.zoom = String(readerContext.documentState.zoom);
@@ -146,6 +160,7 @@ export function createReaderUi(readerContext) {
   function setZoom(percent, persist = true) {
     const anchor = readerContext.chapterScrollAnchors.capture();
     const pdf = captureZoomPdfAnchor();
+    const html = captureZoomHtmlPosition(readerContext.htmlFrame);
     const normalized = VoiceOfMLReader.clampNumber(percent, 25, 400, 100);
     const horizontalCenter = readerContext.viewport.scrollWidth
       ? (readerContext.viewport.scrollLeft + readerContext.viewport.clientWidth / 2) / readerContext.viewport.scrollWidth
@@ -156,6 +171,7 @@ export function createReaderUi(readerContext) {
     readerContext.pdfShellWindow?.resize();
     restoreZoomPdfPosition(pdf.anchor, pdf.offset, pdf.atEnd);
     applyZoomToContent();
+    restoreZoomHtmlPosition(html);
     readerContext.viewport.scrollLeft = horizontalCenter * readerContext.viewport.scrollWidth - readerContext.viewport.clientWidth / 2;
     persistReaderZoom(normalized, persist);
     readerContext.chapterScrollAnchors.restore(anchor);

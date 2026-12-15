@@ -126,6 +126,7 @@ function setupQuickScroll() {
     VSCROLL.renderStart = -1;
     VSCROLL.renderEnd = -1;
     renderVisible();
+    if (!consumeDeferredSearchAppend()) maybeLoadNextPage();
   }
   DOM.scrollThumb.addEventListener("touchstart", (e) => {
     const touch = e.touches[0];

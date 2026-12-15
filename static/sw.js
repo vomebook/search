@@ -115,7 +115,7 @@ function reusableIntegrity(path) {
   if (path === "/search/data/search_data.json.gz" && CORPUS_INTEGRITY !== "development") return CORPUS_INTEGRITY;
   return PDF_SUPPORT_INTEGRITY[path];
 }
-/** @param {string | undefined} previous */
+/** @param {string | undefined} previous @returns {Promise<void>} */
 async function reuseCurrentBytes(previous) {
   if (!previous || !self.crypto?.subtle) return;
   const from = await caches.open(previous), to = await caches.open(CACHE_NAME);
@@ -126,8 +126,8 @@ async function reuseCurrentBytes(previous) {
     if (!response?.ok || response.status === 206) continue;
     const bytes = await response.arrayBuffer();
     const digest = await self.crypto.subtle.digest("SHA-256", bytes);
-    if (expected === "sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))))
-      await to.put(key, new Response(bytes, { headers: response.headers, status: response.status, statusText: response.statusText }));
+    if (expected !== "sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest)))) continue;
+    await to.put(key, new Response(bytes, { headers: response.headers, status: response.status, statusText: response.statusText }));
   }
 }
 /** @param {string} name @param {(url: URL) => boolean} shouldDelete @returns {Promise<void>} */
@@ -163,6 +163,17 @@ function pruneHashedAssets(cache) {
 
 // Unversioned shells/data must revalidate with the server: a browser HTTP-cache
 // copy can predate the current deploy and reference hashes this worker prunes.
+/** @param {Request | string} request @param {string} url @param {RequestInit} init @returns {Request} */
+function revalidatedWithInit(request, url, init) {
+  const source = /** @type {any} */ (request);
+  if (source.mode !== "navigate") return new Request(request, init);
+  return new Request(url, Object.assign(init, {
+    method: source.method, headers: source.headers, credentials: source.credentials,
+    redirect: source.redirect, referrerPolicy: source.referrerPolicy,
+    integrity: init.integrity || source.integrity,
+  }));
+}
+
 /** @param {Request | string} request @returns {Request | string} */
 function revalidatedRequest(request) {
   const url = typeof request === "string" ? request : request.url;
@@ -172,17 +183,17 @@ function revalidatedRequest(request) {
   // not put HTML that references a different graph into this generation.
   if (READER_SHELL_INTEGRITY !== "development" && pathname === "/search/static/reader.html") {
     const cache = typeof request !== "string" && request.cache !== "default" ? request.cache : "no-cache";
-    return new Request(request, { cache, integrity: READER_SHELL_INTEGRITY });
+    return revalidatedWithInit(request, url, { cache, integrity: READER_SHELL_INTEGRITY });
   }
   if (typeof request !== "string" && request.cache && request.cache !== "default") return request;
-  try { return new Request(request, { cache: "no-cache" }); } catch (_) { return request; }
+  try { return revalidatedWithInit(request, url, { cache: "no-cache" }); } catch (_) { return request; }
 }
 
 /** @param {string} pathname @returns {boolean} */
 function isImmutableAssetPath(pathname) {
   return HASHED_ASSET_PATTERN.test(pathname) ||
     /^\/search\/static\/vendor\/djvu-rs-reader\/release-[0-9a-f]{12}-[0-9a-f]{12}\/(?:scalar|simd128)\/djvu_rs(?:_bg\.wasm|\.js)$/.test(pathname) ||
-    /^\/search\/static\/vendor\/ruffle\/release-[0-9a-f]{12}\/(?:ruffle\.js|core\.ruffle\.[0-9a-f]{20}\.js|[0-9a-f]{20}\.wasm|ruffle_web_bg\.[A-Za-z0-9]{8}\.wasm|ruffle_web-wasm_mvp_bg\.[A-Za-z0-9]{8}\.wasm)$/.test(pathname);
+    /^\/search\/static\/vendor\/ruffle\/release-[0-9a-f]{12}\/(?:ruffle\.js|core\.ruffle\.[0-9a-f]{20}\.js|[0-9a-f]{20}\.wasm|ruffle_web(?:-wasm_mvp)?_bg\.[A-Za-z0-9_-]{8}\.wasm)$/.test(pathname);
 }
 
 const PRECACHE_URLS = [
@@ -262,11 +273,14 @@ readerWorkerScope.addEventListener("activate", (event) => {
     await (await caches.open(METADATA_CACHE)).put(ACTIVE_KEY,
       new Response(JSON.stringify({ active: CACHE_NAME, previous: history[0] || null, history })));
     if (names.includes(CACHE_NAME)) await pruneGeneration(CACHE_NAME, url => isRemovedReaderAsset(url.pathname)).catch(() => {});
-    await reuseCurrentBytes(history[0]).catch(() => {});
-    // Only immutable, eligible assets may remain as fallbacks. Do not prune
-    // unknown serving generations during metadata recovery.
-    if (state) for (const name of history) await pruneGeneration(name, url => !isImmutableURL(url)).catch(() => {});
+    let reused = false;
+    try { await reuseCurrentBytes(history[0]); reused = true; } catch (_) {}
+    // Only immutable, eligible assets may remain as fallbacks. If reusing the
+    // previous generation failed, keep its mutable entries so activation cannot
+    // lose the cached corpus. Do not prune during metadata recovery.
     if (state) {
+      if (reused) for (const name of history) await pruneGeneration(name,
+        url => !isImmutableURL(url)).catch(() => {});
       const oldNames = names.filter(name => isGenerationName(name) && name !== CACHE_NAME && !history.includes(name));
       await Promise.all(oldNames.map(name => caches.delete(name).catch(() => false)));
     }

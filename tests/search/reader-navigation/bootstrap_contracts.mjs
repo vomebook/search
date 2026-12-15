@@ -97,7 +97,7 @@ test('bootstrap applies copied results, exact effect order and site metadata/rou
     assert.deepEqual(f.events.map(e=>e[0]),pages?['cancel','recovery','loading','cache','virtual','skeleton','render','status','info','sync','prefetch','local']
       :['cancel','recovery','remove','loading','cache','virtual','skeleton','render','status','info','sync','prefetch']);
     assert.equal(f.events.find(e=>e[0]==='sync')[1],pages?undefined:true);
-    assert.equal(f.c.searchPageMetadata.has(data.results[0]),pages && !generation);
+    assert.equal(f.c.searchPageMetadata.has(data.results[0]),!generation);
   }
   if(pages) for(const overlay of [null,{}]) {
     const f=fixture();f.location.hash='#/new';f.c.readerHost.overlay=overlay;

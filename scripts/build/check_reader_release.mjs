@@ -300,12 +300,21 @@ function checkProject(root, artifact) {
   return crypto.createHash("sha256").update(manifest).digest("hex");
 }
 
+// Intentional site-only host files: Pages ships its own controls, scheduling,
+// warming, scrollbar and corpus modules; HF ships its own quick-scroll,
+// download warming and snapshot geometry modules. Shared host order and
+// membership still fail closed below.
 const pagesHostFiles = [
   "search/positions/presentation/controls.js",
   "search/reader-assets/infrastructure/scheduling.js",
   "search/reader-assets/application/intent-warming.js",
   "search/results/virtual/presentation/scrollbar.js",
   "search/corpus/application/client.js"
+];
+const hfHostFiles = [
+  "search/results/virtual/presentation/quick-scroll.js",
+  "search/downloads/presentation/intent-warming.js",
+  "search/results/snapshots/application/geometry.js"
 ];
 const pagesWorkerFiles = [
   "search/worker/domain/text.js",
@@ -346,8 +355,11 @@ function checkSiteInventory(github, hf) {
     [...only].sort(), message);
 
   expectOnly(github.searchHostFiles, pagesHostFiles, "Pages-only app host inventory mismatch");
-  equal(hf.searchHostFiles, without(github.searchHostFiles, pagesHostFiles), "cross-project drift: app host order or membership");
-  equal(hf.bundleOnlyFiles, without(github.bundleOnlyFiles, pagesHostFiles), "cross-project drift: bundle-only inventory");
+  expectOnly(hf.searchHostFiles, hfHostFiles, "HF-only app host inventory mismatch");
+  equal(without(github.searchHostFiles, pagesHostFiles), without(hf.searchHostFiles, hfHostFiles),
+    "cross-project drift: app host order or membership");
+  equal(without(github.bundleOnlyFiles, pagesHostFiles), without(hf.bundleOnlyFiles, hfHostFiles),
+    "cross-project drift: bundle-only inventory");
   for (const key of ["readerFiles", "readerComponentFiles", "vendors", "pdfArchive", "ruffleArchive"]) {
     equal(hf[key], github[key], `cross-project drift: Reader resources ${key}`);
   }
@@ -370,8 +382,8 @@ function checkSiteInventory(github, hf) {
   expectOnly(githubBuild, pagesWorkerFiles, "Pages-only Worker build inventory mismatch");
   expectOnly(githubRelease, pagesWorkerFiles, "Pages-only Worker release inventory mismatch");
   assert(pagesWorkerFiles.every(file => !github.searchHostFiles.includes(file)), "Pages Worker must stay outside the app bundle");
-  equal(hf.buildFiles("hf"), without(githubBuild, [...pagesHostFiles, ...pagesWorkerFiles]),
-    "cross-project drift: build inventory outside Pages-only assets");
+  equal(without(hf.buildFiles("hf"), hfHostFiles), without(githubBuild, [...pagesHostFiles, ...pagesWorkerFiles]),
+    "cross-project drift: build inventory outside site-only assets");
   equal(hf.releaseFiles("hf"), without(githubRelease, pagesWorkerFiles),
     "cross-project drift: release inventory outside Pages-only Worker assets");
 }
@@ -404,6 +416,11 @@ async function crossCheck(githubRoot, hfRoot) {
     const target = path.join(githubRoot, "static", file);
     assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing Pages-only source asset: ${file}`);
     assert(!fs.existsSync(path.join(hfRoot, "static", file)), `unexpected Pages-only source asset in HF: ${file}`);
+  }
+  for (const file of hfHostFiles) {
+    const target = path.join(hfRoot, "static", file);
+    assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing HF-only source asset: ${file}`);
+    assert(!fs.existsSync(path.join(githubRoot, "static", file)), `unexpected HF-only source asset in Pages: ${file}`);
   }
   await checkCompose(githubRoot, github, "/search/static/");
   await checkCompose(hfRoot, hf, "/static/");
@@ -466,8 +483,10 @@ async function crossCheck(githubRoot, hfRoot) {
   equal(githubChapter, hfChapter.replace(exportedHelper, "function chapterOptionalText(value) {"),
     `cross-project drift: ${chapterFormat}`);
 
+  const sharedHostFiles = hf.searchHostFiles.filter(file =>
+    !siteVariants.has(file) && !hfHostFiles.includes(file));
   const files = new Set([
-    ...[...exact, ...hf.searchHostFiles.filter(file => !siteVariants.has(file))].map(file => `static/${file}`),
+    ...[...exact, ...sharedHostFiles].map(file => `static/${file}`),
     "scripts/build/copy_reader_vendor.mjs",
     "scripts/build/check_reader_release.mjs",
     "tests/support/reader-contract-vectors.json"

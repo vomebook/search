@@ -88,7 +88,10 @@ export function createReaderBindings(readerContext) {
     if ("title" in source && source.title) readerContext.params.set("title", String(source.title));
     if ("repo" in source && source.repo) {
       const folder = "folder" in source ? source.folder : null;
-      readerContext.params.set("path", [source.repo, ...(Array.isArray(folder) || typeof folder === "string" ? folder : [])].join("/"));
+      const folderParts = typeof folder === "string"
+        ? [folder].filter(Boolean)
+        : Array.isArray(folder) ? folder : [];
+      readerContext.params.set("path", [source.repo, ...folderParts].join("/"));
     }
   }
 
