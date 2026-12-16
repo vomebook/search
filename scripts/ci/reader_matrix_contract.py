@@ -326,7 +326,7 @@ PARALLEL_STEP_NAMES = {
 
 
 PARALLEL_WORKERS = {
-    'Run search accessibility keyboard gates': 3,
+    'Run search accessibility keyboard gates': 1,
     'Check search and Reader history ownership': 3,
     'Check search position persistence and pagination recovery': 3,
     'Check random reader pools and UI responsiveness': 3,

@@ -269,7 +269,7 @@ jobs:
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         run: |
           set -euo pipefail
-          python3 -B scripts/ci/run_parallel_commands.py --workers 3 <<'EOF'
+          python3 -B scripts/ci/run_parallel_commands.py --workers 1 <<'EOF'
           python3 -B -m unittest -v tests.search.browser.test_search_accessibility_browser tests.search.browser.test_sidebar_keyboard tests.search.browser.test_search_session_browser
           EOF
       - name: Check search and Reader history ownership
@@ -916,7 +916,7 @@ jobs:
         working-directory: huggingface-search
         run: |
           set -euo pipefail
-          python3 -B ../scripts/ci/run_parallel_commands.py --workers 3 <<'EOF'
+          python3 -B ../scripts/ci/run_parallel_commands.py --workers 1 <<'EOF'
           python3 -B -m unittest -v tests.search.browser.test_search_accessibility_browser tests.search.browser.test_sidebar_keyboard tests.search.browser.test_search_session_browser
           EOF
       - name: Check search and Reader history ownership
