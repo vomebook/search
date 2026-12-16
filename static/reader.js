@@ -633,18 +633,18 @@ const stopWaitingForSpeech = readerRuntime.events.on("phase", detail => {
   // Keep speech's player download off the first paint and ongoing scrolls.
   const moduleUrl = "/search/static/reader/ui/reader-speech.mjs";
   let speechTimer = 0;
-  function loadSpeech() {
+  const loadSpeech = () => {
     clearTimeout(speechTimer);
     readerContext.viewport.removeEventListener("scroll", deferSpeech);
     void import(moduleUrl).then((/** @type {typeof import('./reader/ui/reader-speech.mjs')} */ module) => {
       if (!readerRuntime.state.lifecycle.disposed && readerRuntime.state.lifecycle.phase === "ready")
         module.createReaderSpeech(readerContext, () => loadScript("/search/static/tts-client.js"), speechResume).installReaderSpeech(true);
     }).catch(() => {});
-  }
-  function deferSpeech() {
+  };
+  const deferSpeech = () => {
     clearTimeout(speechTimer);
     speechTimer = setTimeout(loadSpeech, 400);
-  }
+  };
   speechTimer = setTimeout(loadSpeech, 400);
   readerContext.viewport.addEventListener("scroll", deferSpeech, { passive: true });
   readerContext.trackReaderResource(() => {
