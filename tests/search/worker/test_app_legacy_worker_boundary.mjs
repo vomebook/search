@@ -61,12 +61,11 @@ test('metadata and local-search preserve HEAD behavior for partial protocol resu
   }
 });
 
-test('legacy Worker values cross all three Pages host ports unchanged', async () => {
+test('legacy Worker values cross the remaining Pages host ports unchanged', async () => {
   const requestWorker = workerHarness();
   await requestWorker('replace-corpus', {data: {v: 2, rp: ['R'], fd: [[42]], rc: [[0, 7, ['pdf'], 0, {odd: 1}, 0]]}});
   for (const [port, type, args] of [
     ['localWorker', 'folder-contents', ['R', '42']],
-    ['localFolders', 'folder-tree', ['R']],
     ['localRecord', 'random-record', ['R', false]],
   ]) {
     const result = await requestWorker(type, port === 'localWorker' ? {repo: 'R', path: '42'} : {repo: 'R'});
@@ -78,7 +77,6 @@ test('legacy Worker values cross all three Pages host ports unchanged', async ()
     assert.strictEqual(oldValue, result);
     assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), JSON.parse(JSON.stringify(calls[1])));
     if (port === 'localWorker') assert.deepEqual(JSON.parse(JSON.stringify(result.files[0].size)), {odd: 1});
-    if (port === 'localFolders') assert.equal(result.tree[0].children[0].name, 42);
     if (port === 'localRecord') assert.equal(result.record.File, 7);
   }
 });

@@ -37,7 +37,7 @@ function fixture(data, selected = []) {
       c.saveStoredExtensionFilters(); c.updateFilterCancelButtons(); c.scheduleFilterSearch();
     },
   });
-  return {c, state, container, changes, run: () => controller.renderExtensions()};
+  return {c, state, container, changes, run: () => controller.renderExtensions(c.routeRenderId)};
 }
 
 test('known order, unknown grouping, selected-only entries and change callbacks', async () => {
@@ -99,7 +99,7 @@ test('stale asynchronous render does not publish an old route', async () => {
   let resolve;
   f.c.fetchExtensions = () => new Promise(done => { resolve = done; });
   const pending = f.run();
-  f.state.mode = 'repo';
+  f.c.routeRenderId = 8;
   resolve([{name: 'pdf', count: 1}]);
   await pending;
   assert.equal(f.c.capture, undefined);
