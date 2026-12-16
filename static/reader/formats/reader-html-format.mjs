@@ -769,7 +769,7 @@ export function createReaderHtmlFormat(readerContext) {
     } else {
       // Reuse the sanitized nodes instead of serializing them and reparsing
       // the entire article before the first paint.
-      article.appendChild(DOMPurify.sanitize(marked.parse(source), {
+      article.appendChild(DOMPurify.sanitize(marked.parse(stripMarkdownFrontMatter(text)), {
         USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true
       }));
       readerContext.content.appendChild(article);
