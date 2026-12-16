@@ -168,24 +168,45 @@ function folderTokenParts(build, text) {
   return parts;
 }
 
+/** @param {string} s1 @param {string} s2 */
+function editDistanceOne(s1, s2) {
+  if (s1.length === s2.length) {
+    let differences = 0;
+    for (let i = 0; i < s1.length; i++) differences += Number(s1[i] !== s2[i]);
+    return differences > 1 ? 999 : differences;
+  }
+  const shorter = s1.length < s2.length ? s1 : s2;
+  const longer = s1.length < s2.length ? s2 : s1;
+  let i = 0;
+  while (i < shorter.length && shorter[i] === longer[i]) i++;
+  if (i === shorter.length) return 1;
+  for (let j = i + 1; i < shorter.length; i++, j++) if (shorter[i] !== longer[j]) return 999;
+  return 1;
+}
+
 /** @param {string} s1 @param {string} s2 @param {number} maxDist */
 function editDistance(s1, s2, maxDist) {
-  if (Math.abs(s1.length - s2.length) > maxDist) return 999;
-  let prev = [0];
-  for (let i = 1; i <= s2.length; i++) prev.push(i);
+  const lengthDelta = s1.length - s2.length;
+  if (Math.abs(lengthDelta) > maxDist) return 999;
+  // A one-edit budget only admits equal-length substitution or one indel.
+  if (maxDist === 1) return editDistanceOne(s1, s2);
+  // One reused row keeps the bounded edit-distance cost allocation-free.
+  const prev = new Array(s2.length + 1);
+  for (let j = 0; j <= s2.length; j++) prev[j] = j;
   for (let i = 0; i < s1.length; i++) {
-    const curr = [i + 1];
+    let diagonal = /** @type {number} */ (prev[0]);
+    prev[0] = i + 1;
     let rowMin = i + 1;
-    // Both rows contain the columns already visited; prev has s2.length + 1.
     for (let j = 0; j < s2.length; j++) {
-      const value = Math.min(/** @type {number} */ (prev[j + 1]) + 1, /** @type {number} */ (curr[j]) + 1, /** @type {number} */ (prev[j]) + (s1[i] === s2[j] ? 0 : 1));
-      curr.push(value);
+      const up = /** @type {number} */ (prev[j + 1]);
+      const value = Math.min(up + 1, /** @type {number} */ (prev[j]) + 1, diagonal + (s1[i] === s2[j] ? 0 : 1));
+      prev[j + 1] = value;
+      diagonal = up;
       rowMin = Math.min(rowMin, value);
     }
     if (rowMin > maxDist) return 999;
-    prev = curr;
   }
-  return /** @type {number} */ (prev[prev.length - 1]);
+  return /** @type {number} */ (prev[s2.length]);
 }
 
 /** @param {string} token @param {string} word @param {number} maxDist */
