@@ -782,7 +782,9 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.load()
         self.open_viewer("VOMEBOOK", "")
         state = self.page.evaluate("""async () => {
+          if (readerAssetController.state.pending) await readerAssetController.state.pending.catch(()=>{});
           readerAssetController.state.assets=null;
+          readerAssetController.state.pending=null;
           const pendingAssets=new Promise(resolve=>{
             window.releaseMixedAssets=()=>{
               const digest='a'.repeat(64);
