@@ -273,8 +273,7 @@ readerWorkerScope.addEventListener("activate", (event) => {
     await (await caches.open(METADATA_CACHE)).put(ACTIVE_KEY,
       new Response(JSON.stringify({ active: CACHE_NAME, previous: history[0] || null, history })));
     if (names.includes(CACHE_NAME)) await pruneGeneration(CACHE_NAME, url => isRemovedReaderAsset(url.pathname)).catch(() => {});
-    let reused = false;
-    try { await reuseCurrentBytes(history[0]); reused = true; } catch (_) {}
+    const reused = await reuseCurrentBytes(history[0]).then(() => true, () => false);
     // Only immutable, eligible assets may remain as fallbacks. If reusing the
     // previous generation failed, keep its mutable entries so activation cannot
     // lose the cached corpus. Do not prune during metadata recovery.
