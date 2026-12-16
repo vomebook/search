@@ -131,16 +131,18 @@ export function createReaderUi(readerContext) {
 
   /** @param {HTMLIFrameElement | null} frame */
   function captureZoomHtmlPosition(frame) {
-    const win = frame?.contentWindow;
-    return win?.document ? { win, doc: win.document, scrollX: win.scrollX, scrollY: win.scrollY,
-      zoom: readerContext.documentState.zoom } : null;
+    try {
+      const win = /** @type {Window} */ (/** @type {HTMLIFrameElement} */ (frame).contentWindow);
+      return { win, doc: win.document, scrollX: win.scrollX, scrollY: win.scrollY,
+        zoom: readerContext.documentState.zoom };
+    } catch (_) { return null; }
   }
 
   /** @param {ReturnType<typeof captureZoomHtmlPosition>} position */
   function restoreZoomHtmlPosition(position) {
     if (!position || position.win.document !== position.doc) return;
-    const next = readerContext.documentState.zoom;
-    position.win.scrollTo(position.scrollX, position.scrollY * next / position.zoom);
+    const scale = readerContext.documentState.zoom / position.zoom;
+    position.win.scrollTo(position.scrollX * scale, position.scrollY * scale);
   }
 
   function applyZoomToContent() {

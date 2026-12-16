@@ -246,7 +246,7 @@
           tx.abort();
           return;
         }
-        if (Number(previous.lastReadAt) > Number(entry.lastReadAt)) return;
+        if (Number(value.lastReadAt) > Number(entry.lastReadAt)) return;
         const merged = { ...previous, ...entry };
         // A partial update must not replace retained metadata with empty
         // defaults introduced only by normalization.

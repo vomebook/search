@@ -422,7 +422,7 @@ export function createReaderChapterFormat(readerContext) {
             readerContext.trustedChapterReferenceUrl(value, url, base)) continue;
         const resolved = resourceUrl(value, url);
         if (resolved) element.setAttribute(name, resolved);
-        else if (!((name === "href" || name === "xlink:href") && value.trim().startsWith("#")))
+        else if (!["href", "xlink:href"].includes(name) || !value.trim().startsWith("#"))
           element.removeAttribute(name);
       }
       if (element.hasAttribute("srcset")) element.removeAttribute("srcset");
@@ -596,7 +596,7 @@ export function createReaderChapterFormat(readerContext) {
     };
     /** @param {MouseEvent} event */
     function chapterLinkClickTarget(event) {
-      const link = /** @type {Element} */ (event.target).closest?.("a[href]");
+      const link = /** @type {Element} */ (event.target).closest?.("a[*|href]");
       const article = /** @type {HTMLElement | null | undefined} */ (link?.closest(".reader-epub-chapter"));
       if (
         !link || !article ||
@@ -613,13 +613,14 @@ export function createReaderChapterFormat(readerContext) {
       const target = chapterLinkClickTarget(event);
       if (!target) return;
       const { link, article } = target;
+      const href = link.getAttribute("href") || link.getAttribute("xlink:href");
       const current = chapterAt(Number(article.dataset.chapter));
-      const destination = readerContext.trustedChapterReferenceUrl(link.getAttribute("href"), chapterUrl(/** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (current)), manifestBase);
+      const destination = readerContext.trustedChapterReferenceUrl(href, chapterUrl(/** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (current)), manifestBase);
       const fragment = destination?.fragment || "";
       const chapter = destination && chapterAtUrl(new URL(destination.url).href);
       if (!chapter) {
         // A stale or missing book document must not navigate out to an asset 404.
-        if (/\.(?:xhtml?|html?)(?:$|#)/i.test(link.getAttribute("href") || "")) {
+        if (/\.(?:xhtml?|html?)(?:$|#)/i.test(href || "")) {
           event.preventDefault();
           let message = link.nextElementSibling;
           if (!message?.classList.contains("reader-chapter-link-error")) {
