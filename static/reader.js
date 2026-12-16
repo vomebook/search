@@ -630,11 +630,27 @@ const stopWaitingForSpeech = readerRuntime.events.on("phase", detail => {
   if (mode === "pdf-pages" && !(readerContext.ocrManifestUrl || readerContext.pdfOcrManifest || readerContext.pdfDocument)) return;
   // Reading is already usable. A stalled adapter can't block it, and a
   // parked Reader can resume without depending on a visible animation frame.
+  // Keep speech's player download off the first paint and ongoing scrolls.
   const moduleUrl = "/search/static/reader/ui/reader-speech.mjs";
-  void import(moduleUrl).then((/** @type {typeof import('./reader/ui/reader-speech.mjs')} */ module) => {
-    if (!readerRuntime.state.lifecycle.disposed && readerRuntime.state.lifecycle.phase === "ready")
-      module.createReaderSpeech(readerContext, () => loadScript("/search/static/tts-client.js"), speechResume).installReaderSpeech(true);
-  }).catch(() => {});
+  let speechTimer = 0;
+  function loadSpeech() {
+    clearTimeout(speechTimer);
+    readerContext.viewport.removeEventListener("scroll", deferSpeech);
+    void import(moduleUrl).then((/** @type {typeof import('./reader/ui/reader-speech.mjs')} */ module) => {
+      if (!readerRuntime.state.lifecycle.disposed && readerRuntime.state.lifecycle.phase === "ready")
+        module.createReaderSpeech(readerContext, () => loadScript("/search/static/tts-client.js"), speechResume).installReaderSpeech(true);
+    }).catch(() => {});
+  }
+  function deferSpeech() {
+    clearTimeout(speechTimer);
+    speechTimer = setTimeout(loadSpeech, 400);
+  }
+  speechTimer = setTimeout(loadSpeech, 400);
+  readerContext.viewport.addEventListener("scroll", deferSpeech, { passive: true });
+  readerContext.trackReaderResource(() => {
+    clearTimeout(speechTimer);
+    readerContext.viewport.removeEventListener("scroll", deferSpeech);
+  });
 });
 // Source metadata and session navigation.
 // GitHub Pages serves assets under /search/ and delegates document requests to HF.

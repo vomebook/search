@@ -590,19 +590,13 @@ function scheduleSortOrders(expectedGeneration) {
   }, SORT_PRECOMPUTE_DELAY_MS);
 }
 
-/** @param {SearchRecord} record @param {string} folderPath @param {number} occurrence */
-function stableJSONRecordId(record, folderPath, occurrence) {
-  // Parsed JSON arrays cannot shadow concat or its array-species constructor.
-  // Preserve empty segments (including a leading slash for [""]).
-  const path = (record.Folder.length ? folderPath + "/" : "") +
-    (record.File || "") + "/" + (record.Extension || "");
-  return (record.Repo || "") + "\u001f" + path + "\u001f" + occurrence;
-}
-
 /** @param {SearchRecord} record */
 function hasOrdinarySearchFields(record) {
-  return typeof record.Repo === "string" && typeof record.File === "string"
-    && Array.isArray(record.Folder) && !Array.prototype.some.call(record.Folder, part => typeof part !== "string");
+  if (typeof record.Repo !== "string" || typeof record.File !== "string" || !Array.isArray(record.Folder)) return false;
+  const folders = record.Folder;
+  for (let index = 0; index < folders.length; index++)
+    if (index in folders && typeof folders[index] !== "string") return false;
+  return true;
 }
 
 /** @param {Record<string, number[]>} buckets @param {string} key @param {number} index */
@@ -620,11 +614,19 @@ function countCorpusExtension(totals, byRepo, repo, extension) {
 
 /** @param {SearchRecord} record @param {string} repo @param {Record<string, number>} idOccurrences @param {boolean} fromJSON */
 function assignStableRecordId(record, repo, idOccurrences, fromJSON) {
-  const folderPath = (record.Folder || []).join("/");
-  const base = repo + "\u001f" + folderPath + "\u001f" + (record.File || "") + "\u001f" + (record.Extension || "");
+  const folders = record.Folder || [];
+  const folderPath = folders.join("/");
+  const file = record.File || "", extension = record.Extension || "";
+  const base = repo + "\u001f" + folderPath + "\u001f" + file + "\u001f" + extension;
   const occurrence = idOccurrences[base] || 0;
   idOccurrences[base] = occurrence + 1;
-  return fromJSON ? stableJSONRecordId(record, folderPath, occurrence) : stableRecordId(record, occurrence);
+  if (fromJSON) {
+    // Parsed JSON arrays cannot shadow concat or its array-species constructor.
+    // Preserve empty segments (including a leading slash for [""]).
+    const path = (folders.length ? folderPath + "/" : "") + file + "/" + extension;
+    return repo + "\u001f" + path + "\u001f" + occurrence;
+  }
+  return stableRecordId(record, occurrence);
 }
 
 /** @param {SearchRecord[]} nextRecords @param {boolean} fromJSON */
@@ -736,25 +738,26 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
 
 /** @param {FulltextBuild} build @param {number} limit @param {number} deadline */
 function appendFulltextRecords(build, limit, deadline) {
-  const end = Math.min(records.length, build.next + limit);
+  const end = Math.min(records.length, build.next + limit), timed = deadline !== Infinity;
+  const all = build.all, files = build.files, allRecords = records;
   while (build.next < end) {
     const i = build.next++;
-    const record = /** @type {SearchRecord} */ (records[i]);
+    const record = /** @type {SearchRecord} */ (allRecords[i]);
     const folders = Array.isArray(record.Folder) ? record.Folder : [];
     const fileParts = tokenizeParts(record.File);
     const folderParts = folderTokenParts(build, folders.join(" "));
     // Preserve the original all-field alpha-before-Chinese insertion order.
     for (const token of fileParts.alpha.concat(folderParts.alpha, fileParts.chinese, folderParts.chinese)) {
-      const posting = build.all[token];
-      if (!posting) build.all[token] = [i];
+      const posting = all[token];
+      if (!posting) all[token] = [i];
       else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
     }
     for (const token of fileParts.alpha.concat(fileParts.chinese)) {
-      const posting = build.files[token];
-      if (!posting) build.files[token] = [i];
+      const posting = files[token];
+      if (!posting) files[token] = [i];
       else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
     }
-    if (Date.now() >= deadline) break;
+    if (timed && Date.now() >= deadline) break;
   }
 }
 
@@ -790,8 +793,9 @@ function createVocabularyBuild(index) {
 /** @param {VocabularyBuild} build @param {number} deadline */
 function advanceVocabulary(build, deadline) {
   let remaining = deadline === Infinity ? Infinity : 4096;
+  const timed = deadline !== Infinity;
   while (build.next < build.keys.length) {
-    if (remaining-- <= 0 || Date.now() >= deadline) return false;
+    if (remaining-- <= 0 || (timed && Date.now() >= deadline)) return false;
     const token = /** @type {string} */ (build.keys[build.next++]);
     let bucket = build.byLength.get(token.length);
     if (!bucket) { bucket = []; build.byLength.set(token.length, bucket); }
@@ -803,8 +807,9 @@ function advanceVocabulary(build, deadline) {
 /** @param {PostingIndex} index @param {PostingCompaction} build @param {number} deadline @param {PostingIndex | null} sharedIndex */
 function advancePostingCompaction(index, build, deadline, sharedIndex = null) {
   let remaining = deadline === Infinity ? Infinity : FULLTEXT_COMPACT_BATCH_TOKENS;
+  const timed = deadline !== Infinity;
   while (build.next < build.keys.length) {
-    if (remaining-- <= 0 || Date.now() >= deadline) return false;
+    if (remaining-- <= 0 || (timed && Date.now() >= deadline)) return false;
     const token = /** @type {string} */ (build.keys[build.next]);
     const posting = /** @type {Posting} */ (index[token]);
     const shared = sharedIndex && sharedIndex[token];
@@ -1237,7 +1242,7 @@ function isUniversalRepoWildcard(scope, term, pattern) {
   // matcher accepts all of them, this AND term cannot remove a record.
   // For a small scope, the existing scan is cheaper than proving all repos.
   return repoWildcardProofSafe && scope.length >= metadata.repos.length
-    && pattern && term.includes("*") && term.includes("?") && /^[*?]+$/.test(term)
+    && pattern && /^(?=.*\*)(?=.*\?)[*?]+$/.test(term)
     && Object.keys(repoRecordIndices).every(repo => pattern.test(repo.toLowerCase()));
 }
 
@@ -1395,7 +1400,7 @@ function searchLocal(params, preparedExact = null) {
 
 /** @param {number[]} filtered @param {string} query @param {SearchParams} params @param {boolean} searchFolders @param {boolean | undefined} exact */
 function orderSearchMatches(filtered, query, params, searchFolders, exact) {
-  if (params.sort === "name" || params.sort === "size") return orderByNameOrSize(filtered, query, params, exact);
+  if (["name", "size"].includes(/** @type {string} */ (params.sort))) return orderByNameOrSize(filtered, query, params, exact);
   // These queries have no score tokens, so stable relevance keeps this order.
   if (!query || /^[*?]+$/.test(query)) return filtered;
   return orderByRelevance(filtered, tokenize(query), searchFolders);
