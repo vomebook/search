@@ -177,6 +177,12 @@ export function createReaderChapterFormat(readerContext) {
     let chapterNavigating = 0;
     /** @type {IntersectionObserver | null} */
     let chapterPreviousObserver = null;
+    /** @param {() => void} change @param {number} index @param {boolean} preservePosition */
+    function preserveChapterInsert(change, index, preservePosition) {
+      if (!preservePosition || (chapterWindowReady && !chapterNavigating && index >= chapterFocusIndex))
+        return change();
+      return readerContext.chapterScrollAnchors.preserve(change);
+    }
     const chapterBudget = VoiceOfMLReaderSecurity.createByteBudget();
     if (!manifestBase) throw new Error("EPUB_INVALID_MANIFEST_PATH");
     configureChapterSearch(manifest, manifestBase);
@@ -242,8 +248,7 @@ export function createReaderChapterFormat(readerContext) {
         } else frame.insertBefore(article, row);
       };
       const preservePosition = chapterWindowReady || !readerContext.isReaderGenerationCurrent("navigation", openingGeneration);
-      if (preservePosition) readerContext.chapterScrollAnchors.preserve(insert);
-      else insert();
+      preserveChapterInsert(insert, Number(article.dataset.chapter), preservePosition);
       /** @type {IntersectionObserver} */ (readerContext.chapterManifestObserver).observe(article);
       if (preservePosition) readerContext.chapterScrollAnchors.observe(article);
       return article;
@@ -268,9 +273,8 @@ export function createReaderChapterFormat(readerContext) {
         });
       });
       const insert = () => frame.insertBefore(marker, row);
-      if (chapterWindowReady || !readerContext.isReaderGenerationCurrent("navigation", openingGeneration))
-        readerContext.chapterScrollAnchors.preserve(insert);
-      else insert();
+      const preservePosition = chapterWindowReady || !readerContext.isReaderGenerationCurrent("navigation", openingGeneration);
+      preserveChapterInsert(insert, chapter.index, preservePosition);
       /** @type {IntersectionObserver} */ (previous ? chapterPreviousObserver : readerContext.chapterManifestObserver).observe(marker);
       return marker;
     };

@@ -1,6 +1,6 @@
 export interface NavigationContext {
   cancelReaderDestinationHold?: () => void;
-  chapterScrollAnchors: { invalidate(): void; remember(): void };
+  chapterScrollAnchors: { invalidate(): void; remember(): void; readonly scrolling: boolean };
   nextReaderGeneration(kind: string): number;
   returnHistoryKey: string | null;
   folderNavigationTarget: URL | null;

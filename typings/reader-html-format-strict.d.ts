@@ -14,6 +14,7 @@ export interface HtmlFormatContext {
   detectTextEncoding(bytes: Uint8Array, hint: string): string;
   headingTocEntries(root: ParentNode): HeadingTocEntry[]; setToc(entries: HeadingTocEntry[]): void;
   markReaderContentReady(): void; assertReaderActive(): void;
+  waitForReader(delay?: number, animationFrame?: boolean): Promise<void>;
   isReaderOverlayFrame(): boolean; navigateReader(url: string): void;
   settleReaderImages(doc: Document, timeout: number): Promise<void>;
   repairHtmlContrast(frame: HTMLIFrameElement): void; trackReaderResource(cleanup: () => void): () => void;

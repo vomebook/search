@@ -113,15 +113,15 @@ export function createReaderHtmlFormat(readerContext) {
   function retargetsSvgLink(node) {
     // SMIL can retarget a link's href after sanitizing; drop animations that do.
     if (!SVG_ANIMATION_ELEMENTS.has(node.localName.toLowerCase())) return false;
-    const target = (node.getAttribute("attributeName") ?? "").trim();
+    const target = String(node.getAttribute("attributeName")).trim();
     return /(?:^on|(?:^|:)href$)/i.test(target);
   }
 
   /** @param {Element} link */
   function isChapterStylesheet(link) {
-    const rel = (link.getAttribute("rel") ?? "").toLowerCase().split(/\s+/);
+    const rel = String(link.getAttribute("rel")).toLowerCase().split(/\s+/);
     return rel.includes("stylesheet") && !rel.includes("alternate") &&
-      /^blob:/i.test(link.getAttribute("href") ?? "");
+      /^blob:/i.test(String(link.getAttribute("href")));
   }
 
   /** @param {Attr} attribute */
@@ -152,7 +152,7 @@ export function createReaderHtmlFormat(readerContext) {
 
   /** @param {Element} meta */
   function isMetaRefresh(meta) {
-    return meta.getAttribute("http-equiv")?.trim().toLowerCase() === "refresh";
+    return String(meta.getAttribute("http-equiv")).trim().toLowerCase() === "refresh";
   }
 
   /** @param {Document} doc */
@@ -161,17 +161,16 @@ export function createReaderHtmlFormat(readerContext) {
     for (const node of doc.querySelectorAll(blocked)) node.remove();
     for (const meta of doc.querySelectorAll("meta"))
       if (isMetaRefresh(meta)) meta.remove();
-    for (const node of doc.querySelectorAll("*")) {
-      if (retargetsSvgLink(node)) node.remove();
-    }
     for (const link of doc.querySelectorAll("link")) {
       if (!isChapterStylesheet(link)) link.remove();
     }
     for (const style of doc.querySelectorAll("style"))
       style.textContent = sanitizeCssReferences(style.textContent);
-    for (const element of doc.querySelectorAll("*"))
+    for (const element of doc.querySelectorAll("*")) {
+      if (retargetsSvgLink(element)) element.remove();
       for (let index = element.attributes.length - 1; index >= 0; index--)
         sanitizeChapterAttribute(element, /** @type {Attr} */ (element.attributes[index]));
+    }
     return doc;
   }
 
@@ -186,7 +185,7 @@ export function createReaderHtmlFormat(readerContext) {
   const OFFLINE_INLINE_IMAGE = /^data:image\/(?:gif|png|jpeg|webp|svg\+xml);/i;
   /** @param {string | null} value */
   function isLocalFragment(value) {
-    return /^#[^\u0000-\u001f\u007f-\u009f]*$/.test(value ?? "");
+    return /^#[^\u0000-\u001f\u007f-\u009f]*$/.test(String(value));
   }
 
   /** @param {Element} node @param {{attrName: string, attrValue: string, keepAttr: boolean}} data */
@@ -715,6 +714,46 @@ export function createReaderHtmlFormat(readerContext) {
     }))];
   }
 
+  const MARKDOWN_CHUNK_MIN = 64 * 1024;
+  const MARKDOWN_CHUNK_CHARS = 32 * 1024;
+  /** @param {Array<{raw?: string}>} tokens */
+  function markdownTokenChunks(tokens) {
+    const chunks = [];
+    let start = 0, chars = 0;
+    tokens.forEach((token, index) => {
+      chars += String(token.raw).length;
+      if (chars >= MARKDOWN_CHUNK_CHARS) {
+        chunks.push(tokens.slice(start, index + 1));
+        start = index + 1;
+        chars = 0;
+      }
+    });
+    chunks.push(tokens.slice(start));
+    return chunks;
+  }
+
+  /** @param {HTMLElement} article @param {string} html */
+  function appendMarkdownChunk(article, html) {
+    article.appendChild(DOMPurify.sanitize(html, {
+      USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true
+    }));
+  }
+
+  /** @param {HTMLElement} article @param {string} source */
+  async function renderMarkdownChunks(article, source) {
+    const chunks = markdownTokenChunks(marked.lexer(source));
+    readerContext.assertReaderActive();
+    appendMarkdownChunk(article, marked.parser(/** @type {{raw?: string}[]} */ (chunks[0])));
+    readerContext.content.appendChild(article);
+    readerContext.markReaderContentReady();
+    await readerContext.waitForReader(0);
+    for (let index = 1; index < chunks.length; index++) {
+      readerContext.assertReaderActive();
+      appendMarkdownChunk(article, marked.parser(/** @type {{raw?: string}[]} */ (chunks[index])));
+      await readerContext.waitForReader(0);
+    }
+  }
+
   /** @param {import('../../../typings/reader-html-format-strict').PreparedMarkdown} prepared */
   async function renderMarkdownDocument(prepared) {
     let response = await prepared.response;
@@ -724,15 +763,20 @@ export function createReaderHtmlFormat(readerContext) {
     const text = new TextDecoder(readerContext.detectTextEncoding(bytes, readerContext.documentState.title)).decode(bytes);
     const article = document.createElement("article");
     article.className = "reader-markdown";
-    // Reuse the sanitized nodes instead of serializing them and reparsing
-    // the entire article before the first paint.
-    article.appendChild(DOMPurify.sanitize(marked.parse(stripMarkdownFrontMatter(text)), {
-      USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true
-    }));
+    const source = stripMarkdownFrontMatter(text);
+    if (source.length >= MARKDOWN_CHUNK_MIN) {
+      await renderMarkdownChunks(article, source);
+    } else {
+      // Reuse the sanitized nodes instead of serializing them and reparsing
+      // the entire article before the first paint.
+      article.appendChild(DOMPurify.sanitize(marked.parse(source), {
+        USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true
+      }));
+      readerContext.content.appendChild(article);
+    }
     if (/\u3000{4}/u.test(text)) wrapMarkdownSpacing(article);
     prepareMarkdownLinks(article);
     wrapEbookTables(article);
-    readerContext.content.appendChild(article);
     readerContext.setToc(markdownTocEntries(article));
     readerContext.markReaderContentReady();
     readerContext.status.textContent = "已加载";
@@ -1389,8 +1433,8 @@ export function createReaderHtmlFormat(readerContext) {
       };
       const loaded = async () => {
         if (started) return;
-        const doc = frame.contentDocument;
-        if (doc?.URL !== "about:srcdoc" || doc.readyState === "loading") return;
+        const doc = /** @type {Document} */ (frame.contentDocument);
+        if (doc.URL !== "about:srcdoc" || doc.readyState === "loading") return;
         started = true;
         cleanup();
         try {
@@ -1414,6 +1458,9 @@ export function createReaderHtmlFormat(readerContext) {
         reject(readerContext.readerAbortError());
       });
       const poll = () => {
+        try {
+          /** @type {Document} */ (frame.contentDocument).body.firstElementChild && readerContext.markReaderContentReady();
+        } catch (_) {}
         loaded();
         if (!started) frameTimer = setTimeout(poll, 16);
       };
@@ -1491,8 +1538,8 @@ export function createReaderHtmlFormat(readerContext) {
     if (meta.namespaceURI !== "http://www.w3.org/1999/xhtml") return null;
     const charset = meta.getAttribute("charset");
     if (charset) return charset;
-    if (meta.getAttribute("http-equiv")?.trim().toLowerCase() !== "content-type") return null;
-    return /(?:^|;)\s*charset\s*=\s*["']?\s*([a-z0-9._:-]+)/i.exec(meta.getAttribute("content") ?? "")?.[1];
+    if (String(meta.getAttribute("http-equiv")).trim().toLowerCase() !== "content-type") return null;
+    return /(?:^|;)\s*charset\s*=\s*["']?\s*([a-z0-9._:-]+)/i.exec(String(meta.getAttribute("content")))?.[1];
   }
 
   /** @param {Uint8Array} bytes */

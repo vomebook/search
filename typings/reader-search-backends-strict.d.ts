@@ -33,7 +33,7 @@ declare namespace ReaderSearchBackends {
     chapterManifestLoader: ((index: number) => Promise<ChapterArticle | null>) | null;
     clearFullSearchMarks(): void;
     highlightTextParts(parts: TextPart[]): HTMLElement[];
-    chapterScrollAnchors: { invalidate(): void; remember(): void };
+    chapterScrollAnchors: { invalidate(): void; remember(): void; readonly scrolling: boolean };
     navigationState: { tocEntries: unknown[] };
     updateNavigationState(patch: { currentChapterIndex: number }): unknown;
     updateTocCurrentMark(): void;
