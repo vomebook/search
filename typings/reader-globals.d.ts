@@ -546,7 +546,11 @@ declare var DOMPurify: {
   addHook(name: string, callback: (...args: any[]) => void): void;
   removeHook(name: string, callback?: (...args: any[]) => void): void;
 };
-declare var marked: { parse(markdown: string): string };
+declare var marked: {
+  parse(markdown: string): string;
+  lexer(markdown: string): {raw?: string}[];
+  parser(tokens: {raw?: string}[]): string;
+};
 declare var CCRDSpeechPlan: {
   safe(text: string, offset: number): number;
   sentence(text: string, offset: number): {start: number; end: number};

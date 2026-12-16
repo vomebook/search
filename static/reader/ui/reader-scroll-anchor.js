@@ -67,10 +67,7 @@
     function restore(snapshot = anchor) {
       if (disposed || snapshot?.generation !== generation || !snapshot.node?.isConnected)
         return false;
-      if (scrolling) {
-        capture();
-        return false;
-      }
+      if (scrolling) return false;
       const current = measure(snapshot.node);
       if (!current) return false;
       const delta = current.offset - snapshot.offset;
@@ -148,18 +145,19 @@
     for (const name of ["wheel", "touchstart", "pointerdown"])
       viewport.addEventListener?.(name, handleScrollIntent, { passive: true });
     const resizeObserver = ResizeObserverImpl
-      ? new ResizeObserverImpl(() => (scrolling ? capture() : restore(anchor)))
+      ? new ResizeObserverImpl(() => { if (!scrolling) restore(anchor); })
       : null;
     /** @param {Element} node */
     function observe(node) {
       resizeObserver?.observe(node);
-      if (!anchor) capture();
+      if (!anchor && !scrolling) capture();
     }
     /** @param {Element} node */
     function unobserve(node) {
       resizeObserver?.unobserve(node);
       // Web IDL converts undefined to null; the assertion keeps runtime behavior unchanged.
-      if (anchor?.node === node || node?.contains?.(/** @type {Node | null} */ (anchor?.node))) anchor = null;
+      const anchorNode = anchor?.node;
+      if (anchorNode === node || node?.contains?.(/** @type {Node | null} */ (anchorNode))) anchor = null;
     }
     function invalidate() {
       generation += 1;

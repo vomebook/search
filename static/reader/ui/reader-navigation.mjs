@@ -201,12 +201,13 @@ export function createReaderNavigation(readerContext) {
 
   function handleReaderPositionChange() {
     if (readerContext.readerAbortController.signal.aborted) return;
-    if (readerContext.viewport.scrollTop !== readerContext.pdfLastScrollTop) readerContext.pdfScrollDirection = readerContext.viewport.scrollTop > readerContext.pdfLastScrollTop ? 1 : -1;
-    readerContext.pdfLastScrollTop = readerContext.viewport.scrollTop;
+    const top = readerContext.viewport.scrollTop;
+    if (top !== readerContext.pdfLastScrollTop) readerContext.pdfScrollDirection = Math.sign(top - readerContext.pdfLastScrollTop);
+    readerContext.pdfLastScrollTop = top;
     readerContext.pdfShellWindow?.schedule();
     readerContext.scheduleVisiblePdfRenderReconciliation?.(true);
     readerContext.scheduleMarkerSync();
-    readerContext.chapterScrollAnchors.remember();
+    if (!readerContext.chapterScrollAnchors.scrolling) readerContext.chapterScrollAnchors.remember();
   }
 
   /** @param {URL} target @returns {boolean} */

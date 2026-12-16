@@ -9,8 +9,8 @@ export function chapterAnchorCandidates(content, viewportRect) {
     // can contain hundreds of paragraphs that cannot become the scroll anchor.
     const [rect = {height: 0, top: 0, bottom: 0}] = article.getClientRects();
     const visible = Number(rect.height > 0) * Number(rect.bottom > marker) * Number(rect.top < viewportRect.bottom);
-    const nodes = [article, ...article.querySelectorAll(':is(h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,img,table)')];
-    return nodes.slice(0, visible * nodes.length);
+    if (!visible) return [];
+    return [article, ...article.querySelectorAll(':is(h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,img,table)')];
   });
 }
 
