@@ -115,13 +115,14 @@ function reusableIntegrity(path) {
   if (path === "/search/data/search_data.json.gz" && CORPUS_INTEGRITY !== "development") return CORPUS_INTEGRITY;
   return PDF_SUPPORT_INTEGRITY[path];
 }
-/** @param {string | undefined} previous @returns {Promise<void>} */
+/** @param {string | undefined} previous @returns {Promise<boolean>} */
 async function reuseCurrentBytes(previous) {
-  if (!previous || !self.crypto?.subtle) return;
+  if (!previous) return true;
   const from = await caches.open(previous), to = await caches.open(CACHE_NAME);
   for (const key of await from.keys()) {
     const url = new URL(key.url), expected = reusableIntegrity(url.pathname);
     if (!expected || url.origin !== self.location.origin || url.search) continue;
+    if (!self.crypto?.subtle) return false;
     const response = await from.match(key);
     if (!response?.ok || response.status === 206) continue;
     const bytes = await response.arrayBuffer();
@@ -129,6 +130,7 @@ async function reuseCurrentBytes(previous) {
     if (expected !== "sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest)))) continue;
     await to.put(key, new Response(bytes, { headers: response.headers, status: response.status, statusText: response.statusText }));
   }
+  return true;
 }
 /** @param {string} name @param {(url: URL) => boolean} shouldDelete @returns {Promise<void>} */
 async function pruneGeneration(name, shouldDelete) {
@@ -273,13 +275,15 @@ readerWorkerScope.addEventListener("activate", (event) => {
     await (await caches.open(METADATA_CACHE)).put(ACTIVE_KEY,
       new Response(JSON.stringify({ active: CACHE_NAME, previous: history[0] || null, history })));
     if (names.includes(CACHE_NAME)) await pruneGeneration(CACHE_NAME, url => isRemovedReaderAsset(url.pathname)).catch(() => {});
-    const reused = await reuseCurrentBytes(history[0]).then(() => true, () => false);
-    // Only immutable, eligible assets may remain as fallbacks. If reusing the
+    const reusable = await Promise.all(history.map(name =>
+      reuseCurrentBytes(name).catch(() => false)));
+    // Only immutable, eligible assets may remain as fallbacks. If reusing a
     // previous generation failed, keep its mutable entries so activation cannot
     // lose the cached corpus. Do not prune during metadata recovery.
     if (state) {
-      if (reused) for (const name of history) await pruneGeneration(name,
-        url => !isImmutableURL(url)).catch(() => {});
+      for (const [index, name] of history.entries())
+        if (reusable[index]) await pruneGeneration(name,
+          url => !isImmutableURL(url)).catch(() => {});
       const oldNames = names.filter(name => isGenerationName(name) && name !== CACHE_NAME && !history.includes(name));
       await Promise.all(oldNames.map(name => caches.delete(name).catch(() => false)));
     }

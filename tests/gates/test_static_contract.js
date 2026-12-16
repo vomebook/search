@@ -838,6 +838,7 @@ test("deployment workflow builds and uploads minified static artifacts", () => {
   assert.match(prepare, /^\s*run: bash scripts\/ci\/check_pages_source\.sh$/m);
   assert.match(sourceGates, /^set -euo pipefail$/m);
   assert.match(sourceGates, /^npm run check:static$[\s\S]*^python -B scripts\/check_python_static\.py$/m);
+  assert.match(JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts['check:static'], /node tests\/gates\/test_static_contract\.js$/);
   assert.match(sourceGates, /python -B -m unittest -v tests\.gates\.test_static_shards_runner[\s\S]*python -B scripts\/ci\/run_static_gate_shards\.py --project github[\s\S]*python -B -m unittest -v tests\.gates\.test_ci_ubuntu_mirror/);
   assert.match(deploy, /^    needs: prepare$/m);
   assert.deepStrictEqual(Array.from(prepare.matchAll(/node (tests\/\S+)/g), match => match[1]), [

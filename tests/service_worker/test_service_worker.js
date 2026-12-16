@@ -22,6 +22,13 @@ function generationSource(version, paths) {
     .replace('const CURRENT_HASHED_ASSETS = []', 'const CURRENT_HASHED_ASSETS = ' + JSON.stringify(paths));
 }
 
+function webCrypto() {
+  return { subtle: { digest(_algorithm, data) {
+    const digest = require('node:crypto').createHash('sha256').update(Buffer.from(data)).digest();
+    return Promise.resolve(new Uint8Array(digest).buffer);
+  } } };
+}
+
 function response(body, options) {
   const settings = Object.assign({ ok: true, status: 200 }, options || {});
   return {
@@ -29,6 +36,7 @@ function response(body, options) {
     ok: settings.ok,
     status: settings.status,
     clone() { return response(body, settings); },
+    arrayBuffer() { return Promise.resolve(new TextEncoder().encode(String(body)).buffer); },
     json() { return settings.jsonError ? Promise.reject(settings.jsonError) : Promise.resolve(JSON.parse(body)); },
   };
 }
@@ -105,6 +113,7 @@ function harness(options) {
   const context = {
     importScripts() {}, VoiceOfMLReaderResources: require('../../static/reader-resources.js'),
     URL, Request: settings.Request,
+    btoa: value => Buffer.from(value, 'binary').toString('base64'),
     Response: function(body, options) { return response(body, options); },
     caches,
     fetch(request, init) { operations.fetch.push(keyOf(request)); return fetchImpl(request, init); },
@@ -117,6 +126,7 @@ function harness(options) {
       location: { hostname: "example.test", origin: "https://example.test" },
       clients: { claim() { operations.claim += 1; return Promise.resolve(); } },
       skipWaiting() { operations.skipWaiting += 1; return Promise.resolve(); },
+      crypto: settings.crypto,
       addEventListener(type, listener) { listeners[type] = listener; },
     },
   };
@@ -267,6 +277,68 @@ for (const [site, workerSource, prefix] of [['Pages', source, '/search/static/']
     }
     assert.ok(!h.stores.has(old), 'oldest generation is eventually collected');
     await assert.rejects(dispatchFetch(latest, 'https://example.test' + asset));
+  });
+}
+for (const [site, config] of [['Pages', {
+  worker: source,
+  path: '/search/data/search_data.json.gz',
+  configure(version, path, integrity) {
+    return source
+      .replace('const CACHE_VERSION = "development";', `const CACHE_VERSION = ${JSON.stringify(version)};`)
+      .replace('const CORPUS_INTEGRITY = "development";', `const CORPUS_INTEGRITY = ${JSON.stringify(integrity)};`);
+  },
+}], ['HF', {
+  worker: hfSource,
+  path: '/static/reader/pdf/support.bin',
+  configure(version, path, integrity) {
+    return hfSource
+      .replace('const CACHE_VERSION = "development";', `const CACHE_VERSION = ${JSON.stringify(version)};`)
+      .replace('const PDF_SUPPORT_INTEGRITY = {};', `const PDF_SUPPORT_INTEGRITY = ${JSON.stringify({ [path]: integrity })};`);
+  },
+}]]) {
+  test(`${site} failed mutable reuse keeps the prior generation until a later activation copies it`, async () => {
+    const url = 'https://example.test' + config.path, body = 'offline-corpus';
+    const integrity = 'sha256-' + require('node:crypto').createHash('sha256').update(body).digest('base64');
+    const release = version => config.configure(version, config.path, integrity);
+    const sourceA = release('reuse-a');
+    const a = harness({ source: sourceA, crypto: webCrypto() });
+    await lifecycle(a.listeners.install);
+    await lifecycle(a.listeners.activate);
+    a.stores.get(cacheName(sourceA)).set(url, response(body));
+    const sourceB = release('reuse-b');
+    let failed = 0;
+    const b = harness({ source: sourceB, stores: a.stores, crypto: webCrypto(),
+      put(request, value, values) {
+        if (keyOf(request) === url && failed === 0) { failed += 1; return Promise.reject(new Error('quota')); }
+        values.set(keyOf(request), value);
+        return Promise.resolve();
+      },
+    });
+    await lifecycle(b.listeners.install);
+    await lifecycle(b.listeners.activate);
+    assert.ok(a.stores.get(cacheName(sourceA)).has(url), 'failed copy retains mutable bytes');
+    assert.ok(!b.stores.get(cacheName(sourceB)).has(url));
+    const sourceC = release('reuse-c');
+    const c = harness({ source: sourceC, stores: a.stores, crypto: webCrypto() });
+    await lifecycle(c.listeners.install);
+    await lifecycle(c.listeners.activate);
+    assert.strictEqual(Buffer.from(c.stores.get(cacheName(sourceC)).get(url).body).toString(), body);
+  });
+  test(`${site} unavailable crypto keeps eligible mutable bytes in prior generations`, async () => {
+    const url = 'https://example.test' + config.path, body = 'offline-corpus';
+    const integrity = 'sha256-' + require('node:crypto').createHash('sha256').update(body).digest('base64');
+    const release = version => config.configure(version, config.path, integrity);
+    const sourceA = release('nocrypto-a');
+    const a = harness({ source: sourceA, crypto: webCrypto() });
+    await lifecycle(a.listeners.install);
+    await lifecycle(a.listeners.activate);
+    a.stores.get(cacheName(sourceA)).set(url, response(body));
+    const sourceB = release('nocrypto-b');
+    const b = harness({ source: sourceB, stores: a.stores });
+    await lifecycle(b.listeners.install);
+    await lifecycle(b.listeners.activate);
+    assert.ok(a.stores.get(cacheName(sourceA)).has(url));
+    assert.ok(!b.stores.get(cacheName(sourceB)).has(url));
   });
 }
 test("registers install activate and fetch listeners", () => {
