@@ -993,7 +993,7 @@ class SearchAccessibilityTests(unittest.TestCase):
 
     def test_sidebar_native_repository_directory_file_and_breadcrumb_actions(self):
         self.page.evaluate('''()=>{
-          routeRenderId++;
+          browserRenderId++;
           STATE.leftSidebarOpen=true;updateSidebarVisibility();
           renderRepoListItems([{name:'VoiceOfML/Test',count:1}]);
           window.navigations=[];ROUTER.navigate=(...args)=>navigations.push(args);

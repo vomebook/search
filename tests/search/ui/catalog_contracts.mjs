@@ -58,6 +58,7 @@ function fixture(baseline = false) {
     } else {
       vm.runInContext(slice(app, 'const catalog = VoiceOfMLCatalogClient.create(', 'let sidebarScroll;') +
         '\nglobalThis.catalog = catalog;', c);
+      c.fetchFolderTree = (...args) => c.catalog.fetchFolderTree(...args);
     }
   }
   const invoke = (name, ...args) => space && name !== 'loadSidebarInitial'

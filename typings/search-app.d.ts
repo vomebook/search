@@ -42,7 +42,7 @@ interface PagesSearchDOM {
   hamburgerBtn: HTMLButtonElement; settingsBtn: HTMLButtonElement; themeBtn: HTMLButtonElement; mobileToggleBtn: HTMLButtonElement;
   themeIconLight: SVGSVGElement; themeIconDark: SVGSVGElement; mobileIconPhone: SVGSVGElement; mobileIconDesktop: SVGSVGElement;
   leftSidebar: HTMLElement; rightSidebar: HTMLElement; sidebarContent: HTMLElement; sidebarTitle: HTMLElement;
-  sidebarBackBtn: HTMLButtonElement; sidebarExpandBtn: HTMLButtonElement;
+sidebarExpandBtn: HTMLButtonElement;
   resultsList: HTMLElement; resultsContainer: HTMLElement; emptyState: HTMLElement; emptyDesc: HTMLElement;
   emptyRandomBtn: HTMLButtonElement; resultCount: HTMLElement; clearFiltersBtn: HTMLButtonElement;
   sortSelect: HTMLSelectElement; mirrorLinksToggle: HTMLInputElement; loadInfo: HTMLElement;

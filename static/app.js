@@ -1006,7 +1006,6 @@ function cacheDOM() {
   DOM.rightSidebar = $("#right-sidebar");
   DOM.sidebarContent = $("#sidebar-content");
   DOM.sidebarTitle = $("#sidebar-title");
-  DOM.sidebarBackBtn = $("#sidebar-back-btn");
   DOM.sidebarExpandBtn = $("#sidebar-expand-btn");
   DOM.resultsList = $("#results-list");
   DOM.resultsContainer = $("#results-container");

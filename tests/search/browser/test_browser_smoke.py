@@ -181,7 +181,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.route("https://voiceofml-search.hf.space/api/reader-content**",
                         lambda route: route.fulfill(content_type="text/plain", body="find-me in the book",
                                                   headers={"Access-Control-Allow-Origin": "*"}))
-        self.load()
+        self.load("#/")
         url = "/search/static/reader.html?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FVoiceOfML%2FTest%2Fresolve%2Fmain%2Fback.txt&ext=txt"
         # Use Chromium's joint History, not the renderer's cached history.length.
         cdp = self.context.new_cdp_session(self.page)

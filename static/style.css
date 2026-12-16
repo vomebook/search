@@ -600,10 +600,6 @@ ul, li {
   flex-shrink: 0;
 }
 
-#sidebar-back-btn[hidden] {
-  display: none !important;
-}
-
 #sidebar-expand-btn.expanded svg {
   transform: rotate(180deg);
 }
