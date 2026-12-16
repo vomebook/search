@@ -236,7 +236,6 @@ export function createReaderChapterFormat(readerContext) {
       if (marker?.classList.contains("reader-epub-chapter")) return marker;
       const insert = () => {
         if (marker) {
-          article.style.minHeight = marker.style.height;
           /** @type {IntersectionObserver} */ (readerContext.chapterManifestObserver).unobserve(marker);
           /** @type {IntersectionObserver} */ (chapterPreviousObserver).unobserve(marker);
           marker.replaceWith(article);
@@ -852,6 +851,7 @@ export function createReaderChapterFormat(readerContext) {
         while (pendingOpeningJump) await pendingOpeningJump;
         throw error;
       });
+      chapterScheduler.prefetch(chapterPrefetchIndices());
       await readerContext.awaitReader(Promise.race([firstChapter, openingLanding.promise]));
     } catch (error) {
       if (!hasSavedChapter) throw error;
@@ -862,7 +862,6 @@ export function createReaderChapterFormat(readerContext) {
     startChapterWindow();
     readerContext.assertReaderActive();
     readerContext.markReaderContentReady();
-    chapterScheduler.prefetch(chapterPrefetchIndices());
     readerContext.status.textContent = `EPUB · ${manifest.chapters.length} 章`;
   }
 
