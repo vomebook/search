@@ -1176,10 +1176,6 @@ body {
 .reader-epub-chapter {
   display: flow-root;
 }
-.reader-content[data-mode="epub-chapters"] .reader-epub-chapter > * {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 32px;
-}
 .reader-chapter-sentinel {
   display: block;
   width: 100%;
