@@ -1,13 +1,17 @@
 // Owns the connection and native transaction lifetime; callers keep memory fallback.
 (function () {
+  /** @param {IDBObjectStore} store @param {IDBRequest<IDBCursor | null>} request */
+  function pruneCursor(store, request) {
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) { store.delete(cursor.primaryKey); cursor.continue(); }
+    };
+  }
   /** @param {IDBObjectStore} store @param {number} limit @param {number} ttl */
   function pruneContent(store, limit, ttl) {
     const index = store.index("savedAt");
-    const expired = index.openKeyCursor(IDBKeyRange.upperBound(Date.now() - ttl, true));
-    expired.onsuccess = () => {
-      const cursor = expired.result;
-      if (cursor) { store.delete(cursor.primaryKey); cursor.continue(); }
-    };
+    pruneCursor(store, index.openKeyCursor(IDBKeyRange.upperBound(Date.now() - ttl, true)));
+    pruneCursor(store, index.openKeyCursor(IDBKeyRange.lowerBound(Date.now() + 1000, true)));
     let skipped = false;
     const retained = index.openKeyCursor(null, "prev");
     retained.onsuccess = () => {

@@ -5,10 +5,9 @@
   const RECENT_PAGE_MAX = 32, RECENT_PAGE_BYTES_MAX = 256 * 1024;
   const RECENT_PAGE_TTL = 7 * 24 * 60 * 60 * 1000;
 
-  /** @param {unknown} value @returns {boolean} */
-  function validPositionTime(value) {
-    return typeof value === "number" && Number.isFinite(value)
-      && value <= Date.now() && value > Date.now() - POSITION_TTL;
+  /** @param {unknown} value @param {number} ttl @returns {boolean} */
+  function validPositionTime(value, ttl) {
+    return typeof value === "number" && value <= Date.now() + 1000 && value > Date.now() - ttl;
   }
 
   /** @param {unknown} value @returns {value is SearchPosition} */
@@ -19,7 +18,7 @@
       && Number.isInteger(item.index) && item.index >= 0
       && Number.isFinite(item.offset) && item.offset >= 0
       && Number.isInteger(item.loadedPage) && item.loadedPage >= 1
-      && typeof item.anchorId === "string" && validPositionTime(item.savedAt);
+      && typeof item.anchorId === "string" && validPositionTime(item.savedAt, POSITION_TTL);
   }
 
   /** @param {unknown} value */
@@ -44,7 +43,7 @@
 
   /** @param {SearchPositionViewport} viewport @param {SearchPosition} position */
   function validViewportIdentity(viewport, position) {
-    return viewport.key === position.key && Number.isFinite(viewport.savedAt) && viewport.savedAt >= Date.now() - POSITION_TTL
+    return viewport.key === position.key && validPositionTime(viewport.savedAt, POSITION_TTL)
       && Number.isInteger(viewport.total) && viewport.total > position.index && viewport.total <= 0x7ffffffe
       && Number.isInteger(position.index) && position.index >= 0;
   }
@@ -86,7 +85,7 @@
 
   /** @param {SearchRecentPage} entry @param {string} key @param {number} page @param {SearchRecentPageExpected} expected */
   function validRecentPageIdentity(entry, key, page, expected) {
-    return entry.key === key && Number.isFinite(entry.savedAt) && entry.savedAt >= Date.now() - RECENT_PAGE_TTL
+    return entry.key === key && validPositionTime(entry.savedAt, RECENT_PAGE_TTL)
       && !!expected.generation && (entry.resultBackend ?? null) === (expected.query.resultBackend ?? null)
       && Array.isArray(entry.results) && Array.isArray(entry.id) && entry.id.length === 2
       && entry.id[0] === key && entry.id[1] === page;

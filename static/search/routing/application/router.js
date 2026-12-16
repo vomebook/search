@@ -6,12 +6,13 @@
     function navigate(mode, repo, folder) {
       const state = deps.readState();
       const params = deps.buildParams({ includeQuery: false, displaySizes: true });
-      if (mode === "repo" && state.mode === "repo" && repo === state.repo) {
+      const sameRepo = mode === "repo" && state.mode === "repo" && repo === state.repo;
+      if (sameRepo) {
         state.filterFolderSelfs.forEach(path => params.append("folder_self", path));
         state.filterFolderSubtrees.forEach(path => params.append("folder_subtree", path));
       }
       if (mode !== "global" && folder) params.set("path", folder);
-      else if (mode !== "global" && folder === undefined && state.browserPath) params.set("path", state.browserPath);
+      else if (sameRepo && folder === undefined && state.browserPath) params.set("path", state.browserPath);
       const url = VoiceOfMLRoute.url(mode, repo, params);
       if (mode === "global") deps.clearBrowserPath();
       deps.setHash(url);

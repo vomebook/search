@@ -91,10 +91,14 @@ test('navigate preserves raw repo segments and undefined versus empty folder sem
     const raw=pages?f.location.hash:f.events.find(e=>e[0]==='push')[2];
     assert.ok(raw.startsWith((pages?'#/':'/')+'A%2FB?'));
     const params=new URLSearchParams(raw.split('?')[1]);
-    assert.equal(params.get('path'),folder===undefined?'old':folder || null);
+    assert.equal(params.get('path'),folder || null);
     assert.equal(params.has('folder_self'),false);
     assert.deepEqual(f.events.map(e=>e[0]),pages?[]:['push','apply']);
   }
+  const same=fixture();same.c.router.apply=()=>same.events.push(['apply']);
+  same.c.router.navigate('repo','Test',undefined);
+  const raw=pages?same.location.hash:same.events.find(e=>e[0]==='push')[2];
+  assert.equal(new URLSearchParams(raw.split('?')[1]).get('path'),'old');
   const f=fixture();f.c.router.apply=()=>{};f.c.router.navigate('global');
   assert.equal(f.state.browserPath,pages?'':'old');
   assert.equal(f.events.some(e=>e[0]==='persist'),false);
