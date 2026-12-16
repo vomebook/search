@@ -236,6 +236,7 @@ export function createReaderChapterFormat(readerContext) {
       if (marker?.classList.contains("reader-epub-chapter")) return marker;
       const insert = () => {
         if (marker) {
+          article.style.minHeight = marker.style.height;
           /** @type {IntersectionObserver} */ (readerContext.chapterManifestObserver).unobserve(marker);
           /** @type {IntersectionObserver} */ (chapterPreviousObserver).unobserve(marker);
           marker.replaceWith(article);
