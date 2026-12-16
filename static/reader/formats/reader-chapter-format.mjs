@@ -683,7 +683,7 @@ export function createReaderChapterFormat(readerContext) {
       preserve: change => readerContext.chapterScrollAnchors.preserve(change)
     });
     function trimChapterWindow() {
-      if (chapterWindowReady && !chapterNavigating) chapterVirtualizer.trim(navigationTargetChapter || chapterFocusIndex);
+      if (chapterWindowReady && !chapterNavigating && !progressEnd) chapterVirtualizer.trim(navigationTargetChapter || chapterFocusIndex);
     }
     function chapterPrefetchIndices() {
       if (document.hidden) return [];
