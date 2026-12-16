@@ -168,20 +168,17 @@ function folderTokenParts(build, text) {
   return parts;
 }
 
-/** @param {string} s1 @param {string} s2 */
+/** @param {string} s1 @param {string} s2 @returns {number} */
 function editDistanceOne(s1, s2) {
   if (s1.length === s2.length) {
-    let differences = 0;
-    for (let i = 0; i < s1.length; i++) differences += Number(s1[i] !== s2[i]);
-    return differences > 1 ? 999 : differences;
+    // split("") preserves UTF-16 code units, matching editDistance's lengths.
+    const differences = s1.split("").reduce((total, ch, index) => total + Number(ch !== s2[index]), 0);
+    return /** @type {number} */ ([0, 1, 999][Math.min(differences, 2)]);
   }
-  const shorter = s1.length < s2.length ? s1 : s2;
-  const longer = s1.length < s2.length ? s2 : s1;
-  let i = 0;
-  while (i < shorter.length && shorter[i] === longer[i]) i++;
-  if (i === shorter.length) return 1;
-  for (let j = i + 1; i < shorter.length; i++, j++) if (shorter[i] !== longer[j]) return 999;
-  return 1;
+  const [shorter, longer] = /** @type {[string, string]} */ ([s1, s2].sort((a, b) => a.length - b.length));
+  const mismatch = shorter.split("").findIndex((ch, index) => ch !== longer[index]);
+  const start = mismatch + (shorter.length + 1) * Number(mismatch < 0);
+  return 1 + 998 * Number(shorter.slice(start) !== longer.slice(start + 1));
 }
 
 /** @param {string} s1 @param {string} s2 @param {number} maxDist */
@@ -191,15 +188,14 @@ function editDistance(s1, s2, maxDist) {
   // A one-edit budget only admits equal-length substitution or one indel.
   if (maxDist === 1) return editDistanceOne(s1, s2);
   // One reused row keeps the bounded edit-distance cost allocation-free.
-  const prev = new Array(s2.length + 1);
-  for (let j = 0; j <= s2.length; j++) prev[j] = j;
+  const prev = /** @type {number[]} */ ([...Array(s2.length + 1).keys()]);
   for (let i = 0; i < s1.length; i++) {
     let diagonal = /** @type {number} */ (prev[0]);
     prev[0] = i + 1;
     let rowMin = i + 1;
     for (let j = 0; j < s2.length; j++) {
       const up = /** @type {number} */ (prev[j + 1]);
-      const value = Math.min(up + 1, /** @type {number} */ (prev[j]) + 1, diagonal + (s1[i] === s2[j] ? 0 : 1));
+      const value = Math.min(up + 1, /** @type {number} */ (prev[j]) + 1, diagonal + Number(s1[i] !== s2[j]));
       prev[j + 1] = value;
       diagonal = up;
       rowMin = Math.min(rowMin, value);
