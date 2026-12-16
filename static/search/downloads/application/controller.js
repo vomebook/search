@@ -121,9 +121,10 @@
 
       /** @param {DownloadQueueItem} item */
       async function runDownloadCheck({ link, entry, resolve }) {
-        const controller = entry.controller;
-        const timer = setTimeout(() => controller.abort(), timeout);
+        let timer = 0;
         try {
+          const controller = entry.controller;
+          timer = setTimeout(() => controller.abort(), timeout);
           const response = await fetch(buildCheckUrl(link), { signal: controller.signal });
           // Gateway errors may return HTML; never surface a JSON parse error as the message.
           const data = (await response.json().catch(error => {
@@ -156,7 +157,7 @@
             continue;
           }
           activeDownloadChecks++;
-          runDownloadCheck(item).catch(() => item.resolve("下载失败，请稍后重试"));
+          runDownloadCheck(item);
         }
       }
 
