@@ -5,6 +5,12 @@
   const RECENT_PAGE_MAX = 32, RECENT_PAGE_BYTES_MAX = 256 * 1024;
   const RECENT_PAGE_TTL = 7 * 24 * 60 * 60 * 1000;
 
+  /** @param {unknown} value @returns {boolean} */
+  function validPositionTime(value) {
+    return typeof value === "number" && Number.isFinite(value)
+      && value <= Date.now() && value > Date.now() - POSITION_TTL;
+  }
+
   /** @param {unknown} value @returns {value is SearchPosition} */
   function validPosition(value) {
     if (!value || typeof value !== "object") return false;
@@ -13,7 +19,7 @@
       && Number.isInteger(item.index) && item.index >= 0
       && Number.isFinite(item.offset) && item.offset >= 0
       && Number.isInteger(item.loadedPage) && item.loadedPage >= 1
-      && typeof item.anchorId === "string" && item.savedAt > Date.now() - POSITION_TTL;
+      && typeof item.anchorId === "string" && validPositionTime(item.savedAt);
   }
 
   /** @param {unknown} value */
