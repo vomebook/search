@@ -41,15 +41,18 @@ test("Worker and corpus stay under the Pages root even while the Reader owns the
   assert.match(app, /const DATA_URL = "\/search\/data\/search_data\.json\.gz"/);
 });
 test("section filter cancel buttons clear only their selected state", () => {
-  for (const id of ["repo-filter-cancel", "folder-filter-cancel", "ext-filter-cancel"]) {
+  for (const id of ["repo-filter-cancel", "ext-filter-cancel"]) {
     assert.match(html, new RegExp(`id="${id}"[^>]*hidden>取消<`));
   }
   assert.match(app, /DOM\.repoFilterCancel\.hidden = STATE\.filterRepos\.length === 0/);
-  assert.match(app, /DOM\.folderFilterCancel\.hidden = STATE\.filterFolderSelfs\.length === 0 && STATE\.filterFolderSubtrees\.length === 0/);
   assert.match(app, /DOM\.extFilterCancel\.hidden = STATE\.filterExtensions\.length === 0/);
-  assert.match(app, /DOM\.folderFilterCancel\.addEventListener\("click", function\(\) \{\s*persistFolderSelection\(new Set\(\), new Set\(\)\)/);
   assert.match(app, /DOM\.extFilterCancel\.addEventListener[\s\S]*?STATE\.filterExtensions = \[\][\s\S]*?saveStoredExtensionFilters\(\)/);
   assert.match(css, /\.filter-title-leading \{[\s\S]*?display: flex/);
+  assert.doesNotMatch(html, /id="filter-folder-section"|id="filter-folder-tree"|id="folder-filter-cancel"/);
+  assert.doesNotMatch(app, /DOM\.folderFilterCancel|DOM\.filterFolderTree|sidebarFolderTree/);
+  const sections = [...html.matchAll(/<details class="filter-section"/g)];
+  assert.ok(sections.length >= 6);
+  assert.strictEqual(/<details[^>]*\bopen\b/.test(html), false, "sidebar filter sections must start collapsed");
 });
 test("main thread has warm-connection keepalive", () => {
   assert.match(app, /function warmConnection/);
@@ -68,10 +71,11 @@ test("startup metadata requests are deduplicated without repository-wide folder 
 });
 test("local metadata completion refreshes global repository and extension filters", () => {
   assert.match(app, /STATE\.extensionList = extensionList;/);
-  assert.match(app, /if \(STATE\.mode === "repo"\) \{[\s\S]*?renderFilters\(routeRenderId\);/);
+  assert.doesNotMatch(app, /if \(STATE\.mode === "repo"\) \{[\s\S]*?renderFilters\(routeRenderId\);/);
   assert.match(app, /renderExtensionFilter\(routeRenderId\);/);
   assert.match(app, /renderRepoFilter\(routeRenderId\);/);
-  assert.match(filters, /async function renderRepoFilter[\s\S]*?await deps\.initial\(null\)/);
+  assert.match(filters, /async function loadRepoCounts\(\) \{[\s\S]*?await deps\.initial\(null\)/);
+  assert.match(filters, /async function renderRepoFilter[\s\S]*?await loadRepoCounts\(\)/);
   assert.match(app, /initial: repo => loadSidebarInitial\(repo\)/);
 });
 test("filter metadata rejects stale requests and uses static sidebar fallback", () => {
@@ -79,13 +83,12 @@ test("filter metadata rejects stale requests and uses static sidebar fallback", 
   assert.match(catalog, /const extensionApiPending = new Map\(\)/);
   assert.match(catalog, /if \(extensionApiPending\.has\(key\)\) return extensionApiPending\.get\(key\)/);
   assert.match(filters, /let extensionFilterRenderId = 0/);
-  assert.match(filters, /if \(renderId !== extensionFilterRenderId \|\| !isCurrentRoute\(routeId\)\) return false/);
-  assert.match(filters, /return view\.mode === previous\.mode && view\.repo === previous\.repo && view\.repoFull === previous\.repoFull/);
-  assert.match(filters, /if \(isCurrentExtensionRender\(renderId, view, routeId\)\) showExtensionFilter\(/);
+  assert.match(filters, /return renderId === extensionFilterRenderId && isCurrentRoute\(routeId\)/);
+  assert.match(filters, /if \(isCurrentExtensionRender\(renderId, routeId\)\) showExtensionFilter\(/);
   const directory = fs.readFileSync("static/search/sidebar/application/directory.js", "utf8");
   assert.match(directory, /async function renderRepoList\(routeId\) \{[\s\S]*?const initial = await deps\.initial\(null\)/);
   assert.match(directory, /await deps\.initial\(null\)[\s\S]*?if \(!matchesRoute\(routeId, deps\.readView\(\)\.routeId\)\) return;\s*deps\.renderRepos\(initial\.repos\)/);
-  assert.match(app, /function renderSidebar\(routeId\) \{\s*getSidebarDirectory\(\)\.render\(routeId\)/);
+  assert.match(app, /function renderSidebar\(routeId\) \{\s*return getSidebarDirectory\(\)\.render\(routeId\)/);
   assert.doesNotMatch(app, /if \(!currentExtNames\.length && STATE\.mode === "repo"\) currentExtNames = extensionList\.slice\(\)\.sort\(\)/);
 });
 test("background corpus loading uses idle scheduling independently of API prefetch", () => {
@@ -285,9 +288,9 @@ test("result actions use equal desktop heights and compact mobile column", () =>
   const button = '<span role="button" tabindex="0" class="path-folder"';
   const slash = '<span class="path-sep">/</span>';
   assert.equal(breadcrumb,
-    `${button} aria-label="筛选仓库路径：Repo" data-folder="" data-repo="Repo">Repo${slash}</span>` +
-    `${button} aria-label="筛选路径：outer" data-folder="outer" data-repo="Repo"><mark>outer</mark>${slash}</span>` +
-    `${button} aria-label="筛选路径：outer/inner" data-folder="outer/inner" data-repo="Repo">inner</span>`);
+    `${button} aria-label="在文件查看中打开仓库：Repo" data-folder="" data-repo="Repo">Repo${slash}</span>` +
+    `${button} aria-label="在文件查看中打开文件夹：outer" data-folder="outer" data-repo="Repo"><mark>outer</mark>${slash}</span>` +
+    `${button} aria-label="在文件查看中打开文件夹：outer/inner" data-folder="outer/inner" data-repo="Repo">inner</span>`);
 });
 test("virtual results use bounded buffering", () => {
   const virtual = ["domain/heights.js", "presentation/rows.js", "application/controller.js"]
@@ -446,7 +449,6 @@ test("versioned Worker dispatcher returns bounded records and supports lifecycle
 test("random and folder corpus fallbacks use Worker requests", () => {
   assert.match(app, /corpusWorkerRequest\("random-record"/);
   assert.match(app, /corpusWorkerRequest\("folder-contents"/);
-  assert.match(app, /corpusWorkerRequest\("folder-tree"/);
   assert.strictEqual(/RECORDS\.filter|buildFilterFolderTree|getRandomTxtLocal/.test(app), false);
 });
 test("reader uses original files and lazy PDF canvas rendering", async () => {

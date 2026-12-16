@@ -27,6 +27,9 @@ class SidebarKeyboardTests(unittest.TestCase):
         # resolves, so settle it before installing a synthetic inventory.
         self.page.wait_for_function('getSidebarFilters().status().done === getSidebarFilters().status().token && catalog.extensionApiPending.size === 0')
 
+    def open_filters(self):
+        self.page.evaluate("document.querySelectorAll('#right-sidebar details').forEach(node => node.open = true)")
+
     def test_deep_sidebar_toggles_skip_full_result_snapshots(self):
         result = self.page.evaluate('''async () => {
           cancelSearchPrefetch();searchAbortController?.abort();cancelPositionRestore();
@@ -79,10 +82,7 @@ class SidebarKeyboardTests(unittest.TestCase):
           saveSearchViewSnapshot=()=>{captures++};
           DOM.searchInput.click();DOM.themeBtn.click();
           DOM.historyToggle.dispatchEvent(new Event('change',{bubbles:true}));
-          STATE.folderTree=[{name:'root',path:'root',count:1,selfCount:0,children:[
-            {name:'child',path:'root/child',count:1,selfCount:1,children:[]}]}];
-          STATE.folderTreeCollapsed={root:true};getSidebarFilters();sidebarFolderTree.render();
-          DOM.filterFolderTree.querySelector('.tree-toggle').click();
+          document.querySelector('#filter-size-section > summary').click();
           const neutral=captures;
           DOM.sortSelect.dispatchEvent(new Event('change',{bubbles:true}));
           saveSearchViewSnapshot=original;
@@ -93,6 +93,7 @@ class SidebarKeyboardTests(unittest.TestCase):
     def test_pending_size_filter_is_applied_when_sort_changes(self):
         self.page.clock.install()
         self.page.locator('#settings-btn').click()
+        self.open_filters()
         self.page.evaluate("pagingMode='normal';cancelSearchPrefetch()")
         self.page.evaluate('''() => {
           const previous=window.fetch;window.sizeFilterBodies=[];
@@ -117,6 +118,7 @@ class SidebarKeyboardTests(unittest.TestCase):
 
     def test_empty_size_unit_change_keeps_results_and_other_bound_deadline(self):
         self.page.locator('#settings-btn').click()
+        self.open_filters()
         self.page.clock.install()
         self.page.clock.pause_at(self.page.evaluate('Date.now() + 100'))
         self.page.evaluate('''()=>{
@@ -151,6 +153,7 @@ class SidebarKeyboardTests(unittest.TestCase):
     def test_size_debounce_and_exact_saved_bytes_are_preserved(self):
         self.page.clock.install()
         self.page.locator('#settings-btn').click()
+        self.open_filters()
         self.page.clock.pause_at(self.page.evaluate('Date.now() + 100'))
         self.page.evaluate('''() => {
           pagingMode='normal';cancelSearchPrefetch();window.sizeFilterBodies=[];
@@ -214,6 +217,7 @@ class SidebarKeyboardTests(unittest.TestCase):
     def test_pending_size_filter_composes_with_extension_and_query(self):
         self.page.clock.install()
         self.page.locator('#settings-btn').click()
+        self.open_filters()
         self.page.evaluate('''() => {
           pagingMode='normal';cancelSearchPrefetch();window.sizeFilterBodies=[];
           const previous=window.fetch;
@@ -249,6 +253,7 @@ class SidebarKeyboardTests(unittest.TestCase):
     def test_clear_all_discards_pending_size_and_cancels_its_timer(self):
         self.page.clock.install()
         self.page.locator('#settings-btn').click()
+        self.open_filters()
         self.page.evaluate('''() => {
           pagingMode='normal';cancelSearchPrefetch();
           STATE.filterExtensions=['txt'];updateStatusBar();
@@ -267,72 +272,45 @@ class SidebarKeyboardTests(unittest.TestCase):
         self.assertEqual(result['extensions'],[],result)
         self.assertNotIn('min_size=',result['hash'],result)
 
-    def test_pending_size_filter_composes_with_folder_and_sidebar(self):
-        self.page.clock.install()
-        self.page.locator('#settings-btn').click()
-        self.page.evaluate('''() => {
-          pagingMode='normal';cancelSearchPrefetch();window.sizeFilterBodies=[];
-          STATE.useLocalMode=true;STATE.dataLoaded=true;
-          doSearchLocal=async params=>{
-            sizeFilterBodies.push({min:params.minSize,folder:params.folderSubtrees.slice()});
-            return {results:[],total:0,page:params.page,page_size:params.pageSize};
-          };
-          STATE.mode='repo';STATE.repo='Test';STATE.repoFull='VoiceOfML/Test';
-          STATE.folderTree=[{path:'docs',name:'docs',count:1,children:[],hasDirectFiles:true}];
-          STATE.filterFolderSelfs=[];STATE.filterFolderSubtrees=[];
-          DOM.filterFolderSection.style.display='';getSidebarFilters();sidebarFolderTree.render();
-        }''')
-        self.page.locator('#filter-min-size').fill('3')
-        self.page.locator('#filter-folder-tree input').check()
-        self.page.clock.fast_forward(1000)
-        self.page.wait_for_function("sizeFilterBodies.some(b=>b.min===3*1048576 && b.folder.includes('docs')) && !STATE.isLoading")
-        self.assertEqual(self.page.evaluate('STATE.filterMinSize'),3*1048576)
-        self.page.locator('#filter-min-size').fill('4')
-        self.page.locator('#hamburger-btn').click()
-        self.page.clock.fast_forward(1000)
-        self.page.wait_for_function("sizeFilterBodies.some(b=>b.min===4*1048576 && b.folder.includes('docs')) && !STATE.isLoading")
-        self.assertEqual(self.page.evaluate('STATE.filterMinSize'),4*1048576)
-
     def test_navigation_preserves_zero_and_exact_byte_size_limits(self):
         result = self.page.evaluate('''() => {
-          ROUTER.apply=()=>{};
           STATE.filterMaxSize=0;STATE.filterMinSize=null;
           ROUTER.navigate('repo','Test');
+          syncStateToURL();
           const max=new URLSearchParams(location.hash.split('?')[1]).get('max_size');
           const sizes=[0,1,1024,1025,1048577,1073741825];
           return {max, parsed:parseSizeStr(max), display:bytesToDisplay(0),
             roundtrips:sizes.map(size=>parseSizeStr(fmtSizeUrl(size)))};
         }''')
-        self.assertEqual(result, dict(max='0B', parsed=0, display=dict(value='0',unit='B'),
+        self.assertEqual(result, dict(max='0', parsed=0, display=dict(value='0',unit='B'),
                                      roundtrips=[0,1,1024,1025,1048577,1073741825]))
 
     def test_navigation_and_folder_click_preserve_common_url_options(self):
         result = self.page.evaluate('''() => {
-          ROUTER.apply=()=>{};
           Object.assign(STATE,{mode:'global',query:'phone',filterRepos:['VoiceOfML/Test'],
             filterExtensions:['txt','pdf'],filterMinSize:1024,filterMaxSize:2097152,
             sort:'name',searchFolders:false,exact:false,useLocalMode:false,
-            recordHistory:false,useMirrorLinks:false,browserPath:'',
+            recordHistory:false,useMirrorLinks:false,browserPath:'',browserRepo:null,browserRepoFull:null,
             leftSidebarOpen:false,rightSidebarOpen:true});
           DOM.sortSelect.value='name';DOM.leftSidebar.classList.add('expanded-wide');
           const params=()=>Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]));
           syncStateToURL();const synced=params();
+          getFolderContents=async()=>({folders:[],files:[]});
           ROUTER.navigate('repo','Test');const navigated=params();
           const link=document.createElement('button');link.className='path-folder';
           link.dataset.folder='docs/中文';link.dataset.repo='Test';
           DOM.resultsList.append(link);link.click();
-          return {synced,navigated,folder:params()};
+          return {synced,navigated,folder:params(),viewer:{repo:STATE.browserRepo,path:STATE.browserPath},
+            folderFilters:[STATE.filterFolderSelfs.slice(),STATE.filterFolderSubtrees.slice()]};
         }''')
         common = dict(ext='txt,pdf',sort='name',search_folders='false',exact='0',
                       local='0',history='0',mirror='0',sidebar='0',filters='1',wide='1')
-        self.assertEqual(result, dict(
-            synced=dict(common,q='phone',repo='Test',min_size='1024',max_size='2097152'),
-            navigated=dict(common,min_size='1KB',max_size='2MB'),
-            folder=dict(common,q='phone',min_size='1KB',max_size='2MB',path='docs/中文',folder_subtree='docs/中文')))
+        expected=dict(common,q='phone',repo='Test',min_size='1024',max_size='2097152')
+        after=dict(expected); after.pop('sidebar')
+        self.assertEqual(result, dict(synced=expected, navigated=after, folder=after,
+            viewer={'repo':'Test','path':'docs/中文'}, folderFilters=[[], []]))
 
-    def test_result_breadcrumb_opens_subtree_sidebar_and_supports_history(self):
-        # Replace only the local test corpus, not the real search data. Include
-        # direct files, deep descendants, a similarly named sibling and a root.
+    def test_result_breadcrumb_opens_viewer_path_without_entering_repo_mode(self):
         self.page.evaluate('''async () => {
           cancelSearchPrefetch();searchAbortController?.abort();cancelPositionRestore();
           history.replaceState(null,'','#/');
@@ -340,17 +318,14 @@ class SidebarKeyboardTests(unittest.TestCase):
             [0,'root','txt',0,1,0],[0,'direct','txt',1,1,0],
             [0,'deep','txt',2,1,0],[0,'sibling','txt',3,1,0]]};
           await corpusWorkerRequest('replace-corpus',{data});STATE.dataLoaded=true;
-          const tree=[{name:'docs',path:'docs',count:2,hasDirectFiles:true,hasChildren:true,children:[
-            {name:'子',path:'docs/子',count:1,hasDirectFiles:true,hasChildren:false,children:[]}]},
-            {name:'docs2',path:'docs2',count:1,hasDirectFiles:true,hasChildren:false,children:[]}];
           getFolderContents=async (_repo,path)=>({folders:[],files:[{name:(path||'ROOT')+'.txt',ext:'txt',size:1}]});
-          folderTreeCache.set('VoiceOfML/Test',tree);
-          fetchFolderTree=async()=>tree;
           loadSidebarInitial=async()=>null;
           apiAvailable=false;STATE.useLocalMode=true;STATE.query='';STATE.filterExtensions=[];
           STATE.filterMinSize=null;STATE.filterMaxSize=null;STATE.filterRepos=[];
           STATE.mode='global';STATE.repo=null;STATE.repoFull=null;STATE.browserPath='';
+          STATE.browserRepo=null;STATE.browserRepoFull=null;
           STATE.filterFolderSelfs=[];STATE.filterFolderSubtrees=[];
+          window.__beforeResultFiles=STATE.results.map(r=>r.File);
           window.__breadcrumbClick=(folder)=>{
             const row=document.createElement('div');row.innerHTML=getResultRows().buildHTML({Repo:'VoiceOfML/Test',
               File:'deep',Extension:'txt',Folder:['docs','子'],Size:1},0);
@@ -358,36 +333,22 @@ class SidebarKeyboardTests(unittest.TestCase):
             Array.from(row.querySelectorAll('.path-folder')).find(link=>link.dataset.folder===folder).click();};
         }''')
         self.page.evaluate("__breadcrumbClick('docs')")
-        self.page.wait_for_function("""() => STATE.repo==='Test' && STATE.browserPath==='docs' &&
-          STATE.filterFolderSubtrees.join()==='docs' && !STATE.isLoading && STATE.total===2 &&
+        self.page.wait_for_function("""() => STATE.browserRepo==='Test' && STATE.browserPath==='docs' &&
           document.querySelector('.sidebar-breadcrumb .current')?.dataset.path==='docs'""", timeout=30000)
-        self.assertEqual(set(self.page.evaluate('STATE.results.map(r=>r.File)')), {'direct','deep'})
-        self.assertEqual(self.page.evaluate('STATE.filterFolderSelfs'), [])
-        self.page.wait_for_function("document.querySelector('#filter-folder-tree [data-path=\"docs\"] input')?.checked")
-        self.assertTrue(self.page.locator('#filter-folder-tree [data-path="docs/子"] input').is_checked())
-        self.page.evaluate("renderBrowser('docs2', routeRenderId)")
-        self.page.wait_for_function("STATE.browserPath==='docs2'")
-        self.page.evaluate("__breadcrumbClick('docs')")
-        self.page.wait_for_function("STATE.browserPath==='docs' && STATE.filterFolderSubtrees.join()==='docs'")
-
+        self.assertEqual(self.page.evaluate('STATE.results.map(r=>r.File)'), self.page.evaluate('window.__beforeResultFiles'))
+        self.assertEqual(self.page.evaluate('STATE.filterFolderSubtrees'), [])
+        self.assertEqual(self.page.evaluate('location.hash'), '#/')
         self.page.evaluate("__breadcrumbClick('docs/子')")
-        self.page.wait_for_function("STATE.browserPath==='docs/子' && STATE.total===1 && !STATE.isLoading")
-        self.assertEqual(self.page.evaluate('STATE.results.map(r=>r.File)'), ['deep'])
+        self.page.wait_for_function("STATE.browserPath==='docs/子'")
         self.assertEqual(self.page.locator('.sidebar-breadcrumb .current').get_attribute('data-path'), 'docs/子')
-        self.page.go_back(wait_until='domcontentloaded')
-        self.page.wait_for_function("STATE.browserPath==='docs' && STATE.total===2 && !STATE.isLoading")
-        self.page.go_forward(wait_until='domcontentloaded')
-        self.page.wait_for_function("STATE.browserPath==='docs/子' && STATE.total===1 && !STATE.isLoading")
-
         self.page.evaluate("__breadcrumbClick('')")
-        self.page.wait_for_function("STATE.browserPath==='' && !STATE.filterFolderSubtrees.length && STATE.total===4 && !STATE.isLoading")
-        self.assertEqual(self.page.locator('.sidebar-breadcrumb .current').get_attribute('data-path'), '')
-        self.assertEqual(set(self.page.evaluate('STATE.results.map(r=>r.File)')), {'root','direct','deep','sibling'})
+        self.page.wait_for_function("STATE.browserRepo==='Test' && STATE.browserPath===''")
+        self.assertIn('Test', self.page.locator('.sidebar-breadcrumb').inner_text())
 
     def test_rapid_result_breadcrumbs_do_not_replace_latest_sidebar(self):
         result = self.page.evaluate('''async () => {
           cancelSearchPrefetch();searchAbortController?.abort();cancelPositionRestore();
-          const pending={};STATE.mode='repo';STATE.repo='Test';STATE.repoFull='VoiceOfML/Test';
+          const pending={};STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';
           STATE.useLocalMode=true;STATE.dataLoaded=true;STATE.filterFolderSelfs=[];STATE.filterFolderSubtrees=[];
           history.replaceState(null,'','#/Test');
           getFolderContents=(_repo,path)=>new Promise(resolve=>{pending[path]=resolve});
@@ -403,163 +364,27 @@ class SidebarKeyboardTests(unittest.TestCase):
           return {path:STATE.browserPath,selection:STATE.filterFolderSubtrees.slice(),
             visible:DOM.sidebarContent.textContent.includes('NEW.txt'),stale:DOM.sidebarContent.textContent.includes('OLD.txt')};
         }''')
-        self.assertEqual(result, dict(path='new',selection=['new'],visible=True,stale=False))
+        self.assertEqual(result, dict(path='new',selection=[],visible=True,stale=False))
 
     def test_result_breadcrumb_keyboard_opens_matching_path(self):
         self.page.evaluate('''() => {
-          STATE.mode='repo';STATE.repo='Test';STATE.repoFull='VoiceOfML/Test';STATE.useLocalMode=true;
+          STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';STATE.useLocalMode=true;
           getFolderContents=async()=>({folders:[],files:[]});renderFilters=()=>Promise.resolve();
-          searchWithInitialFallback=()=>{};history.replaceState(null,'','#/Test');
+          searchWithInitialFallback=()=>{};history.replaceState(null,'','#/');
           DOM.resultsList.innerHTML='<span role="button" tabindex="0" class="path-folder" data-repo="Test" data-folder="docs/子">子</span>';
         }''')
         link=self.page.locator('.path-folder[role="button"]')
         link.focus()
         self.page.keyboard.press('Enter')
-        self.page.wait_for_function("STATE.browserPath==='docs/子' && STATE.filterFolderSubtrees.join()==='docs/子'")
+        self.page.wait_for_function("STATE.browserPath==='docs/子'")
         self.assertEqual(self.page.locator('.sidebar-breadcrumb .current').get_attribute('data-path'), 'docs/子')
-
-    def test_collapsed_tree_avoids_hidden_dom_and_keeps_selection(self):
-        result = self.page.evaluate('''async () => {
-          STATE.folderTree=[{name:'root',path:'root',count:1000,selfCount:0,children:
-            Array.from({length:1000},(_,i)=>({name:'child'+i,path:'root/'+i,count:1,selfCount:1,children:[]}))}];
-          STATE.folderTreeCollapsed={root:true};
-          STATE.filterFolderSubtrees=[]; STATE.filterFolderSelfs=[];
-          getSidebarFilters(); sidebarFolderTree.render();
-          const initial=DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length;
-          const root=DOM.filterFolderTree.querySelector('.filter-folder-item');
-          root.querySelector('input').click();
-          root.querySelector('.tree-toggle').click();
-          const immediate=DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length;
-          while(sidebarFolderTree.pending()) await new Promise(r=>setTimeout(r,10));
-          const expanded=DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length;
-          const child=DOM.filterFolderTree.querySelector('[data-path="root/0"] input');
-          const inherited=child.checked; child.click();
-          const partial=root.querySelector('input').indeterminate;
-          const excluded=!child.checked;
-          root.querySelector('.tree-toggle').click(); root.querySelector('.tree-toggle').click();
-          return {initial,expanded,inherited,partial,excluded,bounded:immediate>1 && immediate<=33,
-            final:DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length,
-            siblings:DOM.filterFolderTree.querySelector('[data-path="root/1"] input').checked};
-        }''')
-        self.assertEqual(result, dict(initial=1, expanded=1001, inherited=True, partial=True,bounded=True,
-                                      excluded=True, final=1001, siblings=True))
-
-    def test_folder_forest_keeps_order_cached_rows_and_keyboard_selection(self):
-        self.page.wait_for_function('getSidebarFilters().status().done === getSidebarFilters().status().token')
-        self.page.emulate_media(reduced_motion='reduce')
-        self.page.locator('#settings-btn').press('Enter')
-        self.page.evaluate('''() => {
-          routeRenderId++;
-          const node=(path,children=[])=>({path,name:path||'根目录',children,isRoot:!path,
-            hasChildren:!!children.length,hasDirectFiles:true,showSelfToggle:!!children.length});
-          STATE.mode='repo';STATE.repo='Test';STATE.repoFull='VoiceOfML/Test';
-          STATE.folderTree=[node('z'),node('',[node('alpha',[node('alpha/deep')])]),
-            node('aside',[node('aside/file')]),node('tail')];
-          STATE.folderTreeCollapsed={'':true,alpha:false,aside:false};
-          STATE.filterFolderSubtrees=['alpha/deep','tail'];STATE.filterFolderSelfs=[''];
-          window.folderQueries=[];scheduleFilterSearch=()=>folderQueries.push(STATE.query);
-          DOM.filterFolderSection.style.display='';sidebarFolderTree.render();
-        }''')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        tree = self.page.locator('#filter-folder-tree')
-        rows = tree.locator('.filter-folder-item')
-        bulk = self.page.locator('#folder-toggle-all')
-        root = tree.locator('[data-path=""] .tree-toggle')
-        self.assertEqual(rows.evaluate_all('rows=>rows.map(row=>row.dataset.path)'),
-                         ['z', '', 'aside', 'aside/file', 'tail'])
-        self.assertEqual(bulk.get_attribute('aria-expanded'), 'true')
-        tree.locator('[data-path="aside"] .tree-toggle').press('Enter')
-        self.assertFalse(bulk.is_disabled())
-        self.assertEqual(bulk.get_attribute('aria-expanded'), 'false')
-
-        root.press('Space')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        self.assertEqual(rows.evaluate_all('rows=>rows.map(row=>[row.dataset.path,row.style.getPropertyValue("--fdepth")])'),
-                         [['z', '0'], ['', '0'], ['alpha', '1'], ['alpha/deep', '2'],
-                          ['aside', '0'], ['aside/file', '1'], ['tail', '0']])
-        leaf = tree.locator('[data-path="alpha/deep"] input')
-        self.assertTrue(leaf.is_checked())
-        leaf.evaluate('node=>{window.cachedFolderInput=node;node.focus()}')
-        root.evaluate('node=>node.click()')
-        self.assertTrue(root.evaluate('node=>node===document.activeElement'))
-        self.assertTrue(leaf.is_hidden())
-        root.press('Enter')
-        self.assertTrue(leaf.evaluate('node=>node===cachedFolderInput'))
-        self.assertTrue(leaf.is_checked())
-        self.assertEqual(self.page.evaluate('folderQueries'), [])
-
-        leaf.press('Space')
-        self.assertFalse(leaf.is_checked())
-        self.assertTrue(tree.locator('[data-path="tail"] input').is_checked())
-        self.assertEqual(self.page.evaluate('[STATE.filterFolderSubtrees,STATE.filterFolderSelfs,folderQueries]'),
-                         [['tail'], [''], ['paging']])
-
-    def test_tree_rerender_has_one_delegated_action_and_respects_nested_collapse(self):
-        result = self.page.evaluate('''async () => {
-          STATE.folderTree=[{name:'a',path:'a',count:3,selfCount:1,showSelfToggle:true,children:[
-            {name:'b',path:'a/b',count:2,selfCount:1,children:[{name:'c',path:'a/b/c',count:1,selfCount:1,children:[]}]}]}];
-          STATE.folderTreeCollapsed={'a':false,'a/b':true};
-          STATE.filterFolderSubtrees=[];STATE.filterFolderSelfs=[];
-          // Force the first batch beyond its time budget, as can happen on a
-          // busy runner, to exercise the asynchronous continuation explicitly.
-          const append=Element.prototype.appendChild;let deferred;
-          Element.prototype.appendChild=function(node) {
-            const result=append.call(this,node);
-            if(node.classList?.contains('filter-folder-item')) {
-              const end=performance.now()+6;while(performance.now()<end) {}
-            }
-            return result;
-          };
-          try {getSidebarFilters();sidebarFolderTree.render();sidebarFolderTree.render();deferred=sidebarFolderTree.pending()>0;}
-          finally {Element.prototype.appendChild=append;}
-          while(sidebarFolderTree.pending()) await new Promise(r=>setTimeout(r,0));
-          const rows=DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length;
-          DOM.filterFolderTree.querySelector('.folder-self-toggle').click();
-          const selected=STATE.filterFolderSelfs.includes('a');
-          DOM.filterFolderTree.querySelector('[data-path="a/b"] .tree-toggle').click();
-          while(sidebarFolderTree.pending()) await new Promise(r=>setTimeout(r,0));
-          return {deferred,rows,selected,final:DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length,
-            childChecked:DOM.filterFolderTree.querySelector('[data-path="a/b/c"] input').checked};
-        }''')
-        self.assertEqual(result, dict(deferred=True, rows=2, selected=True, final=3, childChecked=False))
-
-    def test_batched_expansion_cancels_and_refreshes_selection_for_late_rows(self):
-        result=self.page.evaluate('''async () => {
-          STATE.folderTree=[{name:'root',path:'root',count:1000,hasChildren:true,children:
-            Array.from({length:1000},(_,i)=>({name:String(i),path:'root/'+i,count:1,hasDirectFiles:true,children:[]}))}];
-          STATE.folderTreeCollapsed={root:true};STATE.filterFolderSubtrees=[];STATE.filterFolderSelfs=[];
-          getSidebarFilters();sidebarFolderTree.render();const toggle=DOM.filterFolderTree.querySelector('.tree-toggle');
-          toggle.click();const partial=DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length;
-          toggle.click();await new Promise(r=>setTimeout(r,30));
-          const stopped=DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length===partial && !sidebarFolderTree.pending();
-          STATE.filterFolderSubtrees=['root'];refreshFilterFolderSelectionState();toggle.click();
-          while(sidebarFolderTree.pending()) await new Promise(r=>setTimeout(r,10));
-          const final=DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length;
-          const late=DOM.filterFolderTree.querySelector('[data-path="root/999"] input').checked;
-          STATE.folderTree=[{name:'new',path:'new',count:1,hasDirectFiles:true,children:[]}];sidebarFolderTree.render();
-          await new Promise(r=>setTimeout(r,30));
-          return {stopped,final,late,current:DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length===1};
-        }''')
-        self.assertEqual(result,dict(stopped=True,final=1001,late=True,current=True))
-
-    def test_parent_reopen_resumes_interrupted_open_descendant(self):
-        result=self.page.evaluate('''async () => {
-          STATE.folderTree=[{name:'root',path:'root',count:500,hasChildren:true,children:[
-            {name:'branch',path:'root/b',count:500,hasChildren:true,children:Array.from({length:500},(_,i)=>
-              ({name:String(i),path:'root/b/'+i,count:1,hasDirectFiles:true,children:[]}))}]}];
-          STATE.folderTreeCollapsed={root:true,'root/b':false};getSidebarFilters();sidebarFolderTree.render();
-          const toggle=DOM.filterFolderTree.querySelector('.tree-toggle');toggle.click();toggle.click();
-          const stopped=!sidebarFolderTree.pending();toggle.click();
-          while(sidebarFolderTree.pending()) await new Promise(r=>setTimeout(r,10));
-          return {stopped,complete:DOM.filterFolderTree.querySelectorAll('.filter-folder-item').length===502,
-            open:STATE.folderTreeCollapsed['root/b']===false};
-        }''')
-        self.assertEqual(result,dict(stopped=True,complete=True,open=True))
+        self.assertEqual(self.page.evaluate('STATE.filterFolderSubtrees'), [])
+        self.assertEqual(self.page.evaluate('location.hash'), '#/')
 
     def test_metadata_deadline_covers_body_and_allows_retry_without_breaker_failure(self):
         self.page.clock.install()
         self.page.evaluate('''() => {
-          catalog.repoApiCache=null;catalog.repoApiPending=null;catalog.extensionApiCache.clear();folderTreeCache.clear();
+          catalog.repoApiCache=null;catalog.repoApiPending=null;catalog.extensionApiCache.clear();catalog.folderTreeCache.clear();
           apiAvailable=true;noteApiSuccess();window.metadataResults=[];window.metadataCalls=0;
           const native=window.fetch;
           window.fetch=(url,options)=>String(url).includes('/api/repos') || String(url).includes('metadata-refactor')
@@ -569,7 +394,7 @@ class SidebarKeyboardTests(unittest.TestCase):
           fetchRepos().then(value=>metadataResults.push(value));
           fetchRepos().then(value=>metadataResults.push(value));
           fetchExtensions('metadata-refactor').then(value=>metadataResults.push(value));
-          fetchFolderTree('metadata-refactor').then(value=>metadataResults.push(value));
+          catalog.fetchFolderTree('metadata-refactor').then(value=>metadataResults.push(value));
         }''')
         self.assertEqual(self.page.evaluate('metadataCalls'), 3)
         self.page.clock.fast_forward(5001)
@@ -578,7 +403,7 @@ class SidebarKeyboardTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('[apiFailureCount,catalog.repoApiPending,catalog.extensionApiPending.size]'), [0, None, 0])
         result = self.page.evaluate('''async () => {
           window.fetch=()=>Promise.resolve(new Response('[]'));
-          return Promise.all([fetchRepos(),fetchExtensions('metadata-refactor'),fetchFolderTree('metadata-refactor')]);
+          return Promise.all([fetchRepos(),fetchExtensions('metadata-refactor'),catalog.fetchFolderTree('metadata-refactor')]);
         }''')
         self.assertEqual(result, [[], [], []])
 
@@ -832,16 +657,16 @@ class SidebarKeyboardTests(unittest.TestCase):
             delay:readerAssetController.scheduling.state.delayUntilPaint,mobile:STATE.isMobile,open:STATE.leftSidebarOpen,
             loaded:STATE._loadedPage,loading:STATE.isLoading,view:resultSnapshots.displayed};
           try {
-            STATE.mode='repo';STATE.repo='Test';STATE.repoFull='VoiceOfML/Test';STATE.browserPath='';
+            STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';STATE.browserPath='';
             STATE.isMobile=false;STATE.leftSidebarOpen=true;STATE.useLocalMode=true;STATE.dataLoaded=true;
             STATE._loadedPage=0;STATE.isLoading=true;readerAssetController.state.assets=null;readerAssetController.state.pending=null;
             readerAssetController.scheduling.state.delayUntilPaint=true;
             let release,loads=0;const assetPromise=new Promise(resolve=>{release=resolve});
             loadReaderAssets=()=>{loads++;return assetPromise};
             getFolderContents=async(_repo,path)=>({folders:[],files:[{name:path,ext:'chm',size:1}]});
-            await renderBrowser('old',++routeRenderId);
+            await renderBrowser('old',++browserRenderId);
             const oldRow=DOM.sidebarContent.querySelector('[data-type="file"]');
-            await renderBrowser('new',++routeRenderId);
+            await renderBrowser('new',++browserRenderId);
             const current=DOM.sidebarContent.querySelector('[data-type="file"]');
             const digest='a'.repeat(64);
             readerAssetController.state.assets={'VoiceOfML/Test\u0000new/new.chm':
@@ -1046,8 +871,8 @@ class SidebarKeyboardTests(unittest.TestCase):
 
     def test_metadata_errors_are_not_cached_and_retain_circuit_breaker(self):
         result = self.page.evaluate('''async () => {
-          catalog.repoApiCache=null;catalog.repoApiPending=null;catalog.extensionApiCache.clear();folderTreeCache.clear();
-          const request=()=>Promise.all([fetchRepos(),fetchExtensions('invalid-metadata'),fetchFolderTree('invalid-metadata')]);
+          catalog.repoApiCache=null;catalog.repoApiPending=null;catalog.extensionApiCache.clear();catalog.folderTreeCache.clear();
+          const request=()=>Promise.all([fetchRepos(),fetchExtensions('invalid-metadata'),catalog.fetchFolderTree('invalid-metadata')]);
           const outcomes=[];
           for(const status of [503,200]) {
             noteApiSuccess();
@@ -1085,29 +910,6 @@ class SidebarKeyboardTests(unittest.TestCase):
         cached = self.page.evaluate('requestDirectory()')
         self.assertEqual(cached, dict(folders=[], files=[]))
         self.assertEqual(self.page.evaluate('directoryCalls'), 2)
-
-    def test_tree_animation_reversal_and_fallback_cleanup(self):
-        result = self.page.evaluate('''async () => {
-          const children=document.createElement('div');children.innerHTML='<div>child</div>';
-          const toggle=document.createElement('button');toggle.innerHTML='<span class="tree-toggle-glyph"></span>';
-          document.body.append(toggle,children);
-          sidebarFolderTree.animate(children,toggle,true);
-          sidebarFolderTree.animate(children,toggle,false);
-          sidebarFolderTree.animate(children,toggle,true);
-          children.dispatchEvent(new TransitionEvent('transitionend',{propertyName:'opacity'}));
-          const pending=!!children._transitionCleanup;
-          children.dispatchEvent(new TransitionEvent('transitionend',{propertyName:'height'}));
-          const expanded=children.style.display==='block' && toggle.classList.contains('expanded');
-          const clean=()=>!children._transitionTimer && !children._transitionCleanup &&
-            ['height','opacity','transform','overflow','transition'].every(key=>children.style[key]==='');
-          const afterEvent=clean();
-          sidebarFolderTree.animate(children,toggle,false);
-          await new Promise(resolve=>setTimeout(resolve,350));
-          const collapsed=children.style.display==='none' && !toggle.classList.contains('expanded');
-          const afterTimeout=clean();children.remove();toggle.remove();
-          return {pending,expanded,afterEvent,collapsed,afterTimeout};
-        }''')
-        self.assertTrue(all(result.values()), result)
 
     def test_form_controls_and_composition_keep_their_keys(self):
         result = self.page.evaluate('''() => {

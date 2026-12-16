@@ -23,7 +23,7 @@ interface PagesWindowQuery extends VoiceOfMLSearchViewProjection {
 }
 interface PagesSearchParams extends SearchExecutionParams {}
 interface PagesSearchState extends Omit<VoiceOfMLRouteState, 'wide'> {
-  repoFull: string | null; page: number; pageSize: number; total: number;
+  repoFull: string | null; browserRepo: string | null; browserRepoFull: string | null; page: number; pageSize: number; total: number;
   results: (PagesSearchRecord | null | undefined)[];
   isMobile: boolean; isDark: boolean; isLoading: boolean; hasMore: boolean;
   extensionList: string[]; folderTree: VoiceOfMLFilterFolder[] | null;

@@ -321,10 +321,10 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
     def test_path_only_route_keeps_initial_request_ownership(self):
         self.page.evaluate('''() => {
           history.replaceState(null, '', location.pathname.startsWith('/search/')
-            ? '/search/#/Test?q=paging-repo&local=0' : '/Test?q=paging-repo');
+            ? '/search/#/?q=paging-repo&local=0' : '/?q=paging-repo');
           ROUTER.apply();
         }''')
-        self.page.wait_for_function("STATE.mode === 'repo' && !STATE.isLoading && STATE._loadedPage === 1")
+        self.page.wait_for_function("STATE.query === 'paging-repo' && !STATE.isLoading && STATE._loadedPage === 1")
         self.page.evaluate('''() => {
           initialPayloadCache.clear(); STATE.query = ''; STATE.page = 1;
           if (typeof readInitialSearchPayload === 'function') readInitialSearchPayload = () => null;
@@ -343,13 +343,13 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('repoInitialRequests'), 1)
         self.assertTrue(self.page.evaluate('searchIntentId === repoInitialIntent'))
         self.evaluate_bounded('''async () => {
-          releaseRepo({repo:'VoiceOfML/Test',page:1,page_size:STATE.pageSize,total:1,results:[{Repo:'VoiceOfML/Test',
-            File:'path initial',Extension:'txt',Folder:[],Size:12}]});
+          releaseRepo({mode:'global', page:1, page_size:STATE.pageSize, total:1,
+            results:[{Repo:'VoiceOfML/Test', File:'path initial', Extension:'txt', Folder:[], Size:12}]});
           await pendingRepo;
         }''')
         self.assertEqual(self.page.evaluate('STATE.results[0].File'), 'path initial')
         self.assertEqual(self.page.evaluate('STATE.browserPath'), 'docs')
-        self.assertIn('path=docs', self.page.url)
+        self.assertNotIn('path=', self.page.url)
 
     def create_search_history(self):
         self.page.evaluate("history.replaceState(null, '', searchUrl('paging-A')); ROUTER.apply()")
@@ -456,27 +456,22 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
 
     def test_fresh_repo_payload_resets_scroll_without_changing_previous_snapshot(self):
         self.page.evaluate('''() => {
-          history.replaceState(null, '', '/search/#/Test?q=paging-repo&local=0'); ROUTER.apply();
+          history.replaceState(null, '', '/search/#/?q=paging-repo&local=0'); ROUTER.apply();
         }''')
-        self.page.wait_for_function("STATE.repo === 'Test' && STATE._loadedPage === 1 && !STATE.isLoading")
+        self.page.wait_for_function("STATE.query === 'paging-repo' && STATE._loadedPage === 1 && !STATE.isLoading")
         self.page.evaluate('''() => {
           setResultScrollTop(900);
           window.repoTop = getResultScrollTop();
-          const previous = fetchJsonWithTimeout;
-          fetchJsonWithTimeout = (url, ...args) => !String(url).includes('data/initial/') ? previous(url, ...args) :
-            Promise.resolve({repo:'VoiceOfML/Fresh', page:1, page_size:STATE.pageSize, total:100, results:Array.from({length:100}, (_, i) => ({
-              Repo:'VoiceOfML/Fresh', File:'fresh-' + i, Extension:'txt', Folder:[], Size:12
-            }))});
-          ROUTER.navigate('repo', 'Fresh');
+          window.repoResults = STATE.results.map(record => record.File);
+          getFolderContents = async () => ({folders: [], files: [{name: 'fresh.txt', ext: 'txt', size: 1}]});
+          ROUTER.navigate('repo', 'Fresh', 'docs');
         }''')
-        self.page.wait_for_function("STATE.repo === 'Fresh' && STATE.results[0]?.File === 'fresh-0'")
+        self.page.wait_for_function("STATE.browserRepo === 'Fresh' && STATE.browserPath === 'docs'")
         self.assertGreater(self.page.evaluate('repoTop'), 800)
-        self.assertEqual(self.page.evaluate('DOM.resultsContainer.scrollTop'), 0)
-        self.assertEqual(self.page.evaluate('getResultScrollTop()'), 0)
-        self.assertTrue(self.page.locator('.result-item[data-index="0"]').is_visible())
-        self.page.evaluate('history.back()')
-        self.page.wait_for_function("STATE.repo === 'Test' && STATE.results[0]?.File === 'paging-0'")
+        self.assertEqual(self.page.evaluate('STATE.results.map(record => record.File)'), self.page.evaluate('window.repoResults'))
         self.assertLessEqual(abs(self.page.evaluate('getResultScrollTop() - repoTop')), 1)
+        self.assertNotIn('path=', self.page.url)
+        self.assertNotIn('Fresh', self.page.url)
 
     def test_reader_timeout_reconciles_changed_return_destination(self):
         self.create_search_history()

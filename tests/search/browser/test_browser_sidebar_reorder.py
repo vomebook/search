@@ -160,7 +160,7 @@ class SidebarReorderRegressionTest(unittest.TestCase):
 
     def test_directory_back_targets_captured_repository_after_reorder(self):
         call_with_timeout_context(
-            lambda: smoke.BrowserBehaviorTest.test_mobile_sidebar_back_returns_by_directory_level(self),
+            lambda: smoke.BrowserBehaviorTest.test_sidebar_header_breadcrumb_and_expanded_viewer_state(self),
             lambda: self.page,
         )
         self.assert_reorder_preserved_identity()

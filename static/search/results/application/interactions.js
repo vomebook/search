@@ -30,19 +30,7 @@
     function navigateFolderLink(folderLink) {
       const folder = folderLink.dataset.folder;
       const frepo = folderLink.dataset.repo;
-      if (frepo && folder !== undefined) {
-        // Preserve query filters and open the selected subtree in one history entry.
-        const hash = "#/" + encodeURIComponent(frepo);
-        const sp = deps.buildSearchURLParams({ displaySizes: true });
-        if (folder) {
-          sp.set("path", folder);
-          sp.append("folder_subtree", folder);
-        }
-        const qs = sp.toString();
-        const nextHash = qs ? hash + "?" + qs : hash;
-        if (window.location.hash === nextHash) deps.renderBrowser(folder);
-        else window.location.hash = nextHash;
-      }
+      if (frepo && folder !== undefined) deps.navigateRepo(frepo, folder);
     }
 
     function installSelection() {

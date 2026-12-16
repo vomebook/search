@@ -35,6 +35,11 @@ function fixture() {
     VSCROLL: {templateCache: new Map(), contentVersion: 7}, resultRowRecords: new WeakMap(),
     document: {createElement: () => node(), body: node(), hidden: false},
     window: {location: {hash: ''}}, history: {pushState(_a, _b, url) { navigated.push(url); }},
+    navigateFileViewer(repo, path, openSidebar) {
+      c.STATE.browserRepo = repo; c.STATE.browserPath = path || '';
+      navigated.push(['viewer', repo, path || '', !!openSidebar]);
+    },
+    navigateRepo(repo, ...path) { c.navigateFileViewer(repo, path.join('/'), true); },
     navigator: {clipboard: {writeText(value) { copied.push(value); return Promise.resolve(); }}, onLine: true},
     showToast: value => toasts.push(value), getCopyableLink: link => 'copy:' + link,
     getRecordLink: rec => 'link:' + rec.File, getReaderLink: rec => 'reader:' + rec.File + ':' + c.asset,
@@ -49,9 +54,9 @@ function fixture() {
     createResultWindowPlaceholder: index => ({placeholder: index}),
     downloadFile: (...args) => { downloads.push(args); return Promise.resolve(true); },
     startDownloadBatch: files => downloads.push(files), navigateToReader: url => navigated.push(url),
-    ROUTER: {navigate: (...args) => navigated.push(args), apply: () => navigated.push('apply')},
+    ROUTER: {navigate: (mode, repo, folder) => mode === 'repo' ? c.navigateFileViewer(repo, folder || '', true) : c.navigateFileViewer(null, '', true), apply: () => navigated.push('apply')},
     buildSearchURLParams: () => new URLSearchParams('q=one&folder_subtree=kept&min_size=2'),
-    renderBrowser: (...args) => rendered.push(args), routeRenderId: 9,
+    renderBrowser: (...args) => rendered.push(args), routeRenderId: 9, browserRenderId: 9,
     warmSelectedDownload: index => warmed.push(index), API: {_browserPending: new Map(), getContents: async () => ({})},
     resultWindows: {current: null, load() {}}, restartResultWindow() {},
     materializeSnapshotRange(task, start, end, selected) {
@@ -150,7 +155,7 @@ test('deep breadcrumb builds each escaped path prefix once without slicing folde
   c.escapeHTML = value => { calls.push(value); return escape(value); };
   c.highlightText = value => `<mark>${escape(value)}</mark>`;
   const html = c.getResultRows().buildHTML({File: 'book', Extension: 'txt', Repo: 'VoiceOfML/R', Folder: folders}, 0);
-  const attrs = [...html.matchAll(/aria-label="筛选路径：([^"]*)" data-folder="([^"]*)"/g)];
+  const attrs = [...html.matchAll(/aria-label="在文件查看中打开文件夹：([^"]*)" data-folder="([^"]*)"/g)];
   const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
   assert.deepEqual(attrs.map(([, name, path]) => [name, path]), prefixes.map(value => [escape(value), escape(value)]));
   assert.ok(html.includes('<mark>&lt;末&gt;/</mark>'));
@@ -190,7 +195,7 @@ test('single and bulk copy report an unavailable clipboard or synchronous failur
   }
 });
 
-test('breadcrumb keyboard respects IME and native controls; route merges query and sidebar dataset differs by site', async () => {
+test('breadcrumb keyboard respects IME and native controls; folder links open the local viewer without routing', async () => {
   const f = fixture(), {c, DOM, click} = f;
   let activated = 0;
   const folder = node({repo: 'R /', folder: 'x/y'}); folder.click = () => activated++;
@@ -203,16 +208,16 @@ test('breadcrumb keyboard respects IME and native controls; route merges query a
   for (const value of ['Enter', ' ']) key({target: folder, key: value, preventDefault() {}, stopPropagation() {}});
   key({target: node(), key: 'Enter'}); assert.equal(activated, 2);
   await click(DOM.resultsList, folder);
-  const route = space ? f.navigated[0] : c.window.location.hash;
-  assert.match(route, /R%20%2F/); assert.match(route, /q=one/); assert.match(route, /folder_subtree=kept/); assert.match(route, /folder_subtree=x%2Fy/);
-  if (space) assert.equal(f.navigated[1], 'apply');
-  else { await click(DOM.resultsList, folder); assert.deepEqual(f.rendered[0], ['x/y', 9]); }
+  assert.equal(c.window.location.hash, '');
+  assert.deepEqual(f.navigated.at(-1), ['viewer', 'R /', 'x/y', true]);
+  assert.equal(c.STATE.browserRepo, 'R /');
+  assert.equal(c.STATE.browserPath, 'x/y');
   const repoItem = node({repo: 'Test'}); repoItem.closest = selector => selector === '.repo-list-item' ? repoItem : null;
-  await click(DOM.sidebarContent, repoItem); assert.deepEqual(f.navigated.at(-1), ['repo', 'Test']);
+  await click(DOM.sidebarContent, repoItem); assert.deepEqual(f.navigated.at(-1), ['viewer', 'Test', '', true]);
   const repoTag = node({repo: 'Tag'}); repoTag.closest = selector => selector === '.result-repo-tag' ? repoTag : null;
-  await click(DOM.resultsList, repoTag); assert.deepEqual(f.navigated.at(-1), ['repo', 'Tag']);
+  await click(DOM.resultsList, repoTag); assert.deepEqual(f.navigated.at(-1), ['viewer', 'Tag', '', true]);
   const folderItem = node({type: 'folder', path: 'docs'}); folderItem.closest = selector => selector === '.browser-item' ? folderItem : null;
-  await click(DOM.sidebarContent, folderItem); assert.deepEqual(f.navigated.at(-1), ['repo', 'Repo', 'docs']);
+  await click(DOM.sidebarContent, folderItem); assert.deepEqual(f.navigated.at(-1), ['viewer', 'Tag', 'docs', true]);
   const browser = node({readerUrl: 'pages-reader', readUrl: 'hf-reader', link: 'download'});
   browser.closest = selector => selector === '.browser-item' ? browser : null;
   await click(DOM.sidebarContent, browser);

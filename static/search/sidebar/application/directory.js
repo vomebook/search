@@ -13,7 +13,7 @@ function matchesRoute(routeId, activeRouteId) {
 /** @param {string} path @param {number | undefined} routeId */
 function readBrowserRoute(path, routeId) {
   const view = deps.readView();
-  return matchesRoute(routeId, view.routeId) && view.mode === "repo" && view.browserPath === path ? view : null;
+  return matchesRoute(routeId, view.routeId) && view.repo && view.browserPath === path ? view : null;
 }
 
 /** @param {string | null} repo @param {string} path */
@@ -24,11 +24,7 @@ function browserKey(repo, path) {
 /** @param {number} [routeId] */
 function renderSidebar(routeId) {
   const view = deps.readView();
-  if (view.mode === "global") {
-    renderRepoList(routeId);
-  } else {
-    renderBrowser(view.browserPath || "", routeId);
-  }
+  return !view.repo ? renderRepoList(routeId) : renderBrowser(view.browserPath || "", routeId);
 }
 
 /** @param {number} [routeId] */
@@ -65,7 +61,7 @@ function showRepoListing(repos) {
 function retryBrowser(list, path, routeId) {
   const view = readBrowserRoute(path, routeId);
   if (!view) return;
-  const key = browserKey(view.repo, path);
+  const key = browserKey(view.repoFull, path);
   const tries = sidebarRetryCounts.get(key) || 0;
   if (tries >= 2) {
     list.innerHTML = '<div class="sidebar-loading">加载失败</div>';
@@ -96,7 +92,7 @@ async function renderBrowser(path, routeId) {
   const view = deps.readView();
   if (!matchesRoute(routeId, view.routeId)) return;
   deps.scroll.activate(deps.scroll.keyFor(view.repoFull || view.repo, path));
-  const {list, currentRepo} = deps.view.begin(path, () => deps.readView().repoFull || "");
+  const {list, currentRepo} = deps.view.begin(/** @type {string} */ (view.repo), path, () => deps.readView().repoFull || "");
   const isCurrentLocal = () => readBrowserRoute(path, routeId)?.repoFull === currentRepo;
   let data;
   /** @type {VoiceOfMLSidebarEntries | null} */
@@ -161,7 +157,7 @@ async function renderBrowser(path, routeId) {
       if (!displayedData) retryBrowser(list, path, routeId);
       return;
     }
-    sidebarRetryCounts.delete(browserKey(deps.readView().repo, path));
+    sidebarRetryCounts.delete(browserKey(deps.readView().repoFull, path));
     // The accepted initial root listing was already mounted above.
     if (contents !== displayedData) {
       deps.view.items(list, contents, currentRepo, path);

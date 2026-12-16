@@ -3569,10 +3569,9 @@ class ReaderRefactorTest(unittest.TestCase):
         reader = self.reader_url(name="framed", path="Test/docs")
         base = urllib.parse.urlsplit(reader)
         prefix = base.path[:-len("/static/reader.html")]
-        folder = (self.origin + prefix + "/#/Test?folder_self=docs") if prefix else (self.origin + "/Test?folder_self=docs")
-        reader += "&" + urllib.parse.urlencode({"folder_url": folder})
-        folder += "&path=docs"
         home = self.origin + (prefix + "/" if prefix else "/")
+        folder = home + "#/"
+        reader += "&" + urllib.parse.urlencode({"folder_url": folder})
         host_origin = self.origin.replace("127.0.0.1", "localhost") if cross_origin else self.origin
         self.assertNotEqual(host_origin == self.origin, cross_origin)
         if cross_origin:  # localhost -> 127.0.0.1 is otherwise a blocked local-network frame
@@ -3582,7 +3581,7 @@ class ReaderRefactorTest(unittest.TestCase):
                  "addEventListener('message', event => __messages.push(event.data?.type));</script>"
                  f'<iframe {frame_class}style="width:1000px;height:700px" '
                  f"src={json.dumps(reader)}></iframe></body>")
-        landing = {home, folder.split("#", 1)[0]}
+        landing = {home}
         self.page.route(lambda url: url == host_origin + "/frame-host",
                         lambda route: route.fulfill(content_type="text/html", body=shell))
         self.page.route(lambda url: url in landing,
@@ -4403,9 +4402,9 @@ class ReaderRefactorTest(unittest.TestCase):
             route.abort()
         self.assertEqual(self.page.locator("html").get_attribute("data-reader-phase"), "disposed")
 
-    def test_folder_navigation_has_one_handler_and_preserves_explicit_target(self):
+    def test_folder_navigation_has_one_handler_and_normalizes_legacy_target(self):
         source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/folder.txt"
-        folder = self.origin + "/search/#/Test?folder_self=explicit"
+        folder = self.origin + "/search/#/Test?folder_self=explicit&q=explicit&sort=size"
         self.page.add_init_script("sessionStorage.setItem('reader-resolve:folder-id', " + json.dumps(json.dumps({
             "url": source, "extension": "txt", "title": "Folder", "repo": "Test", "folder": ["metadata"]
         })) + ")")
@@ -4414,11 +4413,10 @@ class ReaderRefactorTest(unittest.TestCase):
             "id": "folder-id", "ext": "txt", "path": "Test/explicit", "folder_url": folder
         }))
         self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
-        # With a top-level Reader, the explicit folder URL must win after metadata resolves.
         self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
         self.page.locator("#reader-path").click()
-        self.page.wait_for_url(folder + "&path=explicit")
-        self.assertEqual(self.page.url, folder + "&path=explicit")
+        self.page.wait_for_url(self.origin + "/search/#/?q=explicit&sort=size")
+        self.assertEqual(self.page.url, self.origin + "/search/#/?q=explicit&sort=size")
 
     def test_chapter_manifest_restores_structured_history_and_bookmark(self):
         source = "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=chapters/ebook/chm/" + "a" * 64 + "/1234567890abcdef/chapter-manifest.json"
@@ -4474,14 +4472,14 @@ class ReaderRefactorTest(unittest.TestCase):
     def test_github_back_preserves_hash_return_and_defaults_to_search(self):
         self.serve("Return navigation")
         self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Search"))
-        for target in ("", "/", "/search/#/Test?folder_self=books"):
+        for target in ("", "/", "/search/#/?q=keep"):
             with self.subTest(target=target):
                 self.open(self.reader_url(**{"return": target}))
                 self.page.locator("#back").click()
                 expected = self.origin + (target if target.startswith("/search/") else "/search/")
                 self.page.wait_for_url(expected)
 
-    def test_github_metadata_folder_return_uses_hash_query(self):
+    def test_github_metadata_folder_return_uses_normalized_global_route(self):
         source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/folder.txt"
         self.page.add_init_script("sessionStorage.setItem('reader-resolve:folder-id', " + json.dumps(json.dumps({
             "url": source, "extension": "txt", "title": "Folder", "repo": "Test", "folder": ["books", "with spaces"]
@@ -4490,9 +4488,9 @@ class ReaderRefactorTest(unittest.TestCase):
         self.open(self.origin + "/search/static/reader.html?id=folder-id&ext=txt")
         self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
         self.page.locator("#reader-path").click()
-        self.page.wait_for_url(self.origin + "/search/#/Test?folder_self=books%2Fwith+spaces&path=books%2Fwith+spaces")
+        self.page.wait_for_url(self.origin + "/search/#/")
 
-    def test_folder_navigation_legacy_target_preserves_query_and_encoded_path(self):
+    def test_folder_navigation_legacy_target_drops_path_and_keeps_search_query(self):
         source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/folder.txt"
         folder_name = "a%2F &/#书?"
         query = urllib.parse.urlencode({"folder_self": folder_name, "q": "查询", "sort": "size", "sidebar": "0", "path": "stale"})
@@ -4507,10 +4505,9 @@ class ReaderRefactorTest(unittest.TestCase):
         self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
         self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
         self.page.locator("#reader-path").click()
-        self.page.wait_for_url("**/search/#/Test?**")
+        self.page.wait_for_url("**/search/#/?**")
         params = urllib.parse.parse_qs(urllib.parse.urlsplit(self.page.url).fragment.split('?', 1)[1])
-        self.assertEqual(params, {"folder_self": [folder_name], "path": [folder_name],
-                                  "q": ["查询"], "sort": ["size"], "sidebar": ["0"]})
+        self.assertEqual(params, {"q": ["查询"], "sort": ["size"], "sidebar": ["0"]})
 
     def test_mobile_folder_action_is_keyboard_reachable_and_navigates(self):
         self.page.set_viewport_size({'width': 320, 'height': 700})
@@ -4543,7 +4540,7 @@ class ReaderRefactorTest(unittest.TestCase):
         self.assertTrue(action.is_visible())
         self.page.route(self.origin + '/search/', lambda route: route.fulfill(content_type='text/html', body='Folder'))
         action.press('Enter')
-        self.page.wait_for_url(self.origin + '/search/#/Test?folder_self=docs%2F%E5%AD%90&path=docs%2F%E5%AD%90')
+        self.page.wait_for_url(self.origin + '/search/#/')
 
     def test_reader_root_metadata_navigates_to_repository_root(self):
         source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/root.txt"
@@ -4554,14 +4551,14 @@ class ReaderRefactorTest(unittest.TestCase):
         self.open(self.origin + "/search/static/reader.html?id=root-folder&ext=txt")
         self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
         self.page.locator("#reader-path").click()
-        self.page.wait_for_url(self.origin + "/search/#/Test")
+        self.page.wait_for_url(self.origin + "/search/#/")
 
-    def test_ambiguous_explicit_folder_targets_are_not_rewritten(self):
+    def test_ambiguous_explicit_folder_targets_are_normalized(self):
         source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/mixed.txt"
         self.page.add_init_script("sessionStorage.setItem('reader-resolve:mixed-folder', " + json.dumps(json.dumps({
             "url": source, "extension": "txt", "repo": "Test", "folder": ["metadata"]
         })) + ")")
-        folder = self.origin + "/search/#/Test?folder_self=one&folder_self=two&path=kept"
+        folder = self.origin + "/search/#/Test?folder_self=one&folder_self=two&path=kept&q=keep"
         self.serve("Mixed document")
         self.page.goto(self.origin + "/search/static/reader.html?" + urllib.parse.urlencode({
             "id": "mixed-folder", "ext": "txt", "folder_url": folder
@@ -4569,7 +4566,7 @@ class ReaderRefactorTest(unittest.TestCase):
         self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
         self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
         self.page.locator("#reader-path").click()
-        self.page.wait_for_url(folder)
+        self.page.wait_for_url(self.origin + "/search/#/?q=keep")
 
     def test_chapter_resources_allow_siblings_within_manifest_family_only(self):
         for extension in ("epub", "chm"):

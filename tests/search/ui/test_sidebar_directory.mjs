@@ -25,8 +25,9 @@ function fixture(overrides = {}) {
     cachedContents: key => cache?.get(key),
     readView: () => view, cache: new Map(), scroll: {activate() {}, keyFor: (repo, path) => `${repo}|${path}`, restore() {}},
     view: {
-      begin(path, readRepo) {
+      begin(repo, path, readRepo) {
         for (const list of lists) list.isConnected = false;
+        view.repo = repo;
         view.browserPath = path;
         const list = {isConnected: true, innerHTML: ''}; lists.push(list);
         return {list, currentRepo: readRepo()};
@@ -125,6 +126,8 @@ test('initial repository payload survives API failure or empty fallback', async 
   const repos = [{name: 'VoiceOfML/Initial', count: 3}];
   const f = fixture({initial: async () => ({repos}), fetchRepos: async () => { if (space) throw Error('offline'); return null; }});
   f.view.mode = 'global';
+  f.view.repo = '';
+  f.view.repoFull = '';
   await f.controller.repos(1);
   assert.equal(f.draws.at(-1).repos, repos);
 });

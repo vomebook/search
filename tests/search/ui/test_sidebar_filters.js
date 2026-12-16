@@ -6,75 +6,79 @@ const test = require('node:test');
 function fixture() {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync('static/search/sidebar/application/filters.js', 'utf8'), context);
-  const view = {mode: 'repo', repo: 'A', repoFull: 'VoiceOfML/A', routeId: 1,
-    repos: [], selectedRepos: [], selectedExtensions: [], tree: [], apiAvailable: true, dataLoaded: false};
-  const pending = [], pendingRepos = [], published = [], retained = [];
-  const elements = Object.fromEntries(['repoSection','repoList','folderSection','folderTree','extList'].map(key => [key, {style: {}, innerHTML: ''}]));
-  const cache = new Map();
+  const view = {routeId: 1, repos: [], selectedRepos: [], selectedExtensions: [], apiAvailable: true, dataLoaded: true};
+  const elements = {repoSection: {style: {}}, repoList: {}, extList: {}};
+  const pendingRepos = [], pendingExtensions = [], revoked = [];
+  let renderedRepos = null, renderedExtensions = null, publishedExtensions = [];
   const controller = context.VoiceOfMLSidebarFilters.create({
-    readView: () => view, elements, cache,
-    tree: {updateControls() {}, initialize() {}, render() { elements.folderTree.innerHTML = 'rendered'; }, retain: route => retained.push(route)},
-    lists: {renderCheckboxList() {}, renderExtensionTree() {}}, orderedExtensions: ['txt'],
-    initial: async () => null,
+    readView: () => view,
+    elements,
+    lists: {
+      renderCheckboxList(container, items, selected, onChange) { renderedRepos = {container, items, selected, onChange}; },
+      renderExtensionTree(container, items, rest, selected) { renderedExtensions = {container, items, rest, selected}; },
+    },
+    orderedExtensions: ['txt', 'pdf'],
+    initial: async () => ({repos: [{name: 'VoiceOfML/B', count: 4}, {name: 'VoiceOfML/A', count: 1}]}),
     fetchRepos: () => new Promise(resolve => pendingRepos.push(resolve)),
-    fetchExtensions: async () => [],
-    fetchFolders: repo => new Promise(resolve => pending.push({repo, resolve})),
-    localFolders: async () => null, hasExtensionCounts: () => false, extensionCounts: () => ({}),
-    publishExtensions() {},
-    publishTree: tree => { view.tree = tree; published.push(tree); }, selectRepos() {}, selectExtensions() {},
+    fetchExtensions: repo => new Promise(resolve => pendingExtensions.push({repo, resolve})),
+    hasExtensionCounts: () => false,
+    extensionCounts: () => ({}),
+    publishExtensions: extensions => { publishedExtensions = extensions; },
+    selectRepos(values) { revoked.push(['repos', values]); },
+    selectExtensions(values) { revoked.push(['extensions', values]); },
   });
-  return {controller, view, elements, pending, pendingRepos, published, retained, cache};
+  return {controller, view, elements, rendered: () => ({renderedRepos, renderedExtensions}), publishedExtensions: () => publishedExtensions,
+    pendingRepos, pendingExtensions, revoked};
 }
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
-test('late global repo list cannot leave a cached repo tree stuck loading', async () => {
+test('repository and extension filters render ordered global metadata without folder requests', async () => {
   const f = fixture();
-  Object.assign(f.view, {mode: 'global', repo: null, repoFull: null});
-  const older = f.controller.render(1);
+  f.view.selectedExtensions = ['zip'];
+  const render = f.controller.render(1);
   await turn();
-  assert.equal(f.pendingRepos.length, 1);
-
-  Object.assign(f.view, {mode: 'repo', repo: 'B', repoFull: 'VoiceOfML/B', routeId: 2});
-  const current = [{name: 'current', path: 'current', children: []}];
-  f.cache.set(f.view.repoFull, current);
-  await f.controller.render(2);
-  assert.equal(f.elements.folderTree.innerHTML, 'rendered');
-
-  f.pendingRepos[0]([{name: 'VoiceOfML/A', count: 1}]);
-  await older;
-  assert.equal(f.elements.folderTree.innerHTML, 'rendered');
-  assert.deepEqual(f.published, [current]);
-  assert.equal(f.pending.length, 0);
+  assert.equal(f.pendingExtensions[0].repo, null);
+  f.pendingExtensions[0].resolve([{name: 'pdf', count: 2}, {name: 'txt', count: 3}]);
+  await render;
+  const {renderedRepos, renderedExtensions} = f.rendered();
+  assert.equal(renderedRepos.container, f.elements.repoList);
+  assert.deepEqual(Array.from(renderedRepos.items, item => item.key), ['VoiceOfML/A', 'VoiceOfML/B']);
+  assert.equal(renderedRepos.items[1].label, 'B');
+  assert.deepEqual(Array.from(renderedExtensions.items, item => item.key), ['txt', 'pdf']);
+  assert.deepEqual(Array.from(renderedExtensions.items, item => item.count), [3, 2]);
+  assert.deepEqual(Array.from(renderedExtensions.items, item => item.key), ['txt', 'pdf']);
+  assert.equal(renderedExtensions.selected.includes('zip'), true);
+  assert.equal(f.pendingRepos.length, 0);
   assert.equal(f.controller.status().done, f.controller.status().token);
 });
 
-test('late folder response cannot publish over the current repository', async () => {
+test('late extension metadata cannot publish over a newer route', async () => {
   const f = fixture();
   const older = f.controller.render(1);
   await turn();
-  assert.equal(f.pending[0].repo, 'A');
-  Object.assign(f.view, {repo: 'B', repoFull: 'VoiceOfML/B', routeId: 2});
-  const newer = f.controller.render(2);
+  f.view.routeId = 2;
+  const current = f.controller.render(2);
   await turn();
-  const current = [{name: 'current', path: 'current', children: []}];
-  f.pending[1].resolve(current);
-  await newer;
-  f.pending[0].resolve([{name: 'old', path: 'old', children: []}]);
+  f.pendingExtensions[0].resolve([{name: 'old', count: 1}]);
   await older;
-  assert.equal(f.published.length, 1);
-  assert.equal(f.view.tree, current);
+  f.pendingExtensions[1].resolve([{name: 'txt', count: 1}]);
+  await current;
+  assert.deepEqual(Array.from(f.publishedExtensions(), item => item.name), ['txt']);
+  assert.equal(f.rendered().renderedExtensions.items[0].key, 'txt');
   assert.equal(f.controller.status().done, f.controller.status().token);
 });
 
-test('completed filter rendering transfers queued work without refetching', async () => {
+test('retain only restarts filter rendering while the current batch is incomplete', async () => {
   const f = fixture();
   const render = f.controller.render(1);
   await turn();
-  f.pending[0].resolve([{name: 'a', path: 'a', children: []}]);
+  f.controller.retain(1);
+  assert.equal(f.pendingExtensions.length, 2);
+  f.pendingExtensions[0].resolve([{name: 'old', count: 1}]);
+  f.pendingExtensions[1].resolve([{name: 'txt', count: 1}]);
   await render;
-  f.view.routeId = 2;
-  f.controller.retain(2);
-  assert.deepEqual(f.retained, [2]);
-  assert.equal(f.pending.length, 1);
-  assert.equal(f.controller.status().token, 1);
+  await turn();
+  f.controller.retain(1);
+  assert.equal(f.pendingExtensions.length, 2);
+  assert.equal(f.controller.status().done, f.controller.status().token);
 });

@@ -1,21 +1,21 @@
-// Pages hash routes: scalar parameters use the last occurrence; lists retain order.
+// Global search hash routes: legacy repo/path segments fall back to the normal site.
 (function () {
   /** @param {string} hash */
   function parse(hash) {
     hash = hash.replace(/^#/, "");
     const qIdx = hash.indexOf("?");
-    const path = qIdx >= 0 ? hash.substring(0, qIdx) : hash;
     const queryString = qIdx >= 0 ? hash.substring(qIdx + 1) : "";
-    const parts = path.split("/").filter(Boolean);
     /** @type {VoiceOfMLRouteParams} */
     const params = {};
     new URLSearchParams(queryString).forEach((value, key) => {
-      if (["repo", "folder_self", "folder_subtree"].includes(key)) {
+      if (key === "repo") {
         if (!params[key]) params[key] = [];
         /** @type {string[]} */ (params[key]).push(value);
-      } else params[key] = value;
+      } else if (key !== "path" && key !== "folder_self" && key !== "folder_subtree" && key !== "folder") {
+        params[key] = value;
+      }
     });
-    return { mode: parts.length === 0 ? "global" : "repo", repo: parts[0] || null, params };
+    return { mode: "global", repo: null, params };
   }
 
   /** @param {URLSearchParams} sp @param {boolean} enabled @param {string} key @param {string} value */
@@ -43,30 +43,25 @@
     return sp;
   }
 
-  /** @param {string} mode @param {string | null | undefined} repo @param {URLSearchParams} params */
-  function url(mode, repo, params) {
-    const path = mode === "global" ? "#/" : "#/" + repo;
+  /** @param {URLSearchParams} params */
+  function url(params) {
     const query = params.toString();
-    return query ? path + "?" + query : path;
+    return query ? "#/?" + query : "#/";
   }
 
-  /** @param {VoiceOfMLRouteParams} params @param {string} mode @param {boolean} initialized */
-  function project(params, mode, initialized) {
+  /** @param {VoiceOfMLRouteParams} params @param {string} _mode @param {boolean} initialized */
+  function project(params, _mode, initialized) {
     const query = /** @type {string} */ (params.q ?? "");
     /** @param {string} key @returns {string[]} */
     const list = key => {
       const value = params[key];
       return value === undefined ? [] : (Array.isArray(value) ? value : [value]);
     };
-    const selfs = mode === "global" ? [] : list("folder_self").filter(path => typeof path === "string");
-    const subtrees = mode === "global" ? [] : list("folder_subtree").filter(path => typeof path === "string");
     const ext = /** @type {string | undefined} */ (params.ext);
     return {
       query: Array.from(query).slice(0, 256).join(""), queryTruncated: Array.from(query).length > 256,
       filterRepos: list("repo").map(repo => repo.includes("/") ? repo : "VoiceOfML/" + repo),
       filterExtensions: ext === undefined && !initialized ? null : (ext ? ext.split(",").filter(Boolean) : []),
-      browserPath: /** @type {string} */ (params.path || ""),
-      filterFolderSelfs: selfs, filterFolderSubtrees: subtrees,
       sort: params.sort === "name" || params.sort === "size" ? params.sort : "relevance",
       searchFolders: params.search_folders !== "false", exact: params.exact !== "0",
       useLocalMode: params.local !== "0", recordHistory: params.history !== "0", useMirrorLinks: params.mirror !== "0",

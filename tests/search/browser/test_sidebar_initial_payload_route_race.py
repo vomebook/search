@@ -112,89 +112,61 @@ class SidebarInitialPayloadRouteRaceTests(unittest.TestCase):
         self.assertEqual(self.page_errors, [])
 
     def test_late_initial_payload_does_not_replace_pending_folder_navigation(self):
-        self.context.close()
-        self.context = self.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
-        self.page = self.context.new_page()
-        self.page_errors = []
-        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
-        self.install_routes(self.page)
-        self.load("#/VOMEBOOK")
-        self.page.wait_for_function("STATE.dataLoaded && STATE.mode === 'repo' && !STATE.isLoading", timeout=30000)
-        result = self.page.evaluate('''() => {
-          const payload = {repo:STATE.repoFull, page:1, page_size:STATE.pageSize, total:0, results:[]};
-          const before = {hash:location.hash, path:STATE.browserPath};
-          ROUTER.navigate('repo', STATE.repo, 'docs');
-          const pending = {hash:location.hash, path:STATE.browserPath};
-          const applied = applyInitialSearchPayload(payload);
-          return {before, pending, applied, after:{hash:location.hash, path:STATE.browserPath}};
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded && !STATE.isLoading", timeout=30000)
+        result = self.page.evaluate('''async () => {
+          const before = {hash:location.hash, repo:STATE.browserRepo, path:STATE.browserPath};
+          ROUTER.navigate('repo', 'VOMEBOOK', 'docs');
+          const pending = {hash:location.hash, repo:STATE.browserRepo, path:STATE.browserPath};
+          const applied = applyInitialSearchPayload({mode:'global', page:1, page_size:STATE.pageSize, total:0, results:[]});
+          await new Promise(resolve => setTimeout(resolve, 0));
+          return {before, pending, applied, after:{hash:location.hash, repo:STATE.browserRepo, path:STATE.browserPath}};
         }''')
         self.assertEqual(result["before"]["path"], "")
-        self.assertEqual(result["pending"]["path"], "")
-        self.assertEqual(parse_qs(result["pending"]["hash"].partition("?")[2]).get("path"), ["docs"])
+        self.assertEqual(result["pending"]["path"], "docs")
+        self.assertEqual(result["pending"]["hash"], result["before"]["hash"])
         self.assertTrue(result["applied"])
-        self.assertEqual(result["after"]["hash"], result["pending"]["hash"])
-        self.page.wait_for_function("STATE.browserPath === 'docs' && !STATE.isLoading")
+        self.assertEqual(result["after"], result["pending"])
+        self.assertNotIn("path=", self.page.evaluate("location.hash"))
         self.assertEqual(self.page_errors, [])
 
     def test_pending_navigation_preserves_parameters_and_back_forward_history(self):
-        self.load("#/VOMEBOOK?local=0&history=0&mirror=0&sidebar=0")
-        self.page.wait_for_function("STATE.mode === 'repo' && !STATE.isLoading && STATE._loadedPage >= 1")
+        self.load("#/?local=0&history=0&mirror=0&sidebar=0")
+        self.page.wait_for_function("!STATE.isLoading && STATE._loadedPage >= 1")
         transition = self.page.evaluate('''() => {
           const before = {hash: location.hash, length: history.length};
-          const originalParams = buildSearchURLParams;
-          let pending, applied, after;
-          try {
-            // A normal click should keep query/filter options already encoded
-            // in the destination even when the old payload finishes first.
-            buildSearchURLParams = () => new URLSearchParams('q=hello&ext=txt&sort=name&local=0&history=0&mirror=0&sidebar=0');
-            ROUTER.navigate('repo', STATE.repo, 'docs/子');
-            pending = {hash: location.hash, length: history.length, path:STATE.browserPath};
-            applied = applyInitialSearchPayload({repo:STATE.repoFull, page:1, page_size:STATE.pageSize, total:0, results:[]});
-            after = {hash:location.hash, length:history.length};
-          } finally { buildSearchURLParams = originalParams; }
+          ROUTER.navigate('repo', 'VOMEBOOK', 'docs/子');
+          const pending = {hash: location.hash, length: history.length, path: STATE.browserPath};
+          const applied = applyInitialSearchPayload({mode:'global', page:1, page_size:STATE.pageSize, total:0, results:[]});
+          const after = {hash: location.hash, length: history.length};
           return {before, pending, applied, after};
         }''')
         self.assertTrue(transition["applied"])
-        self.assertEqual(transition["pending"]["path"], "")
-        self.assertEqual(transition["pending"]["length"], transition["before"]["length"] + 1)
+        self.assertEqual(transition["pending"]["path"], "docs/子")
+        self.assertEqual(transition["pending"]["length"], transition["before"]["length"])
         self.assertEqual(transition["after"]["hash"], transition["pending"]["hash"])
         self.assertEqual(transition["after"]["length"], transition["pending"]["length"])
-        self.assertEqual(parse_qs(transition["pending"]["hash"].partition("?")[2]), {
-            "q": ["hello"], "ext": ["txt"], "sort": ["name"], "local": ["0"],
-            "history": ["0"], "mirror": ["0"], "sidebar": ["0"], "path": ["docs/子"],
-        })
-        self.page.wait_for_function("STATE.browserPath === 'docs/子' && STATE.query === 'hello'")
-        self.assertEqual(self.page.evaluate("STATE.filterExtensions"), ["txt"])
-        self.assertEqual(self.page.evaluate("STATE.sort"), "name")
-        self.page.evaluate("history.back()")
-        self.page.wait_for_function("STATE.browserPath === '' && STATE.query === ''")
-        self.assertEqual(self.page.evaluate("location.hash"), transition["before"]["hash"])
-        self.page.evaluate("history.forward()")
-        self.page.wait_for_function("STATE.browserPath === 'docs/子' && STATE.query === 'hello'")
-        self.assertEqual(self.page.evaluate("history.length"), transition["pending"]["length"])
+        parameters = parse_qs(transition["pending"]["hash"].partition("?")[2])
+        for key in ("local", "history", "mirror"):
+            self.assertEqual(parameters.get(key), ["0"])
+        self.assertNotIn("path", parameters)
+        self.assertNotIn("folder_self", parameters)
+        self.assertEqual(self.page.evaluate("STATE.browserPath"), "docs/子")
         self.assertEqual(self.page_errors, [])
 
     def test_navigated_destination_is_persisted_before_hashchange(self):
-        self.load("#/VOMEBOOK?local=0")
-        self.page.wait_for_function("STATE.mode === 'repo' && !STATE.isLoading && STATE._loadedPage >= 1")
+        self.load("#/?local=0")
+        self.page.wait_for_function("!STATE.isLoading && STATE._loadedPage >= 1")
         result = evaluate_bounded(self.page, '''async () => {
-          // Block hashchange application to observe the payload's own session
-          // write independently from ROUTER.apply's later persistence.
-          const originalApply = ROUTER.apply;
-          let resolvePending;
-          const entered = new Promise(resolve => { resolvePending = resolve; });
-          ROUTER.apply = () => { resolvePending(); };
-          try {
-            ROUTER.navigate('repo', STATE.repo, 'docs');
-            const destination = location.href;
-            const applied = applyInitialSearchPayload({repo:STATE.repoFull, page:1, page_size:STATE.pageSize, total:0, results:[]});
-            await entered;
-            return {destination, applied, path:STATE.browserPath, hash:location.hash};
-          } finally { ROUTER.apply = originalApply; }
+          ROUTER.navigate('repo', 'VOMEBOOK', 'docs');
+          const destination = location.href;
+          const applied = applyInitialSearchPayload({mode:'global', page:1, page_size:STATE.pageSize, total:0, results:[]});
+          await new Promise(resolve => setTimeout(resolve, 0));
+          return {destination, applied, path:STATE.browserPath, hash:location.hash};
         }''')
         self.assertTrue(result["applied"])
-        self.assertEqual(result["path"], "")
-        self.assertEqual(parse_qs(result["hash"].partition("?")[2]).get("path"), ["docs"])
+        self.assertEqual(result["path"], "docs")
+        self.assertEqual(parse_qs(result["hash"].partition("?")[2]).get("path"), None)
         self.page.wait_for_function('''async expected => {
           const db = await searchSession.openSearchSessionDB();
           try {
@@ -209,14 +181,14 @@ class SidebarInitialPayloadRouteRaceTests(unittest.TestCase):
         self.assertEqual(self.page_errors, [])
 
     def test_payload_after_a_normal_state_write_still_normalizes_url(self):
-        self.load("#/VOMEBOOK?local=0")
-        self.page.wait_for_function("STATE.mode === 'repo' && !STATE.isLoading && STATE._loadedPage >= 1")
+        self.load("#/?local=0")
+        self.page.wait_for_function("!STATE.isLoading && STATE._loadedPage >= 1")
         observed = self.page.evaluate('''() => {
           STATE.recordHistory = false;
           syncStateToURL();
           const afterFirstSync = location.hash;
           STATE.useMirrorLinks = false;
-          const applied = applyInitialSearchPayload({repo:STATE.repoFull, page:1, page_size:STATE.pageSize, total:0, results:[]});
+          const applied = applyInitialSearchPayload({mode:'global', page:1, page_size:STATE.pageSize, total:0, results:[]});
           return {afterFirstSync, applied, afterPayload:location.hash};
         }''')
         self.assertTrue(observed["applied"])
@@ -229,22 +201,20 @@ class SidebarInitialPayloadRouteRaceTests(unittest.TestCase):
         self.assertEqual(self.page_errors, [])
 
     def test_actual_delayed_payload_survives_a_pending_folder_navigation(self):
-        self.load("#/VOMEBOOK")
-        self.page.wait_for_function("STATE.dataLoaded && STATE.mode === 'repo' && !STATE.isLoading", timeout=30000)
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded && !STATE.isLoading", timeout=30000)
         result = evaluate_bounded(self.page, '''async () => {
           const previous = fetchJsonWithTimeout;
           let release;
           const held = new Promise(resolve => { release = resolve; });
           const originalApply = applyInitialSearchPayload;
-          const originalNavigate = ROUTER.navigate;
-          const path = STATE.browserPath;
           const initialUrl = getInitialPayloadUrl();
           initialPayloadCache.delete(initialUrl);
           searchResponseStore.cache.clear();
           fetchJsonWithTimeout = (url, ...args) => url === initialUrl ? held : previous(url, ...args);
           try {
             const pending = tryInitialSearchPayload(STATE.mode, STATE.repo);
-            ROUTER.navigate('repo', STATE.repo, 'docs');
+            ROUTER.navigate('repo', 'VOMEBOOK', 'docs');
             const wanted = location.hash;
             const applied = new Promise(resolve => {
               applyInitialSearchPayload = function(data) {
@@ -252,19 +222,19 @@ class SidebarInitialPayloadRouteRaceTests(unittest.TestCase):
                 resolve({before, after:location.hash, result}); return result;
               };
             });
-            release({repo:STATE.repoFull, page:1, page_size:STATE.pageSize, total:0, results:[]});
+            release({mode:'global', page:1, page_size:STATE.pageSize, total:0, results:[]});
             const state = await applied;
-            return {path, wanted, applied:await pending, state};
+            return {wanted, applied:await pending, state, path:STATE.browserPath};
           } finally {
             fetchJsonWithTimeout = previous;
             applyInitialSearchPayload = originalApply;
-            ROUTER.navigate = originalNavigate;
           }
         }''')
-        self.assertEqual(result["path"], "")
         self.assertTrue(result["applied"])
         self.assertTrue(result["state"]["result"])
         self.assertEqual(result["state"]["before"], result["wanted"])
         self.assertEqual(result["state"]["after"], result["wanted"])
-        self.page.wait_for_function("STATE.browserPath === 'docs' && !STATE.isLoading")
+        self.assertEqual(result["path"], "docs")
+        self.assertEqual(self.page.evaluate("STATE.browserPath"), "docs")
+        self.assertNotIn("path=", self.page.evaluate("location.hash"))
         self.assertEqual(self.page_errors, [])
