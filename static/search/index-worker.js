@@ -171,14 +171,14 @@ function folderTokenParts(build, text) {
 /** @param {string} s1 @param {string} s2 @returns {number} */
 function editDistanceOne(s1, s2) {
   if (s1.length === s2.length) {
-    // split("") preserves UTF-16 code units, matching editDistance's lengths.
-    const differences = s1.split("").reduce((total, ch, index) => total + Number(ch !== s2[index]), 0);
+    let differences = 0;
+    for (let i = 0; i < s1.length; i++) differences += Number(s1.charCodeAt(i) !== s2.charCodeAt(i));
     return /** @type {number} */ ([0, 1, 999][Math.min(differences, 2)]);
   }
   const [shorter, longer] = /** @type {[string, string]} */ ([s1, s2].sort((a, b) => a.length - b.length));
-  const mismatch = shorter.split("").findIndex((ch, index) => ch !== longer[index]);
-  const start = mismatch + (shorter.length + 1) * Number(mismatch < 0);
-  return 1 + 998 * Number(shorter.slice(start) !== longer.slice(start + 1));
+  let i = 0;
+  while (shorter.charCodeAt(i) === longer.charCodeAt(i)) i++;
+  return 1 + 998 * Number(shorter.slice(i) !== longer.slice(i + 1));
 }
 
 /** @param {string} s1 @param {string} s2 @param {number} maxDist */
@@ -211,7 +211,7 @@ function couldBeFuzzy(token, word, maxDist) {
   if (token.length < 4) return true;
   /** @type {Record<string, number>} */
   const counts = Object.create(null);
-  for (const ch of token) counts[ch] = (counts[ch] || 0) + 1;
+  for (const ch of token) counts[ch] = -~/** @type {number} */ (counts[ch]);
   let diff = 0;
   for (const ch of word) {
     if (/** @type {number} */ (counts[ch]) > 0) counts[ch] = /** @type {number} */ (counts[ch]) - 1;
@@ -220,11 +220,8 @@ function couldBeFuzzy(token, word, maxDist) {
       if (diff > 2 * maxDist) return false;
     }
   }
-  for (const ch of Object.keys(counts)) {
-    diff += /** @type {number} */ (counts[ch]);
-    if (diff > 2 * maxDist) return false;
-  }
-  return true;
+  for (const ch of Object.keys(counts)) diff += /** @type {number} */ (counts[ch]);
+  return diff <= 2 * maxDist;
 }
 
 /** @param {string} literal */
