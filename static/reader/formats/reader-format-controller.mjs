@@ -303,7 +303,8 @@ export function createReaderFormatController(readerContext) {
   }
 
   function syncSearchControl() {
-    const noNativeText = !!readerContext.pdfDocument?.readerNoSearchableText && !readerContext.ocrManifestUrl;
+    const noNativeText = !readerContext.ocrManifestUrl
+      && (!!readerContext.pdfDocument?.readerNoSearchableText || readerContext.capability.mode === "pdf-pages");
     const searchOpen = readerContext.panelState.selected === "full-search";
     if (noNativeText && !searchOpen && document.activeElement === readerContext.fullSearchButton)
       /** @type {HTMLElement} */ (document.querySelector("#history")).focus({ preventScroll: true });

@@ -41,7 +41,7 @@
     function canReuseRecentPage(previous, source, view, start, length, metadata) {
       return !!previous && source?.first === view.results[start] && source?.last === view.results[start + length - 1]
         && previous.generation === metadata.generation && previous.resultBackend === view.resultBackend
-        && Date.now() - previous.savedAt < 60000;
+        && previous.savedAt <= Date.now() + 1000 && Date.now() - previous.savedAt < 60000;
     }
     /** @param {SearchPositionView} view @param {number} page @param {number} size @param {SearchRecentPage[]} writes */
     function captureRecentPage(view, page, size, writes) {
@@ -93,7 +93,7 @@
     function canReuseViewport(previous, source, position, view, {visibleEnd, measurementKey, heightAt}, generation) {
       if (!previous || !source || previous.total !== view.total || previous.generation !== generation ||
           previous.resultBackend !== view.resultBackend || previous.measurementKey !== measurementKey ||
-          !(Date.now() - previous.savedAt < 24 * 60 * 60 * 1000)) return false;
+          previous.savedAt > Date.now() + 1000 || !(Date.now() - previous.savedAt < 24 * 60 * 60 * 1000)) return false;
       for (let index = position.index; index <= visibleEnd; index++) {
         const saved = source.get(index);
         if (!saved || saved.record !== view.results[index] || saved.height !== heightAt(index)) return false;
