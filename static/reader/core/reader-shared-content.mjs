@@ -1,11 +1,17 @@
 /** Shared content helpers for the chapter reader and HTML documents.
  * @param {Element} content
+ * @param {DOMRect} viewportRect
  */
-export function chapterAnchorCandidates(content) {
-  return [...content.querySelectorAll('.reader-epub-chapter')].flatMap(article => [
-    article,
-    ...article.querySelectorAll(':is(h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,img,table)')
-  ]);
+export function chapterAnchorCandidates(content, viewportRect) {
+  const marker = viewportRect.top + 8;
+  return [...content.querySelectorAll('.reader-epub-chapter')].flatMap(article => {
+    // Read only chapters whose box intersects the viewport; off-screen chapters
+    // can contain hundreds of paragraphs that cannot become the scroll anchor.
+    const [rect = {height: 0, top: 0, bottom: 0}] = article.getClientRects();
+    const visible = Number(rect.height > 0) * Number(rect.bottom > marker) * Number(rect.top < viewportRect.bottom);
+    const nodes = [article, ...article.querySelectorAll(':is(h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,img,table)')];
+    return nodes.slice(0, visible * nodes.length);
+  });
 }
 
 /** @param {{assertReaderActive: () => void, awaitReader: (value: Promise<unknown>) => Promise<unknown>}} readerContext */

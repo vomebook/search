@@ -213,7 +213,6 @@ export function createReaderToc(readerContext) {
 
   /** @param {number} index @param {{closePanel?: boolean}} [options] */
   async function navigateTocEntry(index, { closePanel = true } = {}) {
-    if (index < 0 || index >= readerContext.navigationState.tocEntries.length) return;
     const entry = tocEntries()[index];
     if (!entry || entry.group) return;
     const panelSerial = readerContext.readerPanelInteractionSerial;
@@ -262,7 +261,8 @@ export function createReaderToc(readerContext) {
     const activate = (event) => {
       const selection = getSelection();
       if (event?.type === "click" && selection?.toString() && selection.containsNode(link, true)) return;
-      readerContext.navigateTocEntry(index);
+      link.classList.add("is-pending");
+      void Promise.resolve(readerContext.navigateTocEntry(index)).finally(() => link.classList.remove("is-pending"));
     };
     link.addEventListener("click", activate);
     link.addEventListener("keydown", (event) => {

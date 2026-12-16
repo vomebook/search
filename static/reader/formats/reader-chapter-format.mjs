@@ -712,9 +712,10 @@ export function createReaderChapterFormat(readerContext) {
       const view = readerContext.viewport.getBoundingClientRect();
       const current = chapterAtViewport(view.top);
       if (current && !chapterNavigating) chapterFocusIndex = Number(current.row.dataset.chapter);
-      if (!chapterNavigating && current?.row.classList.contains("reader-chapter-sentinel") &&
+      const chapter = chapterAt(chapterFocusIndex);
+      if (!chapterNavigating && chapter && current?.row.classList.contains("reader-chapter-sentinel") &&
           current.top < view.bottom)
-        fetchChapter(/** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (chapterAt(chapterFocusIndex))).catch(() => {});
+        fetchChapter(chapter).catch(() => {});
       if (!chapterNavigating) chapterScheduler.prefetch(chapterPrefetchIndices());
       readerContext.chapterScrollAnchors.whenIdle(trimChapterWindow);
     }
@@ -850,7 +851,6 @@ export function createReaderChapterFormat(readerContext) {
         while (pendingOpeningJump) await pendingOpeningJump;
         throw error;
       });
-      chapterScheduler.prefetch(chapterPrefetchIndices());
       await readerContext.awaitReader(Promise.race([firstChapter, openingLanding.promise]));
     } catch (error) {
       if (!hasSavedChapter) throw error;
@@ -861,6 +861,7 @@ export function createReaderChapterFormat(readerContext) {
     startChapterWindow();
     readerContext.assertReaderActive();
     readerContext.markReaderContentReady();
+    chapterScheduler.prefetch(chapterPrefetchIndices());
     readerContext.status.textContent = `EPUB · ${manifest.chapters.length} 章`;
   }
 

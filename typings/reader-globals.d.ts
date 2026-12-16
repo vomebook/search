@@ -442,7 +442,7 @@ interface ReaderScrollAnchorManager {
 interface ReaderScrollApi {
   createScrollAnchorManager(options: {
     viewport: Element;
-    candidates(): Element[];
+    candidates(viewportRect: DOMRect): Element[];
     ResizeObserverImpl?: typeof ResizeObserver;
     requestFrame?: typeof requestAnimationFrame;
     cancelFrame?: typeof cancelAnimationFrame;

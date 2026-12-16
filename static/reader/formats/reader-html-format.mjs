@@ -89,7 +89,7 @@ export function createReaderHtmlFormat(readerContext) {
   /** @param {Document} doc */
   function normalizeEpubDocument(doc) {
     // Legacy CHM conversions can use an XHTML prefix even in HTML content.
-    for (const element of [...doc.querySelectorAll("*")]) {
+    for (const element of doc.querySelectorAll("*")) {
       const tagName = element.tagName.toLowerCase();
       const localName = tagName.slice(tagName.lastIndexOf(":") + 1);
       if (tagName === localName || !readerContext.EPUB_HTML_TAGS.has(localName)) continue;
@@ -163,7 +163,8 @@ export function createReaderHtmlFormat(readerContext) {
     for (const style of doc.querySelectorAll("style"))
       style.textContent = sanitizeCssReferences(style.textContent);
     for (const element of doc.querySelectorAll("*"))
-      for (const attribute of [...element.attributes]) sanitizeChapterAttribute(element, attribute);
+      for (let index = element.attributes.length - 1; index >= 0; index--)
+        sanitizeChapterAttribute(element, /** @type {Attr} */ (element.attributes[index]));
     return doc;
   }
 

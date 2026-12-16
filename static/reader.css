@@ -807,6 +807,27 @@ body {
 .toc-item .panel-item-main {
   user-select: text;
 }
+.toc-item .panel-item-main.is-pending {
+  opacity: 0.65;
+}
+.toc-item .panel-item-main.is-pending::after {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-left: 6px;
+  vertical-align: -1px;
+  border: 2px solid #8ab4f8;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: reader-toc-pending 600ms linear infinite;
+}
+@keyframes reader-toc-pending {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toc-item .panel-item-main.is-pending::after { animation: none; }
+}
 .toc-group .panel-item-main {
   font-weight: 600;
   cursor: default;
@@ -1154,6 +1175,10 @@ body {
 }
 .reader-epub-chapter {
   display: flow-root;
+}
+.reader-content[data-mode="epub-chapters"] .reader-epub-chapter > * {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32px;
 }
 .reader-chapter-sentinel {
   display: block;
