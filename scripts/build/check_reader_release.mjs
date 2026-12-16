@@ -408,20 +408,20 @@ async function checkCompose(root, inventory, base) {
 
 }
 
+function checkHostOnlyFiles(root, otherRoot, files, site) {
+  for (const file of files) {
+    const target = path.join(root, "static", file);
+    assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing ${site}-only source asset: ${file}`);
+    assert(!fs.existsSync(path.join(otherRoot, "static", file)), `unexpected ${site}-only source asset in ${path.basename(otherRoot)}: ${file}`);
+  }
+}
+
 async function crossCheck(githubRoot, hfRoot) {
   assert(fs.realpathSync(githubRoot) !== fs.realpathSync(hfRoot), "cross gate requires two different project roots");
   const github = loadResources(githubRoot), hf = loadResources(hfRoot);
   checkSiteInventory(github, hf);
-  for (const file of [...pagesHostFiles, ...pagesWorkerFiles]) {
-    const target = path.join(githubRoot, "static", file);
-    assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing Pages-only source asset: ${file}`);
-    assert(!fs.existsSync(path.join(hfRoot, "static", file)), `unexpected Pages-only source asset in HF: ${file}`);
-  }
-  for (const file of hfHostFiles) {
-    const target = path.join(hfRoot, "static", file);
-    assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing HF-only source asset: ${file}`);
-    assert(!fs.existsSync(path.join(githubRoot, "static", file)), `unexpected HF-only source asset in Pages: ${file}`);
-  }
+  checkHostOnlyFiles(githubRoot, hfRoot, [...pagesHostFiles, ...pagesWorkerFiles], "Pages");
+  checkHostOnlyFiles(hfRoot, githubRoot, hfHostFiles, "HF");
   await checkCompose(githubRoot, github, "/search/static/");
   await checkCompose(hfRoot, hf, "/static/");
   const exact = [
@@ -483,8 +483,8 @@ async function crossCheck(githubRoot, hfRoot) {
   equal(githubChapter, hfChapter.replace(exportedHelper, "function chapterOptionalText(value) {"),
     `cross-project drift: ${chapterFormat}`);
 
-  const sharedHostFiles = hf.searchHostFiles.filter(file =>
-    !siteVariants.has(file) && !hfHostFiles.includes(file));
+  const sharedHostFiles = hf.searchHostFiles.filter(file => !siteVariants.has(file))
+    .filter(file => !hfHostFiles.includes(file));
   const files = new Set([
     ...[...exact, ...sharedHostFiles].map(file => `static/${file}`),
     "scripts/build/copy_reader_vendor.mjs",
