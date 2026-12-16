@@ -326,13 +326,13 @@ PARALLEL_STEP_NAMES = {
 
 
 PARALLEL_WORKERS = {
-    'Run search accessibility keyboard gates': 2,
-    'Check search and Reader history ownership': 2,
-    'Check search position persistence and pagination recovery': 2,
-    'Check random reader pools and UI responsiveness': 1,
-    'Check initial payload routing in both browsers': 1,
-    'Run remaining Reader and search browser regressions': 2,
-    'Check compact mobile panel and high-density pages': 2,
+    'Run search accessibility keyboard gates': 3,
+    'Check search and Reader history ownership': 3,
+    'Check search position persistence and pagination recovery': 3,
+    'Check random reader pools and UI responsiveness': 3,
+    'Check initial payload routing in both browsers': 3,
+    'Run remaining Reader and search browser regressions': 3,
+    'Check compact mobile panel and high-density pages': 3,
 }
 
 
@@ -373,7 +373,7 @@ def wrap_mutation_commands(run):
         require(re.fullmatch(r'python -B scripts/check_search_words_mutation\.py(?: --module [a-z_]+)?\n', line) is not None,
                 'unexpected mutation command')
     body = ''.join(lines[indexes[0]:])
-    header = "python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'\n"
+    header = "python -B ../scripts/ci/run_parallel_commands.py --workers 3 <<'EOF'\n"
     return ''.join(lines[:indexes[0]]) + header + body + 'EOF\n'
 
 
@@ -453,6 +453,37 @@ def warmed_execution(record, run, _by_name, _original):
     return {**record, 'argv': warmed_shell_commands(run)}
 
 
+def coverage_venv_cache(records):
+    """Restore the isolated coverage venv when its exact dependency key matches."""
+    index = next((i for i, record in enumerate(records)
+                  if record.get('setup', {}).get('name') == 'Install isolated coverage dependencies'), None)
+    require(index is not None, 'missing isolated coverage dependency setup')
+    install = records[index]['setup']
+    require(install.get('if') == "${{ matrix.shard == 'static' }}", 'coverage setup condition changed')
+    old = ('"$COVERAGE_PYTHON" -m venv "$RUNNER_TEMP/hf-coverage-venv"\n'
+           '"$RUNNER_TEMP/hf-coverage-venv/bin/python" -m pip install -r requirements.txt '
+           '-r config/dependencies/static-check.txt playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0\n')
+    require(install['run'].count(old) == 1, 'unexpected isolated coverage install')
+    wrapped = ('if [[ -x "$RUNNER_TEMP/hf-coverage-venv/bin/python" ]]; then\n'
+               '  echo "Using cached isolated coverage venv"\n'
+               'else\n'
+               + ''.join('  ' + line + '\n' for line in old.splitlines())
+               + 'fi\n')
+    cache = {
+        'name': 'Cache isolated coverage venv', 'uses': 'actions/cache@v6',
+        'if': "${{ matrix.shard == 'static' }}",
+        'with': {
+            'path': '${{ runner.temp }}/hf-coverage-venv',
+            'key': "hf-coverage-venv-${{ runner.os }}-${{ runner.arch }}-py312.16-"
+                   "${{ hashFiles('huggingface-search/requirements.txt', "
+                   "'huggingface-search/config/dependencies/static-check.txt') }}-"
+                   "pw1.66.0-pillow13.0.0-httpx0.29.0-v1",
+        },
+    }
+    updated = {**records[index], 'setup': {**install, 'run': install['run'].replace(old, wrapped, 1)}}
+    return records[:index] + [{'label': cache['name'], 'setup': cache}, updated] + records[index + 1:]
+
+
 SPECIAL_EXECUTIONS = {
     ('*', 'Check TOC landing ownership and cancellation'): toc_execution,
     ('github-search', 'Run Reader flow and cleanup regressions'): reader_flow_execution,
@@ -491,6 +522,8 @@ def execution_policy(job, records, historical_steps):
         if name != CHAPTER_SUITE:
             adjusted.append(business_execution(job, name, record, by_name, original))
     steps = remove_foliate_setup(adjusted, hf=job == 'huggingface-search', records=True)
+    if job == 'huggingface-search':
+        steps = coverage_venv_cache(steps)
     return apply_browser_image_setup(job, steps)
 
 
