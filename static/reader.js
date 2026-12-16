@@ -967,7 +967,7 @@ let settleReaderImages = createImageSettler(readerContext);
 const chapterScrollAnchors = readerRuntime.track(
   VoiceOfMLReaderScroll.createScrollAnchorManager({
     viewport,
-    candidates: () => chapterAnchorCandidates(content)
+    candidates: viewportRect => chapterAnchorCandidates(content, viewportRect)
   })
 );
 

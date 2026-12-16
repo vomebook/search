@@ -3,7 +3,7 @@
 
   /** @typedef {{node: Element, offset: number, generation: number}} ScrollAnchor */
   /**
-   * @param {{viewport: Element, candidates: () => Element[],
+   * @param {{viewport: Element, candidates: (viewportRect: DOMRect) => Element[],
    *   ResizeObserverImpl?: typeof ResizeObserver, requestFrame?: typeof requestAnimationFrame,
    *   cancelFrame?: typeof cancelAnimationFrame, setTimer?: typeof setTimeout,
    *   clearTimer?: typeof clearTimeout, scrollIdleDelay?: number}} options
@@ -58,7 +58,7 @@
       if (disposed) return null;
       const viewportRect = viewport.getBoundingClientRect();
       const marker = viewportRect.top + 8;
-      const [selected, offset] = findAnchor(candidates(), marker, viewportRect);
+      const [selected, offset] = findAnchor(candidates(viewportRect), marker, viewportRect);
       if (selected?.isConnected) anchor = { node: selected, offset, generation };
       return anchor;
     }
