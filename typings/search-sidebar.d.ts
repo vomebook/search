@@ -37,25 +37,20 @@ interface VoiceOfMLFilterList {
   renderCheckboxList(container: VoiceOfMLCheckboxContainer, items: VoiceOfMLFilterItem[], selected: string[], onChange: (values: string[]) => void): void;
 }
 interface VoiceOfMLFilterView {
-  mode: string; repo: string | null; repoFull: string | null; routeId: number;
-  repos: VoiceOfMLFilterCount[];
-  selectedRepos: string[]; selectedExtensions: string[]; tree: VoiceOfMLFilterFolder[];
+  routeId: number; repos: VoiceOfMLFilterCount[];
+  selectedRepos: string[]; selectedExtensions: string[];
   apiAvailable: boolean; dataLoaded: boolean;
 }
 interface VoiceOfMLFilterDependencies {
   readView(): VoiceOfMLFilterView;
-  elements: {repoSection: HTMLElement; repoList: VoiceOfMLCheckboxContainer; folderSection: HTMLElement; folderTree: VoiceOfMLFolderElement; extList: HTMLElement};
-  tree: VoiceOfMLFolderTree; lists: VoiceOfMLFilterList; orderedExtensions: string[];
-  cache: Map<string, VoiceOfMLFilterFolder[]>;
+  elements: {repoSection: HTMLElement; repoList: VoiceOfMLCheckboxContainer; extList: HTMLElement};
+  lists: VoiceOfMLFilterList; orderedExtensions: string[];
   initial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
   fetchRepos(): Promise<VoiceOfMLFilterCount[] | null>;
   fetchExtensions(repo: string | null): Promise<VoiceOfMLFilterCount[] | null>;
-  fetchFolders(repo: string | null, full?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
-  localFolders(repo: string | null): Promise<{tree?: VoiceOfMLFilterFolder[]} | null>;
   extensionCounts(repo: string | null): Record<string, number>;
   hasExtensionCounts(): boolean;
   publishExtensions(extensions: VoiceOfMLFilterCount[]): void;
-  publishTree(tree: VoiceOfMLFilterFolder[] | null, resetCollapsed?: boolean): void;
   selectRepos(values: string[]): void; selectExtensions(values: string[]): void;
 }
 interface VoiceOfMLFilterController {
@@ -83,13 +78,13 @@ interface VoiceOfMLSidebarScrollController {
 interface VoiceOfMLSidebarDirectoryViewDependencies {
   content: HTMLElement; sidebar: HTMLElement; scroll: VoiceOfMLSidebarScrollController;
   escape(value: unknown): string | undefined;
-  updateHeader(): void; navigate(path: string | undefined): void; setPath(path: string): void;
+  updateHeader(): void; navigate(repo: string | null, path?: string): void; setPath(path: string): void;
   markup: Parameters<typeof VoiceOfMLSearchSidebarRender.browserMarkup>[3];
 }
 interface VoiceOfMLSidebarDirectoryPresentation {
   repos(repos: VoiceOfMLFilterCount[]): void;
   items(list: HTMLElement, data: VoiceOfMLSidebarEntries, repo: string, path: string): void;
-  breadcrumb(path: string): HTMLElement; begin(path: string, readRepo: () => string): {list: HTMLElement; currentRepo: string}; message(html: string): void;
+  breadcrumb(repo: string | null, path: string): HTMLElement; begin(repo: string, path: string, readRepo: () => string): {list: HTMLElement; currentRepo: string}; message(html: string): void;
 }
 interface VoiceOfMLSidebarDirectoryView {
   mode: string; repo: string | null; repoFull: string | null; browserPath: string; routeId: number;

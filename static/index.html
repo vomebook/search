@@ -181,10 +181,7 @@ if (!document.hidden && navigator.onLine) {
   <aside id="left-sidebar" class="sidebar left-sidebar" aria-labelledby="sidebar-title" tabindex="-1" inert>
     <div class="sidebar-header">
       <div class="sidebar-context">
-        <button id="sidebar-back-btn" class="icon-btn-sm" type="button" aria-label="返回上一页" title="返回上一页" hidden>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-        </button>
-        <span id="sidebar-title">仓库列表</span>
+        <span id="sidebar-title">文件查看</span>
       </div>
       <div class="sidebar-header-actions">
         <button id="sidebar-expand-btn" class="icon-btn-sm sidebar-expand-btn" type="button" aria-label="展开侧边栏" title="展开侧边栏" style="display:none">
@@ -267,88 +264,100 @@ if (!document.hidden && navigator.onLine) {
       <button id="close-filters-btn" class="icon-btn-sm" aria-label="关闭过滤">&times;</button>
     </div>
         <div class="sidebar-content">
-          <div class="filter-section" id="mirror-links-section">
-            <label class="toggle-row">
-              <span class="toggle-label">镜像链接</span>
-              <input type="checkbox" id="mirror-links-toggle" checked>
-              <span class="toggle-switch"></span>
-            </label>
+      <details class="filter-section" id="mirror-links-section">
+        <summary class="filter-section-title">镜像链接</summary>
+        <div class="filter-section-body">
+          <label class="toggle-row">
+            <span class="toggle-label">镜像链接</span>
+            <input type="checkbox" id="mirror-links-toggle" checked>
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+      </details>
+      <details class="filter-section" id="history-toggle-section">
+        <summary class="filter-section-title">记录搜索历史</summary>
+        <div class="filter-section-body">
+          <label class="toggle-row">
+            <span class="toggle-label">记录搜索历史</span>
+            <input type="checkbox" id="history-toggle" checked>
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+      </details>
+      <details class="filter-section" id="search-folders-section">
+        <summary class="filter-section-title">搜索文件夹名</summary>
+        <div class="filter-section-body">
+          <label class="toggle-row">
+            <span class="toggle-label">搜索文件夹名</span>
+            <input type="checkbox" id="search-folders-toggle" checked>
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+      </details>
+      <details class="filter-section" id="exact-search-section">
+        <summary class="filter-section-title">精准搜索(支持通配符*和?)</summary>
+        <div class="filter-section-body">
+          <label class="toggle-row">
+            <span class="toggle-label">精准搜索(支持通配符*和?)</span>
+            <input type="checkbox" id="exact-search-toggle" checked>
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+      </details>
+      <details class="filter-section" id="local-mode-section">
+        <summary class="filter-section-title">本地搜索</summary>
+        <div class="filter-section-body">
+          <label class="toggle-row">
+            <span class="toggle-label">本地搜索</span>
+            <input type="checkbox" id="local-mode-toggle" checked>
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+      </details>
+      <details class="filter-section" id="filter-repo-section">
+        <summary class="filter-section-title">仓库过滤</summary>
+        <div class="filter-section-body">
+          <div class="filter-section-actions">
+            <button id="repo-filter-cancel" class="text-btn-sm" hidden>取消</button>
           </div>
-          <div class="filter-section" id="history-toggle-section">
-            <label class="toggle-row">
-              <span class="toggle-label">记录搜索历史</span>
-              <input type="checkbox" id="history-toggle" checked>
-              <span class="toggle-switch"></span>
-            </label>
+          <div id="filter-repo-list" class="filter-checkbox-list"></div>
+        </div>
+      </details>
+      <details class="filter-section" id="filter-ext-section">
+        <summary class="filter-section-title">文件类型</summary>
+        <div class="filter-section-body">
+          <div class="filter-section-actions">
+            <button id="ext-filter-cancel" class="text-btn-sm" hidden>取消</button>
+            <span class="filter-actions">
+              <button id="ext-select-all" class="text-btn-sm">全选</button>
+              <button id="ext-deselect-all" class="text-btn-sm">反选</button>
+            </span>
           </div>
-          <div class="filter-section" id="search-folders-section">
-        <label class="toggle-row">
-          <span class="toggle-label">搜索文件夹名</span>
-          <input type="checkbox" id="search-folders-toggle" checked>
-          <span class="toggle-switch"></span>
-        </label>
-      </div>
-      <div class="filter-section" id="exact-search-section">
-        <label class="toggle-row">
-          <span class="toggle-label">精准搜索(支持通配符*和?)</span>
-          <input type="checkbox" id="exact-search-toggle" checked>
-          <span class="toggle-switch"></span>
-        </label>
-      </div>
-      <div class="filter-section" id="local-mode-section">
-        <label class="toggle-row">
-          <span class="toggle-label">本地搜索</span>
-          <input type="checkbox" id="local-mode-toggle" checked>
-          <span class="toggle-switch"></span>
-        </label>
-      </div>
-      <div id="filter-repo-section" class="filter-section">
-        <div class="filter-section-title">
-          <span class="filter-title-leading"><span>仓库过滤</span><button id="repo-filter-cancel" class="text-btn-sm" hidden>取消</button></span>
+          <div id="filter-ext-list" class="filter-checkbox-list"></div>
         </div>
-        <div id="filter-repo-list" class="filter-checkbox-list"></div>
-      </div>
-      <div id="filter-folder-section" class="filter-section">
-        <div class="filter-section-title">
-          <span class="filter-title-leading"><span>路径过滤</span><button id="folder-filter-cancel" class="text-btn-sm" hidden>取消</button></span>
-          <span class="filter-actions">
-            <button type="button" id="folder-toggle-all" class="text-btn-sm" aria-label="展开所有子目录" title="展开所有子目录" aria-controls="filter-folder-tree" aria-expanded="false" disabled>展开</button>
-            <button id="folder-select-all" class="text-btn-sm">全选</button>
-            <button id="folder-deselect-all" class="text-btn-sm">反选</button>
-          </span>
+      </details>
+      <details class="filter-section" id="filter-size-section">
+        <summary class="filter-section-title">文件大小</summary>
+        <div class="filter-section-body">
+          <div class="filter-size-row">
+            <input type="number" id="filter-min-size" class="size-input" aria-label="最小文件大小" placeholder="最小" min="0" step="0.1">
+            <select id="filter-min-unit" class="size-unit" aria-label="最小文件大小单位">
+              <option value="B">B</option>
+              <option value="KB">KB</option>
+              <option value="MB" selected>MB</option>
+              <option value="GB">GB</option>
+            </select>
+            <span class="size-sep">—</span>
+            <input type="number" id="filter-max-size" class="size-input" aria-label="最大文件大小" placeholder="最大" min="0" step="0.1">
+            <select id="filter-max-unit" class="size-unit" aria-label="最大文件大小单位">
+              <option value="B">B</option>
+              <option value="KB">KB</option>
+              <option value="MB" selected>MB</option>
+              <option value="GB">GB</option>
+            </select>
+          </div>
         </div>
-        <div id="filter-folder-tree" class="filter-folder-tree"></div>
-      </div>
-      <div id="filter-ext-section" class="filter-section">
-        <div class="filter-section-title">
-          <span class="filter-title-leading"><span>文件类型</span><button id="ext-filter-cancel" class="text-btn-sm" hidden>取消</button></span>
-          <span class="filter-actions">
-            <button id="ext-select-all" class="text-btn-sm">全选</button>
-            <button id="ext-deselect-all" class="text-btn-sm">反选</button>
-          </span>
-        </div>
-        <div id="filter-ext-list" class="filter-checkbox-list"></div>
-      </div>
-      <div class="filter-section">
-        <div class="filter-section-title">文件大小</div>
-        <div class="filter-size-row">
-          <input type="number" id="filter-min-size" class="size-input" aria-label="最小文件大小" placeholder="最小" min="0" step="0.1">
-          <select id="filter-min-unit" class="size-unit" aria-label="最小文件大小单位">
-            <option value="B">B</option>
-            <option value="KB">KB</option>
-            <option value="MB" selected>MB</option>
-            <option value="GB">GB</option>
-          </select>
-          <span class="size-sep">—</span>
-          <input type="number" id="filter-max-size" class="size-input" aria-label="最大文件大小" placeholder="最大" min="0" step="0.1">
-          <select id="filter-max-unit" class="size-unit" aria-label="最大文件大小单位">
-            <option value="B">B</option>
-            <option value="KB">KB</option>
-            <option value="MB" selected>MB</option>
-            <option value="GB">GB</option>
-          </select>
-        </div>
-      </div>
+      </details>
     </div>
 
   </aside>

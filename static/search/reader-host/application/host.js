@@ -27,12 +27,23 @@
       }
       return params;
     }
+    /** @param {URL} target */
+    function stripFolderHashParams(target) {
+      const split = target.hash.indexOf("?");
+      const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
+      query.delete("path"); query.delete("folder_self"); query.delete("folder_subtree"); query.delete("folder");
+      target.hash = "#/" + (query.size ? "?" + query.toString() : "");
+    }
     /** @param {string} rawUrl */
     function normalizeReaderReturnUrl(rawUrl) {
-      if (!deps.hashRoute) return rawUrl;
       try {
         const target = new URL(rawUrl || "/search/", location.origin);
-        if (target.origin === location.origin && target.pathname === "/") return new URL("/search/", location.origin).href;
+        if (target.origin !== location.origin) return new URL("/search/", location.origin).href;
+        if (target.pathname === "/") return new URL("/search/", location.origin).href;
+        if (deps.hashRoute && target.pathname === "/search/" && target.hash.startsWith("#/")) {
+          stripFolderHashParams(target);
+          return target.href;
+        }
         return target.href;
       } catch (_) { return new URL("/search/", location.origin).href; }
     }
@@ -184,7 +195,11 @@
     function navigateFromReader(message) {
       try {
         const target = new URL(/** @type {string} */ (message.url), location.origin);
-        if (target.origin !== location.origin || (deps.hashRoute ? target.pathname !== "/search/" : target.pathname.split("/").filter(Boolean).length !== 1)) return;
+        if (target.origin !== location.origin || target.pathname !== (deps.hashRoute ? "/search/" : "/")) return;
+        if (deps.hashRoute) {
+          if (!target.hash.startsWith("#/")) return;
+          stripFolderHashParams(target);
+        }
         const prior = navigation.searchLocation();
         const params = openedSearchParams || (!prior ? deps.currentParams() : deps.hashRoute
           ? new URLSearchParams(prior.hash.split("?", 2)[1] || "") : prior.searchParams);

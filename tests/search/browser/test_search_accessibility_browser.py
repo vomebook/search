@@ -57,6 +57,19 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertTrue(self.page.locator('#current-result-position').is_hidden())
         self.assertEqual(self.page.evaluate('document.activeElement.id'), 'edit-result-position')
 
+    def test_right_sidebar_sections_start_collapsed_and_remove_path_filter(self):
+        self.page.locator('#settings-btn').click()
+        sections = self.page.locator('#right-sidebar details.filter-section')
+        self.assertGreaterEqual(sections.count(), 7)
+        self.assertEqual(self.page.locator('#right-sidebar details[open]').count(), 0)
+        self.assertEqual(self.page.locator('#filter-folder-section').count(), 0)
+        self.assertFalse(self.page.locator('#filter-ext-list').is_visible())
+        self.page.locator('#filter-ext-section > summary').click()
+        self.assertTrue(self.page.locator('#filter-ext-section').evaluate('node => node.open'))
+        self.assertTrue(self.page.locator('#filter-ext-list').is_visible())
+        self.page.locator('#filter-ext-section > summary').click()
+        self.assertFalse(self.page.locator('#filter-ext-list').is_visible())
+
     def test_repository_display_and_accessible_names_keep_original_english_ids(self):
         expected = ['A-Historical-Learning-Data', 'GPCREducation', 'Japanese-Materials',
             'MLMRL-Hub', 'MLMRL-Library', 'Omnibus', 'SovMaterials', 'Teachers', 'VOMEBOOK']
@@ -67,12 +80,12 @@ class SearchAccessibilityTests(unittest.TestCase):
           return Array.from(DOM.sidebarContent.querySelectorAll('.repo-list-item'),node=>
             ({id:node.dataset.repo,text:node.querySelector('.repo-name').textContent,label:node.getAttribute('aria-label')}));
         }''', expected)
-        self.assertEqual(observed, [dict(id=key,text=key,label='打开仓库：'+key) for key in expected])
+        self.assertEqual(observed, [dict(id=key,text=key,label='打开文件夹：'+key) for key in expected])
         self.assertFalse(self.page.evaluate("'repositoryLabel' in VoiceOfMLReader"))
         self.page.evaluate("()=>{STATE.mode='global';const host=document.createElement('div');document.body.append(host);host.append(createResultRow({Repo:'VoiceOfML/Teachers',File:'book',Extension:'txt',Folder:[],Size:1},101))}")
         row = self.page.locator('.result-item[data-index="101"]')
         self.assertEqual(row.locator('.result-repo-tag').inner_text(), 'Teachers')
-        self.assertEqual(row.locator('.result-repo-tag').get_attribute('aria-label'), '打开仓库：Teachers')
+        self.assertEqual(row.locator('.result-repo-tag').get_attribute('aria-label'), '筛选仓库：Teachers')
         self.assertEqual(row.locator('.result-repo-tag').get_attribute('data-repo'), 'Teachers')
         self.assertIn('Teachers', row.locator('.result-path').inner_text())
 
@@ -82,73 +95,6 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#theme-btn').get_attribute('aria-label'), '切换到浅色主题')
         self.assertEqual(self.page.locator('#mobile-toggle-btn').get_attribute('aria-label'), '切换到手机版')
         self.assertEqual(self.page.locator('#header svg:not([aria-hidden="true"])').count(), 0)
-
-    def test_folder_bulk_controls_preserve_filters_and_cancel_superseded_rendering(self):
-        self.page.wait_for_function('getSidebarFilters().status().done === getSidebarFilters().status().token')
-        self.page.locator('#settings-btn').click()
-        self.page.evaluate('''()=>{
-          routeRenderId++;
-          const node=(path,children=[])=>({path,name:path||'根目录',children,count:1,
-            isRoot:!path,hasChildren:!!children.length,hasDirectFiles:true,showSelfToggle:!!children.length});
-          STATE.mode='repo';STATE.folderTree=[node('',[node('alpha',[node('alpha/deep',[node('alpha/deep/hit')])]),node('beta')])];
-          STATE.folderTreeCollapsed={};STATE.filterFolderSubtrees=['alpha/deep/hit'];STATE.filterFolderSelfs=['beta'];
-          DOM.filterFolderSection.style.display='';
-          getSidebarFilters(); sidebarFolderTree.render();
-        }''')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        before = self.page.evaluate('''()=>({selfs:STATE.filterFolderSelfs.slice(),subtrees:STATE.filterFolderSubtrees.slice(),
-          filters:buildCurrentSearchBody(1).folders,total:STATE.total,ids:STATE.results.map(r=>r.ID),url:location.href,request:searchRequestId})''')
-        self.assertEqual(before['filters'], ['beta', 'alpha/deep/hit'])
-        toggle = self.page.locator('#folder-toggle-all')
-        self.assertEqual(toggle.count(), 1)
-        self.assertEqual(self.page.locator('#folder-collapse-all, #folder-expand-all').count(), 0)
-        self.assertEqual(toggle.inner_text(), '收起')
-        toggle.press('Enter')
-        self.assertEqual(toggle.inner_text(), '展开')
-        self.assertEqual(toggle.get_attribute('aria-label'), '展开所有子目录')
-        self.assertEqual(toggle.get_attribute('aria-expanded'), 'false')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').count(), 1)
-        self.assertTrue(self.page.evaluate('Object.values(STATE.folderTreeCollapsed).every(Boolean)'))
-        self.page.locator('#filter-folder-tree .tree-toggle').first.click()
-        self.assertEqual(toggle.inner_text(), '收起')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').count(), 3)
-        self.assertTrue(self.page.locator('[data-path="alpha"] input').evaluate('n=>n.indeterminate'))
-        self.assertTrue(self.page.locator('[data-path="beta"] input').is_checked())
-        toggle.press('Space')
-        self.assertEqual(toggle.inner_text(), '展开')
-        toggle.press('Space')
-        self.assertEqual(toggle.inner_text(), '收起')
-        self.assertEqual(toggle.get_attribute('aria-label'), '收起所有子目录')
-        self.assertEqual(toggle.get_attribute('aria-expanded'), 'true')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').count(), 5)
-        self.assertTrue(self.page.locator('[data-path="alpha/deep/hit"] input').is_checked())
-        self.assertTrue(self.page.evaluate('Object.values(STATE.folderTreeCollapsed).every(v=>!v)'))
-        after = self.page.evaluate('''()=>({selfs:STATE.filterFolderSelfs.slice(),subtrees:STATE.filterFolderSubtrees.slice(),
-          filters:buildCurrentSearchBody(1).folders,total:STATE.total,ids:STATE.results.map(r=>r.ID),url:location.href,request:searchRequestId})''')
-        self.assertEqual(after, before)
-        self.assertTrue(toggle.evaluate('n=>document.activeElement===n'))
-        self.page.locator('#filter-folder-tree .tree-toggle').first.click()
-        self.assertEqual(toggle.inner_text(), '展开')
-        toggle.press('Enter')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').count(), 5)
-
-        # Interrupt an unfinished large expansion, then replace the route/tree.
-        self.page.evaluate('''()=>{
-          STATE.folderTree=[{path:'wide',name:'wide',hasChildren:true,children:Array.from({length:256},(_,i)=>
-            ({path:'wide/'+i,name:String(i),hasChildren:false,children:[],hasDirectFiles:true}))}];
-          getSidebarFilters(); sidebarFolderTree.render();
-          setAllFoldersCollapsed(false);setAllFoldersCollapsed(true);
-          routeRenderId++;STATE.folderTree=[{path:'new',name:'new',hasChildren:false,children:[],hasDirectFiles:true}];
-          sidebarFolderTree.render();
-        }''')
-        self.page.wait_for_function('!sidebarFolderTree.pending()')
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').count(), 1)
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item').get_attribute('data-path'), 'new')
-        self.assertTrue(toggle.is_disabled())
 
     def instrument_clear(self, page):
         page.evaluate('''() => {
@@ -664,6 +610,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         for role, name in [('searchbox', '搜索文件'), ('combobox', '排序:')]:
             self.assertEqual(self.page.get_by_role(role, name=name, exact=True).count(), 1)
         self.page.locator('#settings-btn').press('Enter')
+        self.page.evaluate("document.querySelector('#filter-size-section').open = true")
         for role, name in [('spinbutton', '最小文件大小'), ('spinbutton', '最大文件大小'),
                            ('combobox', '最小文件大小单位'), ('combobox', '最大文件大小单位')]:
             self.assertEqual(self.page.get_by_role(role, name=name, exact=True).count(), 1)
@@ -780,6 +727,7 @@ class SearchAccessibilityTests(unittest.TestCase):
 
     def test_switches_have_real_keyboard_and_visible_focus_in_both_themes(self):
         self.page.locator('#settings-btn').press('Enter')
+        self.page.evaluate("document.querySelectorAll('#right-sidebar details').forEach(node => node.open = true)")
         # The exact-search switch is visible and focusable in both backends. If
         # the section is ever collapsed it must also be inert and untabbable.
         section = self.page.locator('#exact-search-section')
@@ -813,6 +761,7 @@ class SearchAccessibilityTests(unittest.TestCase):
 
     def test_sidebar_keyboard_entry_closed_inert_and_escape_from_editor(self):
         self.page.locator('#settings-btn').press('Enter')
+        self.page.evaluate("document.querySelectorAll('#right-sidebar details').forEach(node => node.open = true)")
         self.assertTrue(self.page.locator('#right-sidebar').evaluate('node=>node.contains(document.activeElement)'))
         self.assertEqual(self.page.locator('#settings-btn').get_attribute('aria-expanded'), 'true')
         self.page.locator('#filter-min-size').focus()
@@ -1049,12 +998,12 @@ class SearchAccessibilityTests(unittest.TestCase):
           renderRepoListItems([{name:'VoiceOfML/Test',count:1}]);
           window.navigations=[];ROUTER.navigate=(...args)=>navigations.push(args);
         }''')
-        self.page.locator('#sidebar-content').get_by_role('button', name='打开仓库：Test', exact=True).press('Enter')
+        self.page.locator('#sidebar-content').get_by_role('button', name='打开文件夹：Test', exact=True).press('Enter')
         self.assertEqual(self.page.evaluate('navigations'), [['repo', 'Test']])
         self.page.evaluate('''()=>{
-          STATE.repo='Test';const list=document.createElement('div');list.className='browser-list';
+          STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';const list=document.createElement('div');list.className='browser-list';
           const view=getSidebarDirectoryView();
-          DOM.sidebarContent.replaceChildren(view.breadcrumb('docs/sub'),list);
+          DOM.sidebarContent.replaceChildren(view.breadcrumb('Test','docs/sub'),list);
           view.items(list,{folders:[{name:'inner',path:'docs/sub/inner',count:1}],
             files:[{name:'book',ext:'txt',size:1}]},'Test','docs/sub');
           window.downloads=[];list.addEventListener('click',event=>{
@@ -1071,7 +1020,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(icon, {"width": 18, "height": 18, "mask": True})
         self.page.get_by_role('button', name='打开文件夹：inner', exact=True).press('Enter')
         self.page.locator('.crumb-item').first.press('Enter')
-        self.assertEqual(self.page.evaluate('navigations.slice(1)'), [['repo', 'Test', 'docs/sub/inner'], ['repo', 'Test', '']])
+        self.assertEqual(self.page.evaluate('navigations.slice(1)'), [['repo', 'Test', 'docs/sub/inner'], ['global']])
         self.page.get_by_role('button', name='下载：book.txt', exact=True).press('Enter')
         self.assertEqual(len(self.page.evaluate('downloads')), 1)
         self.assertEqual(self.page.locator('.crumb-item.current').get_attribute('aria-current'), 'location')
@@ -1086,16 +1035,16 @@ class SearchAccessibilityTests(unittest.TestCase):
           }});
           try {
             STATE.leftSidebarOpen=true;updateSidebarVisibility();
-            STATE.repo='Test';window.__nestedCrumbRoutes=[];
+            STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';window.__nestedCrumbRoutes=[];
             ROUTER.navigate=(...args)=>__nestedCrumbRoutes.push(args);
-            const crumb=getSidebarDirectoryView().breadcrumb('甲 & "乙"//<丙>/末');
+            const crumb=getSidebarDirectoryView().breadcrumb('Test','甲 & "乙"//<丙>/末');
             DOM.sidebarContent.replaceChildren(crumb);
             return {writes,buttons:[...crumb.querySelectorAll('button')].map(b=>[b.textContent,b.dataset.path,b.getAttribute('aria-current')]),
               separators:[...crumb.querySelectorAll('.crumb-sep')].map(n=>n.getAttribute('aria-hidden'))};
           } finally {Object.defineProperty(Element.prototype,'innerHTML',write);}
         }''')
-        self.assertEqual(sidebar, {'writes': 1, 'separators': ['true'] * 4, 'buttons': [
-            ['根目录', '', None], ['甲 & "乙"', '甲 & "乙"', None], ['', '甲 & "乙"/', None],
+        self.assertEqual(sidebar, {'writes': 1, 'separators': ['true'] * 5, 'buttons': [
+            ['根目录', '', None], ['Test', '', None], ['甲 & "乙"', '甲 & "乙"', None], ['', '甲 & "乙"/', None],
             ['<丙>', '甲 & "乙"//<丙>', None], ['末', '甲 & "乙"//<丙>/末', 'location'],
         ]})
         crumb = self.page.locator('.sidebar-breadcrumb')
@@ -1108,26 +1057,26 @@ class SearchAccessibilityTests(unittest.TestCase):
           const layout=DOM.sidebarContent, directory=getSidebarDirectoryView(),
             scroll=getSidebarScroll(), initial=loadSidebarInitial, root=STATE.repoFull;
           const items=directory.items, originalScroll=scroll.restore;
-          const local=STATE.useLocalMode, activeRepo=STATE.repo, activeMode=STATE.mode;
+          const local=STATE.useLocalMode, activeRepo=STATE.browserRepo, activeRepoFull=STATE.browserRepoFull, activeMode=STATE.mode;
           const draws=[], restored=[];
           const files=Array.from({length:120},(_,i)=>({name:`book-${i}`,ext:'txt',size:1}));
           const data={folders:[{name:'nested',path:'nested',count:1}],files};
           try {
-            routeRenderId++;
-            STATE.mode='repo';STATE.repo='Test';STATE.repoFull='VoiceOfML/Test';STATE.useLocalMode=false;
+            browserRenderId++;
+            STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';STATE.useLocalMode=false;
             STATE.leftSidebarOpen=true;updateSidebarVisibility();
-            const key=scroll.keyFor(STATE.repoFull,'');scroll.positions.set(key,120);
+            const key=scroll.keyFor(STATE.browserRepoFull,'');scroll.positions.set(key,120);
             loadSidebarInitial=async repo=>repo==='Test'?data:null;
             directory.items=(...args)=>{items(...args);draws.push(args[0].firstElementChild);};
             scroll.restore=()=>{originalScroll();restored.push(layout.scrollTop);};
-            await renderBrowser('',routeRenderId);
+            await renderBrowser('',browserRenderId);
             const folder=layout.querySelector('.browser-item[data-type="folder"]');
             return {count:layout.querySelectorAll('.browser-item').length,
               draws:draws.length,restored,first:draws[0]===folder,label:folder?.getAttribute('aria-label'),
               current:layout.querySelector('.crumb-item.current')?.getAttribute('aria-current')};
           } finally {
             directory.items=items;scroll.restore=originalScroll;loadSidebarInitial=initial;
-            STATE.useLocalMode=local;STATE.repo=activeRepo;STATE.repoFull=root;STATE.mode=activeMode;
+            STATE.useLocalMode=local;STATE.browserRepo=activeRepo;STATE.browserRepoFull=activeRepoFull;STATE.mode=activeMode;
           }
         }''')
         self.assertEqual(result, {'count': 121, 'draws': 1, 'restored': [120], 'first': True,
@@ -1135,11 +1084,11 @@ class SearchAccessibilityTests(unittest.TestCase):
 
     def test_sidebar_delegated_folder_and_reader_actions(self):
         self.page.evaluate('''()=>{
-          routeRenderId++;
-          STATE.mode='repo';STATE.repo='Test';STATE.repoFull='VoiceOfML/Test';
+          browserRenderId++;
+          STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';
           const list=document.createElement('div');list.className='browser-list';
           const view=getSidebarDirectoryView();
-          DOM.sidebarContent.replaceChildren(view.breadcrumb('docs'),list);
+          DOM.sidebarContent.replaceChildren(view.breadcrumb('Test','docs'),list);
           view.items(list,{folders:[{name:'inner',path:'docs/inner',count:1}],
             files:[{name:'book',ext:'txt',size:1}]},'VoiceOfML/Test','docs');
           window.navigations=[];window.readerLinks=[];
@@ -1170,23 +1119,6 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('document.activeElement.id'), 'results-container')
         self.assertLess(self.page.locator('.result-item').count(), 100)
         self.assertEqual(self.page.evaluate('[STATE.results.length,STATE.total]'), [100, 301])
-
-    def test_directory_checkbox_names_and_immediate_collapse_respect_motion(self):
-        self.page.locator('#settings-btn').press('Enter')
-        self.page.evaluate('''()=>{
-          DOM.filterFolderSection.style.display='';
-          STATE.folderTree=[{name:'docs',path:'docs',count:1,showSelfToggle:true,children:[
-            {name:'child',path:'docs/child',count:1,children:[]}]}];
-          STATE.folderTreeCollapsed={docs:false};getSidebarFilters();sidebarFolderTree.render();
-        }''')
-        self.assertEqual(self.page.get_by_role('checkbox', name='选择文件夹：docs', exact=True).count(), 1)
-        self.assertEqual(self.page.get_by_role('checkbox', name='选择文件夹：docs/child', exact=True).count(), 1)
-        toggle = self.page.get_by_role('button', name='收起子文件夹：docs', exact=True)
-        toggle.press('Enter')
-        self.assertTrue(self.page.locator('#filter-folder-tree .tree-children').first.evaluate('node=>node.inert'))
-        self.assertEqual(self.page.locator('#filter-folder-tree .tree-children').first.evaluate('node=>getComputedStyle(node).display'), 'none')
-        self.page.get_by_role('button', name='展开子文件夹：docs', exact=True).press('Enter')
-        self.assertFalse(self.page.locator('#filter-folder-tree .tree-children').first.evaluate('node=>node.inert'))
 
     def test_complete_result_status_and_toast_use_stable_polite_announcements(self):
         status = self.page.locator('#search-announcement')

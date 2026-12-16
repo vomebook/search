@@ -242,44 +242,35 @@ export function createReaderSource(readerContext) {
     }
   }
 
-  /** @param {URLSearchParams} query */
-  function mirrorDirectFolderFilter(query) {
-    // Legacy explicit targets only carry the direct-folder filter. Keep
-    // that filter authoritative and mirror it into the sidebar route.
-    const direct = query.getAll("folder_self");
-    if (direct.length !== 1 || query.has("folder_subtree") || query.has("folder")) return false;
-    if (direct[0]) query.set("path", direct[0]);
-    else query.delete("path");
+  /** @param {URL} target */
+  function normalizeFolderTarget(target) {
+    if (target.origin !== location.origin || target.pathname !== "/search/" || !target.hash.startsWith("#/")) return false;
+    const split = target.hash.indexOf("?");
+    const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
+    query.delete("path");
+    query.delete("folder_self");
+    query.delete("folder_subtree");
+    query.delete("folder");
+    target.hash = "#/" + (query.size ? "?" + query.toString() : "");
     return true;
   }
 
   function applyExplicitFolderTarget() {
     try {
       const target = new URL(readerContext.folderReturnUrl, location.origin);
-      if (!readerContext.folderReturnUrl || target.origin !== location.origin ||
-          target.pathname !== "/search/" || !target.hash.startsWith("#/")) return;
-      const split = target.hash.indexOf("?");
-      const route = split < 0 ? target.hash : target.hash.slice(0, split);
-      const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
-      if (mirrorDirectFolderFilter(query))
-        target.hash = route + (query.size ? "?" + query.toString() : "");
+      if (!readerContext.folderReturnUrl || !normalizeFolderTarget(target)) return;
       readerContext.folderNavigationTarget = target;
     } catch (_) {}
   }
 
-  /** @param {ReaderMetadata | null} data @param {string} folder */
-  function updateFolderNavigationTarget(data, folder) {
+  /** @param {ReaderMetadata | null} data */
+  function updateFolderNavigationTarget(data) {
     readerContext.folderNavigationTarget = null;
     applyExplicitFolderTarget();
     if (!readerContext.folderNavigationTarget && data?.repo) {
-      readerContext.folderNavigationTarget = new URL("/search/", location.origin);
-      const query = new URLSearchParams();
-      if (folder) {
-        query.set("folder_self", folder);
-        query.set("path", folder);
-      }
-      readerContext.folderNavigationTarget.hash =
-        "#/" + encodeURIComponent(String(data.repo)) + (query.size ? "?" + query.toString() : "");
+      const target = new URL("/search/", location.origin);
+      target.hash = "#/";
+      readerContext.folderNavigationTarget = target;
     }
   }
 
@@ -302,7 +293,7 @@ export function createReaderSource(readerContext) {
     const value = String(
       data?.path || [data?.repo, folder].filter(Boolean).join("/") || readerContext.readerPathLabel
     ).replace(/^\/+|\/+$/g, "");
-    updateFolderNavigationTarget(data, folder);
+    updateFolderNavigationTarget(data);
     readerContext.readerPath.textContent = value;
     readerContext.readerPath.hidden = !value;
     readerContext.readerPath.disabled = !readerContext.folderNavigationTarget;

@@ -141,8 +141,8 @@ test("optional nulls and mixed folders survive resolution and application", asyn
   assert.deepEqual(f.context.resolvedReaderData, data);
   assert.equal(f.heading.title, "Fallback.pdf");
   assert.equal(f.context.readerPath.textContent, "repo/a//1/false/[object Object]");
-  const query = new URLSearchParams(f.context.folderNavigationTarget.hash.split("?")[1]);
-  assert.equal(query.get("folder_self"), "a//1/false/[object Object]");
+  assert.equal(f.context.folderNavigationTarget.hash, "#/");
+  assert.equal(f.context.folderNavigationTarget.pathname, "/search/");
   f.source.applyReaderMetadata({ title: 123, filename: 7, unrelated: false });
   assert.equal(f.heading.title, "123.pdf");
   assert.equal(f.context.resolvedReaderData.unrelated, false);

@@ -1319,40 +1319,52 @@ body.mobile .mobile-selected-count {
 
 .filter-section {
   border-bottom: 1px solid var(--outline-variant);
+  padding: 0;
+}
+
+.filter-section > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  user-select: none;
 }
 
-#mirror-links-section,
-#history-toggle-section,
-#search-folders-section,
-#exact-search-section,
-#local-mode-section {
-  padding: 0 12px;
-  height: 40px;
-  box-sizing: border-box;
+.filter-section > summary::-webkit-details-marker { display: none; }
+
+.filter-section > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.8px solid currentColor;
+  border-bottom: 1.8px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 180ms ease;
+  flex-shrink: 0;
 }
 
-#exact-search-section {
-  overflow: hidden;
-  transition: height 180ms ease, padding-top 180ms ease, padding-bottom 180ms ease, opacity 160ms ease, transform 180ms ease, border-color 180ms ease;
+.filter-section[open] > summary::after { transform: rotate(45deg); }
+
+.filter-section > summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
-#exact-search-section.exact-section-hidden {
-  height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  border-bottom-color: transparent;
-  opacity: 0;
-  transform: translateY(-6px);
-  pointer-events: none;
-}
+.filter-section-body { padding: 0 12px 10px; }
 
-#mirror-links-section .toggle-row,
-#history-toggle-section .toggle-row,
-#search-folders-section .toggle-row,
-#exact-search-section .toggle-row,
-#local-mode-section .toggle-row {
-  height: 100%;
+.filter-section-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-bottom: 6px;
 }
 
 .filter-section-title {
@@ -1364,7 +1376,7 @@ body.mobile .mobile-selected-count {
   color: var(--on-surface-variant);
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 
 .filter-actions {
@@ -1379,20 +1391,7 @@ body.mobile .mobile-selected-count {
   gap: 4px;
 }
 
-#filter-folder-section .filter-section-title {
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-#filter-folder-section .filter-actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-#filter-folder-section .text-btn-sm:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
+.filter-section .toggle-row { height: 32px; }
 
 .filter-checkbox-list {
   max-height: 240px;
@@ -1540,19 +1539,6 @@ body.mobile .mobile-selected-count {
   flex: 0 0 auto;
 }
 
-.folder-self-toggle {
-  border: 1px solid var(--outline-variant);
-  background: transparent;
-  color: var(--on-surface-variant);
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 1;
-  padding: 4px 8px;
-  cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
-  flex-shrink: 0;
-  margin-left: 4px;
-}
 
 .filter-folder-item .folder-count {
   font-size: 10px;
@@ -1561,16 +1547,7 @@ body.mobile .mobile-selected-count {
   flex-shrink: 0;
 }
 
-.folder-self-toggle:not(.active):hover {
-  border-color: var(--outline);
-  color: var(--on-surface);
-}
 
-.folder-self-toggle.active {
-  background: color-mix(in srgb, var(--primary) 18%, transparent);
-  border-color: var(--primary);
-  color: var(--primary);
-}
 
 .filter-size-row {
   display: flex;
@@ -1935,7 +1912,7 @@ body.theme-transitioning .footer {
   }
   .toggle-switch { display: none; }
   :focus-visible { outline: 3px solid Highlight; outline-offset: -3px; }
-  :is(.result-item.selected, .folder-self-toggle.active) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .result-item.selected { outline: 2px solid Highlight; outline-offset: -2px; }
   .result-item.keyboard-focus { outline: 2px solid Highlight; outline-offset: -2px; }
   mark { background: Highlight; color: HighlightText; }
   .scroll-thumb { border: 1px solid ButtonText; }

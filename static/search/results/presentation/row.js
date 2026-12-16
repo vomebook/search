@@ -17,7 +17,7 @@
         const path = escapeHTML(prefix);
         const folderDisplay = view.searchFolders ? highlightText(folder, view.query) : escapeHTML(folder);
         const separator = index < folders.length - 1 ? pathSeparator : "";
-        breadcrumb += `<span role="button" tabindex="0" class="path-folder" aria-label="筛选路径：${path}" data-folder="${path}" data-repo="${repoShort}">${folderDisplay}${separator}</span>`;
+        breadcrumb += `<span role="button" tabindex="0" class="path-folder" aria-label="在文件查看中打开文件夹：${path}" data-folder="${path}" data-repo="${repoShort}">${folderDisplay}${separator}</span>`;
       }
       return breadcrumb;
     }
@@ -42,9 +42,9 @@
           '<div class="result-title">' + titleHTML +
             (rec.Extension ? '<span style="opacity:0.5;font-size:12px">.' + escapeHTML(rec.Extension) + '</span>' : '') +
           '</div>' +
-          '<div class="result-path"><span role="button" tabindex="0" class="path-folder" aria-label="筛选仓库路径：' + repoShort + '" data-folder="" data-repo="' + repoShort + '">' + repoShort + repoSeparator + '</span>' + breadcrumb + '</div>' +
+          '<div class="result-path"><span role="button" tabindex="0" class="path-folder" aria-label="在文件查看中打开仓库：' + repoShort + '" data-folder="" data-repo="' + repoShort + '">' + repoShort + repoSeparator + '</span>' + breadcrumb + '</div>' +
           '<div class="result-meta">' +
-            (view.mode === "global" ? '<button type="button" class="result-repo-tag" aria-label="打开仓库：' + repoShort + '" data-repo="' + repoShort + '">' + repoShort + '</button>' : '') +
+            (view.mode === "global" ? '<button type="button" class="result-repo-tag" aria-label="筛选仓库：' + repoShort + '" data-repo="' + repoShort + '">' + repoShort + '</button>' : '') +
             (sizeStr ? '<span class="result-size">' + sizeStr + '</span>' : '') +
           '</div>' +
         '</div>' +

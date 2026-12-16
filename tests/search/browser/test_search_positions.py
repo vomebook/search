@@ -216,9 +216,9 @@ class SearchPositionTests(unittest.TestCase):
             self.page.evaluate('ext=>{STATE.filterExtensions=[ext]; scheduleFilterSearch()}', ext)
             self.page.wait_for_function('!STATE.isLoading')
         self.page.evaluate("ROUTER.navigate('repo','Test')")
-        self.page.wait_for_function("STATE.mode==='repo' && !STATE.isLoading")
+        self.page.wait_for_function("STATE.browserRepo==='Test' && !STATE.isLoading")
         self.page.evaluate("ROUTER.navigate('global')")
-        self.page.wait_for_function("STATE.mode==='global' && !STATE.isLoading")
+        self.page.wait_for_function("!STATE.browserRepo && !STATE.isLoading")
         self.page.evaluate('''() => {
           resultSnapshots.snapshots.clear(); searchResponseStore.cache.clear();
           STATE.useLocalMode=false; apiAvailable=true;
