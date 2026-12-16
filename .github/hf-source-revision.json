@@ -1,5 +1,5 @@
 {
   "repository": "VoiceOfML/Search",
-  "revision": "1bb9ecd9ba8be21ebe30d5dd71c3e4bcc73fe4ba",
+  "revision": "b3adf0c03748c93e8a7eb08e763f8202e70b0c80",
   "update_policy": "This pin admits the reviewed committed HF search lifecycle, download, Reader history and bucket migration integration. A dirty HF candidate is not approved. For every update, review the complete committed diff and dependencies, explicitly update this full SHA and rerun CI. Keep the independent quality baseline hashes unchanged."
 }
