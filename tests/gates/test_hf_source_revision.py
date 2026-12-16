@@ -21,7 +21,7 @@ class SourceRevisionTests(unittest.TestCase):
             verify(different, lock)
         self.assertIn('dirty HF candidate is not approved', lock['update_policy'])
         quality = json.loads((ROOT / '.github/quality-baselines/hf-source.json').read_text())
-        self.assertNotEqual(LOCK, ROOT / '.github/quality-baselines/hf-source.json')
+        self.assertNotEqual(LOCK.resolve(), (ROOT / '.github/quality-baselines/hf-source.json').resolve())
         self.assertEqual(quality['revision'], 'd6c3bea07d0005143f0a411a036b360a584bf315')
         self.assertEqual(quality['files'], {
             'backend-coverage-debt.json': '70e9311f50ba1407227de9ba42fd591d93826f92898d07873ce5f58cbebf2a29',

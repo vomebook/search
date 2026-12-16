@@ -105,12 +105,12 @@ function checkVendorAssets(output) {
   }
 }
 
-function initialAssetFiles(output, hashed) {
+function initialAssetFiles(output, hashed, project) {
   return new Set([...required, "app.js"].filter(file => !hashed || !bundleOnly.has(file))
-    .map(file => hashed ? currentAsset(output, file) : file));
+    .map(file => hashed ? currentAsset(output, file, project) : file));
 }
 
-function checkAssetReference(output, file, url, hashed, files) {
+function checkAssetReference(output, file, url, hashed, files, project) {
   const ref = url.split(/[?#]/)[0];
   if (!ref.startsWith("/") && !/\.(?:js|mjs|css|html)$/.test(ref)) return;
   const relative = ref.startsWith("/")
@@ -129,13 +129,13 @@ function checkAssetReference(output, file, url, hashed, files) {
     );
     return;
   }
-  if (hashed && resources.buildFiles("github").includes(relative)) {
+  if (hashed && resources.buildFiles(project).includes(relative)) {
     throw new Error(`unversioned build dependency in ${file}: ${url}`);
   }
   files.add(relative);
 }
 
-function checkAssetFile(output, file, hashed, files) {
+function checkAssetFile(output, file, hashed, files, project) {
   const target = path.join(output, file);
   assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing Reader asset: ${file}`);
   const shortHash = path.basename(file).match(/\.([0-9a-f]{12})\.(?:js|mjs|css)$/)?.[1];
@@ -146,7 +146,7 @@ function checkAssetFile(output, file, hashed, files) {
   if (file.split(path.sep).includes("vendor")) return;
   const content = fs.readFileSync(target, "utf8");
   const refs = content.matchAll(/(["'])((?:\/(?:search\/)?static\/|\.\.?\/)[^"'\s]+)\1/g);
-  for (const [, , url] of refs) checkAssetReference(output, file, url, hashed, files);
+  for (const [, , url] of refs) checkAssetReference(output, file, url, hashed, files, project);
 }
 
 function checkVendorDirectories(output) {
@@ -161,17 +161,17 @@ function checkVendorDirectories(output) {
   }
 }
 
-function checkAssets(output, hashed = false) {
+function checkAssets(output, hashed = false, project) {
   checkRuffleAssets(output);
   checkDjvuAssets(output);
   checkVendorAssets(output);
-  const files = initialAssetFiles(output, hashed);
-  for (const file of files) checkAssetFile(output, file, hashed, files);
+  const files = initialAssetFiles(output, hashed, project);
+  for (const file of files) checkAssetFile(output, file, hashed, files, project);
   checkVendorDirectories(output);
 }
 
-function currentAsset(output, filename) {
-  if (!resources.buildFiles("github").includes(filename)) return filename;
+function currentAsset(output, filename, project) {
+  if (!resources.buildFiles(project).includes(filename)) return filename;
   assert(!fs.existsSync(path.join(output, filename)), `obsolete asset alias: ${filename}`);
   const directory = path.dirname(filename), basename = path.basename(filename);
   const extension = path.extname(basename), stem = basename.slice(0, -extension.length);
@@ -240,8 +240,8 @@ function checkSearchShell(output, project, staticBase) {
   const scripts = [...shell.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(match => match[1]);
   assert(scripts.length === 1 && /\/app\.[0-9a-f]{12}\.js$/.test(scripts[0]),
     "search shell must load one hashed app bundle");
-  const app = fs.readFileSync(path.join(output, currentAsset(output, "app.js")), "utf8");
-  assertReaderShellWarmed(app, project, file => currentAsset(output, file));
+  const app = fs.readFileSync(path.join(output, currentAsset(output, "app.js", project)), "utf8");
+  assertReaderShellWarmed(app, project, file => currentAsset(output, file, project));
   return app;
 }
 
@@ -275,12 +275,11 @@ function checkServiceWorker(output, staticBase, readerEntry, app) {
   );
 }
 
-function checkArtifact(output, root) {
+function checkArtifact(output, root, project) {
   assert(!fs.existsSync(path.join(output, "foliate-reader")), "obsolete Foliate runtime in release");
-  const project = args.project || (fs.existsSync(path.join(root, "Dockerfile")) ? "hf" : "github");
-  for (const file of resources.releaseFiles(project)) currentAsset(output, file);
+  for (const file of resources.releaseFiles(project)) currentAsset(output, file, project);
   checkBundledScriptsNotPublished(output);
-  const readerEntry = currentAsset(output, "reader.js");
+  const readerEntry = currentAsset(output, "reader.js", project);
   const readerBundle = fs.readFileSync(path.join(output, readerEntry), "utf8");
   const readerShell = fs.readFileSync(path.join(output, "reader.html"), "utf8");
   const staticBase = project === "github" ? "/search/static/" : "/static/";
@@ -290,12 +289,13 @@ function checkArtifact(output, root) {
 }
 
 function checkProject(root, artifact) {
+  const project = args.project || (fs.existsSync(path.join(root, "Dockerfile")) ? "hf" : "github");
   const source = path.join(root, "static");
   checkSourceFiles(source);
   checkBehavior(root);
   const output = staticRoot(root, artifact);
-  checkAssets(output, !!artifact);
-  if (artifact) checkArtifact(output, root);
+  checkAssets(output, !!artifact, project);
+  if (artifact) checkArtifact(output, root, project);
   const manifest = sourceRequired.map(file => `${file}:${hash(path.join(source, file))}`).join("\n");
   return crypto.createHash("sha256").update(manifest).digest("hex");
 }
