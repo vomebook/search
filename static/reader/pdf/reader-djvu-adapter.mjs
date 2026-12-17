@@ -98,13 +98,27 @@ function renderIdentity(map,native) {
   throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
 }
 /** @param {DjvuRenderedPage} page @param {{width: number, height: number}} geometry
- * @param {DjvuMapPage | undefined} map @param {DjvuGeometry | null} native */
-function validateRenderedPage(page,geometry,map,native) {
+ * @param {DjvuMapPage | undefined} map @param {DjvuGeometry | null} native
+ * @param {{dpi: number} | null} target */
+function validateRenderedPage(page,geometry,map,native,target) {
   const expected=renderIdentity(map,native);
   const {width,height,dpi,rotation}=page;
-  if (Math.abs((width/height)/(geometry.width/geometry.height)-1)>.01 ||
-      width!==expected.pixels[0] || height!==expected.pixels[1] ||
-      dpi!==expected.dpi || rotation!==expected.rotation) throw new Error('DJVU_PAGE_GEOMETRY_MISMATCH');
+  const aspect=Math.abs((width/height)/(geometry.width/geometry.height)-1)>.01;
+  const checks=target
+    ? [aspect, rotation!==expected.rotation, dpi!==target.dpi, width>expected.pixels[0], height>expected.pixels[1]]
+    : [aspect, rotation!==expected.rotation, width!==expected.pixels[0], height!==expected.pixels[1], dpi!==expected.dpi];
+  if (checks.includes(true)) throw new Error('DJVU_PAGE_GEOMETRY_MISMATCH');
+}
+/** @param {{canvas?: {width: number, height: number} | undefined}} canvasContext @param {{pixels: [number, number], dpi: number}} identity */
+function djvuRenderTarget(canvasContext,identity) {
+  const canvas=canvasContext.canvas;
+  if (!canvas) return null;
+  const width=Number(canvas.width), height=Number(canvas.height);
+  if (Math.min(width,height)<=0) return null;
+  const dpi=Math.min(identity.dpi,Math.max(1,Math.round(identity.dpi*Math.min(width/identity.pixels[0],height/identity.pixels[1]))));
+  if (dpi>=identity.dpi) return null;
+  return {dpi,width:Math.max(1,Math.round(identity.pixels[0]*dpi/identity.dpi)),
+    height:Math.max(1,Math.round(identity.pixels[1]*dpi/identity.dpi))};
 }
 /** @param {DjvuRenderedPage} page @param {CanvasRenderingContext2D} canvasContext @param {() => boolean} stopped */
 function drawPage(page,canvasContext,stopped) {
@@ -206,11 +220,18 @@ export async function openDjvuDocument({ workerUrl, bytes, pageMap, signal, cach
         render({canvasContext, readerPriority=0}) {
           let cancelled=false;
           const cancellation=new AbortController();
-          const pixels=renderIdentity(map,native).pixels;
-          const promise=scheduler.request(number,readerPriority,{signal:cancellation.signal,
-            geometry:{width:pixels[0],height:pixels[1]}}).then(page=>{
+          const identity=renderIdentity(map,native);
+          const target=djvuRenderTarget(canvasContext,identity);
+          /** @type {{signal: AbortSignal, geometry: {width: number, height: number}, cacheKey?: string, targetDpi?: number}} */
+          const options={signal:cancellation.signal,geometry:{width:identity.pixels[0],height:identity.pixels[1]}};
+          if (target) {
+            options.geometry={width:target.width,height:target.height};
+            options.cacheKey=`${number}:${target.dpi}`;
+            options.targetDpi=target.dpi;
+          }
+          const promise=scheduler.request(number,readerPriority,options).then(page=>{
             if (cancelled || closed) throw new DOMException('DjVu render cancelled','AbortError');
-            validateRenderedPage(page,geometry,map,native);
+            validateRenderedPage(page,geometry,map,native,target);
             // Publish only after the whole original page is decoded; browser
             // raster scaling supplies the current canvas zoom without network.
             drawPage(page,canvasContext,()=>cancelled || closed);

@@ -647,9 +647,11 @@ const stopWaitingForSpeech = readerRuntime.events.on("phase", detail => {
   };
   speechTimer = setTimeout(loadSpeech, 400);
   readerContext.viewport.addEventListener("scroll", deferSpeech, { passive: true });
+  window.addEventListener("voice-reader-navigation-changed", deferSpeech);
   readerContext.trackReaderResource(() => {
     clearTimeout(speechTimer);
     readerContext.viewport.removeEventListener("scroll", deferSpeech);
+    window.removeEventListener("voice-reader-navigation-changed", deferSpeech);
   });
 });
 // Source metadata and session navigation.

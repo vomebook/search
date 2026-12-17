@@ -52,8 +52,8 @@ export function createReaderPdfRenderer(readerContext) {
     if (!pageRect || !viewportRect) return 0;
     if (pageRect.top >= viewportRect.top && pageRect.bottom <= viewportRect.bottom) return 3;
     if (pdfPageIntersectsViewport(pageRect, viewportRect)) return 2;
-    return pageRect.bottom > viewportRect.top - readerContext.PDF_PREFETCH_MARGIN &&
-      pageRect.top < viewportRect.bottom + readerContext.PDF_PREFETCH_MARGIN ? 1 : 0;
+    return Number(pageRect.bottom > viewportRect.top - readerContext.PDF_PREFETCH_MARGIN &&
+      pageRect.top < viewportRect.bottom + readerContext.PDF_PREFETCH_MARGIN);
   }
 
   /** @param {boolean | number} priority */
@@ -493,6 +493,38 @@ export function createReaderPdfRenderer(readerContext) {
     canvas.style.height = "auto";
   }
 
+  /** @param {PdfRenderer.PdfShell} shell */
+  function schedulePdfText(shell) {
+    if (shell._pdfTextTimer) return;
+    shell._pdfTextTimer = setTimeout(() => { shell._pdfTextTimer = 0; flushPdfText(shell); }, 16);
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell */
+  function flushPdfText(shell) {
+    if (!shell._pdfTextPending) return;
+    const page = shell._pdfTextPage;
+    shell._pdfTextPending = false;
+    delete shell._pdfTextPage;
+    if ([!page, !shell.isConnected, shell.dataset.renderState !== "rendered"].includes(true)) return;
+    readerContext.renderPdfText(/** @type {PdfRenderer.PdfPage} */ (page), shell, /** @type {AbortSignal} */ (shell._pdfTextSignal)).catch(() => {});
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {PdfRenderer.PdfPage} page @param {AbortSignal} signal @param {number} priority */
+  function queuePdfText(shell, page, signal, priority) {
+    if (priority < 2) {
+      readerContext.renderPdfText(page, shell, signal).catch(() => {});
+      return;
+    }
+    shell._pdfTextPage = page;
+    shell._pdfTextSignal = signal;
+    shell._pdfTextPending = true;
+  }
+
+  /** @param {PdfRenderer.PdfShell} shell @param {boolean | number} priority */
+  function resumePdfText(shell, priority) {
+    if ([shell._pdfTextPending, readerContext.normalizePdfPriority(priority) >= 2].includes(true)) schedulePdfText(shell);
+  }
+
   /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement} canvas */
   function finishPdfCanvasRender(shell, canvas) {
     canvas.classList.add("ready");
@@ -504,6 +536,7 @@ export function createReaderPdfRenderer(readerContext) {
     readerContext.trimPdfCanvases(shell);
     delete shell.dataset.renderRetries;
     delete shell.dataset.renderFailed;
+    if (shell._pdfTextPending) schedulePdfText(shell);
   }
 
   /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement | null} canvas @param {() => void} cancel
@@ -522,7 +555,14 @@ export function createReaderPdfRenderer(readerContext) {
       if (force) shell.dataset.pendingRerender = "1";
       return shell._renderPromise;
     }
-    if (!force && shell.dataset.renderState === "rendered") return Promise.resolve();
+    if (!force && shell.dataset.renderState === "rendered") {
+      resumePdfText(shell, priority);
+      return Promise.resolve();
+    }
+    clearTimeout(shell._pdfTextTimer);
+    shell._pdfTextTimer = 0;
+    shell._pdfTextPending = false;
+    delete shell._pdfTextPage;
     shell.dataset.renderState = "rendering";
     const loadingState = shell.querySelector(".reader-page-state");
     if (loadingState && !shell.querySelector("canvas.ready, img.ready"))
@@ -573,7 +613,8 @@ export function createReaderPdfRenderer(readerContext) {
           // Only foreground demand can evict completed neighbors before drawing.
           // A speculative render can be cancelled; evicting first would make a
           // previously available page needlessly slow when the user returns.
-          if (Math.max(Number(priority), readerContext.pdfPagePriority(shell)) >= 2)
+          const livePriority = Math.max(Number(priority), readerContext.pdfPagePriority(shell));
+          if (livePriority >= 2)
             readerContext.trimPdfSurfaces(shell, targetWidth * targetHeight);
           // Resizing clears the frame; only now does this draw own the backing store.
           drawCanvas = canvas;
@@ -582,13 +623,12 @@ export function createReaderPdfRenderer(readerContext) {
           const rendering = page.render({
             canvasContext: canvas.getContext("2d"),
             viewport,
-            readerPriority: Math.max(Number(priority), readerContext.pdfPagePriority(shell)),
+            readerPriority: livePriority,
             transform: outputScale === 1 ? null : [outputScale, 0, 0, outputScale, 0, 0]
           });
           activeRendering = rendering;
           const untrack = readerContext.trackReaderResource(() => rendering.cancel?.());
-          const textTask = readerContext.renderPdfText(page, shell, renderController.signal);
-          textTask.catch(() => {});
+          queuePdfText(shell, page, renderController.signal, priority);
           try {
             // The canvas is the first visible result. Text extraction can need a
             // separate range and must not delay the visual first page.
