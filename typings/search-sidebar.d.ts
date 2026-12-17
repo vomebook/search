@@ -18,8 +18,9 @@ interface VoiceOfMLFolderRenderTask {
 }
 interface VoiceOfMLFolderTreeDependencies {
   container: VoiceOfMLFolderElement; toggleAll: HTMLButtonElement | null;
-  readView(): {tree: VoiceOfMLFilterFolder[]; collapsed: Record<string, boolean>; subtrees: string[]; selfs: string[]; mode: string; routeId: number};
+  readView(): {tree: VoiceOfMLFilterFolder[]; collapsed: Record<string, boolean>; subtrees: string[]; selfs: string[]; routeId: number};
   setCollapsed(path: string, collapsed: boolean): void;
+  loadTree(node: VoiceOfMLFilterFolder): Promise<VoiceOfMLFilterFolder[] | null>;
   commitSelection(subtrees: string[], selfs: string[]): void;
   notify(message: string): void; escape(value: unknown): string | undefined;
   selection: typeof VoiceOfMLSearchFolderSelection;
@@ -37,13 +38,16 @@ interface VoiceOfMLFilterList {
   renderCheckboxList(container: VoiceOfMLCheckboxContainer, items: VoiceOfMLFilterItem[], selected: string[], onChange: (values: string[]) => void): void;
 }
 interface VoiceOfMLFilterView {
-  routeId: number; repos: VoiceOfMLFilterCount[];
+  routeId: number; repos: VoiceOfMLFilterCount[]; tree?: VoiceOfMLFilterFolder[];
   selectedRepos: string[]; selectedExtensions: string[];
   apiAvailable: boolean; dataLoaded: boolean;
 }
 interface VoiceOfMLFilterDependencies {
   readView(): VoiceOfMLFilterView;
-  elements: {repoSection: HTMLElement; repoList: VoiceOfMLCheckboxContainer; extList: HTMLElement};
+  elements: {repoSection: HTMLElement; repoList: VoiceOfMLCheckboxContainer; extList: HTMLElement;
+    repoToggle?: HTMLButtonElement; folderSection?: HTMLElement; folderTree?: VoiceOfMLFolderElement};
+  tree?: VoiceOfMLFolderTree;
+  publishTree?(nodes: VoiceOfMLFilterFolder[]): void;
   lists: VoiceOfMLFilterList; orderedExtensions: string[];
   initial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
   fetchRepos(): Promise<VoiceOfMLFilterCount[] | null>;
@@ -55,7 +59,7 @@ interface VoiceOfMLFilterDependencies {
 }
 interface VoiceOfMLFilterController {
   render(routeId?: number): Promise<void>; renderExtensions(routeId?: number): Promise<void> | void;
-  renderRepos(routeId?: number): Promise<void>; retain(routeId: number): void;
+  renderRepos(routeId?: number): Promise<void>; toggleRepoList(): void; retain(routeId: number): void;
   status(): {token: number; done: number};
 }
 declare var VoiceOfMLSidebarFolderTree: {create(deps: VoiceOfMLFolderTreeDependencies): VoiceOfMLFolderTree};

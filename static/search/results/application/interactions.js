@@ -30,7 +30,7 @@
     function navigateFolderLink(folderLink) {
       const folder = folderLink.dataset.folder;
       const frepo = folderLink.dataset.repo;
-      if (frepo && folder !== undefined) deps.navigateRepo(frepo, folder);
+      if (frepo && folder !== undefined) deps.filterFolder(frepo, folder);
     }
 
     function installSelection() {
@@ -110,7 +110,7 @@
         }
         const repoTag = /** @type {HTMLElement | null} */ (target.closest(".result-repo-tag"));
         if (repoTag) {
-          deps.navigateRepo(repoTag.dataset.repo);
+          deps.filterRepo(repoTag.dataset.repo);
           return undefined;
         }
         const folderLink = /** @type {HTMLElement | null} */ (target.closest(".path-folder"));

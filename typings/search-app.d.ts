@@ -26,7 +26,7 @@ interface PagesSearchState extends Omit<VoiceOfMLRouteState, 'wide'> {
   repoFull: string | null; browserRepo: string | null; browserRepoFull: string | null; page: number; pageSize: number; total: number;
   results: (PagesSearchRecord | null | undefined)[];
   isMobile: boolean; isDark: boolean; isLoading: boolean; hasMore: boolean;
-  extensionList: string[]; folderTree: VoiceOfMLFilterFolder[] | null;
+  extensionList: string[]; folderTree: VoiceOfMLFilterFolder[] | null; folderFilterRepos: string[];
   folderTreeCollapsed: Record<string, boolean>; sessionRestored: boolean; dataLoaded: boolean;
   resultsSkeletonActive: boolean; _pendingPage: number; _loadedPage: number;
   _pageCache: Record<number, (VoiceOfMLResultRecord | null | undefined)[]>;
@@ -51,7 +51,7 @@ sidebarExpandBtn: HTMLButtonElement;
   scrollTrack: HTMLElement; scrollThumb: HTMLElement;
   hitokoto: HTMLElement; randomBookBtn: HTMLButtonElement; randomTxtBtn: HTMLButtonElement;
   overlay: HTMLElement; toast: HTMLElement; filterRepoSection: HTMLElement; filterRepoList: HTMLElement;
-  repoFilterCancel: HTMLButtonElement; filterFolderSection: HTMLElement; filterFolderTree: HTMLElement;
+  repoFilterCancel: HTMLButtonElement; repoFilterToggle: HTMLButtonElement; filterFolderSection: HTMLElement; filterFolderTree: HTMLElement;
   folderFilterCancel: HTMLButtonElement; filterExtList: HTMLElement; extFilterCancel: HTMLButtonElement;
   filterMinSize: HTMLInputElement; filterMaxSize: HTMLInputElement; filterMinUnit: HTMLSelectElement; filterMaxUnit: HTMLSelectElement;
   closeFiltersBtn: HTMLButtonElement; folderSelectAll: HTMLButtonElement; folderDeselectAll: HTMLButtonElement;

@@ -57,18 +57,17 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertTrue(self.page.locator('#current-result-position').is_hidden())
         self.assertEqual(self.page.evaluate('document.activeElement.id'), 'edit-result-position')
 
-    def test_right_sidebar_sections_start_collapsed_and_remove_path_filter(self):
+    def test_right_sidebar_sections_stay_visible_with_merged_file_filter_tree(self):
         self.page.locator('#settings-btn').click()
-        sections = self.page.locator('#right-sidebar details.filter-section')
-        self.assertGreaterEqual(sections.count(), 7)
-        self.assertEqual(self.page.locator('#right-sidebar details[open]').count(), 0)
-        self.assertEqual(self.page.locator('#filter-folder-section').count(), 0)
-        self.assertFalse(self.page.locator('#filter-ext-list').is_visible())
-        self.page.locator('#filter-ext-section > summary').click()
-        self.assertTrue(self.page.locator('#filter-ext-section').evaluate('node => node.open'))
+        self.assertEqual(self.page.locator('#right-sidebar details').count(), 0)
+        sections = self.page.locator('#right-sidebar .filter-section')
+        self.assertGreaterEqual(sections.count(), 8)
+        for index in range(sections.count()):
+            self.assertTrue(sections.nth(index).is_visible())
+        self.assertEqual(self.page.locator('#filter-folder-section').count(), 1)
+        self.assertTrue(self.page.locator('#filter-folder-tree').is_visible())
         self.assertTrue(self.page.locator('#filter-ext-list').is_visible())
-        self.page.locator('#filter-ext-section > summary').click()
-        self.assertFalse(self.page.locator('#filter-ext-list').is_visible())
+        self.assertEqual(self.page.locator('#repo-filter-toggle').get_attribute('aria-expanded'), 'false')
 
     def test_repository_display_and_accessible_names_keep_original_english_ids(self):
         expected = ['A-Historical-Learning-Data', 'GPCREducation', 'Japanese-Materials',

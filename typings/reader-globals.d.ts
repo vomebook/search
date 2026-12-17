@@ -126,6 +126,11 @@ interface VoiceOfMLFolderSelectionNode {
   hasDirectFiles?: boolean;
   hasChildren?: boolean;
   showSelfToggle?: boolean;
+  lazy?: boolean;
+  displayPath?: string;
+  repoShort?: string;
+  repoFull?: string;
+  reposKey?: string;
 }
 interface VoiceOfMLFolderSelectionState {full: boolean; partial: boolean}
 declare var VoiceOfMLSearchFolderSelection: {

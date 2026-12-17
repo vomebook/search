@@ -1995,7 +1995,7 @@ test("main-thread root select-all represents and persists direct root files with
   assert.strictEqual(context.folderSelectionState(root, new Set(["child"]), new Set()).full, false);
   assert.strictEqual(context.folderSelectionState(root, new Set(["child"]), new Set([""])).full, true);
   assert.match(treeSource, /if \(node\.hasDirectFiles\) selfSet\.add\(node\.path\)/);
-  for (const name of ["mergeFolderFilters", "buildLocalSearchParams"]) {
+  for (const name of ["rawFolderFilterPath", "rawFolderFilterPaths", "rawFolderSubtreePaths", "mergeFolderFilters", "buildLocalSearchParams"]) {
     const fn = app.match(new RegExp("^function " + name + "\\([^]*?^}", "m"));
     assert(fn, name); vm.runInContext(fn[0], context);
   }

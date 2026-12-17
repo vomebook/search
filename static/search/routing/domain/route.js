@@ -4,7 +4,9 @@
   function parse(hash) {
     hash = hash.replace(/^#/, "");
     const qIdx = hash.indexOf("?");
+    const pathPart = qIdx >= 0 ? hash.substring(0, qIdx) : hash;
     const queryString = qIdx >= 0 ? hash.substring(qIdx + 1) : "";
+    const legacyRepo = pathPart.split("/").filter(Boolean)[0];
     /** @type {VoiceOfMLRouteParams} */
     const params = {};
     new URLSearchParams(queryString).forEach((value, key) => {
@@ -15,6 +17,10 @@
         params[key] = value;
       }
     });
+    if (legacyRepo) {
+      const existing = Array.isArray(params.repo) ? params.repo : [];
+      params.repo = [legacyRepo].concat(existing.filter(value => value !== legacyRepo));
+    }
     return { mode: "global", repo: null, params };
   }
 
@@ -40,6 +46,7 @@
     setParam(sp, !state.leftSidebarOpen, "sidebar", "0");
     setParam(sp, state.rightSidebarOpen, "filters", "1");
     setParam(sp, state.wide, "wide", "1");
+    appendViewerParams(sp, state);
     return sp;
   }
 
@@ -47,6 +54,13 @@
   function repoParamValue(repo) {
     const prefix = "VoiceOfML/";
     return repo.startsWith(prefix) ? repo.slice(prefix.length) : repo;
+  }
+
+  /** @param {URLSearchParams} sp @param {VoiceOfMLRouteState} state */
+  function appendViewerParams(sp, state) {
+    if (!state.browserRepo) return;
+    sp.set("view", /** @type {string} */ (state.browserRepo.split("/").pop()));
+    if (state.browserPath) sp.set("view_path", state.browserPath);
   }
 
   /** @param {URLSearchParams} params */
@@ -72,6 +86,8 @@
       searchFolders: params.search_folders !== "false", exact: params.exact !== "0",
       useLocalMode: params.local !== "0", recordHistory: params.history !== "0", useMirrorLinks: params.mirror !== "0",
       leftSidebarOpen: params.sidebar !== "0", rightSidebarOpen: params.filters === "1", wide: params.wide === "1",
+      browserRepo: /** @type {string | null} */ (params.view || null),
+      browserPath: typeof params.view_path === "string" ? params.view_path : "",
     };
   }
   globalThis.VoiceOfMLRoute = { parse, buildParams, repoParamValue, url, project };

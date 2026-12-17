@@ -39,6 +39,8 @@ interface VoiceOfMLResultInteractionDependencies {
   downloadFile(filename: string, link: string, options?: {button: HTMLElement}): Promise<boolean>;
   navigateToReader(url: string | undefined, fromSidebar?: boolean): void;
   navigateRepo(repo: string | null | undefined, path?: string | undefined): void;
+  filterFolder(repo: string | undefined, folder: string | undefined): void;
+  filterRepo(repo: string | undefined): void;
   currentRepo(): string | null;
   buildSearchURLParams(options?: {displaySizes: boolean}): URLSearchParams;
   renderBrowser(folder: string): void;

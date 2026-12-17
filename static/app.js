@@ -400,6 +400,18 @@ function getSearchHistoryController() {
 /** @param {string[]} list */
 function saveHistory(list) { searchHistoryStore.save(list); }
 
+/** @param {string} path */
+function rawFolderFilterPath(path) {
+  return String(path).replace(/^@[^/]*\/?/, "");
+}
+/** @param {string[] | null | undefined} paths @returns {string[]} */
+function rawFolderFilterPaths(paths) {
+  return (paths || []).map(rawFolderFilterPath);
+}
+/** @param {string[] | null | undefined} paths @returns {string[]} */
+function rawFolderSubtreePaths(paths) {
+  return rawFolderFilterPaths(paths).filter(Boolean);
+}
 /** @param {string[]} selfs @param {string[]} subtrees */
 function mergeFolderFilters(selfs, subtrees) {
   const selfSet = new Set(selfs || []);
@@ -928,6 +940,7 @@ const STATE = {
   filterExtensions: [],
   filterFolderSubtrees: [],
   filterFolderSelfs: [],
+  folderFilterRepos: [],
   filterMinSize: null,
   filterMaxSize: null,
   useMirrorLinks: true,
@@ -1031,6 +1044,13 @@ function cacheDOM() {
   DOM.filterRepoSection = $("#filter-repo-section");
   DOM.filterRepoList = $("#filter-repo-list");
   DOM.repoFilterCancel = $("#repo-filter-cancel");
+  DOM.repoFilterToggle = $("#repo-filter-toggle");
+  DOM.filterFolderSection = $("#filter-folder-section");
+  DOM.filterFolderTree = $("#filter-folder-tree");
+  DOM.folderFilterCancel = $("#folder-filter-cancel");
+  DOM.folderToggleAll = $("#folder-toggle-all");
+  DOM.folderSelectAll = $("#folder-select-all");
+  DOM.folderDeselectAll = $("#folder-deselect-all");
   DOM.filterExtList = $("#filter-ext-list");
   DOM.extFilterCancel = $("#ext-filter-cancel");
   DOM.filterMinSize = $("#filter-min-size");
@@ -1102,19 +1122,23 @@ function updateSidebarHeader() {
   updateSidebarExpandButton();
 }
 
-/** @param {string | null} repo @param {string} [path] @param {boolean} [openSidebar] */
-function navigateFileViewer(repo, path = "", openSidebar = false) {
+/** @param {string | null | undefined} repo @param {string | undefined} path */
+function applyBrowserState(repo, path) {
   const nextRepo = repo || null;
-  const nextPath = nextRepo ? String(path || "").replace(/^\/+|\/+$/g, "") : "";
   STATE.browserRepo = nextRepo;
   STATE.browserRepoFull = nextRepo ? "VoiceOfML/" + nextRepo : null;
-  STATE.browserPath = nextPath;
+  STATE.browserPath = nextRepo ? String(path || "").replace(/^\/+|\/+$/g, "") : "";
+}
+
+/** @param {string | null} repo @param {string} [path] @param {boolean} [openSidebar] */
+function navigateFileViewer(repo, path = "", openSidebar = false) {
+  applyBrowserState(repo, path);
   if (openSidebar && !STATE.leftSidebarOpen) {
     STATE.leftSidebarOpen = true;
     updateSidebarVisibility();
-    syncStateToURL();
   }
   updateSidebarHeader();
+  syncStateToURL();
   return renderSidebar(++browserRenderId);
 }
 
@@ -1164,6 +1188,7 @@ function applyRouteSearchParams(params) {
   }
   STATE.filterFolderSelfs = [];
   STATE.filterFolderSubtrees = [];
+  applyBrowserState(projected.browserRepo, projected.browserPath);
   STATE.sort = projected.sort;
   DOM.sortSelect.value = STATE.sort;
   STATE.filterMinSize = parseSizeStr(params.min_size);
@@ -1215,6 +1240,7 @@ const ROUTER = {
     const prevMode = STATE.mode;
     const prevRepo = STATE.repo;
     const previousPath = STATE.browserPath;
+    const previousBrowserRepo = STATE.browserRepo;
     const previousSearchKey = routeInitialized ? getSearchViewKey() : null;
     const wasSidebarExpanded = DOM.leftSidebar && DOM.leftSidebar.classList.contains("expanded-wide");
     saveSearchViewSnapshot();
@@ -1229,15 +1255,15 @@ const ROUTER = {
     DOM.leftSidebar.classList.toggle("expanded-wide", keepSidebarExpanded);
     this.updateUI();
     updateRandomTxtVisibility();
-    this.renderAppliedRoute({ prevMode, prevRepo, previousPath, sameSearchView, preserveSameView, wasSidebarExpanded, params: route.params });
+    this.renderAppliedRoute({ prevMode, prevRepo, previousPath, previousBrowserRepo, sameSearchView, preserveSameView, wasSidebarExpanded, params: route.params });
     routeInitialized = true;
     if (window.location.hash && window.location.hash !== "#/" && !window.location.hash.startsWith("#/?")) syncStateToURL();
     persistSearchSession();
   },
-  /** @param {{prevMode: string, prevRepo: string | null, previousPath: string, sameSearchView: boolean, preserveSameView: boolean, wasSidebarExpanded: boolean, params: VoiceOfMLRouteParams}} view */
-  renderAppliedRoute({ prevMode, prevRepo, previousPath, sameSearchView, preserveSameView, wasSidebarExpanded, params }) {
-    const directoryChanged = previousPath !== STATE.browserPath;
-    if (sameSearchView && (preserveSameView || (prevMode === "repo" && directoryChanged))) {
+  /** @param {{prevMode: string, prevRepo: string | null, previousPath: string, previousBrowserRepo: string | null, sameSearchView: boolean, preserveSameView: boolean, wasSidebarExpanded: boolean, params: VoiceOfMLRouteParams}} view */
+  renderAppliedRoute({ prevMode, prevRepo, previousPath, previousBrowserRepo, sameSearchView, preserveSameView, wasSidebarExpanded, params }) {
+    const directoryChanged = JSON.stringify([previousBrowserRepo, previousPath]) !== JSON.stringify([STATE.browserRepo, STATE.browserPath]);
+    if (sameSearchView && (preserveSameView || directoryChanged)) {
       this.renderRetainedRoute(directoryChanged);
     } else if (prevMode !== STATE.mode || prevRepo !== STATE.repo) {
       this.onModeChanged();
@@ -1251,8 +1277,7 @@ const ROUTER = {
   /** @param {boolean} directoryChanged */
   renderRetainedRoute(directoryChanged) {
     const routeId = ++routeRenderId;
-    const sidebarId = ++browserRenderId;
-    if (STATE.mode === "repo" && directoryChanged) renderBrowser(STATE.browserPath || "", sidebarId);
+    if (directoryChanged) renderSidebar(++browserRenderId);
     retainFilterRenderingForRoute(routeId);
   },
   updateUI: function() {
@@ -1298,7 +1323,7 @@ function buildReaderSearchParams() {
 // Only URL-facing state crosses the routing boundary; result/scroll ownership stays here.
 function readRouteState() {
   return {
-    mode: STATE.mode, repo: STATE.repo, browserPath: STATE.browserPath,
+    mode: STATE.mode, repo: STATE.repo, browserRepo: STATE.browserRepo, browserPath: STATE.browserPath,
     query: STATE.query, sort: STATE.sort,
     filterRepos: STATE.filterRepos.slice(), filterExtensions: STATE.filterExtensions.slice(),
     filterFolderSelfs: STATE.filterFolderSelfs.slice(), filterFolderSubtrees: STATE.filterFolderSubtrees.slice(),
@@ -1855,12 +1880,14 @@ function createResultWindowPlaceholder(index) {
 
 /** @param {PagesWindowQuery} query @param {number} page @param {string | undefined} anchorId */
 function buildPositionPageParams(query, page, anchorId) {
-  const mixed = query.folders.self.length || query.folders.subtree.length;
+  const folderSelfs = rawFolderFilterPaths(query.folders.self);
+  const folderSubtrees = rawFolderSubtreePaths(query.folders.subtree);
+  const mixed = Boolean(folderSelfs.length + folderSubtrees.length);
   return { q: query.query, repos: query.mode === "repo" ? [query.repo] : query.repos,
     extensions: query.extensions,
-    folders: mergeFolderFilters(query.folders.self, query.folders.subtree),
+    folders: mergeFolderFilters(folderSelfs, folderSubtrees),
     folderMatchMode: mixed ? "mixed" : "prefix",
-    folderSelfs: query.folders.self, folderSubtrees: query.folders.subtree,
+    folderSelfs, folderSubtrees,
     minSize: query.minSize, maxSize: query.maxSize, sort: query.sort,
     searchFolders: query.searchFolders, exact: query.exact, page, pageSize: query.pageSize,
     ...(anchorId === undefined ? {} : { anchorId }) };
@@ -2078,10 +2105,13 @@ function applySearchBodyCollectionFilters(body, params, repoScoped) {
   if (!repoScoped && params.repos?.length) body.repos = params.repos;
   if (params.extensions?.length) body.extensions = params.extensions;
   if (params.folderMatchMode === "mixed") {
-    if (params.folders?.length) body.folders = params.folders;
+    const selfs = rawFolderFilterPaths(params.folderSelfs);
+    const subtrees = rawFolderSubtreePaths(params.folderSubtrees);
+    const folders = rawFolderFilterPaths(params.folders);
+    if (folders.length) body.folders = folders;
     body.folder_match_mode = "mixed";
-    body.folder_selfs = params.folderSelfs;
-    body.folder_subtrees = params.folderSubtrees;
+    body.folder_selfs = selfs;
+    body.folder_subtrees = subtrees;
   }
 }
 
@@ -2490,15 +2520,17 @@ function clearResultsSkeleton() {
 
 /** @param {number} page @returns {PagesSearchParams} */
 function buildLocalSearchParams(page) {
-  const mixed = STATE.filterFolderSelfs.length || STATE.filterFolderSubtrees.length;
+  const folderSelfs = rawFolderFilterPaths(STATE.filterFolderSelfs);
+  const folderSubtrees = rawFolderSubtreePaths(STATE.filterFolderSubtrees);
+  const mixed = Boolean(folderSelfs.length + folderSubtrees.length);
   return {
     q: STATE.query,
     repos: STATE.filterRepos.length > 0 ? STATE.filterRepos : null,
     extensions: STATE.filterExtensions.length > 0 ? STATE.filterExtensions : null,
-    folders: mixed ? mergeFolderFilters(STATE.filterFolderSelfs, STATE.filterFolderSubtrees) : null,
+    folders: mixed ? mergeFolderFilters(folderSelfs, folderSubtrees) : null,
     folderMatchMode: mixed ? "mixed" : null,
-    folderSelfs: STATE.filterFolderSelfs,
-    folderSubtrees: STATE.filterFolderSubtrees,
+    folderSelfs,
+    folderSubtrees,
     minSize: STATE.filterMinSize,
     maxSize: STATE.filterMaxSize,
     sort: STATE.sort,
@@ -2994,6 +3026,7 @@ function updateStatusBar() {
 
 function updateFilterCancelButtons() {
   DOM.repoFilterCancel.hidden = STATE.filterRepos.length === 0;
+  DOM.folderFilterCancel.hidden = STATE.filterFolderSelfs.length === 0 && STATE.filterFolderSubtrees.length === 0;
   DOM.extFilterCancel.hidden = STATE.filterExtensions.length === 0;
 }
 
@@ -3147,16 +3180,123 @@ function renderBrowser(path, routeId) {
 let sidebarFilters;
 /** @type {VoiceOfMLFilterList | undefined} */
 let sidebarFilterLists;
+/** @type {VoiceOfMLFolderTree | undefined} */
+let sidebarFolderTree;
+
+/** @param {string} repoShort */
+function fullRepoName(repoShort) {
+  const found = repoList.find(repo => String(repo.name).split("/").pop() === repoShort);
+  return found ? found.name : "VoiceOfML/" + repoShort;
+}
+/** @param {string} path */
+function folderFilterRepoShort(path) {
+  return String(path).replace(/^@?([^/]*).*$/, "$1");
+}
+function syncFolderFilterRepos() {
+  const previous = STATE.folderFilterRepos;
+  const derived = Array.from(new Set(STATE.filterFolderSelfs.concat(STATE.filterFolderSubtrees)
+    .map(folderFilterRepoShort).filter(Boolean).map(fullRepoName)));
+  const keep = STATE.filterRepos.filter(repo => !previous.includes(repo));
+  STATE.filterRepos = Array.from(new Set(keep.concat(derived)));
+  STATE.folderFilterRepos = derived;
+}
+/** @param {VoiceOfMLFilterFolder[] | null | undefined} nodes @param {string} repoShort @returns {VoiceOfMLFilterFolder[]} */
+function decorateFilterFolderTree(nodes, repoShort) {
+  return (nodes || []).map(node => {
+    const raw = node.path || "";
+    return Object.assign({}, node, {
+      path: "@" + repoShort + (raw ? "/" + raw : ""), displayPath: raw, repoShort,
+      children: decorateFilterFolderTree(node.children || [], repoShort),
+    });
+  });
+}
+/** @param {string} repoFull */
+async function loadLocalFilterTree(repoFull) {
+  try {
+    const local = /** @type {{tree?: VoiceOfMLFilterFolder[]} | null} */ (
+      await corpusWorkerRequest("folder-tree", { repo: repoFull }, WORKER_REQUEST_TIMEOUT));
+    return local?.tree || [];
+  } catch (e) { return []; }
+}
+/** @param {VoiceOfMLFilterFolder} node */
+async function loadFilterRepoTree(node) {
+  const repoShort = /** @type {string} */ (node.repoShort);
+  let data = null;
+  try { data = await catalog.fetchFolderTree(repoShort, /** @type {string} */ (node.repoFull)); } catch (e) {}
+  if (!data?.length && STATE.dataLoaded) data = await loadLocalFilterTree(node.repoFull || "VoiceOfML/" + repoShort);
+  if (!Array.isArray(data)) return null;
+  const root = data[0];
+  node.hasDirectFiles = !!root?.hasDirectFiles;
+  return decorateFilterFolderTree(root?.children || [], repoShort);
+}
+/** @param {string | undefined} repoShort @param {string | undefined} folder */
+function selectFolderFromResult(repoShort, folder) {
+  if (!repoShort) return;
+  const full = fullRepoName(repoShort);
+  STATE.filterRepos = [full];
+  STATE.folderFilterRepos = [full];
+  STATE.filterFolderSelfs = [];
+  STATE.filterFolderSubtrees = ["@" + repoShort + (folder ? "/" + folder : "")];
+  updateFilterCancelButtons();
+  renderRepoFilter(routeRenderId);
+  getSidebarFilters();
+  sidebarFolderTree?.render();
+  scheduleFilterSearch(true);
+}
+/** @param {string | undefined} repoShort */
+function selectRepoFromResult(repoShort) {
+  if (!repoShort) return;
+  const full = fullRepoName(repoShort);
+  STATE.filterRepos = [full];
+  STATE.folderFilterRepos = [];
+  STATE.filterFolderSelfs = [];
+  STATE.filterFolderSubtrees = [];
+  updateFilterCancelButtons();
+  renderRepoFilter(routeRenderId);
+  getSidebarFilters();
+  sidebarFolderTree?.render();
+  scheduleFilterSearch(true);
+}
+function clearFolderFilters() {
+  STATE.filterFolderSelfs = [];
+  STATE.filterFolderSubtrees = [];
+  syncFolderFilterRepos();
+  updateFilterCancelButtons();
+  renderRepoFilter(routeRenderId);
+  getSidebarFilters();
+  sidebarFolderTree?.render();
+  scheduleFilterSearch(true);
+}
 function getSidebarFilters() {
   if (sidebarFilters) return sidebarFilters;
   sidebarFilterLists = VoiceOfMLSidebarFilterList.create({
     readSelection: () => STATE.filterExtensions, escape: escapeHTML,
   });
+  sidebarFolderTree = VoiceOfMLSidebarFolderTree.create({
+    container: DOM.filterFolderTree, toggleAll: DOM.folderToggleAll,
+    readView: () => ({tree: STATE.folderTree || [], collapsed: STATE.folderTreeCollapsed,
+      subtrees: STATE.filterFolderSubtrees, selfs: STATE.filterFolderSelfs, routeId: routeRenderId}),
+    setCollapsed: (path, collapsed) => { STATE.folderTreeCollapsed[path] = collapsed; },
+    loadTree: node => loadFilterRepoTree(node),
+    commitSelection: (subtrees, selfs) => {
+      STATE.filterFolderSubtrees = subtrees;
+      STATE.filterFolderSelfs = selfs;
+      syncFolderFilterRepos();
+      updateFilterCancelButtons();
+      renderRepoFilter(routeRenderId);
+      scheduleFilterSearch(true);
+    },
+    notify: showToast, escape: escapeHTML, selection: VoiceOfMLSearchFolderSelection,
+  });
   sidebarFilters = VoiceOfMLSidebarFilters.create({
     readView: () => ({ routeId: routeRenderId,
-      repos: repoList || [], selectedRepos: STATE.filterRepos,
+      repos: repoList || [], tree: STATE.folderTree || [], selectedRepos: STATE.filterRepos,
       selectedExtensions: STATE.filterExtensions, apiAvailable: apiAvailable, dataLoaded: STATE.dataLoaded }),
-    elements: {repoSection: DOM.filterRepoSection, repoList: DOM.filterRepoList, extList: DOM.filterExtList},
+    elements: {repoSection: DOM.filterRepoSection, repoList: DOM.filterRepoList,
+      repoToggle: DOM.repoFilterToggle, folderSection: DOM.filterFolderSection, folderTree: DOM.filterFolderTree,
+      extList: DOM.filterExtList},
+    tree: sidebarFolderTree,
+    publishTree: tree => { STATE.folderTree = tree; STATE.folderTreeCollapsed = STATE.folderTreeCollapsed || {}; },
     lists: sidebarFilterLists, orderedExtensions: ORDERED_EXTENSIONS,
     initial: repo => loadSidebarInitial(repo), fetchRepos: () => fetchRepos(),
     fetchExtensions: repo => fetchExtensions(repo),
@@ -3548,12 +3688,15 @@ function clearAllFilters() {
   STATE.filterExtensions = [];
   STATE.filterFolderSubtrees = [];
   STATE.filterFolderSelfs = [];
+  STATE.folderFilterRepos = [];
   saveStoredExtensionFilters();
   STATE.filterMinSize = null;
   STATE.filterMaxSize = null;
   DOM.filterMinSize.value = "";
   DOM.filterMaxSize.value = "";
   renderFilters(routeRenderId);
+  getSidebarFilters();
+  sidebarFolderTree?.render();
   doFilterSearch(true);
   showToast("已清空所有筛选条件");
   syncStateToURL();
@@ -3594,6 +3737,8 @@ function getResultInteractions() {
       if (folder) ROUTER.navigate("repo", repo || null, folder);
       else ROUTER.navigate("repo", repo || null);
     },
+    filterFolder: (repo, folder) => selectFolderFromResult(repo, folder),
+    filterRepo: repo => selectRepoFromResult(repo),
     currentRepo: () => STATE.browserRepo,
     buildSearchURLParams: options => buildSearchURLParams(options),
     renderBrowser: folder => renderBrowser(folder, browserRenderId),
@@ -3666,10 +3811,23 @@ async function init() {
   DOM.clearFiltersBtn.addEventListener("click", clearAllFilters);
   DOM.repoFilterCancel.addEventListener("click", function() {
     STATE.filterRepos = [];
+    STATE.folderFilterRepos = [];
+    STATE.filterFolderSelfs = [];
+    STATE.filterFolderSubtrees = [];
     updateFilterCancelButtons();
     renderRepoFilter(routeRenderId);
+    getSidebarFilters();
+    sidebarFolderTree?.render();
     scheduleFilterSearch(true);
   });
+  DOM.repoFilterToggle.addEventListener("click", () => getSidebarFilters().toggleRepoList());
+  DOM.folderFilterCancel.addEventListener("click", clearFolderFilters);
+  DOM.folderToggleAll.addEventListener("click", () => {
+    getSidebarFilters();
+    sidebarFolderTree?.setAllCollapsed(DOM.folderToggleAll.getAttribute("aria-expanded") === "true");
+  });
+  DOM.folderSelectAll.addEventListener("click", () => { getSidebarFilters(); sidebarFolderTree?.selectAll(); });
+  DOM.folderDeselectAll.addEventListener("click", () => { getSidebarFilters(); sidebarFolderTree?.invertSelection(); });
   DOM.extFilterCancel.addEventListener("click", function() {
     STATE.filterExtensions = [];
     saveStoredExtensionFilters();

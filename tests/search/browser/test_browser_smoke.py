@@ -686,8 +686,8 @@ class BrowserBehaviorTest(unittest.TestCase):
               await navigateFileViewer('Cache-B', '');
               await navigateFileViewer('Cache-A', '');
               return {calls: window.__folderCalls, unchanged: STATE.results === before.results &&
-                STATE.query === before.query && location.hash === before.hash,
-                browserRepo: STATE.browserRepo, mode: STATE.mode};
+                STATE.query === before.query,
+                hash: location.hash, browserRepo: STATE.browserRepo, mode: STATE.mode};
             } finally {
               window.fetch = native; loadSidebarInitial = priorInitial;
             }
@@ -695,6 +695,9 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual([url.rsplit('/api/', 1)[-1] for url in result['calls']],
                          ['folders/Cache-A/contents', 'folders/Cache-B/contents'])
         self.assertTrue(result['unchanged'])
+        params = parse_qs(result['hash'].split('?', 1)[1])
+        self.assertEqual(params.get('view'), ['Cache-A'])
+        self.assertNotIn('view=Cache-A?', result['hash'])
         self.assertEqual(result['browserRepo'], 'Cache-A')
         self.assertEqual(result['mode'], 'global')
         self.assertEqual(self.page_errors, [])
@@ -711,8 +714,11 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertIn("docs", self.page.locator(".sidebar-breadcrumb").inner_text())
         self.assertEqual(self.page.evaluate("STATE.query"), "keep")
         self.assertEqual(self.page.evaluate("STATE.filterExtensions"), ["txt"])
-        self.assertNotIn("path=", self.page.evaluate("location.hash"))
-        self.assertNotIn("folder_self=", self.page.evaluate("location.hash"))
+        params = parse_qs(urlsplit(self.page.evaluate("location.href")).fragment.split("?", 1)[-1])
+        self.assertNotIn("path", params)
+        self.assertNotIn("folder_self", params)
+        self.assertEqual(params.get("view"), ["VOMEBOOK"])
+        self.assertEqual(params.get("view_path"), ["docs"])
         self.assertNotIn("VOMEBOOK?", self.page.evaluate("location.hash"))
         self.page.evaluate("ROUTER.navigate('repo', 'MLMRL-Hub', '')")
         self.page.wait_for_function("STATE.browserRepo === 'MLMRL-Hub'")
@@ -869,9 +875,11 @@ class BrowserBehaviorTest(unittest.TestCase):
     def test_section_filter_cancel_buttons_follow_selected_state(self):
         self.load()
         self.page.locator("#settings-btn").click()
-        self.page.evaluate("document.querySelectorAll('#right-sidebar details').forEach(node => node.open = true)")
+        self.assertEqual(self.page.locator("#right-sidebar details").count(), 0)
+        self.assertTrue(self.page.locator("#filter-folder-section").is_visible())
         self.assertTrue(self.page.locator("#repo-filter-cancel").is_hidden())
         self.assertTrue(self.page.locator("#ext-filter-cancel").is_hidden())
+        self.assertTrue(self.page.locator("#folder-filter-cancel").is_hidden())
         self.page.locator("#filter-ext-list input").first.check()
         self.page.locator("#ext-filter-cancel").wait_for(state="visible")
         stale_reader_url = self.page.evaluate("""() => getReaderLink({
@@ -887,7 +895,17 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual(self.page.evaluate("STATE.filterExtensions"), [])
         self.assertNotIn("ext=", self.page.evaluate("url => new URL(syncReaderFolderFilter(url), location.origin).searchParams.get('folder_url') || ''", stale_reader_url))
         self.page.locator("#sidebar-content .repo-list-item").first.click()
-        self.assertEqual(self.page.locator("#filter-folder-section").count(), 0)
+        self.assertEqual(self.page.locator("#filter-folder-section").count(), 1)
+        self.assertEqual(self.page.evaluate("STATE.filterRepos"), [])
+        self.page.locator('#filter-folder-tree .filter-folder-item input[value^="@"]').first.check()
+        self.page.locator("#folder-filter-cancel").wait_for(state="visible")
+        self.assertNotEqual(self.page.evaluate("STATE.filterFolderSubtrees.length + STATE.filterFolderSelfs.length"), 0)
+        self.assertNotEqual(self.page.evaluate("STATE.filterRepos.length"), 0)
+        self.page.locator("#folder-filter-cancel").click()
+        self.assertEqual(self.page.evaluate("STATE.filterFolderSubtrees.length + STATE.filterFolderSelfs.length"), 0)
+        self.assertEqual(self.page.evaluate("STATE.filterRepos"), [])
+        self.assertTrue(self.page.locator("#folder-filter-cancel").is_hidden())
+        self.assertEqual(self.page.locator("#filter-folder-section").count(), 1)
         self.assertEqual(self.page_errors, [])
 
     def test_mobile_drawers_are_mutually_exclusive_and_overlay_closes_them(self):
@@ -935,8 +953,10 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual(self.page.evaluate("history.length"), initial_history_length)
         self.assertFalse(self.page.evaluate("history.state?.voiceSidebarGuard || history.state?.voiceSidebarOverlay"))
         self.assertEqual(self.page.evaluate("window.__mobileHistoryMarker"), marker)
-        self.assertEqual(self.page.evaluate("location.hash"), "#/")
-        self.assertNotIn("VOMEBOOK", self.page.evaluate("location.hash"))
+        hash_value = self.page.evaluate("location.hash")
+        self.assertTrue(hash_value.startswith("#/?"))
+        self.assertNotIn("VOMEBOOK?", hash_value)
+        self.assertEqual(parse_qs(urlsplit(self.page.url).fragment.split("?", 1)[-1]).get("view"), [repo])
         self.assertEqual(self.page_errors, [])
 
     def test_mobile_sidebars_do_not_add_history_guards(self):
@@ -1313,6 +1333,160 @@ class BrowserBehaviorTest(unittest.TestCase):
     def clear_server_delay(self, path):
         with self.server_state.lock:
             self.server_state.delays.pop(path, None)
+
+    def test_repository_filter_list_collapses_to_twelve_with_expand_control(self):
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
+        self.page.locator("#settings-btn").click()
+        result = self.page.evaluate("""async () => {
+          repoList = Array.from({length: 13}, (_, i) => ({name: 'VoiceOfML/Repo-' + String(i).padStart(2, '0'), count: i + 1}));
+          await renderFilters(routeRenderId);
+          const list = DOM.filterRepoList, toggle = DOM.repoFilterToggle;
+          const collapsed = {count: list.querySelectorAll('input').length, hidden: toggle.hidden,
+            text: toggle.textContent, textOnly: list.textContent,
+            treeRepoRows: document.querySelectorAll('#filter-folder-tree .filter-folder-item[data-path^="Repo-"]').length,
+            root: document.querySelector('#filter-folder-tree .filter-folder-item[data-path=""] .folder-name')?.textContent};
+          toggle.click();
+          const expanded = {count: list.querySelectorAll('input').length, text: toggle.textContent};
+          toggle.click();
+          const recollapsed = {count: list.querySelectorAll('input').length, text: toggle.textContent};
+          return {collapsed, expanded, recollapsed, details: document.querySelectorAll('#right-sidebar details').length};
+        }""")
+        self.assertEqual(result['collapsed']['count'], 12)
+        self.assertFalse(result['collapsed']['hidden'])
+        self.assertEqual(result['collapsed']['text'], '展开全部 (13)')
+        self.assertEqual(result['collapsed']['treeRepoRows'], 13)
+        self.assertEqual(result['collapsed']['root'], '根目录')
+        self.assertEqual(result['expanded'], {'count': 13, 'text': '收起'})
+        self.assertEqual(result['recollapsed'], {'count': 12, 'text': '展开全部 (13)'})
+        self.assertEqual(result['details'], 0)
+        self.assertEqual(self.page_errors, [])
+
+    def test_legacy_repository_link_selects_repository_filter(self):
+        self.load("#/VOMEBOOK?q=legacy&ext=txt")
+        self.page.wait_for_function("STATE.dataLoaded === true && STATE.query === 'legacy'", timeout=30000)
+        self.assertEqual(self.page.evaluate("STATE.mode"), "global")
+        self.assertIsNone(self.page.evaluate("STATE.repo"))
+        self.assertIsNone(self.page.evaluate("STATE.browserRepo"))
+        self.assertEqual(self.page.evaluate("STATE.filterRepos"), ["VoiceOfML/VOMEBOOK"])
+        params = parse_qs(urlsplit(self.page.evaluate("location.href")).fragment.split("?", 1)[-1])
+        self.assertEqual(params.get("repo"), ["VOMEBOOK"])
+        self.assertNotIn("VOMEBOOK?", self.page.evaluate("location.hash"))
+        self.page.locator("#settings-btn").click()
+        checkbox = self.page.locator('#filter-repo-list input[value="VoiceOfML/VOMEBOOK"]')
+        checkbox.wait_for(state="attached", timeout=10000)
+        self.assertTrue(checkbox.is_checked())
+        self.assertEqual(self.page.evaluate("STATE.filterExtensions"), ["txt"])
+        self.assertEqual(self.page_errors, [])
+
+    def test_file_filter_tree_merges_repositories_and_loads_lazy_folders(self):
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
+        self.page.route("https://voiceofml-search.hf.space/api/folders/VOMEBOOK",
+            lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps([
+                {"name": "VOMEBOOK", "path": "", "count": 2, "hasDirectFiles": True, "hasChildren": True,
+                 "children": [{"name": "docs", "path": "docs", "count": 1, "hasDirectFiles": True,
+                               "hasChildren": False, "children": []}]}
+            ])))
+        self.page.locator("#settings-btn").click()
+        self.page.locator('#filter-folder-tree .filter-folder-item[data-path=""]').wait_for(state="attached", timeout=10000)
+        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item[data-path=""] .folder-name').inner_text(), "根目录")
+        self.assertEqual(self.page.locator("#filter-folder-tree .filter-folder-item").count(),
+                         1 + self.page.evaluate("STATE.folderTree[0].children.length"))
+        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]').count(), 0)
+        repo_row = self.page.locator('#filter-folder-tree .filter-folder-item[data-path="VOMEBOOK"]')
+        self.assertEqual(repo_row.get_attribute("data-repo"), "VOMEBOOK")
+        repo_row.locator(".tree-toggle").click()
+        child = self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]')
+        child.wait_for(state="attached", timeout=10000)
+        self.assertTrue(repo_row.locator(".folder-self-toggle").is_visible())
+        self.assertEqual(child.get_attribute("data-repo"), "VOMEBOOK")
+        self.assertEqual(child.locator("input").get_attribute("value"), "@VOMEBOOK/docs")
+        self.page.evaluate("""() => {
+          window.__folderSearchParams = [];
+          const original = doSearchLocal;
+          doSearchLocal = params => { window.__folderSearchParams.push(params); return original(params); };
+        }""")
+        child.locator("input").check()
+        self.page.wait_for_function("STATE.filterFolderSubtrees.includes('@VOMEBOOK/docs') && STATE.filterRepos.includes('VoiceOfML/VOMEBOOK') && !STATE.isLoading && !DOM.folderFilterCancel.hidden", timeout=10000)
+        self.assertTrue(child.locator("input").is_checked())
+        local_query = self.page.evaluate("window.__folderSearchParams.at(-1)")
+        self.assertEqual(local_query["folderMatchMode"], "mixed")
+        self.assertEqual(local_query["folderSubtrees"], ["docs"])
+        self.assertEqual(local_query["folderSelfs"], [])
+        self.assertEqual(local_query["folders"], ["docs"])
+        self.assertEqual(local_query["repos"], ["VoiceOfML/VOMEBOOK"])
+        body = self.page.evaluate("buildSearchApiBody(buildLocalSearchParams(1), false)")
+        self.assertEqual(body["folder_match_mode"], "mixed")
+        self.assertEqual(body["folder_subtrees"], ["docs"])
+        self.assertEqual(body["folder_selfs"], [])
+        self.assertEqual(body["folders"], ["docs"])
+        self.assertEqual(body["repos"], ["VoiceOfML/VOMEBOOK"])
+        self.page.locator("#repo-filter-cancel").click()
+        self.page.wait_for_function("STATE.filterRepos.length === 0 && STATE.filterFolderSubtrees.length === 0 && STATE.filterFolderSelfs.length === 0", timeout=10000)
+        self.assertTrue(self.page.locator("#folder-filter-cancel").is_hidden())
+        self.assertFalse(child.locator("input").is_checked())
+        repo_row.locator(".folder-self-toggle").click()
+        self.page.wait_for_function("STATE.filterFolderSelfs.includes('@VOMEBOOK') && STATE.filterFolderSubtrees.length === 0 && STATE.filterRepos.includes('VoiceOfML/VOMEBOOK') && !STATE.isLoading", timeout=10000)
+        root_body = self.page.evaluate("buildSearchApiBody(buildLocalSearchParams(1), false)")
+        self.assertEqual(root_body["folder_match_mode"], "mixed")
+        self.assertEqual(root_body["folder_selfs"], [""])
+        self.assertEqual(root_body["folder_subtrees"], [])
+        self.assertEqual(root_body["folders"], [""])
+        self.assertEqual(root_body["repos"], ["VoiceOfML/VOMEBOOK"])
+        self.assertEqual(self.page_errors, [])
+
+    def test_result_path_filters_right_sidebar_without_changing_left_viewer(self):
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true && !STATE.isLoading", timeout=30000)
+        self.page.route("https://voiceofml-search.hf.space/api/folders/VOMEBOOK/contents**",
+            lambda route: route.fulfill(status=200, content_type="application/json",
+                body=json.dumps({"folders": [], "files": [{"name": "inside.txt", "ext": "txt", "size": 1}]})))
+        self.page.evaluate("ROUTER.navigate('repo', 'VOMEBOOK', 'docs')")
+        self.page.wait_for_function("STATE.browserRepo === 'VOMEBOOK' && STATE.browserPath === 'docs'", timeout=10000)
+        viewer_params = lambda: parse_qs(urlsplit(self.page.evaluate("location.href")).fragment.split("?", 1)[-1])
+        self.assertEqual(viewer_params().get("view"), ["VOMEBOOK"])
+        self.assertEqual(viewer_params().get("view_path"), ["docs"])
+        path_link = self.page.locator("#results-list .result-item .path-folder").first
+        path_link.wait_for(state="visible", timeout=10000)
+        path_link.click()
+        self.page.wait_for_function("STATE.filterRepos.includes('VoiceOfML/VOMEBOOK') && STATE.filterFolderSubtrees.includes('@VOMEBOOK') && !STATE.isLoading", timeout=10000)
+        self.assertEqual(self.page.evaluate("STATE.browserRepo"), "VOMEBOOK")
+        self.assertEqual(self.page.evaluate("STATE.browserPath"), "docs")
+        self.assertEqual(viewer_params().get("view"), ["VOMEBOOK"])
+        self.assertEqual(viewer_params().get("view_path"), ["docs"])
+        self.assertFalse(self.page.locator("#folder-filter-cancel").is_hidden())
+        self.assertTrue(self.page.locator('#filter-folder-tree input[value="@VOMEBOOK"]').is_checked())
+        self.page.locator("#settings-btn").click()
+        repo_tag = self.page.locator("#results-list .result-item .result-repo-tag").first
+        repo_tag.wait_for(state="visible", timeout=10000)
+        repo_tag.click()
+        self.page.wait_for_function("STATE.filterRepos.includes('VoiceOfML/VOMEBOOK') && STATE.filterFolderSubtrees.length === 0 && !STATE.isLoading", timeout=10000)
+        self.assertEqual(self.page.evaluate("STATE.browserRepo"), "VOMEBOOK")
+        self.assertEqual(self.page.evaluate("STATE.browserPath"), "docs")
+        self.assertEqual(viewer_params().get("view"), ["VOMEBOOK"])
+        self.assertEqual(viewer_params().get("view_path"), ["docs"])
+        self.assertEqual(self.page_errors, [])
+
+    def test_viewer_navigation_persists_position_in_url_across_reload(self):
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
+        self.page.route("https://voiceofml-search.hf.space/api/folders/VOMEBOOK/contents?path=docs",
+            lambda route: route.fulfill(status=200, content_type="application/json",
+                body=json.dumps({"folders": [], "files": [{"name": "inside.txt", "ext": "txt", "size": 1}]})))
+        self.page.evaluate("ROUTER.navigate('repo', 'VOMEBOOK', 'docs')")
+        self.page.wait_for_function("STATE.browserRepo === 'VOMEBOOK' && STATE.browserPath === 'docs'", timeout=10000)
+        self.assertIn("view=VOMEBOOK", self.page.evaluate("location.hash"))
+        self.assertIn("view_path=docs", self.page.evaluate("location.hash"))
+        self.page.reload(wait_until="domcontentloaded")
+        self.page.locator("#search-input").wait_for(state="visible")
+        self.page.wait_for_function("STATE.dataLoaded === true && STATE.browserRepo === 'VOMEBOOK' && STATE.browserPath === 'docs'", timeout=30000)
+        self.assertEqual(self.page.locator("#sidebar-title").inner_text(), "文件查看")
+        self.assertIn("根目录", self.page.locator(".sidebar-breadcrumb").inner_text())
+        self.assertIn("VOMEBOOK", self.page.locator(".sidebar-breadcrumb").inner_text())
+        self.assertIn("docs", self.page.locator(".sidebar-breadcrumb").inner_text())
+        self.assertIn("view_path=docs", self.page.evaluate("location.hash"))
+        self.assertEqual(self.page_errors, [])
 
     def test_indexeddb_restores_last_search_but_explicit_url_wins(self):
         self.load("#/?q=持久搜索&ext=pdf&filters=1")

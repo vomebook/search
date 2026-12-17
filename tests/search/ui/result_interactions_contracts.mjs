@@ -24,12 +24,15 @@ function node(dataset = {}, matches = {}) {
   };
 }
 function fixture() {
-  const resultsList = node(), sidebarContent = node(), copied = [], downloads = [], navigated = [], warmed = [], rendered = [], toasts = [];
+  const resultsList = node(), sidebarContent = node(), copied = [], downloads = [], navigated = [], filtered = [], warmed = [], rendered = [], toasts = [];
   const multiSelectToggle = {...node(), checked: true};
   const DOM = {resultsList, sidebarContent, multiSelectToggle, multiActionBar: node(), multiSelectedCount: node(),
     multiCopyLinks: node(), multiBatchDownload: node(), multiDeselect: node(), multiSelectAll: node()};
   const records = [{File: 'one', Extension: 'txt'}, undefined, {File: 'three', Extension: 'pdf'}];
-  const c = vm.createContext({DOM, STATE: {results: records, repo: 'Repo', query: 'one', searchFolders: true, mode: 'global'},
+  const c = vm.createContext({DOM, STATE: {results: records, repo: 'Repo', query: 'one', searchFolders: true, mode: 'global',
+      browserRepo: 'Pinned', browserRepoFull: 'VoiceOfML/Pinned', browserPath: 'pinned'},
+    selectFolderFromResult(repo, folder) { filtered.push(['folder', repo, folder]); c.STATE.filterRepos = ['VoiceOfML/' + repo]; c.STATE.filterFolderSelfs = []; c.STATE.filterFolderSubtrees = ['@' + repo + (folder ? '/' + folder : '')]; },
+    selectRepoFromResult(repo) { filtered.push(['repo', repo]); c.STATE.filterRepos = ['VoiceOfML/' + repo]; c.STATE.filterFolderSelfs = []; c.STATE.filterFolderSubtrees = []; },
     resultInteractions: null, resultRows: null, selectedIndices: {}, lastSelectedIndex: -1, resultSnapshots: {cloneTask: null},
     readerAssetController: {state: {assets: {}}},
     VSCROLL: {templateCache: new Map(), contentVersion: 7}, resultRowRecords: new WeakMap(),
@@ -73,7 +76,7 @@ function fixture() {
     for (const fn of host.handlers.click) await fn(event);
     await turn(); return event;
   }
-  return {c, DOM, copied, downloads, navigated, warmed, rendered, toasts, click};
+  return {c, DOM, copied, downloads, navigated, filtered, warmed, rendered, toasts, click};
 }
 
 test('result modules are source, composition, resource and offline dependencies exactly once', async () => {
@@ -195,7 +198,7 @@ test('single and bulk copy report an unavailable clipboard or synchronous failur
   }
 });
 
-test('breadcrumb keyboard respects IME and native controls; folder links open the local viewer without routing', async () => {
+test('breadcrumb keyboard respects IME and native controls; result paths update right filters without moving the left viewer', async () => {
   const f = fixture(), {c, DOM, click} = f;
   let activated = 0;
   const folder = node({repo: 'R /', folder: 'x/y'}); folder.click = () => activated++;
@@ -207,17 +210,22 @@ test('breadcrumb keyboard respects IME and native controls; folder links open th
   assert.equal(activated, 0);
   for (const value of ['Enter', ' ']) key({target: folder, key: value, preventDefault() {}, stopPropagation() {}});
   key({target: node(), key: 'Enter'}); assert.equal(activated, 2);
+  const navigatedBefore = f.navigated.length;
   await click(DOM.resultsList, folder);
   assert.equal(c.window.location.hash, '');
-  assert.deepEqual(f.navigated.at(-1), ['viewer', 'R /', 'x/y', true]);
-  assert.equal(c.STATE.browserRepo, 'R /');
-  assert.equal(c.STATE.browserPath, 'x/y');
+  assert.equal(f.navigated.length, navigatedBefore);
+  assert.deepEqual(f.filtered.at(-1), ['folder', 'R /', 'x/y']);
+  assert.deepEqual(c.STATE.filterFolderSubtrees, ['@R //x/y']);
+  assert.equal(c.STATE.browserRepo, 'Pinned');
+  assert.equal(c.STATE.browserPath, 'pinned');
   const repoItem = node({repo: 'Test'}); repoItem.closest = selector => selector === '.repo-list-item' ? repoItem : null;
   await click(DOM.sidebarContent, repoItem); assert.deepEqual(f.navigated.at(-1), ['viewer', 'Test', '', true]);
   const repoTag = node({repo: 'Tag'}); repoTag.closest = selector => selector === '.result-repo-tag' ? repoTag : null;
-  await click(DOM.resultsList, repoTag); assert.deepEqual(f.navigated.at(-1), ['viewer', 'Tag', '', true]);
+  await click(DOM.resultsList, repoTag);
+  assert.deepEqual(f.filtered.at(-1), ['repo', 'Tag']);
+  assert.equal(f.navigated.at(-1)[0], 'viewer'); assert.equal(f.navigated.at(-1)[1], 'Test');
   const folderItem = node({type: 'folder', path: 'docs'}); folderItem.closest = selector => selector === '.browser-item' ? folderItem : null;
-  await click(DOM.sidebarContent, folderItem); assert.deepEqual(f.navigated.at(-1), ['viewer', 'Tag', 'docs', true]);
+  await click(DOM.sidebarContent, folderItem); assert.deepEqual(f.navigated.at(-1), ['viewer', 'Test', 'docs', true]);
   const browser = node({readerUrl: 'pages-reader', readUrl: 'hf-reader', link: 'download'});
   browser.closest = selector => selector === '.browser-item' ? browser : null;
   await click(DOM.sidebarContent, browser);

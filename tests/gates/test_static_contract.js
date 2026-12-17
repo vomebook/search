@@ -41,18 +41,22 @@ test("Worker and corpus stay under the Pages root even while the Reader owns the
   assert.match(app, /const DATA_URL = "\/search\/data\/search_data\.json\.gz"/);
 });
 test("section filter cancel buttons clear only their selected state", () => {
-  for (const id of ["repo-filter-cancel", "ext-filter-cancel"]) {
+  for (const id of ["repo-filter-cancel", "ext-filter-cancel", "folder-filter-cancel"]) {
     assert.match(html, new RegExp(`id="${id}"[^>]*hidden>取消<`));
   }
+  assert.match(html, /id="filter-folder-section"[\s\S]*?id="filter-folder-tree"/);
+  assert.match(html, /id="repo-filter-toggle"[^>]*hidden>展开全部<\/button>/);
+  assert.match(html, /id="folder-toggle-all"/);
+  assert.doesNotMatch(html, /<details[^>]*class="filter-section"/);
   assert.match(app, /DOM\.repoFilterCancel\.hidden = STATE\.filterRepos\.length === 0/);
   assert.match(app, /DOM\.extFilterCancel\.hidden = STATE\.filterExtensions\.length === 0/);
-  assert.match(app, /DOM\.extFilterCancel\.addEventListener[\s\S]*?STATE\.filterExtensions = \[\][\s\S]*?saveStoredExtensionFilters\(\)/);
+  assert.match(app, /DOM\.folderFilterCancel\.hidden = STATE\.filterFolderSelfs\.length === 0 && STATE\.filterFolderSubtrees\.length === 0/);
+  assert.match(app, /DOM\.repoFilterCancel\.addEventListener[\s\S]*?STATE\.filterRepos = \[[\s\S]*?STATE\.folderFilterRepos = \[\]/);
+  assert.match(app, /DOM\.folderFilterCancel\.addEventListener[\s\S]*?clearFolderFilters\b/);
+  assert.match(app, /DOM\.extFilterCancel\.addEventListener[\s\S]*?STATE\.filterExtensions = \[[\s\S]*?saveStoredExtensionFilters\(\)/);
+  assert.match(app, /sidebarFolderTree = VoiceOfMLSidebarFolderTree\.create/);
+  assert.match(app, /loadTree: node => loadFilterRepoTree\(node\)/);
   assert.match(css, /\.filter-title-leading \{[\s\S]*?display: flex/);
-  assert.doesNotMatch(html, /id="filter-folder-section"|id="filter-folder-tree"|id="folder-filter-cancel"/);
-  assert.doesNotMatch(app, /DOM\.folderFilterCancel|DOM\.filterFolderTree|sidebarFolderTree/);
-  const sections = [...html.matchAll(/<details class="filter-section"/g)];
-  assert.ok(sections.length >= 6);
-  assert.strictEqual(/<details[^>]*\bopen\b/.test(html), false, "sidebar filter sections must start collapsed");
 });
 test("main thread has warm-connection keepalive", () => {
   assert.match(app, /function warmConnection/);

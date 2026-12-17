@@ -41,7 +41,7 @@ function fixture(route = '', overrides = {}) {
   });
   for (const file of modules) vm.runInContext(fs.readFileSync('static/'+file,'utf8'),c);
   for (const name of ['normalizeSearchSort','buildSearchURLParams','readRouteState','getRouteNavigation','syncStateToURL','syncURLToState',
-    'navigateFileViewer','applyRouteScope','applyRouteToggles','applyRouteSearchParams','applyRouteSidebarVisibility',
+    'applyBrowserState','navigateFileViewer','applyRouteScope','applyRouteToggles','applyRouteSearchParams','applyRouteSidebarVisibility',
     'syncAppliedRouteInput','reconcileAppliedRouteSearch']) {
     const match=sourceFn(name);
     if(match) vm.runInContext(match,c);
@@ -97,23 +97,27 @@ test('global URL serialization preserves repositories outside the default owner'
   assert.deepEqual(plain(f.state.filterRepos),['Org/B']);
 });
 
-test('viewer navigation stays local and never enters a single-repository route',()=>{
+test('viewer navigation persists its location in the global URL without entering a repository route',()=>{
+
   const f=fixture();
-  const before=f.location.href;
   f.c.navigateFileViewer('A%2FB','docs/sub');
   assert.equal(f.state.browserRepo,'A%2FB');
   assert.equal(f.state.browserRepoFull,'VoiceOfML/A%2FB');
   assert.equal(f.state.browserPath,'docs/sub');
   assert.equal(f.state.mode,'global');
-  assert.equal(f.location.href,before);
-  assert.equal(f.events.some(e=>e[0]==='replace'||e[0]==='push'),false);
+  assert.equal(f.location.hash.startsWith('#/?'),true);
+  const params=new URLSearchParams(f.location.hash.split('?')[1]);
+  assert.equal(params.get('view'),'A%2FB');
+  assert.equal(params.get('view_path'),'docs/sub');
+  assert.equal(f.events.some(e=>e[0]==='replace'),true);
   f.c.navigateFileViewer(null,'ignored');
   assert.equal(f.state.browserRepo,null);
   assert.equal(f.state.browserPath,'');
-  assert.equal(f.location.href,before);
+  assert.equal(new URLSearchParams(f.location.hash.split('?')[1]).has('view'),false);
   f.state.leftSidebarOpen=false;f.c.navigateFileViewer('Test','',true);
   assert.equal(f.state.leftSidebarOpen,true);
   assert.equal(f.state.mode,'global');
+  assert.equal(new URLSearchParams(f.location.hash.split('?')[1]).get('view'),'Test');
   assert.equal(f.location.hash.startsWith('#/Test'),false);
 });
 
@@ -125,7 +129,7 @@ test('parse and projection fall back to the global site for legacy paths and fol
   f.c.router.apply();
   assert.equal(f.state.mode,'global');assert.equal(f.state.repo,null);
   assert.equal(f.state.query,'first');
-  assert.deepEqual(plain(f.state.filterRepos),['VoiceOfML/A','Org/B','VoiceOfML/']);
+  assert.deepEqual(plain(f.state.filterRepos),['VoiceOfML/Test','VoiceOfML/A','Org/B','VoiceOfML/']);
   assert.deepEqual(plain(f.state.filterExtensions),[]);
   assert.equal(f.state.sort,'size');
   assert.deepEqual(plain(f.state.filterFolderSelfs),[]);
@@ -157,7 +161,7 @@ test('viewer state survives route application and changed search views cancel ac
   const f=fixture('?q=hello&ext=txt');
   f.c.router.apply();
   f.state.browserRepo='A';f.state.browserRepoFull='VoiceOfML/A';f.state.browserPath='docs';f.events.length=0;
-  f.location.hash=f.location.hash.replace('ext=txt','ext=txt&path=legacy');
+  f.location.hash=f.location.hash.replace('ext=txt','ext=txt&path=legacy&view=A&view_path=docs');
   f.c.router.apply();
   assert.equal(f.state.browserRepo,'A');assert.equal(f.state.browserPath,'docs');
   for(const forbidden of ['intent','controls','reader','cancel']) assert.equal(f.events.some(e=>e[0]===forbidden),false,forbidden);

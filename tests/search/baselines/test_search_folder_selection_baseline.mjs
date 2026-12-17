@@ -81,6 +81,10 @@ test('lookup projects full and partial states for every node kind', () => {
   assert.deepEqual(state([], [], [bare]), {'<root>': {full: false, partial: false}});
   assert.deepEqual(state(['x'], [], [folder('x', [], {hasDirectFiles: false})]), {x: {full: true, partial: false}});
   assert.deepEqual(state([], ['x'], [folder('x', [], {hasDirectFiles: false})]), {x: {full: false, partial: true}});
+  const lazy = {path: '@repo', isRoot: false, lazy: true, hasDirectFiles: true, children: []};
+  assert.deepEqual(state([], [], [lazy]), {'@repo': {full: false, partial: false}});
+  assert.deepEqual(state(['@repo'], [], [lazy]), {'@repo': {full: true, partial: false}});
+  assert.deepEqual(state(['@repo/docs'], [], [lazy]), {'@repo': {full: false, partial: true}});
 });
 
 test('lookup visits each node once in original post-order without recursion', () => {
