@@ -87,6 +87,8 @@ export function createReaderChapterFormat(readerContext) {
   // the scroll range. For a book that fits, this also distinguishes End from Home.
   /** @type {{generation: number, limit: number} | null} */
   let progressEnd = null;
+  /** @type {HTMLElement | null} */
+  let activeChapterFrame = null;
   const releaseProgressEnd = () => { progressEnd = null; };
   const isProgressEnd = () => progressEnd !== null && readerContext.isReaderGenerationCurrent("navigation", progressEnd.generation);
 
@@ -132,6 +134,7 @@ export function createReaderChapterFormat(readerContext) {
     const frame = document.createElement("div");
     frame.className = "epub-frame";
     frame.style.overflowAnchor = "none";
+    activeChapterFrame = frame;
     const layoutStyle = document.createElement("style");
     layoutStyle.textContent = EBOOK_LAYOUT_STYLE;
     frame.appendChild(layoutStyle);
@@ -222,10 +225,11 @@ export function createReaderChapterFormat(readerContext) {
     // Reader-owned rows are sorted direct children; don't search through chapter prose.
     /** @param {number} index @param {boolean} [skipArticleAtIndex] */
     const chapterRowAtOrAfter = (index, skipArticleAtIndex = false) => {
-      for (const row of /** @type {HTMLCollectionOf<HTMLElement>} */ (frame.children)) {
-        const rowIndex = Number(row.dataset.chapter);
+      for (let row = frame.firstElementChild; row; row = row.nextElementSibling) {
+        if (row === layoutStyle) continue;
+        const rowIndex = Number(/** @type {HTMLElement} */ (row).dataset.chapter);
         if (rowIndex > index || (rowIndex === index &&
-            (!skipArticleAtIndex || row.classList.contains("reader-chapter-sentinel")))) return row;
+            (!skipArticleAtIndex || row.classList.contains("reader-chapter-sentinel")))) return /** @type {HTMLElement} */ (row);
       }
       return null;
     };
@@ -247,14 +251,21 @@ export function createReaderChapterFormat(readerContext) {
           marker.replaceWith(article);
         } else frame.insertBefore(article, row);
       };
+      const index = Number(article.dataset.chapter);
       const preservePosition = chapterWindowReady || !readerContext.isReaderGenerationCurrent("navigation", openingGeneration);
-      preserveChapterInsert(insert, Number(article.dataset.chapter), preservePosition);
+      const landingTarget = chapterNavigating > 0 && index === navigationTargetChapter;
+      // The landing destination aligns right after this insert; capturing and
+      // restoring the old anchor first would only measure the whole book twice.
+      if (landingTarget) insert();
+      else preserveChapterInsert(insert, index, preservePosition);
       /** @type {IntersectionObserver} */ (readerContext.chapterManifestObserver).observe(article);
-      if (preservePosition) readerContext.chapterScrollAnchors.observe(article);
+      // Register the landing article for resize anchoring once it has landed;
+      // observing it here would capture the old viewport before the jump.
+      if (preservePosition && !landingTarget) readerContext.chapterScrollAnchors.observe(article);
       return article;
     };
-    /** @param {import("../../../typings/reader-chapter-format-strict").Chapter} chapter @param {boolean} [previous] */
-    const ensureSentinel = (chapter, previous = false) => {
+    /** @param {import("../../../typings/reader-chapter-format-strict").Chapter} chapter @param {boolean} [previous] @param {boolean} [skipPreserve] */
+    const ensureSentinel = (chapter, previous = false, skipPreserve = false) => {
       if (readerContext.readerAbortController.signal.aborted || loaded.has(chapter.index)) return null;
       // Virtualization creates the sentinel before it removes the old article.
       const row = chapterRowAtOrAfter(chapter.index, true);
@@ -274,7 +285,8 @@ export function createReaderChapterFormat(readerContext) {
       });
       const insert = () => frame.insertBefore(marker, row);
       const preservePosition = chapterWindowReady || !readerContext.isReaderGenerationCurrent("navigation", openingGeneration);
-      preserveChapterInsert(insert, chapter.index, preservePosition);
+      if (skipPreserve) insert();
+      else preserveChapterInsert(insert, chapter.index, preservePosition);
       /** @type {IntersectionObserver} */ (previous ? chapterPreviousObserver : readerContext.chapterManifestObserver).observe(marker);
       return marker;
     };
@@ -381,11 +393,13 @@ export function createReaderChapterFormat(readerContext) {
     // membership. Keep the scan for replacements and don't retain old arrays.
     /** @type {WeakMap<unknown[], Map<number, ChapterTocEntry[]>>} */
     const chapterTocIndex = new WeakMap();
+    /** @type {ChapterTocEntry[]} */
+    const noChapterToc = [];
     /** @param {number} index */
     const chapterTocEntries = index => {
       const entries = readerContext.navigationState.tocEntries;
       const byChapter = chapterTocIndex.get(entries);
-      return byChapter ? byChapter.get(index) || [] : entries.filter(
+      return byChapter ? byChapter.get(index) || noChapterToc : entries.filter(
         /** @returns {entry is ChapterTocEntry} */
         entry => isChapterTocEntry(entry) && entry.chapterIndex === index);
     };
@@ -463,10 +477,11 @@ export function createReaderChapterFormat(readerContext) {
       if ("source_path" in chapter && /(?:^|\/)chm-fallback\.html$/.test(String(chapter.source_path)))
         repairMergedChmToc(article, toc);
       bindChapterTocTargets(article, toc);
+      const landingTarget = chapterNavigating > 0 && chapter.index === navigationTargetChapter;
       const next = chapterAt(chapter.index + 1);
-      if (next) ensureSentinel(next);
+      if (next) ensureSentinel(next, false, landingTarget);
       const previous = chapterAt(chapter.index - 1);
-      if (previous) ensureSentinel(previous, true);
+      if (previous) ensureSentinel(previous, true, landingTarget);
       scheduleChapterWindow();
     }
     const chapterScheduler = VoiceOfMLReaderChapters.createChapterScheduler({
@@ -566,6 +581,7 @@ export function createReaderChapterFormat(readerContext) {
         // this viewport's top edge, and scrollIntoView can also move ancestor scrollers.
         readerContext.alignReaderDestination(anchor);
         readerContext.chapterScrollAnchors.remember();
+        readerContext.chapterScrollAnchors.observe(/** @type {Element} */ (node));
         // Chapter images and lazy placeholders keep changing height after the jump; hold
         // the anchor on the landing line until the layout settles.
         readerContext.holdReaderDestination(anchor);
@@ -645,14 +661,23 @@ export function createReaderChapterFormat(readerContext) {
         readerContext.reportNavigationError(error, generation);
       }
     });
+    /** @type {DOMRect | null} */
+    let trimViewportRect = null;
     const chapterVirtualizer = VoiceOfMLReaderVirtual.createSectionVirtualizer({
       limit: 12,
-      getLoaded: () => [.../** @type {NodeListOf<HTMLElement & {_chapterSearchHead?: Node | null}>} */ (frame.querySelectorAll(":scope > .reader-epub-chapter"))],
+      getLoaded: () => {
+        const loadedChapters = [];
+        for (let row = frame.firstElementChild; row; row = row.nextElementSibling)
+          if (row.classList.contains("reader-epub-chapter"))
+            loadedChapters.push(/** @type {HTMLElement & {_chapterSearchHead?: Node | null}} */ (row));
+        return loadedChapters;
+      },
       getIndex: article => Number(article.dataset.chapter),
       getHeight: article => article.getBoundingClientRect().height,
-      canVirtualize: article => {
-        if (Number(article.dataset.chapter) === navigationTargetChapter) return false;
-        const rect = article.getBoundingClientRect(), view = readerContext.viewport.getBoundingClientRect();
+      canVirtualize: (article, index) => {
+        if (index === navigationTargetChapter) return false;
+        const rect = article.getBoundingClientRect(),
+          view = trimViewportRect ??= readerContext.viewport.getBoundingClientRect();
         const selection = window.getSelection();
         return (rect.bottom < view.top - 800 || rect.top > view.bottom + 800) &&
           !article.contains(document.activeElement) &&
@@ -683,17 +708,22 @@ export function createReaderChapterFormat(readerContext) {
       preserve: change => readerContext.chapterScrollAnchors.preserve(change)
     });
     function trimChapterWindow() {
-      if (chapterWindowReady && !chapterNavigating && !progressEnd) chapterVirtualizer.trim(navigationTargetChapter || chapterFocusIndex);
+      if (!chapterWindowReady || chapterNavigating || progressEnd) return;
+      trimViewportRect = null;
+      try { chapterVirtualizer.trim(navigationTargetChapter || chapterFocusIndex); }
+      finally { trimViewportRect = null; }
     }
     function chapterPrefetchIndices() {
       if (document.hidden) return [];
       // A fixed opening prefix keeps extra front matter within the DOM retention target.
       const forwardCount = Math.max(chapterPrefetchCount, chapterPrefetchMaxCount + 1 - chapterFocusIndex);
-      const nearby = manifest.chapters.slice(Math.max(0, chapterFocusIndex - 2),
-        chapterFocusIndex + forwardCount);
+      const chapters = manifest.chapters;
+      const start = Math.max(0, chapterFocusIndex - 2);
+      const end = Math.min(chapters.length, chapterFocusIndex + forwardCount);
       const indices = [];
       let bytes = 0;
-      for (const chapter of nearby) {
+      for (let position = start; position < end; position++) {
+        const chapter = /** @type {import("../../../typings/reader-chapter-format-strict").Chapter} */ (chapters[position]);
         bytes += chapterPrefetchSize(chapter);
         if (chapter.index > chapterFocusIndex + chapterPrefetchCount && bytes > chapterPrefetchBytes) break;
         if (!loaded.has(chapter.index)) indices.push(chapter.index);
@@ -705,10 +735,12 @@ export function createReaderChapterFormat(readerContext) {
       const marker = top + 80;
       /** @type {{row: HTMLElement, top: number} | undefined} */
       let next;
-      for (const row of /** @type {NodeListOf<HTMLElement>} */ (frame.querySelectorAll(":scope > [data-chapter]"))) {
-        const rect = row.getBoundingClientRect();
-        if (rect.top <= marker && rect.bottom > marker) return { row, top: rect.top };
-        if (!next && rect.top > top) next = { row, top: rect.top };
+      for (let row = frame.firstElementChild; row; row = row.nextElementSibling) {
+        if (row === layoutStyle || /** @type {HTMLElement} */ (row).dataset.chapter === undefined) continue;
+        const element = /** @type {HTMLElement} */ (row);
+        const rect = element.getBoundingClientRect();
+        if (rect.top <= marker && rect.bottom > marker) return { row: element, top: rect.top };
+        if (!next && rect.top > top) next = { row: element, top: rect.top };
       }
       return next;
     }
@@ -800,6 +832,7 @@ export function createReaderChapterFormat(readerContext) {
       for (const bytes of retainedBytes.values()) chapterBudget.release(bytes);
       retainedBytes.clear();
       loaded.clear();
+      if (activeChapterFrame === frame) activeChapterFrame = null;
     };
     readerContext.trackReaderResource(readerContext.chapterManifestCleanup);
     const chapterManifestLoader = async (/** @type {number} */ index) => {
@@ -876,12 +909,13 @@ export function createReaderChapterFormat(readerContext) {
     const marker = readerContext.viewport.getBoundingClientRect().top + markerInset;
     // A trimmed row retains the measured height of its original chapter.
     // Count it for snapshots as well as the slider, but not unloaded sentinels.
-    const chapters = /** @type {NodeListOf<HTMLElement>} */ (readerContext.content.querySelectorAll(
-      ".epub-frame > :is(.reader-epub-chapter, .reader-chapter-placeholder)"));
+    const frame = activeChapterFrame || readerContext.content.querySelector(".epub-frame");
     let chapter = null, rect = null;
-    for (const node of chapters) {
-      chapter = node;
-      rect = node.getBoundingClientRect();
+    for (let node = frame?.firstElementChild; node; node = node.nextElementSibling) {
+      if (!node.classList.contains("reader-epub-chapter") &&
+          !node.classList.contains("reader-chapter-placeholder")) continue;
+      chapter = /** @type {HTMLElement} */ (node);
+      rect = chapter.getBoundingClientRect();
       if (rect.bottom > marker) break;
     }
     return chapter && rect ? {

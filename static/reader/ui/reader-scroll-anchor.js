@@ -25,6 +25,7 @@
     let generation = 0;
     let scrolling = false;
     let scrollTimer = 0;
+    let finishedAt = 0;
     /** @type {Set<() => void>} */
     const idleTasks = new Set();
 
@@ -114,6 +115,7 @@
     function finishScroll() {
       scrollTimer = 0;
       scrolling = false;
+      finishedAt = Date.now();
       const tasks = [...idleTasks];
       idleTasks.clear();
       for (const task of tasks) task();
@@ -132,6 +134,12 @@
     }
     function handleScroll() {
       if (scrolling) scheduleScrollEnd();
+      // A long main-thread task can fire the idle timer between two frames of
+      // one continuous scroll. Keep the gesture's ownership until it really stops.
+      else if (finishedAt && Date.now() - finishedAt < scrollIdleDelay * 2) {
+        scrolling = true;
+        scheduleScrollEnd();
+      }
     }
 
     /** @param {() => void} task */

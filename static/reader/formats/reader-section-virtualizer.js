@@ -28,14 +28,16 @@
       const loaded = getLoaded();
       const count = Math.max(0, loaded.length - maximum);
       if (!count) return { removed: 0, retained: loaded.length };
-      const targets = loaded
-        .filter((node) => getIndex(node) !== centerIndex && canVirtualize(node, getIndex(node)))
-        .sort(
-          (left, right) =>
-            Math.abs(getIndex(right) - centerIndex) - Math.abs(getIndex(left) - centerIndex) ||
-            getIndex(left) - getIndex(right)
-        )
-        .slice(0, count);
+      const candidates = [];
+      for (const node of loaded) {
+        const index = getIndex(node);
+        if (index === centerIndex || !canVirtualize(node, index)) continue;
+        candidates.push({ node, index, distance: Math.abs(index - centerIndex) });
+      }
+      const targets = candidates
+        .sort((left, right) => right.distance - left.distance || left.index - right.index)
+        .slice(0, count)
+        .map(({ node }) => node);
       let removed = 0;
       preserve(() => {
         for (const node of targets) {
