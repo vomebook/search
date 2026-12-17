@@ -15,7 +15,7 @@ importScripts("./worker/domain/intersection.js");
 /** @typedef {Map<number, string[]>} VocabularyByLength */
 /** @typedef {{keys: string[], next: number, byLength: VocabularyByLength}} VocabularyBuild */
 /** @typedef {{keys: string[], next: number}} PostingCompaction */
-/** @typedef {{next: number, all: PostingIndex, files: PostingIndex, folderTokens: Map<string, {parts: ReturnType<typeof tokenizeParts>, units: number}>, folderUnits: number, allVocab?: VocabularyBuild, filesVocab?: VocabularyBuild, allCompaction?: PostingCompaction, filesCompaction?: PostingCompaction}} FulltextBuild */
+/** @typedef {{next: number, all: PostingIndex, files: PostingIndex, folderTokens: Map<string, {parts: ReturnType<typeof tokenizeParts>, units: number}>, folderUnits: number, folderArray?: unknown[], folderParts?: ReturnType<typeof tokenizeParts>, allVocab?: VocabularyBuild, filesVocab?: VocabularyBuild, allCompaction?: PostingCompaction, filesCompaction?: PostingCompaction}} FulltextBuild */
 /** @typedef {{name: string, path: string, children: DirectoryNode[], count: number, isRoot?: boolean, hasDirectFiles: boolean, hasChildren?: boolean, showSelfToggle?: boolean}} DirectoryNode */
 /** @typedef {{tree: DirectoryNode[], nodes: Record<string, DirectoryNode>, files: Record<string, number[]>, canonicalPaths: boolean}} DirectoryIndex */
 
@@ -307,9 +307,9 @@ function compileOrderedStarMatcher(core) {
 function compileStarMatcher(pattern, core) {
   // Boundary stars may match zero characters in substring matching. Escaping
   // every remaining literal keeps regex work bounded and preserves /i rules.
-  const interiorStar = core.includes("*");
-  if (core && !interiorStar) return new RegExp(escapeWildcardLiteral(core), "i");
-  if (interiorStar && !/[\n\r\u2028\u2029]/.test(core)) return compileOrderedStarMatcher(core);
+  if (!core) return compileGlobMatcher(pattern, false);
+  if (!core.includes("*")) return new RegExp(escapeWildcardLiteral(core), "i");
+  if (!/[\n\r\u2028\u2029]/.test(core)) return compileOrderedStarMatcher(core);
   return compileGlobMatcher(pattern, false);
 }
 
@@ -536,9 +536,14 @@ function compareRecordName(a, b) {
   return compareCodepoints(String(/** @type {SearchRecord} */ (records[a]).File || "").toLowerCase(), String(/** @type {SearchRecord} */ (records[b]).File || "").toLowerCase());
 }
 
+/** @param {number} index */
+function numericRecordSize(index) {
+  return Number(/** @type {SearchRecord} */ (records[index]).Size) || 0;
+}
+
 /** @param {number} a @param {number} b */
 function compareRecordSize(a, b) {
-  return (Number(/** @type {SearchRecord} */ (records[b]).Size) || 0) - (Number(/** @type {SearchRecord} */ (records[a]).Size) || 0) || compareRecordName(a, b);
+  return numericRecordSize(b) - numericRecordSize(a) || compareRecordName(a, b);
 }
 
 /** @param {Record<string, number[]>} byRepo @param {number[]} order */
@@ -739,6 +744,27 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   return Object.assign({ state: "corpus-ready", generation }, metadata);
 }
 
+/** @param {PostingIndex} index @param {string[]} tokens @param {number} i */
+function appendPostingTokens(index, tokens, i) {
+  for (const token of tokens) {
+    const posting = index[token];
+    if (!posting) index[token] = [i];
+    else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
+  }
+}
+
+/** @param {PostingIndex} all @param {PostingIndex} files @param {string[]} tokens @param {number} i */
+function appendFilePostingTokens(all, files, tokens, i) {
+  for (const token of tokens) {
+    const allPosting = all[token];
+    if (!allPosting) all[token] = [i];
+    else if (allPosting[allPosting.length - 1] !== i) /** @type {number[]} */ (allPosting).push(i);
+    const filePosting = files[token];
+    if (!filePosting) files[token] = [i];
+    else if (filePosting[filePosting.length - 1] !== i) /** @type {number[]} */ (filePosting).push(i);
+  }
+}
+
 /** @param {FulltextBuild} build @param {number} limit @param {number} deadline */
 function appendFulltextRecords(build, limit, deadline) {
   const end = Math.min(records.length, build.next + limit), timed = deadline !== Infinity;
@@ -747,19 +773,17 @@ function appendFulltextRecords(build, limit, deadline) {
     const i = build.next++;
     const record = /** @type {SearchRecord} */ (allRecords[i]);
     const folders = Array.isArray(record.Folder) ? record.Folder : [];
+    if (folders !== build.folderArray) {
+      build.folderArray = folders;
+      build.folderParts = folderTokenParts(build, folders.join(" "));
+    }
     const fileParts = tokenizeParts(record.File);
-    const folderParts = folderTokenParts(build, folders.join(" "));
+    const folderParts = /** @type {ReturnType<typeof tokenizeParts>} */ (build.folderParts);
     // Preserve the original all-field alpha-before-Chinese insertion order.
-    for (const token of fileParts.alpha.concat(folderParts.alpha, fileParts.chinese, folderParts.chinese)) {
-      const posting = all[token];
-      if (!posting) all[token] = [i];
-      else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
-    }
-    for (const token of fileParts.alpha.concat(fileParts.chinese)) {
-      const posting = files[token];
-      if (!posting) files[token] = [i];
-      else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
-    }
+    appendFilePostingTokens(all, files, fileParts.alpha, i);
+    appendPostingTokens(all, folderParts.alpha, i);
+    appendFilePostingTokens(all, files, fileParts.chinese, i);
+    appendPostingTokens(all, folderParts.chinese, i);
     if (timed && Date.now() >= deadline) break;
   }
 }
@@ -951,7 +975,8 @@ function matchesFolderFilters(recordFolders, folderPath, params, filters) {
 /** @param {Partial<SearchRecord>} record @param {SearchParams} params */
 function matchesSizeBounds(record, params) {
   if (typeof record.Size === "number" && record.Size >= 0) {
-    if (params.minSize !== null && record.Size < /** @type {number} */ (params.minSize)) return false;
+    // Non-negative sizes cannot be below null's zero bound, preserving the absent minSize case.
+    if (record.Size < /** @type {number} */ (params.minSize)) return false;
     if (params.maxSize !== null && record.Size > /** @type {number} */ (params.maxSize)) return false;
   }
   return true;
