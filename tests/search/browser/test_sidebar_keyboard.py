@@ -28,7 +28,7 @@ class SidebarKeyboardTests(unittest.TestCase):
         self.page.wait_for_function('getSidebarFilters().status().done === getSidebarFilters().status().token && catalog.extensionApiPending.size === 0')
 
     def open_filters(self):
-        self.page.evaluate("document.querySelectorAll('#right-sidebar details').forEach(node => node.open = true)")
+        self.assertEqual(self.page.locator('#right-sidebar details').count(), 0)
 
     def test_deep_sidebar_toggles_skip_full_result_snapshots(self):
         result = self.page.evaluate('''async () => {
@@ -82,7 +82,7 @@ class SidebarKeyboardTests(unittest.TestCase):
           saveSearchViewSnapshot=()=>{captures++};
           DOM.searchInput.click();DOM.themeBtn.click();
           DOM.historyToggle.dispatchEvent(new Event('change',{bubbles:true}));
-          document.querySelector('#filter-size-section > summary').click();
+          document.querySelector('#filter-size-section .filter-section-title').click();
           const neutral=captures;
           DOM.sortSelect.dispatchEvent(new Event('change',{bubbles:true}));
           saveSearchViewSnapshot=original;
@@ -306,80 +306,76 @@ class SidebarKeyboardTests(unittest.TestCase):
         common = dict(ext='txt,pdf',sort='name',search_folders='false',exact='0',
                       local='0',history='0',mirror='0',sidebar='0',filters='1',wide='1')
         expected=dict(common,q='phone',repo='Test',min_size='1024',max_size='2097152')
-        after=dict(expected); after.pop('sidebar')
-        self.assertEqual(result, dict(synced=expected, navigated=after, folder=after,
-            viewer={'repo':'Test','path':'docs/中文'}, folderFilters=[[], []]))
+        after=dict(expected); after.pop('sidebar'); after['view']='Test'
+        self.assertEqual(result['synced'], expected)
+        self.assertEqual(result['navigated'], after)
+        self.assertEqual(result['folder'], after)
+        self.assertEqual(result['viewer'], {'repo':'Test','path':''})
+        self.assertEqual(result['folderFilters'], [[], ['@Test/docs/中文']])
 
-    def test_result_breadcrumb_opens_viewer_path_without_entering_repo_mode(self):
-        self.page.evaluate('''async () => {
+    def test_result_folder_links_update_file_filters_without_moving_viewer(self):
+        result = self.page.evaluate('''async () => {
           cancelSearchPrefetch();searchAbortController?.abort();cancelPositionRestore();
-          history.replaceState(null,'','#/');
+          history.replaceState(null,'','#/?view=Pinned&view_path=keep');
           const data={v:2,rp:['VoiceOfML/Test'],fd:[[],['docs'],['docs','子'],['docs2']],rc:[
             [0,'root','txt',0,1,0],[0,'direct','txt',1,1,0],
             [0,'deep','txt',2,1,0],[0,'sibling','txt',3,1,0]]};
           await corpusWorkerRequest('replace-corpus',{data});STATE.dataLoaded=true;
-          getFolderContents=async (_repo,path)=>({folders:[],files:[{name:(path||'ROOT')+'.txt',ext:'txt',size:1}]});
-          loadSidebarInitial=async()=>null;
           apiAvailable=false;STATE.useLocalMode=true;STATE.query='';STATE.filterExtensions=[];
           STATE.filterMinSize=null;STATE.filterMaxSize=null;STATE.filterRepos=[];
-          STATE.mode='global';STATE.repo=null;STATE.repoFull=null;STATE.browserPath='';
-          STATE.browserRepo=null;STATE.browserRepoFull=null;
+          STATE.folderFilterRepos=[];STATE.mode='global';STATE.repo=null;STATE.repoFull=null;
+          STATE.browserPath='keep';STATE.browserRepo='Pinned';STATE.browserRepoFull='VoiceOfML/Pinned';
           STATE.filterFolderSelfs=[];STATE.filterFolderSubtrees=[];
-          window.__beforeResultFiles=STATE.results.map(r=>r.File);
-          window.__breadcrumbClick=(folder)=>{
+          const click=(folder)=>{
             const row=document.createElement('div');row.innerHTML=getResultRows().buildHTML({Repo:'VoiceOfML/Test',
               File:'deep',Extension:'txt',Folder:['docs','子'],Size:1},0);
             DOM.resultsList.append(row);
-            Array.from(row.querySelectorAll('.path-folder')).find(link=>link.dataset.folder===folder).click();};
+            Array.from(row.querySelectorAll('.path-folder')).find(link=>link.dataset.folder===folder).click();
+            return {subs:STATE.filterFolderSubtrees.slice(),repos:STATE.filterRepos.slice(),
+              viewer:[STATE.browserRepo,STATE.browserPath],hash:location.hash};
+          };
+          return {docs:click('docs'),deep:click('docs/子'),root:click('')};
         }''')
-        self.page.evaluate("__breadcrumbClick('docs')")
-        self.page.wait_for_function("""() => STATE.browserRepo==='Test' && STATE.browserPath==='docs' &&
-          document.querySelector('.sidebar-breadcrumb .current')?.dataset.path==='docs'""", timeout=30000)
-        self.assertEqual(self.page.evaluate('STATE.results.map(r=>r.File)'), self.page.evaluate('window.__beforeResultFiles'))
-        self.assertEqual(self.page.evaluate('STATE.filterFolderSubtrees'), [])
-        self.assertEqual(self.page.evaluate('location.hash'), '#/')
-        self.page.evaluate("__breadcrumbClick('docs/子')")
-        self.page.wait_for_function("STATE.browserPath==='docs/子'")
-        self.assertEqual(self.page.locator('.sidebar-breadcrumb .current').get_attribute('data-path'), 'docs/子')
-        self.page.evaluate("__breadcrumbClick('')")
-        self.page.wait_for_function("STATE.browserRepo==='Test' && STATE.browserPath===''")
-        self.assertIn('Test', self.page.locator('.sidebar-breadcrumb').inner_text())
+        self.assertEqual(result['docs'], {'subs': ['@Test/docs'], 'repos': ['VoiceOfML/Test'],
+                                         'viewer': ['Pinned', 'keep'], 'hash': '#/?view=Pinned&view_path=keep'})
+        self.assertEqual(result['deep'], {'subs': ['@Test/docs/子'], 'repos': ['VoiceOfML/Test'],
+                                         'viewer': ['Pinned', 'keep'], 'hash': '#/?view=Pinned&view_path=keep'})
+        self.assertEqual(result['root'], {'subs': ['@Test'], 'repos': ['VoiceOfML/Test'],
+                                         'viewer': ['Pinned', 'keep'], 'hash': '#/?view=Pinned&view_path=keep'})
+        self.assertEqual(self.page.evaluate('rawFolderSubtreePaths(STATE.filterFolderSubtrees)'), [])
 
-    def test_rapid_result_breadcrumbs_do_not_replace_latest_sidebar(self):
-        result = self.page.evaluate('''async () => {
+    def test_rapid_result_breadcrumbs_update_only_filter_state(self):
+        result = self.page.evaluate('''() => {
           cancelSearchPrefetch();searchAbortController?.abort();cancelPositionRestore();
-          const pending={};STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';
+          STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';STATE.browserPath='keep';
           STATE.useLocalMode=true;STATE.dataLoaded=true;STATE.filterFolderSelfs=[];STATE.filterFolderSubtrees=[];
-          history.replaceState(null,'','#/Test');
-          getFolderContents=(_repo,path)=>new Promise(resolve=>{pending[path]=resolve});
-          renderFilters=()=>Promise.resolve();searchWithInitialFallback=()=>{};
+          STATE.filterRepos=[];STATE.folderFilterRepos=[];
+          history.replaceState(null,'','#/?view=Test&view_path=keep');
           const click=folder=>{const link=document.createElement('span');link.className='path-folder';
             link.dataset.repo='Test';link.dataset.folder=folder;DOM.resultsList.append(link);link.click();};
-          click('old');await new Promise(resolve=>setTimeout(resolve,0));
-          click('new');await new Promise(resolve=>setTimeout(resolve,0));
-          pending.new({folders:[],files:[{name:'NEW.txt',ext:'txt',size:1}]});
-          await new Promise(resolve=>setTimeout(resolve,0));
-          pending.old({folders:[],files:[{name:'OLD.txt',ext:'txt',size:1}]});
-          await new Promise(resolve=>setTimeout(resolve,0));
-          return {path:STATE.browserPath,selection:STATE.filterFolderSubtrees.slice(),
-            visible:DOM.sidebarContent.textContent.includes('NEW.txt'),stale:DOM.sidebarContent.textContent.includes('OLD.txt')};
+          click('old');click('new');
+          return {viewer:[STATE.browserRepo,STATE.browserPath],subs:STATE.filterFolderSubtrees.slice(),
+            repos:STATE.filterRepos.slice(),hash:location.hash};
         }''')
-        self.assertEqual(result, dict(path='new',selection=[],visible=True,stale=False))
+        self.assertEqual(result, {'viewer': ['Test', 'keep'], 'subs': ['@Test/new'],
+                                  'repos': ['VoiceOfML/Test'],
+                                  'hash': '#/?view=Test&view_path=keep'})
 
-    def test_result_breadcrumb_keyboard_opens_matching_path(self):
+    def test_result_breadcrumb_keyboard_updates_file_filters_without_moving_viewer(self):
         self.page.evaluate('''() => {
-          STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';STATE.useLocalMode=true;
-          getFolderContents=async()=>({folders:[],files:[]});renderFilters=()=>Promise.resolve();
-          searchWithInitialFallback=()=>{};history.replaceState(null,'','#/');
+          STATE.mode='global';STATE.browserRepo='Pinned';STATE.browserRepoFull='VoiceOfML/Pinned';
+          STATE.browserPath='keep';STATE.useLocalMode=true;STATE.filterRepos=[];STATE.folderFilterRepos=[];
+          STATE.filterFolderSelfs=[];STATE.filterFolderSubtrees=[];
+          history.replaceState(null,'','#/?view=Pinned&view_path=keep');
           DOM.resultsList.innerHTML='<span role="button" tabindex="0" class="path-folder" data-repo="Test" data-folder="docs/子">子</span>';
         }''')
         link=self.page.locator('.path-folder[role="button"]')
         link.focus()
         self.page.keyboard.press('Enter')
-        self.page.wait_for_function("STATE.browserPath==='docs/子'")
-        self.assertEqual(self.page.locator('.sidebar-breadcrumb .current').get_attribute('data-path'), 'docs/子')
-        self.assertEqual(self.page.evaluate('STATE.filterFolderSubtrees'), [])
-        self.assertEqual(self.page.evaluate('location.hash'), '#/')
+        self.page.wait_for_function("STATE.filterFolderSubtrees.includes('@Test/docs/子')")
+        self.assertEqual(self.page.evaluate('STATE.filterRepos'), ['VoiceOfML/Test'])
+        self.assertEqual(self.page.evaluate('[STATE.browserRepo,STATE.browserPath]'), ['Pinned', 'keep'])
+        self.assertEqual(self.page.evaluate('location.hash'), '#/?view=Pinned&view_path=keep')
 
     def test_metadata_deadline_covers_body_and_allows_retry_without_breaker_failure(self):
         self.page.clock.install()

@@ -7,7 +7,7 @@ import json
 import os
 import unittest
 from unittest import mock
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from tests.search.browser import test_paging_recovery as paging
 
@@ -349,7 +349,10 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
         }''')
         self.assertEqual(self.page.evaluate('STATE.results[0].File'), 'path initial')
         self.assertEqual(self.page.evaluate('STATE.browserPath'), 'docs')
-        self.assertNotIn('path=', self.page.url)
+        params = parse_qs(urlsplit(self.page.url).fragment.split('?', 1)[-1])
+        self.assertNotIn('path', params)
+        self.assertEqual(params.get('view'), ['Test'])
+        self.assertEqual(params.get('view_path'), ['docs'])
 
     def create_search_history(self):
         self.page.evaluate("history.replaceState(null, '', searchUrl('paging-A')); ROUTER.apply()")
@@ -495,8 +498,12 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
         self.assertGreater(self.page.evaluate('repoTop'), 800)
         self.assertEqual(self.page.evaluate('STATE.results.map(record => record.File)'), self.page.evaluate('window.repoResults'))
         self.assertLessEqual(abs(self.page.evaluate('getResultScrollTop() - repoTop')), 1)
-        self.assertNotIn('path=', self.page.url)
-        self.assertNotIn('Fresh', self.page.url)
+        params = parse_qs(urlsplit(self.page.url).fragment.split('?', 1)[-1])
+        self.assertNotIn('path', params)
+        self.assertEqual(params.get('view'), ['Fresh'])
+        self.assertEqual(params.get('view_path'), ['docs'])
+        self.assertEqual(params.get('q'), ['paging-repo'])
+        self.assertNotIn('#/Fresh', self.page.url)
 
     def test_reader_timeout_reconciles_changed_return_destination(self):
         self.create_search_history()

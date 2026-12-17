@@ -4,6 +4,54 @@
   function create(deps) {
     let filterRenderToken = 0, filterRenderDone = 0;
 
+    let repoListCollapsed = true;
+    let folderTreeKey = "";
+    /** @type {VoiceOfMLFilterCount[]} */
+    let lastOrderedRepos = [];
+
+    /** @param {string} name */
+    function repoShortName(name) {
+      return String(name).split("/").pop() || "";
+    }
+
+    /** @param {VoiceOfMLFilterCount[]} repos */
+    function buildFolderTree(repos) {
+      const children = repos.map(repo => {
+        const short = repoShortName(repo.name);
+        return {name: short, path: "@" + short, displayPath: short, repoShort: short, repoFull: repo.name,
+          isRepoNode: true, count: repo.count || 0, hasDirectFiles: false, hasChildren: true,
+          showSelfToggle: false, children: [], lazy: true};
+      });
+      const count = children.reduce((sum, node) => sum + Number(node.count), 0);
+      return [{name: "根目录", path: "", isRoot: true, count, hasDirectFiles: false,
+        hasChildren: children.length > 0, showSelfToggle: false, children,
+        reposKey: children.map(node => node.repoFull).join("|")}];
+    }
+
+    /** @param {VoiceOfMLFilterCount[]} repos */
+    function ensureFolderTree(repos) {
+      const key = repos.map(repo => repo.name).join("|");
+      if (folderTreeKey === key) return;
+      folderTreeKey = key;
+      const tree = buildFolderTree(repos);
+      deps.publishTree?.(tree);
+      if (deps.tree) { deps.tree.initialize(tree); deps.tree.render(); }
+    }
+
+    /** @param {boolean} collapsed @param {number} total */
+    function updateRepoListToggle(collapsed, total) {
+      const toggle = deps.elements.repoToggle;
+      if (!toggle) return;
+      toggle.hidden = total <= 12;
+      toggle.textContent = collapsed ? "展开全部 (" + total + ")" : "收起";
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+    }
+
+    function toggleRepoList() {
+      repoListCollapsed = !repoListCollapsed;
+      showRepoFilter(lastOrderedRepos);
+    }
+
     /** @param {number} [routeId] */
     function isCurrentRoute(routeId) {
       return !routeId || routeId === deps.readView().routeId;
@@ -50,8 +98,12 @@
       const ordered = Array.isArray(repos) ? repos.slice() : [];
       ordered.sort((a, b) => (a.count || 0) - (b.count || 0) ||
         String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"));
-      const items = ordered.map(repo => ({key: repo.name, label: repo.name.split("/").pop() || "", count: repo.count}));
+      lastOrderedRepos = ordered;
+      const visible = repoListCollapsed ? ordered.slice(0, 12) : ordered;
+      const items = visible.map(repo => ({key: repo.name, label: repo.name.split("/").pop() || "", count: repo.count}));
       deps.lists.renderCheckboxList(deps.elements.repoList, items, deps.readView().selectedRepos, vals => deps.selectRepos(vals));
+      updateRepoListToggle(repoListCollapsed, ordered.length);
+      ensureFolderTree(ordered);
     }
 
     let extensionFilterRenderId = 0;
@@ -114,7 +166,7 @@
       if (isCurrentExtensionRender(renderId, routeId)) showExtensionFilter(Array.isArray(extData) ? extData : []);
     }
 
-    return { render: renderFilters, renderExtensions: renderExtensionFilter, renderRepos: renderRepoFilter, retain: retainFilterRenderingForRoute, status: () => ({token: filterRenderToken, done: filterRenderDone}) };
+    return { render: renderFilters, renderExtensions: renderExtensionFilter, renderRepos: renderRepoFilter, toggleRepoList, retain: retainFilterRenderingForRoute, status: () => ({token: filterRenderToken, done: filterRenderDone}) };
   }
 
   /** @param {string[]} available @param {string[]} selected @param {boolean} invert */

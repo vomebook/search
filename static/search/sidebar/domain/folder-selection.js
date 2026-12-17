@@ -17,6 +17,11 @@
     return false;
   }
 
+  /** @param {VoiceOfMLFolderSelectionNode} node @param {readonly VoiceOfMLFolderSelectionNode[]} children @param {boolean} direct @param {(child: VoiceOfMLFolderSelectionNode) => VoiceOfMLFolderSelectionState} stateOf */
+  function rootFolderFullySelected(node, children, direct, stateOf) {
+    return (!node.hasDirectFiles || direct) && (children.length ? children.every(child => stateOf(child).full) : !!node.hasDirectFiles);
+  }
+
   /**
    * @param {VoiceOfMLFolderSelectionNode} node
    * @param {readonly VoiceOfMLFolderSelectionNode[]} children
@@ -25,7 +30,8 @@
    * @param {(child: VoiceOfMLFolderSelectionNode) => VoiceOfMLFolderSelectionState} stateOf
    */
   function isUncoveredFolderFullySelected(node, children, direct, subtreeSet, stateOf) {
-    if (node.isRoot) return (!node.hasDirectFiles || direct) && (children.length ? children.every(child => stateOf(child).full) : !!node.hasDirectFiles);
+    if (node.isRoot) return rootFolderFullySelected(node, children, direct, stateOf);
+    if (node.lazy) return subtreeSet.has(node.path);
     if (node.showSelfToggle && !direct) return false;
     if (!node.hasChildren) return !!node.hasDirectFiles && direct || subtreeSet.has(node.path);
     return children.every(child => stateOf(child).full) && (!node.hasDirectFiles || direct);
@@ -41,7 +47,8 @@
   function projectFolderSelection(node, covered, subtreeSet, selfSet, stateOf) {
     const direct = selfSet.has(node.path), children = node.children || [];
     const full = covered || isUncoveredFolderFullySelected(node, children, direct, subtreeSet, stateOf);
-    return { full, partial: !full && (direct || subtreeSet.has(node.path) || children.some(child => {
+    const descendant = Array.from(subtreeSet).some(path => path.startsWith(node.path + "/"));
+    return { full, partial: !full && (direct || subtreeSet.has(node.path) || descendant || children.some(child => {
       const state = stateOf(child); return state.full || state.partial;
     })) };
   }

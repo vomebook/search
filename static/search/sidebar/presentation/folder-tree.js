@@ -7,23 +7,17 @@
 
 /** @param {VoiceOfMLFilterFolder[]} tree @param {Record<string, boolean>} collapsed */
 function topFolderBranchState(tree, collapsed) {
-  let enabled = false;
-  // Only top-level branches can make the bulk control expanded.
-  for (const node of tree || []) {
-    if (!node.children?.length) continue;
-    enabled = true;
-    if (!collapsed[node.path]) return { enabled, expanded: true };
-  }
-  return { enabled, expanded: false };
+  const branches = (tree || []).flatMap(node => node.name === "根目录" ? (node.children || []) : [node]);
+  const enabled = branches.some(node => node.lazy || node.children?.length);
+  return { enabled: !!enabled, expanded: !!enabled && branches.some(node => !collapsed[node.path]) };
 }
 
 /** @param {boolean} [loading] */
 function updateFolderTreeControls(loading = false) {
   const button = deps.toggleAll;
   if (!button) return;
-  const { mode, tree, collapsed } = deps.readView();
-  const { enabled, expanded } = !loading && mode === "repo"
-    ? topFolderBranchState(tree, collapsed) : { enabled: false, expanded: false };
+  const { tree, collapsed } = deps.readView();
+  const { enabled, expanded } = !loading ? topFolderBranchState(tree, collapsed) : { enabled: false, expanded: false };
   button.disabled = !enabled;
   button.textContent = expanded ? "收起" : "展开";
   button.setAttribute("aria-expanded", String(expanded));
@@ -81,32 +75,78 @@ function setupFolderTreeEvents() {
     const row = /** @type {VoiceOfMLFolderElement | null} */ (/** @type {HTMLElement} */ (event.target).closest(".filter-folder-item"));
     if (row?._folderNode && /** @type {HTMLElement} */ (event.target).matches('input[type="checkbox"]')) handleFolderCheckboxChange(row._folderNode);
   });
-  tree.addEventListener("click", event => {
-    const row = /** @type {VoiceOfMLFolderElement | null} */ (/** @type {HTMLElement} */ (event.target).closest(".filter-folder-item"));
-    if (!row?._folderNode) return;
-    const node = row._folderNode;
-    if (/** @type {HTMLElement} */ (event.target).closest(".folder-self-toggle")) {
-      event.preventDefault();
-      handleFolderSelfToggle(node);
-    } else {
-      const toggle = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (event.target).closest(".tree-toggle"));
-      if (!toggle) return;
-      const children = /** @type {VoiceOfMLFolderElement} */ (row.nextElementSibling);
-      const expanding = !!deps.readView().collapsed[node.path];
-      deps.setCollapsed(node.path, !expanding);
-      updateFolderTreeControls();
-      if (!expanding) cancelFolderTreeRendering(children);
-      else if (children._childrenRendered) resumeFolderTreeRendering(children);
-      else {
-        children.style.display = "block";
-        renderFilterTreeNodes(children, node.children || [], children._folderDepth || 0);
-      }
-      toggle.setAttribute("aria-expanded", String(expanding));
-      toggle.setAttribute('aria-label', (expanding ? '收起子文件夹：' : '展开子文件夹：') + node.path);
-      toggle.title = expanding ? '收起' : '展开';
-      toggleFolderChildrenAnimated(children, toggle, expanding);
-    }
-  });
+  tree.addEventListener("click", handleFolderTreeClick);
+}
+
+/** @param {Event} event */
+function handleFolderTreeClick(event) {
+  const target = /** @type {HTMLElement} */ (event.target);
+  const row = /** @type {VoiceOfMLFolderElement | null} */ (target.closest(".filter-folder-item"));
+  if (!row?._folderNode) return;
+  const node = row._folderNode;
+  if (target.closest(".folder-self-toggle")) {
+    event.preventDefault();
+    handleFolderSelfToggle(node);
+    return;
+  }
+  const toggle = /** @type {HTMLElement | null} */ (target.closest(".tree-toggle"));
+  if (!toggle) return;
+  toggleFolderBranch(row, node, toggle);
+}
+
+/** @param {VoiceOfMLFolderElement} row @param {VoiceOfMLFilterFolder} node @param {HTMLElement} toggle */
+function toggleFolderBranch(row, node, toggle) {
+  const children = /** @type {VoiceOfMLFolderElement} */ (row.nextElementSibling);
+  const expanding = !!deps.readView().collapsed[node.path];
+  const label = folderLabel(node);
+  deps.setCollapsed(node.path, !expanding);
+  updateFolderTreeControls();
+  toggle.setAttribute("aria-expanded", String(expanding));
+  toggle.setAttribute('aria-label', (expanding ? '收起子文件夹：' : '展开子文件夹：') + label);
+  toggle.title = expanding ? '收起' : '展开';
+  if (!expanding) cancelFolderTreeRendering(children);
+  else if (node.lazy && !node.children?.length) {
+    children.style.display = "block";
+    children.inert = false;
+    children.innerHTML = '<div style="font-size:12px;color:var(--on-surface-variant);opacity:0.6;padding:4px 0">加载中...</div>';
+    loadLazyFolderBranch(node, children, /** @type {HTMLButtonElement} */ (toggle));
+    return;
+  } else if (!children._childrenRendered) {
+    children.style.display = "block";
+    renderFilterTreeNodes(children, node.children || [], children._folderDepth || 0);
+  }
+  toggleFolderChildrenAnimated(children, toggle, expanding);
+}
+
+/** @param {VoiceOfMLFilterFolder} node */
+function folderLabel(node) {
+  return node.displayPath || node.path;
+}
+
+/** @param {VoiceOfMLFilterFolder} node @param {VoiceOfMLFolderElement} children @param {HTMLElement} toggle */
+async function loadLazyFolderBranch(node, children, toggle) {
+  const tree = deps.readView().tree;
+  folderSelectionMemo = null;
+  let loaded = null;
+  try { loaded = await deps.loadTree(node); } catch (e) {}
+  if (!children.isConnected || deps.readView().tree !== tree || deps.readView().collapsed[node.path]) return;
+  if (!Array.isArray(loaded)) {
+    children.innerHTML = '<div style="font-size:12px;color:var(--on-surface-variant);opacity:0.6;padding:4px 0">加载失败</div>';
+    return;
+  }
+  node.children = loaded;
+  node.lazy = false;
+  node.hasChildren = loaded.length > 0;
+  node.showSelfToggle = !!node.hasDirectFiles && loaded.length > 0;
+  const row = /** @type {VoiceOfMLFolderElement} */ (children.previousElementSibling);
+  const selfToggle = /** @type {HTMLButtonElement} */ (row.querySelector(".folder-self-toggle"));
+  selfToggle.hidden = !node.showSelfToggle;
+  children._childrenRendered = false;
+  children.innerHTML = "";
+  updateFolderTreeControls();
+  renderFilterTreeNodes(children, node.children, children._folderDepth || 0);
+  toggleFolderChildrenAnimated(children, toggle, true);
+  refreshFilterFolderSelectionState();
 }
 
 /** @param {VoiceOfMLFolderElement} childContainer @param {HTMLElement} toggle @param {boolean} expanding */
@@ -178,7 +218,7 @@ function getFolderSubtreeSet() {
 /** @param {VoiceOfMLFilterFolder[] | null | undefined} nodes */
 function initializeFolderTreeCollapsed(nodes) {
   for (const node of nodes || []) {
-    if (node.path && !(node.path in deps.readView().collapsed)) deps.setCollapsed(node.path, false);
+    if (node.path && !(node.path in deps.readView().collapsed)) deps.setCollapsed(node.path, !!node.lazy);
     if (node.children && node.children.length > 0) initializeFolderTreeCollapsed(node.children);
   }
 }
@@ -332,22 +372,6 @@ function cancelFolderTreeRendering(root = null) {
   if (!folderTreeRenderQueue.length) { if (folderTreeRenderTimer !== null) clearTimeout(folderTreeRenderTimer); folderTreeRenderTimer = null; }
 }
 
-/** @param {VoiceOfMLFolderElement} container */
-function isFolderBranchVisible(container) {
-  for (let parent = /** @type {VoiceOfMLFolderElement | null} */ (container); parent && parent !== deps.container; parent = /** @type {VoiceOfMLFolderElement | null} */ (parent.parentElement)) {
-    if (parent._folderNode && deps.readView().collapsed[parent._folderNode.path]) return false;
-  }
-  return true;
-}
-
-/** @param {VoiceOfMLFolderElement} root */
-function resumeFolderTreeRendering(root) {
-  for (const container of /** @type {NodeListOf<VoiceOfMLFolderElement>} */ (root.querySelectorAll(".tree-children"))) {
-    if (!container.isConnected || container._childrenRendered || container._renderTask || !container._folderNode) continue;
-    if (isFolderBranchVisible(container)) renderFilterTreeNodes(container, container._folderNode.children || [], container._folderDepth || 0);
-  }
-}
-
 /** @param {VoiceOfMLFolderRenderTask} task */
 function retireFolderRenderTask(task) {
   if (task.container.isConnected && task.tree === deps.readView().tree && task.route === deps.readView().routeId) {
@@ -404,38 +428,49 @@ function folderRowMarkup(node, has, collapsed) {
   return (has ? ('<button type="button" class="tree-toggle' + (collapsed ? '' : ' expanded') + '" aria-label="' + (collapsed ? '展开子文件夹' : '收起子文件夹') + '" title="' + (collapsed ? '展开' : '收起') + '"><span class="tree-toggle-glyph" aria-hidden="true"></span></button>') : '<span class="tree-toggle-placeholder"></span>') +
       '<input type="checkbox" value="' + deps.escape(node.path) + '">' +
       '<span class="folder-name" title="' + deps.escape(node.name) + '">' + deps.escape(node.name) + '</span>' +
-      (node.showSelfToggle ? '<button type="button" class="folder-self-toggle" data-path="' + deps.escape(node.path) + '">本层文件</button>' : '') +
+      '<button type="button" class="folder-self-toggle" data-path="' + deps.escape(node.path) + '"' + (node.showSelfToggle ? '' : ' hidden') + '>本层文件</button>' +
     '<span class="folder-count">' + (node.count || 0).toLocaleString() + '</span>';
 }
 
 /** @param {VoiceOfMLFolderElement} container @param {VoiceOfMLFilterFolder} node @param {number} depth @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {Map<VoiceOfMLFolderSelectionNode, VoiceOfMLFolderSelectionState>} lookup */
 function appendFilterTreeNode(container, node, depth, subtreeSet, selfSet, lookup) {
-    const has = node.children && node.children.length > 0;
+    const has = !!(node.lazy || node.children?.length);
     const row = /** @type {VoiceOfMLFolderElement} */ (document.createElement("div"));
     row.className = "filter-folder-item";
     row.style.setProperty("--fdepth", String(depth));
-    row.dataset.path = node.path;
+    const label = folderLabel(node);
+    row.dataset.path = label;
+    row.dataset.repo = node.repoShort || "";
     row._folderNode = node;
     const collapsed = !!deps.readView().collapsed[node.path];
     row.innerHTML = folderRowMarkup(node, has, collapsed);
     const toggle = row.querySelector(/** @type {"button"} */ (".tree-toggle"));
-    row.querySelector('input')?.setAttribute('aria-label', '选择文件夹：' + node.path);
-    row.querySelector('.folder-self-toggle')?.setAttribute('aria-label', '本层文件：' + node.path);
-    toggle?.setAttribute('aria-label', (collapsed ? '展开子文件夹：' : '收起子文件夹：') + node.path);
+    row.querySelector('input')?.setAttribute('aria-label', '选择文件夹：' + label);
+    row.querySelector('.folder-self-toggle')?.setAttribute('aria-label', '本层文件：' + label);
+    toggle?.setAttribute('aria-label', (collapsed ? '展开子文件夹：' : '收起子文件夹：') + label);
     deps.selection.applyFolderSelectionToNode(node, row, subtreeSet, selfSet, lookup);
     container.appendChild(row);
-    if (has) {
-      const childDiv = /** @type {VoiceOfMLFolderElement} */ (document.createElement("div"));
-      childDiv.className = "tree-children";
-      childDiv.id = 'filter-folder-children-' + ++folderTreeControlId;
-      childDiv.inert = collapsed;
-      toggle?.setAttribute('aria-controls', childDiv.id);
-      childDiv._folderNode = node; childDiv._folderDepth = depth + 1;
-      if (collapsed) childDiv.style.display = "none";
-      toggle?.setAttribute("aria-expanded", String(!collapsed));
-      container.appendChild(childDiv);
-      if (!collapsed) renderFilterTreeNodes(childDiv, node.children || [], depth + 1);
+    if (has) appendFolderChildContainer(container, node, depth, collapsed, toggle);
+}
+
+/** @param {VoiceOfMLFolderElement} container @param {VoiceOfMLFilterFolder} node @param {number} depth @param {boolean} collapsed @param {Element | null} toggle */
+function appendFolderChildContainer(container, node, depth, collapsed, toggle) {
+    const childDiv = /** @type {VoiceOfMLFolderElement} */ (document.createElement("div"));
+    childDiv.className = "tree-children";
+    childDiv.id = 'filter-folder-children-' + ++folderTreeControlId;
+    childDiv.inert = collapsed;
+    toggle?.setAttribute('aria-controls', childDiv.id);
+    childDiv._folderNode = node; childDiv._folderDepth = depth + 1;
+    if (collapsed) childDiv.style.display = "none";
+    toggle?.setAttribute("aria-expanded", String(!collapsed));
+    container.appendChild(childDiv);
+    if (collapsed) return;
+    if (node.lazy && !node.children?.length) {
+      childDiv.innerHTML = '<div style="font-size:12px;color:var(--on-surface-variant);opacity:0.6;padding:4px 0">加载中...</div>';
+      loadLazyFolderBranch(node, childDiv, /** @type {HTMLButtonElement} */ (toggle));
+      return;
     }
+    renderFilterTreeNodes(childDiv, node.children || [], depth + 1);
 }
 
 /** @param {VoiceOfMLFilterFolder} node */

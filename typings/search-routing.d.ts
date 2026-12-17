@@ -1,5 +1,5 @@
 interface VoiceOfMLRouteState {
-  mode: string; repo: string | null; browserPath: string; query: string; sort: string;
+  mode: string; repo: string | null; browserRepo: string | null; browserPath: string; query: string; sort: string;
   filterRepos: string[]; filterExtensions: string[]; filterFolderSelfs: string[]; filterFolderSubtrees: string[];
   filterMinSize: number | null; filterMaxSize: number | null;
   searchFolders: boolean; exact: boolean; useLocalMode: boolean; recordHistory: boolean; useMirrorLinks: boolean;
@@ -12,6 +12,7 @@ interface VoiceOfMLRouteProjection {
   sort: string;
   searchFolders: boolean; exact: boolean; useLocalMode: boolean; recordHistory: boolean; useMirrorLinks: boolean;
   leftSidebarOpen: boolean; rightSidebarOpen: boolean; wide: boolean;
+  browserRepo: string | null; browserPath: string;
 }
 interface VoiceOfMLRouterDependencies {
   readState(): VoiceOfMLRouteState;
