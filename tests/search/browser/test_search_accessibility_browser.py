@@ -66,6 +66,7 @@ class SearchAccessibilityTests(unittest.TestCase):
             self.assertTrue(sections.nth(index).is_visible())
         self.assertEqual(self.page.locator('#filter-folder-section').count(), 1)
         self.assertTrue(self.page.locator('#filter-folder-tree').is_visible())
+        self.page.locator('#filter-ext-list').wait_for(state='visible', timeout=10000)
         self.assertTrue(self.page.locator('#filter-ext-list').is_visible())
         self.assertEqual(self.page.locator('#repo-filter-toggle').get_attribute('aria-expanded'), 'false')
 
