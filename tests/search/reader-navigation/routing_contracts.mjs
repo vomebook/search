@@ -41,7 +41,7 @@ function fixture(route = '', overrides = {}) {
   });
   for (const file of modules) vm.runInContext(fs.readFileSync('static/'+file,'utf8'),c);
   for (const name of ['normalizeSearchSort','buildSearchURLParams','readRouteState','getRouteNavigation','syncStateToURL','syncURLToState',
-    'applyBrowserState','navigateFileViewer','applyRouteScope','applyRouteToggles','applyRouteSearchParams','applyRouteSidebarVisibility',
+    'folderSubtreesForRepos','applyBrowserState','navigateFileViewer','applyRouteScope','applyRouteToggles','applyRouteSearchParams','applyRouteSidebarVisibility',
     'syncAppliedRouteInput','reconcileAppliedRouteSearch']) {
     const match=sourceFn(name);
     if(match) vm.runInContext(match,c);
@@ -128,12 +128,14 @@ test('parse and projection fall back to the global site for legacy paths and fol
   assert.equal(parsed.mode,'global');assert.equal(parsed.repo,null);
   f.c.router.apply();
   assert.equal(f.state.mode,'global');assert.equal(f.state.repo,null);
+  assert.equal(f.state.browserRepo,'Test');
+  assert.equal(new URLSearchParams(f.location.hash.split('?')[1]).get('view'),'Test');
   assert.equal(f.state.query,'first');
   assert.deepEqual(plain(f.state.filterRepos),['VoiceOfML/Test','VoiceOfML/A','Org/B','VoiceOfML/']);
   assert.deepEqual(plain(f.state.filterExtensions),[]);
   assert.equal(f.state.sort,'size');
   assert.deepEqual(plain(f.state.filterFolderSelfs),[]);
-  assert.deepEqual(plain(f.state.filterFolderSubtrees),[]);
+  assert.deepEqual(plain(f.state.filterFolderSubtrees),['@Test','@A','@B']);
   assert.equal(f.state.exact,true);assert.equal(f.state.searchFolders,false);
   assert.equal(f.state.recordHistory,false);assert.equal(f.state.useMirrorLinks,false);
   assert.equal(f.state.leftSidebarOpen,false);assert.equal(f.state.rightSidebarOpen,true);

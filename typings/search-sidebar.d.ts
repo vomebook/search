@@ -3,9 +3,6 @@ interface VoiceOfMLFilterItem {key: string; label: string; count?: number | unde
 interface VoiceOfMLFilterFolder extends VoiceOfMLFolderSelectionNode {
   name: string; count?: number; children?: VoiceOfMLFilterFolder[] | null;
 }
-interface VoiceOfMLCheckboxContainer extends HTMLElement {
-  _itemsKey?: string; _onChange?: (values: string[]) => void; _hasDelegate?: boolean; _updating?: boolean;
-}
 interface VoiceOfMLFolderElement extends HTMLElement {
   _folderNode?: VoiceOfMLFilterFolder; _folderPath?: string; _folderDepth?: number;
   _childrenRendered?: boolean; _eventsReady?: boolean; _renderTask?: VoiceOfMLFolderRenderTask | null;
@@ -35,17 +32,15 @@ interface VoiceOfMLFolderTree {
 interface VoiceOfMLFilterListDependencies {readSelection(): string[]; escape(value: unknown): string | undefined}
 interface VoiceOfMLFilterList {
   renderExtensionTree(container: HTMLElement, items: VoiceOfMLFilterItem[], rest: VoiceOfMLFilterCount[], selected: string[], onChange: (values: string[]) => void): void;
-  renderCheckboxList(container: VoiceOfMLCheckboxContainer, items: VoiceOfMLFilterItem[], selected: string[], onChange: (values: string[]) => void): void;
 }
 interface VoiceOfMLFilterView {
   routeId: number; repos: VoiceOfMLFilterCount[]; tree?: VoiceOfMLFilterFolder[];
-  selectedRepos: string[]; selectedExtensions: string[];
+  selectedExtensions: string[];
   apiAvailable: boolean; dataLoaded: boolean;
 }
 interface VoiceOfMLFilterDependencies {
   readView(): VoiceOfMLFilterView;
-  elements: {repoSection: HTMLElement; repoList: VoiceOfMLCheckboxContainer; extList: HTMLElement;
-    repoToggle?: HTMLButtonElement; folderSection?: HTMLElement; folderTree?: VoiceOfMLFolderElement};
+  elements: {extList: HTMLElement};
   tree?: VoiceOfMLFolderTree;
   publishTree?(nodes: VoiceOfMLFilterFolder[]): void;
   lists: VoiceOfMLFilterList; orderedExtensions: string[];
@@ -55,11 +50,11 @@ interface VoiceOfMLFilterDependencies {
   extensionCounts(repo: string | null): Record<string, number>;
   hasExtensionCounts(): boolean;
   publishExtensions(extensions: VoiceOfMLFilterCount[]): void;
-  selectRepos(values: string[]): void; selectExtensions(values: string[]): void;
+  selectExtensions(values: string[]): void;
 }
 interface VoiceOfMLFilterController {
   render(routeId?: number): Promise<void>; renderExtensions(routeId?: number): Promise<void> | void;
-  renderRepos(routeId?: number): Promise<void>; toggleRepoList(): void; retain(routeId: number): void;
+  renderRepos(routeId?: number): Promise<void>; retain(routeId: number): void;
   status(): {token: number; done: number};
 }
 declare var VoiceOfMLSidebarFolderTree: {create(deps: VoiceOfMLFolderTreeDependencies): VoiceOfMLFolderTree};

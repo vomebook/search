@@ -41,17 +41,21 @@ test("Worker and corpus stay under the Pages root even while the Reader owns the
   assert.match(app, /const DATA_URL = "\/search\/data\/search_data\.json\.gz"/);
 });
 test("section filter cancel buttons clear only their selected state", () => {
-  for (const id of ["repo-filter-cancel", "ext-filter-cancel", "folder-filter-cancel"]) {
+  for (const id of ["ext-filter-cancel", "folder-filter-cancel"]) {
     assert.match(html, new RegExp(`id="${id}"[^>]*hidden>取消<`));
   }
   assert.match(html, /id="filter-folder-section"[\s\S]*?id="filter-folder-tree"/);
-  assert.match(html, /id="repo-filter-toggle"[^>]*hidden>展开全部<\/button>/);
+  assert.match(html, /<span>路径过滤<\/span>/);
+  assert.doesNotMatch(html, /<span>文件过滤<\/span>/);
+  assert.doesNotMatch(html, /id="filter-repo-section"|id="filter-repo-list"|id="repo-filter-(?:cancel|toggle)"/);
+  assert.doesNotMatch(filters, /name: "根目录"|repoListCollapsed|renderCheckboxList|selectRepos/);
+  assert.match(filters, /isRepoNode: true/);
+  assert.match(filters, /ensureFolderTree\(ordered\)/);
+  assert.match(app, /folderSubtreesForRepos\(projected\.filterRepos\)/);
   assert.match(html, /id="folder-toggle-all"/);
   assert.doesNotMatch(html, /<details[^>]*class="filter-section"/);
-  assert.match(app, /DOM\.repoFilterCancel\.hidden = STATE\.filterRepos\.length === 0/);
   assert.match(app, /DOM\.extFilterCancel\.hidden = STATE\.filterExtensions\.length === 0/);
   assert.match(app, /DOM\.folderFilterCancel\.hidden = STATE\.filterFolderSelfs\.length === 0 && STATE\.filterFolderSubtrees\.length === 0/);
-  assert.match(app, /DOM\.repoFilterCancel\.addEventListener[\s\S]*?STATE\.filterRepos = \[[\s\S]*?STATE\.folderFilterRepos = \[\]/);
   assert.match(app, /DOM\.folderFilterCancel\.addEventListener[\s\S]*?clearFolderFilters\b/);
   assert.match(app, /DOM\.extFilterCancel\.addEventListener[\s\S]*?STATE\.filterExtensions = \[[\s\S]*?saveStoredExtensionFilters\(\)/);
   assert.match(app, /sidebarFolderTree = VoiceOfMLSidebarFolderTree\.create/);

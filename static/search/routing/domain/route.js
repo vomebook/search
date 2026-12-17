@@ -20,6 +20,7 @@
     if (legacyRepo) {
       const existing = Array.isArray(params.repo) ? params.repo : [];
       params.repo = [legacyRepo].concat(existing.filter(value => value !== legacyRepo));
+      if (!params.view) params.view = legacyRepo;
     }
     return { mode: "global", repo: null, params };
   }

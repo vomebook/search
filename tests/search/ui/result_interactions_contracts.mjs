@@ -32,7 +32,7 @@ function fixture() {
   const c = vm.createContext({DOM, STATE: {results: records, repo: 'Repo', query: 'one', searchFolders: true, mode: 'global',
       browserRepo: 'Pinned', browserRepoFull: 'VoiceOfML/Pinned', browserPath: 'pinned'},
     selectFolderFromResult(repo, folder) { filtered.push(['folder', repo, folder]); c.STATE.filterRepos = ['VoiceOfML/' + repo]; c.STATE.filterFolderSelfs = []; c.STATE.filterFolderSubtrees = ['@' + repo + (folder ? '/' + folder : '')]; },
-    selectRepoFromResult(repo) { filtered.push(['repo', repo]); c.STATE.filterRepos = ['VoiceOfML/' + repo]; c.STATE.filterFolderSelfs = []; c.STATE.filterFolderSubtrees = []; },
+    selectRepoFromResult(repo) { filtered.push(['repo', repo]); c.STATE.filterRepos = ['VoiceOfML/' + repo]; c.STATE.filterFolderSelfs = []; c.STATE.filterFolderSubtrees = ['@' + repo]; },
     resultInteractions: null, resultRows: null, selectedIndices: {}, lastSelectedIndex: -1, resultSnapshots: {cloneTask: null},
     readerAssetController: {state: {assets: {}}},
     VSCROLL: {templateCache: new Map(), contentVersion: 7}, resultRowRecords: new WeakMap(),

@@ -106,38 +106,7 @@ function toggleExtensionOther(button) {
 }
 
 
-/** @param {VoiceOfMLCheckboxContainer} container @param {VoiceOfMLFilterItem[]} items @param {string[]} selected @param {(values: string[]) => void} onChange */
-function renderCheckboxList(container, items, selected, onChange) {
-  if (items.length === 0) {
-    container.innerHTML = '<div style="font-size:12px;color:var(--on-surface-variant);opacity:0.6;padding:4px 0">暂无</div>';
-    container._itemsKey = '';
-    return;
-  }
-  const itemsKey = items.map(i => i.key).join(',') + '|' + items.map(i => i.count || 0).join(',');
-  if (container._itemsKey !== itemsKey) {
-    container.innerHTML = items.map(function(item) {
-      return '<label class="filter-checkbox-item"><input type="checkbox" value="' + deps.escape(item.key) + '" ' + (selected.indexOf(item.key) >= 0 ? 'checked' : '') + '><span>' + deps.escape(item.label) + '</span>' + (item.count !== undefined ? '<span class="checkbox-count">' + item.count.toLocaleString() + '</span>' : '') + '</label>';
-    }).join("");
-    container._itemsKey = itemsKey;
-    if (!container._hasDelegate) {
-      container.addEventListener("change", function() {
-        if (container._updating) return;
-        container._onChange?.(Array.from(container.querySelectorAll(/** @type {"input"} */ ("input:checked"))).map(function(c) { return c.value; }));
-      });
-      container._hasDelegate = true;
-    }
-  } else {
-    container._updating = true;
-    container.querySelectorAll("input").forEach(function(cb) {
-      cb.checked = selected.indexOf(cb.value) >= 0;
-    });
-    container._updating = false;
-  }
-  container._onChange = onChange;
-}
-
-
-    return { renderExtensionTree, renderCheckboxList };
+    return { renderExtensionTree };
   }
   globalThis.VoiceOfMLSidebarFilterList = { create };
 })();
