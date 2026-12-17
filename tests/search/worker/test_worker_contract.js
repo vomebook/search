@@ -2784,6 +2784,49 @@ test("untrusted corpus fields and protocol failures retain their legacy outcomes
   assert.strictEqual((await worker.send("handshake", {}, {protocol:9})).error.code, "PROTOCOL_MISMATCH");
 });
 
+test("cached search orders distinguish non-finite numeric bounds", async () => {
+  const input = [
+    {Repo:"A",File:"zero",Extension:"txt",Folder:[],Size:0,HasTxt:false},
+    {Repo:"A",File:"five",Extension:"txt",Folder:[],Size:5,HasTxt:false},
+    {Repo:"A",File:"unknown",Extension:"txt",Folder:[],Size:"unknown",HasTxt:false},
+  ];
+  const {worker} = await loaded(input);
+  const huge = await worker.request("local-search", {q:"",minSize:Infinity,pageSize:10});
+  assert.strictEqual(huge.total, 1);
+  assert.deepStrictEqual(huge.records.map(record => record.File), ["unknown"]);
+  const all = await worker.request("local-search", {q:"",minSize:null,pageSize:10});
+  assert.strictEqual(all.total, 3);
+  const negative = await worker.request("local-search", {q:"",maxSize:-Infinity,pageSize:10});
+  assert.strictEqual(negative.total, 1);
+  const allMax = await worker.request("local-search", {q:"",maxSize:null,pageSize:10});
+  assert.strictEqual(allMax.total, 3);
+});
+test("sorting falsy repository keys preserves accepted untrusted records", async () => {
+  const input = [
+    {Repo:null,File:"null repo",Extension:"txt",Folder:[],Size:1,HasTxt:false},
+    {Repo:0,File:"zero repo",Extension:"txt",Folder:[],Size:3,HasTxt:false},
+    {Repo:"R",File:"named",Extension:"txt",Folder:[],Size:2,HasTxt:false},
+  ];
+  const {worker} = await loaded(input);
+  for (const [sort, expected] of [["name", ["named", "null repo", "zero repo"]],
+    ["size", ["zero repo", "named", "null repo"]]]) {
+    const result = await worker.request("local-search", {q:"",sort});
+    assert.strictEqual(result.total, 3);
+    assert.deepStrictEqual(result.records.map(record => record.File), expected);
+  }
+});
+test("empty searches with a falsy single repository filter retain repository scope", async () => {
+  const input = [
+    {Repo:"",File:"empty",Extension:"txt",Folder:[],Size:1,HasTxt:false},
+    {Repo:"R",File:"other",Extension:"txt",Folder:[],Size:1,HasTxt:false},
+  ];
+  const {worker} = await loaded(input);
+  for (const sort of ["relevance", "name", "size"]) {
+    const result = await worker.request("local-search", {q:"",repos:[""],sort});
+    assert.strictEqual(result.total, 1);
+    assert.deepStrictEqual(result.records.map(record => record.File), ["empty"]);
+  }
+});
 test('wildcard literal masks remain exact after more than 512 distinct input characters', () => {
   const {context} = makeWorker();
   context.longText = 'a\n' + Array.from({length: 520}, (_, i) => String.fromCharCode(0x4e00 + i)).join('') + '\nz';
