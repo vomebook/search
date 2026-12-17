@@ -94,6 +94,12 @@ class CatalogTests(unittest.TestCase):
         book = next(body for path, body in result["files"].items() if path.startswith("catalog/book/"))
         self.assertIn('href="' + seo.PAGES + 'book/', book)
 
+    def test_hf_catalog_repo_search_links_filter_that_repo(self):
+        result = self.build("hf")
+        facts = Facts(result["files"]["catalog/Alpha/index.html"])
+        self.assertIn(seo.HF + "?repo=Alpha", facts.links)
+        self.assertNotIn(seo.HF + "Alpha/", facts.links)
+
     def test_sitemap_contains_only_exact_indexable_page_set(self):
         result = self.build()
         root = ElementTree.fromstring(result["files"]["sitemap.xml"])
