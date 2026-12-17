@@ -48,7 +48,7 @@ function tiebaPostSection(post, doc) {
   return section;
 }
 
-/** @param {DocumentFragment} root */
+/** @param {Element | DocumentFragment} root */
 function buildReviewedTiebaView(root) {
   const threadTitle = root.querySelector("h3.core_title_txt")?.textContent.trim();
   const doc = root.ownerDocument;
@@ -275,6 +275,9 @@ export function createReaderHtmlFormat(readerContext) {
   /** @param {string | null} source @param {import('../../../typings/reader-html-format-strict').CssOptions} [options] */
   function sanitizeCssReferences(source, { strict = false } = {}) {
     const css = String(source || "");
+    // The scanner only edits reference functions, @import rules, custom
+    // properties and escaped identifiers; skip the byte-wise pass otherwise.
+    if (!/[\\@]|url|src|image|cross-fade|--/i.test(css)) return css;
     const length = css.length;
     /** @type {[number, number, string][]} */
     const edits = [];
@@ -565,20 +568,33 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {Element} link @param {URL | null} base */
-  function rewriteMarkdownLink(link, base) {
-    const value = (link.getAttribute("href") || "").trim();
-    if (isLocalFragment(value)) return false;
+  /** @param {string} value @param {URL | null} base */
+  function resolveMarkdownLink(value, base) {
+    if (isLocalFragment(value)) return { relative: false, href: null, target: null };
     const relative = !absoluteReference.test(value);
     const destination = resolveMarkdownDestination(value, base, relative);
-    const target = destination && !link.hasAttribute("download") ? readerMarkdownLink(destination, base) : null;
-    if (target) {
-      link.setAttribute("href", target);
-      return !target.startsWith("#"); // Only document changes need host navigation.
+    return {
+      relative,
+      href: relative && destination ? destination.href : null,
+      target: destination ? readerMarkdownLink(destination, base) : null
+    };
+  }
+
+  /** @param {Element} link @param {URL | null} base @param {Map<string, {relative: boolean, href: string | null, target: string | null}>} cache */
+  function rewriteMarkdownLink(link, base, cache) {
+    const raw = link.getAttribute("href") || "";
+    let resolved = cache.get(raw);
+    if (resolved === undefined) {
+      resolved = resolveMarkdownLink(raw.trim(), base);
+      if (cache.size < 512) cache.set(raw, resolved);
+    }
+    if (resolved.target && !link.hasAttribute("download")) {
+      link.setAttribute("href", resolved.target);
+      return !resolved.target.startsWith("#"); // Only document changes need host navigation.
     }
     // Keep absolute links as sanitized; relative links must not use the Reader's URL.
-    if (relative) {
-      if (destination) link.setAttribute("href", destination.href);
+    if (resolved.relative) {
+      if (resolved.href !== null) link.setAttribute("href", resolved.href);
       else link.removeAttribute("href");
     }
     return false;
@@ -616,8 +632,10 @@ export function createReaderHtmlFormat(readerContext) {
     const base = originalDocumentUrl();
     /** @type {WeakSet<Element>} */
     const readerLinks = new WeakSet();
+    /** @type {Map<string, {relative: boolean, href: string | null, target: string | null}>} */
+    const linkCache = new Map();
     for (const link of article.querySelectorAll("a[href]")) {
-      if (rewriteMarkdownLink(link, base)) readerLinks.add(link);
+      if (rewriteMarkdownLink(link, base, linkCache)) readerLinks.add(link);
     }
     article.addEventListener("click", event => handleMarkdownClick(article, readerLinks, event));
   }
@@ -630,7 +648,7 @@ export function createReaderHtmlFormat(readerContext) {
     const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
     for (let node; (node = /** @type {Text | null} */ (walker.nextNode()));) {
       const parent = /** @type {HTMLElement} */ (node.parentElement);
-      if (!/\u3000{4}/u.test(node.data) || parent.closest("pre,code,table,style,textarea,svg,math")) continue;
+      if (!node.data.includes("\u3000\u3000\u3000\u3000") || parent.closest("pre,code,table,style,textarea,svg,math")) continue;
       const fragment = document.createDocumentFragment();
       let start = 0;
       for (const match of node.data.matchAll(/\u3000{4,}/gu)) {
@@ -716,16 +734,18 @@ export function createReaderHtmlFormat(readerContext) {
 
   const MARKDOWN_CHUNK_MIN = 64 * 1024;
   const MARKDOWN_CHUNK_CHARS = 32 * 1024;
+  const MARKDOWN_FIRST_CHUNK_CHARS = 12 * 1024;
   /** @param {Array<{raw?: string}>} tokens */
   function markdownTokenChunks(tokens) {
     const chunks = [];
-    let start = 0, chars = 0;
+    let start = 0, chars = 0, limit = MARKDOWN_FIRST_CHUNK_CHARS;
     tokens.forEach((token, index) => {
       chars += String(token.raw).length;
-      if (chars >= MARKDOWN_CHUNK_CHARS) {
+      if (chars >= limit) {
         chunks.push(tokens.slice(start, index + 1));
         start = index + 1;
         chars = 0;
+        limit = MARKDOWN_CHUNK_CHARS;
       }
     });
     chunks.push(tokens.slice(start));
@@ -774,9 +794,9 @@ export function createReaderHtmlFormat(readerContext) {
       }));
       readerContext.content.appendChild(article);
     }
-    if (/\u3000{4}/u.test(text)) wrapMarkdownSpacing(article);
+    if (text.includes("\u3000\u3000\u3000\u3000")) wrapMarkdownSpacing(article);
     prepareMarkdownLinks(article);
-    wrapEbookTables(article);
+    if (article.querySelector("table")) wrapEbookTables(article);
     readerContext.setToc(markdownTocEntries(article));
     readerContext.markReaderContentReady();
     readerContext.status.textContent = "已加载";
@@ -820,24 +840,30 @@ export function createReaderHtmlFormat(readerContext) {
       restrictOfflineUrlAttribute(node, data);
     };
     DOMPurify.addHook("uponSanitizeAttribute", restrict);
+    const options = {
+      USE_PROFILES: { html: true },
+      ADD_TAGS: ["style"],
+      FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
+      FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
+    };
     try {
-      return DOMPurify.sanitize(text, {
-        USE_PROFILES: { html: true },
-        RETURN_DOM_FRAGMENT: true,
-        ADD_TAGS: ["style"],
-        FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
-        FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
-      });
+      const root = /** @type {unknown} */ (DOMPurify.sanitize(text, { ...options, RETURN_DOM: true }));
+      if (root instanceof Element) return root;
+      const fragment = /** @type {unknown} */ (DOMPurify.sanitize(text, { ...options, RETURN_DOM_FRAGMENT: true }));
+      if (!(fragment instanceof DocumentFragment)) throw new TypeError("Unexpected sanitizer result");
+      const container = document.createElement("div");
+      container.appendChild(fragment);
+      return container;
     } finally {
       DOMPurify.removeHook("uponSanitizeAttribute", restrict);
     }
   }
 
-  /** @param {HTMLTemplateElement} template */
-  function stripOfflineStyles(template) {
+  /** @param {Element} root */
+  function stripOfflineStyles(root) {
     /** @param {string | null} value */
     const stripUrls = (value) => sanitizeCssReferences(value, { strict: true });
-    for (const style of template.content.querySelectorAll("style")) {
+    for (const style of root.querySelectorAll("style")) {
       const value = style.textContent, stripped = stripUrls(value);
       if (stripped !== value) style.textContent = stripped;
     }
@@ -846,7 +872,7 @@ export function createReaderHtmlFormat(readerContext) {
     // Bound both the entry count and the size of cached declarations per document.
     /** @type {Map<string, string>} */
     const inlineStyles = new Map();
-    for (const element of template.content.querySelectorAll("[style]")) {
+    for (const element of root.querySelectorAll("[style]")) {
       const value = /** @type {string} */ (element.getAttribute("style"));
       const cacheable = value.length <= 256;
       let stripped = cacheable ? inlineStyles.get(value) : undefined;
@@ -858,7 +884,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {DocumentFragment} root */
+  /** @param {Element} root */
   function markWordMobileInsets(root) {
     // Scope the mobile fix to a large authored absolute indent and a short
     // text-only line, never code or table cells.
@@ -872,42 +898,41 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {HTMLTemplateElement} template @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
-  function renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult) {
-    if (!phpwind && reviewedView === "article" && buildLegacyReadingArticle(template.content))
-      return template.innerHTML + CLEAN_WEB_HTML_STYLE;
-    const thread = phpwind ? findPhpwindThread(template.content) : null;
+  /** @param {Element} root @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
+  function renderOfflineArchiveView(root, phpwind, reviewedView, archiveDigest, viewResult) {
+    if (!phpwind && reviewedView === "article" && buildLegacyReadingArticle(root))
+      return root.innerHTML + CLEAN_WEB_HTML_STYLE;
+    const thread = phpwind ? findPhpwindThread(root) : null;
     if (thread) {
-      if (reviewedView === "thread" && buildPhpwindReadingThread(template.content, thread, archiveDigest))
-        return template.innerHTML + CLEAN_WEB_HTML_STYLE;
-      reflowPhpwindArchive(template.content, thread);
-      return template.innerHTML + PHPWIND_HTML_STYLE;
+      if (reviewedView === "thread" && buildPhpwindReadingThread(root, thread, archiveDigest))
+        return root.innerHTML + CLEAN_WEB_HTML_STYLE;
+      reflowPhpwindArchive(root, thread);
+      return root.innerHTML + PHPWIND_HTML_STYLE;
     }
-    if (reviewedView === "tieba" && buildReviewedTiebaView(template.content)) {
+    if (reviewedView === "tieba" && buildReviewedTiebaView(root)) {
       viewResult.tieba = true;
-      return template.innerHTML + CLEAN_WEB_HTML_STYLE + TIEBA_READING_STYLE;
+      return root.innerHTML + CLEAN_WEB_HTML_STYLE + TIEBA_READING_STYLE;
     }
-    markLegacyLayoutTables(template.content);
-    return template.innerHTML + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
+    markLegacyLayoutTables(root);
+    return root.innerHTML + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
   }
 
   /** @param {string} text @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
   function sanitizeOfflineHtml(text, phpwind, reviewedView, archiveDigest, viewResult) {
-    const clean = sanitizeOfflineMarkup(text);
-    const template = document.createElement("template");
-    template.content.appendChild(clean);
+    const root = /** @type {Element} */ (/** @type {unknown} */ (sanitizeOfflineMarkup(text)));
     // The srcdoc parser consumes the first newline immediately after <pre>.
-    template.content.querySelectorAll("pre").forEach(pre => {
+    root.querySelectorAll("pre").forEach(pre => {
       const first = pre.firstChild;
       if (first instanceof Text && first.data.startsWith("\n")) first.insertData(0, "\n");
     });
-    stripOfflineStyles(template);
-    markWordMobileInsets(template.content);
-    return renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult);
+    stripOfflineStyles(root);
+    markWordMobileInsets(root);
+    return renderOfflineArchiveView(root, phpwind, reviewedView, archiveDigest, viewResult);
   }
 
-  /** @param {DocumentFragment} root */
+  /** @param {Element | DocumentFragment} root */
   function markLegacyLayoutTables(root) {
+    if (!root.querySelector("table")) return;
     const layout = 'table:not([role]:not([role="presentation"],[role="none"]))' +
       ':not(:has(> caption, > thead, > tfoot, > tbody > tr > :is(th,td[headers],td[scope])))';
     const shell = `${layout}[border="0"]`;
@@ -984,7 +1009,7 @@ export function createReaderHtmlFormat(readerContext) {
       /^(?:文章录入：.{0,60}责任编辑：.{0,60}|上一篇文章：.{0,180}下一篇文章：.{0,60}|【复制本文】.{0,160}【关闭窗口】)$/.test(text);
   }
 
-  /** @param {DocumentFragment} root */
+  /** @param {Element | DocumentFragment} root */
   function findLegacyArticle(root) {
     // Extract a known single-article CMS template, not an arbitrary element
     // whose id happens to include “article”. Preserve the full sanitized body.
@@ -1031,7 +1056,7 @@ export function createReaderHtmlFormat(readerContext) {
     return true;
   }
 
-  /** @param {DocumentFragment} root */
+  /** @param {Element | DocumentFragment} root */
   function buildLegacyReadingArticle(root) {
     const layout = findLegacyArticle(root);
     if (!layout) return false;
@@ -1105,7 +1130,7 @@ export function createReaderHtmlFormat(readerContext) {
    * outer: HTMLElement, author: Element}} PhpwindPostLayout */
   /** @typedef {{layouts: PhpwindPostLayout[], shells: Set<Element>}} PhpwindThread */
 
-  /** @param {DocumentFragment} root @returns {PhpwindThread | null} */
+  /** @param {Element | DocumentFragment} root @returns {PhpwindThread | null} */
   function findPhpwindThread(root) {
     const posts = root.querySelectorAll(".tpc_content");
     if (posts.length < 2) return null;
@@ -1160,7 +1185,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {DocumentFragment} root @param {PhpwindThread} thread @param {string} archiveDigest */
+  /** @param {Element | DocumentFragment} root @param {PhpwindThread} thread @param {string} archiveDigest */
   function buildPhpwindReadingThread(root, { layouts }, archiveDigest) {
     // findPhpwindThread returns at least two validated layouts.
     const first = /** @type {PhpwindPostLayout} */ (layouts[0]);
@@ -1225,7 +1250,7 @@ export function createReaderHtmlFormat(readerContext) {
       container.textContent.replace(/[\s|]/g, "") === phpwindNavigation.join("") && canHidePhpwindChrome(container);
   }
 
-  /** @param {DocumentFragment} root @param {Set<Element>} shells */
+  /** @param {Element | DocumentFragment} root @param {Set<Element>} shells */
   function markPhpwindNavigation(root, shells) {
     for (const container of root.children) {
       if (container.querySelector('[data-reader-phpwind="shell"]') || shells.has(container)) break;
@@ -1238,7 +1263,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {DocumentFragment} root @param {PhpwindThread} thread */
+  /** @param {Element | DocumentFragment} root @param {PhpwindThread} thread */
   function reflowPhpwindArchive(root, { layouts, shells }) {
     for (const { post, cell, inner, main, outer, author } of layouts) {
       markPhpwindRole(outer, "shell");
@@ -1412,7 +1437,7 @@ export function createReaderHtmlFormat(readerContext) {
   function initializeHtmlFrameDocument(frame, doc, spreadsheet) {
     if (!spreadsheet) {
       doc.documentElement.dataset.readerTheme = document.documentElement.dataset.theme || "dark";
-      wrapEbookTables(doc.body);
+      if (doc.body.querySelector("table")) wrapEbookTables(doc.body);
       normalizeHtmlIndent(doc);
     }
     readerContext.repairHtmlContrast(frame);
@@ -1457,9 +1482,13 @@ export function createReaderHtmlFormat(readerContext) {
         cleanup();
         reject(readerContext.readerAbortError());
       });
+      let revealed = false;
       const poll = () => {
-        try {
-          /** @type {Document} */ (frame.contentDocument).body.firstElementChild && readerContext.markReaderContentReady();
+        if (!revealed) try {
+          if (/** @type {Document} */ (frame.contentDocument).body.firstElementChild) {
+            revealed = true;
+            readerContext.markReaderContentReady();
+          }
         } catch (_) {}
         loaded();
         if (!started) frameTimer = setTimeout(poll, 16);
@@ -1521,12 +1550,14 @@ export function createReaderHtmlFormat(readerContext) {
   function normalizeHtmlIndent(doc) {
     // Legacy exports use literal full-width spaces to indent lines after BR.
     // Never touch runs in the middle of prose, preformatted code, or tables.
+    if (!doc.body.textContent.includes("\u3000")) return;
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       // SHOW_TEXT under an element only yields Text nodes with a parent.
       const node = /** @type {Text} */ (walker.currentNode);
       const parent = /** @type {HTMLElement} */ (node.parentElement);
       const value = node.data;
+      if (!value.includes("\u3000")) continue;
       const indent = /^[\t\r\n ]*(?:\u3000[ \t]*){3,}(?=\S)/.exec(value);
       if (!indent || parent.closest("pre,code,kbd,samp,table,style,textarea")) continue;
       if (startsHtmlLine(node)) node.data = "\u3000\u3000" + value.slice(indent[0].length);
@@ -1567,6 +1598,88 @@ export function createReaderHtmlFormat(readerContext) {
     if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
     if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
     return htmlMetaEncoding(bytes) ?? readerContext.detectTextEncoding(bytes, hint);
+  }
+
+  // Neutral prose tags whose computed color/background follow inheritance
+  // unless an inline style or matching author rule overrides them.
+  const CONTRAST_NEUTRAL_TAGS = new Set(
+    "p,div,span,b,strong,i,em,u,s,small,big,sub,sup,blockquote,pre,code,kbd,samp,var,cite,q,abbr,time,h1,h2,h3,h4,h5,h6,ul,ol,li,dl,dt,dd,section,article,main,header,footer,nav,aside,figure,figcaption,details,summary,address,center,ruby,rp,rt,bdi,bdo,data,del,ins,br,wbr,style,script,noscript,template,title".split(",")
+  );
+  const CONTRAST_PROPERTIES = new Set([
+    "color", "background", "background-color", "background-image", "all", "animation", "animation-name"
+  ]);
+
+  /** @param {CSSStyleDeclaration} style */
+  function styleAffectsContrast(style) {
+    for (let index = 0; index < style.length; index++) {
+      const name = style.item(index);
+      if (CONTRAST_PROPERTIES.has(name) || name.startsWith("--")) return true;
+    }
+    return false;
+  }
+
+  /** @typedef {{ selectorText?: string, style: CSSStyleDeclaration, cssRules?: CSSRuleList, styleSheet?: CSSStyleSheet }} ContrastRule */
+  const PROSE_PALETTES = [
+    [[247, 243, 235, 1], [32, 33, 36, 1]],
+    [[255, 255, 255, 1], [17, 17, 17, 1]],
+    [[32, 34, 36, 1], [231, 233, 235, 1]],
+    [[16, 18, 20, 1], [255, 255, 255, 1]]
+  ];
+
+  /** @param {Document} doc @returns {boolean} */
+  function authorStylesConflict(doc) {
+    /** @type {Set<string>} */
+    const selectors = new Set();
+    /** @param {CSSRuleList} rules */
+    const visit = rules => {
+      for (const raw of rules) {
+        const rule = /** @type {ContrastRule} */ (/** @type {unknown} */ (raw));
+        if (typeof rule.selectorText === "string") {
+          if (rule.cssRules?.length || styleAffectsContrast(rule.style)) selectors.add(rule.selectorText);
+        } else if (rule.styleSheet || rule.cssRules) {
+          visit(rule.styleSheet ? rule.styleSheet.cssRules : /** @type {CSSRuleList} */ (rule.cssRules));
+        }
+      }
+    };
+    try {
+      // Every sheet except the final Reader prose stylesheet is authored.
+      for (const sheet of [...doc.styleSheets].slice(0, -1)) visit(sheet.cssRules);
+      if (!selectors.size) return false;
+      return !!doc.querySelector(`:is(${[...selectors].join(",")})`);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /** @param {Document} doc */
+  function neutralProseText(doc) {
+    for (const element of contrastTextElements(doc)) {
+      if (element === doc.body) return false;
+      for (let /** @type {HTMLElement | null} */ node = element; node && node !== doc.body; node = node.parentElement) {
+        if (!CONTRAST_NEUTRAL_TAGS.has(node.localName)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** @param {Document} doc @param {Window} frameWindow */
+  function simpleProseContrast(doc, frameWindow) {
+    const sheets = doc.styleSheets, last = sheets[sheets.length - 1];
+    // Ordinary offline HTML ends with the known Reader prose stylesheet, which
+    // gives neutral prose accessible theme colors; authored rules or inline
+    // color declarations still take the computed-style repair path.
+    if (last?.ownerNode?.textContent !== HTML_PROSE_STYLE.slice(7, -8)) return false;
+    if (frameWindow.matchMedia("(forced-colors: active)").matches) return false;
+    if (doc.querySelector("[style],[bgcolor],[color],[background]")) return false;
+    if (authorStylesConflict(doc)) return false;
+    const palette = PROSE_PALETTES[
+      Number(doc.documentElement.dataset.readerTheme === "dark") +
+      2 * Number(frameWindow.matchMedia("(prefers-contrast: more)").matches)
+    ];
+    const paper = /** @type {Rgba} */ (palette?.[0]), ink = /** @type {Rgba} */ (palette?.[1]);
+    const light = luminance(paper), foreground = luminance(ink);
+    if ((Math.max(light, foreground) + 0.05) / (Math.min(light, foreground) + 0.05) < 3) return false;
+    return neutralProseText(doc);
   }
 
   /** @typedef {Map<HTMLElement, [string, string, string]>} ContrastEdits */
@@ -1681,6 +1794,7 @@ export function createReaderHtmlFormat(readerContext) {
     const frameWindow = frame.contentWindow;
     if (!doc?.body || !frameWindow) return;
     const repaired = resetContrastEdits(doc);
+    if (simpleProseContrast(doc, frameWindow)) return;
     const { colorMetrics, background, clearBackgrounds } = createContrastLookup(frameWindow);
     for (const element of contrastTextElements(doc)) {
       const style = frameWindow.getComputedStyle(element);
