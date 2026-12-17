@@ -30,16 +30,18 @@ export function createDjvuScheduler(decoder, { maxBytes = 64 * 1024 * 1024, maxP
   let ephemeral = null;
   let closed = false, sequence = 0, retained = 0;
   const abort = () => new DOMException("DjVu render cancelled", "AbortError");
-  /** @param {number | string} key */
-  function drop(key) {
-    const value = cache.get(key);
-    if (value) { retained -= value.image.data.byteLength; cache.delete(key); }
+  /** @param {AbortSignal | undefined} signal */
+  function closedOrAborted(signal) { return [closed, Boolean(signal?.aborted)].includes(true); }
+  /** @param {number} page */
+  function drop(page) {
+    const value = cache.get(page);
+    if (value) { retained -= value.image.data.byteLength; cache.delete(page); }
   }
-  /** @param {number | string} key */
-  function touch(key) {
-    const value = cache.get(key);
+  /** @param {number} page */
+  function touch(page) {
+    const value = cache.get(page);
     if (!value) return null;
-    cache.delete(key); cache.set(key, value); return value;
+    cache.delete(page); cache.set(page, value); return value;
   }
   /** @template T @param {Set<DjvuClient<T>>} clients @param {T} value */
   function resolveClients(clients, value) {
@@ -65,11 +67,11 @@ export function createDjvuScheduler(decoder, { maxBytes = 64 * 1024 * 1024, maxP
     // the document worker, but canceled demand must not populate the cache.
     if (task.clients.size) {
       if (bytes <= maxBytes) {
-        drop(task.key); cache.set(task.key, value); retained += bytes;
+        drop(/** @type {number} */ (task.key)); cache.set(task.key, value); retained += bytes;
         while (cache.size > maxPages || retained > maxBytes) {
           const oldest = cache.keys().next().value;
           if (oldest === undefined) break;
-          drop(oldest);
+          drop(/** @type {number} */ (oldest));
         }
       } else ephemeral = { page: task.key, value };
     }
@@ -92,7 +94,7 @@ export function createDjvuScheduler(decoder, { maxBytes = 64 * 1024 * 1024, maxP
     while (retained > Math.max(0, maxBytes - bytes)) {
       const oldest = cache.keys().next().value;
       if (oldest === undefined) break;
-      drop(oldest);
+      drop(/** @type {number} */ (oldest));
     }
   }
   /** @template T @param {DjvuTask} task @param {() => Promise<T>} decode @param {(value: T) => void} finish */
@@ -155,7 +157,7 @@ export function createDjvuScheduler(decoder, { maxBytes = 64 * 1024 * 1024, maxP
   function validPage(page) { return Number.isSafeInteger(page) && page >= 1; }
   /** @param {number | string} key @returns {DjvuPage | null} */
   function cachedPage(key) {
-    const hit = touch(key);
+    const hit = touch(/** @type {number} */ (key));
     if (hit) return hit;
     return ephemeral?.page === key ? ephemeral.value : null;
   }
@@ -174,7 +176,7 @@ export function createDjvuScheduler(decoder, { maxBytes = 64 * 1024 * 1024, maxP
    * @returns {Promise<DjvuPage>} */
   function request(page, priority = 0, options = {}) {
     const signal = options.signal;
-    if (closed || signal?.aborted) return Promise.reject(signal?.reason || abort());
+    if (closedOrAborted(signal)) return Promise.reject(signal?.reason || abort());
     if (!validPage(page)) return Promise.reject(new Error("DJVU_PAGE_INVALID"));
     const key = options.cacheKey ?? page;
     const hit = cachedPage(key);
@@ -233,7 +235,7 @@ export function createDjvuScheduler(decoder, { maxBytes = 64 * 1024 * 1024, maxP
    * @param {GeometryRequestOptions} [options] */
   function requestMetadata(operation, number, priority = 0, options = {}) {
     const signal = options.signal;
-    if (closed || signal?.aborted) return Promise.reject(signal?.reason || abort());
+    if (closedOrAborted(signal)) return Promise.reject(signal?.reason || abort());
     if (!validMetadataRequest(operation, number)) return Promise.reject(new Error('DJVU_PAGE_INVALID'));
     return operation === 'geometry' ? requestGeometry(number,priority,signal) : requestText(number,priority,signal);
   }
