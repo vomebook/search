@@ -7,7 +7,7 @@ import '../../reader-resources.js';
 /** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmPixmap} DjvuPixmap */
 /** @typedef {'page' | 'geometry' | 'text'} PageOperation */
 /** @typedef {{width: number, height: number, dpi: number, rotation: number}} Geometry */
-/** @typedef {{bytes: ArrayBuffer, total: number, cacheBytes: number, page?: number}} WorkerData */
+/** @typedef {{bytes: ArrayBuffer, total: number, cacheBytes: number, page?: number, targetDpi?: number}} WorkerData */
 /** @typedef {'prepare' | 'open' | 'open-range' | 'geometry' | 'text' | 'page' | 'outline' | 'stats'} WorkerOperation */
 /** @type {DjvuEngine | undefined} */
 let engine;
@@ -61,11 +61,12 @@ async function prepareEngine() {
  * @param {number | undefined} dpi @param {number | undefined} rotation
  * @param {readonly [number, number]} dpiBounds */
 function checkedGeometry(width, height, dpi, rotation, [minDpi, maxDpi]) {
-  if (width === undefined || height === undefined || dpi === undefined || rotation === undefined ||
-      ![width, height, dpi].every(Number.isSafeInteger) || width < 1 || height < 1 ||
-      dpi < minDpi || dpi > maxDpi || width * height > MAX_PIXELS || ![0, 90, 180, 270].includes(rotation))
+  const w = /** @type {number} */ (width), h = /** @type {number} */ (height),
+    d = /** @type {number} */ (dpi), r = /** @type {number} */ (rotation);
+  if (![w, h, d].every(Number.isSafeInteger) || w < 1 || h < 1 ||
+      d < minDpi || d > maxDpi || w * h > MAX_PIXELS || ![0, 90, 180, 270].includes(r))
     throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
-  return {width, height, dpi, rotation};
+  return {width: w, height: h, dpi: d, rotation: r};
 }
 
 /** @param {{title: string, url: string, depth: number}} item */
@@ -114,8 +115,8 @@ function postPage(id, result) {
     .postMessage({id, ok:true, ...result}, [/** @type {ArrayBuffer} */ (result.pixels)]);
 }
 
-/** @param {number} id @param {PageOperation} operation @param {DjvuDocument} source @param {number} index */
-function readEagerPage(id, operation, source, index) {
+/** @param {number} id @param {PageOperation} operation @param {DjvuDocument} source @param {number} index @param {number | undefined} targetDpi */
+function readEagerPage(id, operation, source, index, targetDpi) {
   const page = source.page(index);
   const render = operation === 'page';
   let result;
@@ -133,8 +134,14 @@ function readEagerPage(id, operation, source, index) {
       postText(id, text, page.text_zones_json(dpi));
       return;
     }
-    // Strict rendering rejects corrupt layers rather than publishing a partial page.
-    result = {...geometry, pixels:checkedPixelBuffer(page.reader_render_strict(), geometry)};
+    if (targetDpi !== undefined) {
+      const scaled = checkedGeometry(page.width_at(targetDpi), page.height_at(targetDpi), targetDpi, rotation,
+        /** @type {const} */ ([1, 6000]));
+      result = {...scaled, pixels:checkedPixelBuffer(page.render(targetDpi), scaled)};
+    } else {
+      // Strict rendering rejects corrupt layers rather than publishing a partial page.
+      result = {...geometry, pixels:checkedPixelBuffer(page.reader_render_strict(), geometry)};
+    }
   } finally {
     page.free();
     if (render) source.reader_trim_cache(cacheBudget);
@@ -143,8 +150,8 @@ function readEagerPage(id, operation, source, index) {
   postPage(id, result);
 }
 
-/** @param {number} id @param {PageOperation} operation @param {DjvuLazyDocument} source @param {number} index */
-async function readRangePage(id, operation, source, index) {
+/** @param {number} id @param {PageOperation} operation @param {DjvuLazyDocument} source @param {number} index @param {number | undefined} targetDpi */
+async function readRangePage(id, operation, source, index, targetDpi) {
   const [width, height, dpi, rotation] = await source.reader_geometry(index);
   const geometry = checkedGeometry(width, height, dpi, rotation, METADATA_DPI);
   if (operation === 'geometry') {
@@ -161,13 +168,23 @@ async function readRangePage(id, operation, source, index) {
   /** @type {DjvuPixmap | null | undefined} */
   let pixmap;
   try {
-    pixmap = await source.reader_render_strict(index);
-    const pixels = pixmap.to_bytes();
-    if (pixmap.width() !== geometry.width || pixmap.height() !== geometry.height)
-      throw new Error('DJVU_PAGE_DECODE_INVALID');
-    const buffer = checkedPixelBuffer(pixels, geometry);
-    pixmap.free(); pixmap = null;
-    postPage(id, {...geometry, pixels:buffer});
+    if (targetDpi !== undefined) {
+      pixmap = await source.render_page(index, targetDpi);
+      const width = pixmap.width(), height = pixmap.height();
+      const scaled = checkedGeometry(width, height, targetDpi, rotation, /** @type {const} */ ([1, 6000]));
+      const pixels = pixmap.to_bytes();
+      const buffer = checkedPixelBuffer(pixels, scaled);
+      pixmap.free(); pixmap = null;
+      postPage(id, {...scaled, pixels:buffer});
+    } else {
+      pixmap = await source.reader_render_strict(index);
+      const pixels = pixmap.to_bytes();
+      if (pixmap.width() !== geometry.width || pixmap.height() !== geometry.height)
+        throw new Error('DJVU_PAGE_DECODE_INVALID');
+      const buffer = checkedPixelBuffer(pixels, geometry);
+      pixmap.free(); pixmap = null;
+      postPage(id, {...geometry, pixels:buffer});
+    }
   } finally { pixmap?.free(); }
 }
 
@@ -234,19 +251,24 @@ function settleRange(data) {
   else pending.reject(new Error(/^DJVU_[A-Z_]+$/.test(data.error || '') ? data.error : 'DJVU_RANGE_INVALID'));
 }
 
-/** @param {string} operation */
+/** @type {readonly PageOperation[]} */
+const PAGE_OPERATIONS = ['geometry', 'text', 'page'];
+/** @param {string} operation @returns {operation is PageOperation} */
 function pageOperation(operation) {
-  return operation === 'geometry' || operation === 'text' || operation === 'page';
+  return PAGE_OPERATIONS.includes(/** @type {PageOperation} */ (operation));
 }
 
 /** @param {WorkerData} data @param {number} id @param {PageOperation} operation */
 function readRequestedPage(data, id, operation) {
-  const number = data.page;
-  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1 || number > pageCount)
+  const number = /** @type {number} */ (data.page);
+  if (!Number.isSafeInteger(number) || number < 1 || number > pageCount)
     throw new Error('DJVU_PAGE_INVALID');
   const index = number - 1;
-  if (lazy) return readRangePage(id, operation, /** @type {DjvuLazyDocument} */ (document), index);
-  readEagerPage(id, operation, /** @type {DjvuDocument} */ (document), index);
+  const targetDpi = data.targetDpi;
+  if (targetDpi !== undefined && !(Number.isSafeInteger(targetDpi) && targetDpi >= 1 && targetDpi <= 6000))
+    throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
+  if (lazy) return readRangePage(id, operation, /** @type {DjvuLazyDocument} */ (document), index, targetDpi);
+  readEagerPage(id, operation, /** @type {DjvuDocument} */ (document), index, targetDpi);
   return undefined;
 }
 

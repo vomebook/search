@@ -30,11 +30,11 @@ export function createReaderPdfScheduler(readerContext) {
   }
 
   function canPrefetchPdfImages() {
-    const connection = navigator.connection;
+    const connection = navigator.connection || {};
     // Detached <img> prefetches bypass byte verification. AVIF is loaded only
     // through the bounded page renderer (including its nearby-page queue).
-    return readerContext.pdfPageManifest?.codec !== "avif" && !connection?.saveData &&
-      !/** @type {(string | undefined)[]} */ (["slow-2g", "2g"]).includes(connection?.effectiveType);
+    return readerContext.pdfPageManifest?.codec !== "avif" && !connection.saveData &&
+      !/** @type {(string | undefined)[]} */ (["slow-2g", "2g"]).includes(connection.effectiveType);
   }
 
   /** @param {import('../../../typings/reader-pdf-scheduler-strict').PrefetchRecord | null} record */
@@ -101,8 +101,8 @@ export function createReaderPdfScheduler(readerContext) {
     const surfaces = Array.from(shells, shell => {
       const canvas = /** @type {HTMLCanvasElement | null} */ (shell.querySelector("canvas.ready"));
       const image = /** @type {HTMLImageElement | null} */ (shell.querySelector("img.ready"));
-      if (canvas) canvases++;
-      if (image) images++;
+      canvases += Number(!!canvas);
+      images += Number(!!image);
       return { shell, canvas, image };
     });
     return { surfaces, canvases, images };
@@ -168,6 +168,10 @@ export function createReaderPdfScheduler(readerContext) {
     }
     shell.querySelector(".reader-pdf-text")?.replaceChildren();
     shell._bookmarkTextItems = [];
+    delete shell._pdfTextPage;
+    clearTimeout(shell._pdfTextTimer);
+    shell._pdfTextTimer = 0;
+    shell._pdfTextPending = false;
     shell.dataset.textReady = "0";
     delete shell.dataset.nativeTextFallback;
     shell.dataset.renderState = "idle";
@@ -179,7 +183,7 @@ export function createReaderPdfScheduler(readerContext) {
   function trimPdfSurfaces(protectedShell, incomingPixels = 0) {
     readerContext.trimPdfManifestPrefetches();
     const { surfaces, canvases, images } = collectPdfRenderedSurfaces();
-    const canvasLimit = matchMedia("(max-width: 700px)").matches ? 7 : 11;
+    const canvasLimit = 11 - 4 * Number(matchMedia("(max-width: 700px)").matches);
     // The target canvas may already have a backing store that resizing replaces.
     // Account for the larger of its current and incoming allocations, not both.
     const currentCanvas = protectedShell?.querySelector("canvas");
@@ -371,7 +375,7 @@ export function createReaderPdfScheduler(readerContext) {
         best = value; nearest = distance; index = i;
       }
     }
-    return index < 0 ? 0 : index;
+    return Math.max(0, index);
   }
 
   // Visible demand must not wait behind speculative image downloads: cancel

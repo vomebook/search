@@ -15,6 +15,10 @@ export interface PdfShell extends HTMLElement {
   _pdfRenderNeedsRequeue?: boolean;
   _pdfRenderOwnsSlot?: boolean;
   _pdfImageEvictedAt?: { page: number; zoom: number; direction: number; budget: number; width: number; height: number };
+  _pdfTextPage?: PdfPage;
+  _pdfTextSignal?: AbortSignal;
+  _pdfTextPending?: boolean;
+  _pdfTextTimer?: number;
 }
 export interface PdfViewport { width: number; height: number }
 export interface PdfPageManifest {

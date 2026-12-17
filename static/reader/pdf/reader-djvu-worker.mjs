@@ -198,10 +198,10 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
       pageCount=value.count;return pageCount;
     } catch(error){close(error);throw error;}
   }
-  /** @param {number} number @param {AbortSignal} [signal] */
-  async function page(number, signal) {
-    if (!Number.isSafeInteger(number) || number < 1 || number > pageCount) throw new Error('DJVU_PAGE_INVALID');
-    const value = await request('page', { page: number }, { signal });
+  /** @param {number} number @param {AbortSignal} [signal] @param {number} [targetDpi] */
+  async function page(number, signal, targetDpi) {
+    if (!isIntegerInRange(number, 1, pageCount)) throw new Error('DJVU_PAGE_INVALID');
+    const value = await request('page', { page: number, targetDpi }, { signal });
     if (!isGeometry(value, 1, Number.MAX_SAFE_INTEGER, maxPixels) || !(value.pixels instanceof ArrayBuffer) ||
         value.pixels.byteLength !== value.width * value.height * 4) throw new Error('DJVU_PAGE_DECODE_INVALID');
     const {width, height, dpi, rotation, pixels} = value;
@@ -209,7 +209,7 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
   }
   /** @param {number} number */
   async function geometry(number) {
-    if (!Number.isSafeInteger(number) || number < 1 || number > pageCount) throw new Error('DJVU_PAGE_INVALID');
+    if (!isIntegerInRange(number, 1, pageCount)) throw new Error('DJVU_PAGE_INVALID');
     const value = await request('geometry', {page:number});
     if (!isGeometry(value, 25, 6000, maxPixels)) throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
     const {width,height,dpi,rotation} = value;
@@ -217,7 +217,7 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
   }
   /** @param {number} number */
   async function text(number) {
-    if (!Number.isSafeInteger(number) || number < 1 || number > pageCount) throw new Error('DJVU_PAGE_INVALID');
+    if (!isIntegerInRange(number, 1, pageCount)) throw new Error('DJVU_PAGE_INVALID');
     const {text, zones} = await request('text', {page:number});
     if (typeof text !== 'string' || text.length > 2_000_000 || !Array.isArray(zones) || zones.length > 20_000 ||
         !zones.every(isTextZone)) throw new Error('DJVU_TEXT_INVALID');

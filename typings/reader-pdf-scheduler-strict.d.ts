@@ -9,6 +9,10 @@ export interface PdfShell extends HTMLElement {
   _renderCancel?: () => void;
   _renderPromise?: Promise<unknown> | null;
   _backgroundRender?: unknown;
+  _pdfTextPage?: unknown;
+  _pdfTextSignal?: AbortSignal;
+  _pdfTextPending?: boolean;
+  _pdfTextTimer?: number;
 }
 export interface PrefetchRecord { image: HTMLImageElement; url: string; timeout: number }
 export interface RenderWaiter { shell: PdfShell | null; priority: number; resolve(): void; reject(error: unknown): void }
