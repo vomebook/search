@@ -396,6 +396,31 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate('document.activeElement === DOM.searchInput'))
         self.assertLessEqual(abs(self.page.evaluate('getResultScrollTop() - beforeReader.top')), 1)
 
+    def test_reader_folder_navigation_preserves_repository_filters(self):
+        result = self.evaluate_bounded('''async () => {
+          STATE.query = 'paging';
+          DOM.searchInput.value = STATE.query;
+          STATE.filterExtensions = [];
+          STATE.filterRepos = ['VoiceOfML/Test'];
+          STATE.sort = 'relevance';
+          syncStateToURL();
+          const folderUrl = getReaderFolderUrl({Repo: 'VoiceOfML/Test', Folder: ['docs']});
+          const folderParams = new URLSearchParams(new URL(folderUrl).hash.split('?')[1] || '');
+          if (!navigateToReader(readerUrl + '&folder_url=' + encodeURIComponent(folderUrl))) throw new Error('Reader rejected');
+          const frame = readerHost.overlay;
+          const syncedFolder = new URL(frame.src).searchParams.get('folder_url');
+          const syncedParams = new URLSearchParams(new URL(syncedFolder).hash.split('?')[1] || '');
+          handleReaderMessage({origin: location.origin, source: frame.contentWindow,
+            data: {type: 'voice-reader-navigate', url: syncedFolder}});
+          await new Promise(resolve => setTimeout(resolve, 50));
+          return {folderRepo: folderParams.getAll('repo'), syncedRepo: syncedParams.getAll('repo'),
+            state: STATE.filterRepos, route: location.hash};
+        }''')
+        self.assertEqual(result['folderRepo'], ['Test'])
+        self.assertEqual(result['syncedRepo'], ['Test'])
+        self.assertEqual(result['state'], ['VoiceOfML/Test'])
+        self.assertEqual(result['route'], '#/?q=paging&local=0&repo=Test')
+
     def test_reader_commits_pending_first_page_under_exact_search_entry(self):
         # Reader may be dismissed while Back is delayed. The entry (not its
         # visibility or its explicit return hint) still owns the response.

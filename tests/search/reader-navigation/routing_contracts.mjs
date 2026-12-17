@@ -87,6 +87,16 @@ test('global URL serialization preserves site ordering, encoding, size and filte
   assert.equal(new URLSearchParams(f.location.hash.split('?')[1]).has('folder_self'),false);
 });
 
+test('global URL serialization preserves repositories outside the default owner',()=>{
+  const f=fixture('?repo=Org%2FB');
+  f.c.router.apply();
+  assert.deepEqual(plain(f.state.filterRepos),['Org/B']);
+  f.c.syncStateToURL();
+  assert.deepEqual(new URLSearchParams(f.location.hash.split('?')[1]).getAll('repo'),['Org/B']);
+  f.c.router.apply();
+  assert.deepEqual(plain(f.state.filterRepos),['Org/B']);
+});
+
 test('viewer navigation stays local and never enters a single-repository route',()=>{
   const f=fixture();
   const before=f.location.href;
