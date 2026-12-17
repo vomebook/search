@@ -137,10 +137,9 @@
       scheduleScrollEnd();
     }
     function handleScroll() {
-      if (scrolling) scheduleScrollEnd();
       // A long main-thread task can fire the idle timer between two frames of
       // one continuous scroll. Keep the gesture's ownership until it really stops.
-      else if (finishedAt > Date.now() - scrollIdleDelay * 2) {
+      if ([scrolling, finishedAt > Date.now() - scrollIdleDelay * 2].includes(true)) {
         scrolling = true;
         scheduleScrollEnd();
       }

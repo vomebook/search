@@ -358,10 +358,9 @@ export function createReaderDomSearch({
     const marks = [];
     try {
       for (const { node, start, end } of [...parts].reverse()) {
-        let selected = node;
-        if (end < node.length) node.splitText(end);
-        if (start > 0) selected = node.splitText(start);
-        const mark = node.ownerDocument.createElement("mark");
+        node.splitText(end);
+        const selected = node.splitText(start),
+          mark = node.ownerDocument.createElement("mark");
         mark.className = "full-search-highlight";
         mark.textContent = selected.data;
         selected.replaceWith(mark);

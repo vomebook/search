@@ -141,24 +141,17 @@ export function createReaderProgress(readerContext) {
     return !readerContext.navigationState.tocEntries.length && !readerContext.mediaElement;
   }
 
-  /** @type {{panel: HTMLElement, tocPanel: HTMLElement, title: HTMLElement} | null} */
-  let progressLayout = null;
-  /** @type {HTMLElement | null} */
-  let progressSummaryValue = null;
   function placeReadingProgress() {
-    const layout = progressLayout ??= {
-      panel: /** @type {HTMLElement} */ (document.querySelector("#history-panel")),
-      tocPanel: /** @type {HTMLElement} */ (document.querySelector("#toc-panel")),
-      title: /** @type {HTMLElement} */ (document.querySelector("#toc-panel .panel-view-header strong"))
-    };
-    const { panel, tocPanel, title } = layout,
+    const panel = /** @type {HTMLElement} */ (document.querySelector("#history-panel")),
+      tocPanel = /** @type {HTMLElement} */ (document.querySelector("#toc-panel")),
+      tocList = tocPanel.querySelector(".panel-list"),
       noToc = readerContext.readerContentReady && hasStandaloneProgress();
     if (readerContext.progressTools.classList.contains("reader-no-toc") !== noToc)
       readerContext.progressTools.classList.toggle("reader-no-toc", noToc);
-    const label = noToc ? "阅读状态" : "目录";
+    const title = /** @type {HTMLElement} */ (tocPanel.querySelector(".panel-view-header strong")),
+      label = noToc ? "阅读状态" : "目录";
     if (title.textContent !== label) title.textContent = label;
     if (noToc) {
-      const tocList = /** @type {HTMLElement} */ (tocPanel.querySelector(".panel-list"));
       if (readerContext.progressTools.parentElement !== tocPanel || readerContext.progressTools.nextElementSibling !== tocList)
         tocPanel.insertBefore(readerContext.progressTools, tocList);
     } else if (panel.lastElementChild !== readerContext.progressTools) panel.appendChild(readerContext.progressTools);
@@ -427,8 +420,8 @@ export function createReaderProgress(readerContext) {
     const noToc = hasStandaloneProgress();
     if (readerContext.readingProgressSummary.hidden !== !noToc) readerContext.readingProgressSummary.hidden = !noToc;
     if (noToc) {
-      const value = progressSummaryValue ??= /** @type {HTMLElement} */ (
-        readerContext.readingProgressSummary.querySelector(".reader-progress-summary-value")),
+      const value = /** @type {HTMLElement} */
+        (readerContext.readingProgressSummary.querySelector(".reader-progress-summary-value")),
         label = `${(percent ?? readerContext.readerProgressPercent()).toFixed(1)}%`;
       if (value.textContent !== label) value.textContent = label;
     }

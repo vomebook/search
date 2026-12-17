@@ -495,35 +495,37 @@ export function createReaderPdfRenderer(readerContext) {
 
   /** @param {PdfRenderer.PdfShell} shell */
   function schedulePdfText(shell) {
-    if (shell._pdfTextTimer) return;
+    clearTimeout(shell._pdfTextTimer);
     shell._pdfTextTimer = setTimeout(() => { shell._pdfTextTimer = 0; flushPdfText(shell); }, 16);
   }
 
   /** @param {PdfRenderer.PdfShell} shell */
   function flushPdfText(shell) {
-    if (!shell._pdfTextPending) return;
     const page = shell._pdfTextPage;
     shell._pdfTextPending = false;
     delete shell._pdfTextPage;
-    if ([!page, !shell.isConnected, shell.dataset.renderState !== "rendered"].includes(true)) return;
-    readerContext.renderPdfText(/** @type {PdfRenderer.PdfPage} */ (page), shell, /** @type {AbortSignal} */ (shell._pdfTextSignal)).catch(() => {});
+    const ready = ![!page, !shell.isConnected, shell.dataset.renderState !== "rendered"].includes(true);
+    /** @type {[() => void, () => void]} */
+    const actions = [
+      () => {},
+      () => readerContext.renderPdfText(/** @type {PdfRenderer.PdfPage} */ (page), shell, /** @type {AbortSignal} */ (shell._pdfTextSignal)).catch(() => {})
+    ];
+    /** @type {() => void} */ (actions[Number(ready)])();
   }
 
   /** @param {PdfRenderer.PdfShell} shell @param {PdfRenderer.PdfPage} page @param {AbortSignal} signal @param {number} priority */
   function queuePdfText(shell, page, signal, priority) {
-    if (priority < 2) {
-      readerContext.renderPdfText(page, shell, signal).catch(() => {});
-      return;
-    }
-    shell._pdfTextPage = page;
-    shell._pdfTextSignal = signal;
-    shell._pdfTextPending = true;
-  }
-
-  /** @param {PdfRenderer.PdfShell} shell @param {boolean | number} priority */
-  function resumePdfText(shell, priority) {
-    if ([shell._pdfTextPending, readerContext.normalizePdfPriority(priority) >= 2].includes(false)) return;
-    schedulePdfText(shell);
+    const immediate = priority < 2;
+    /** @type {[() => void, () => void]} */
+    const actions = [
+      () => {
+        shell._pdfTextPage = page;
+        shell._pdfTextSignal = signal;
+        shell._pdfTextPending = true;
+      },
+      () => readerContext.renderPdfText(page, shell, signal).catch(() => {})
+    ];
+    /** @type {() => void} */ (actions[Number(immediate)])();
   }
 
   /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement} canvas */
@@ -537,7 +539,9 @@ export function createReaderPdfRenderer(readerContext) {
     readerContext.trimPdfCanvases(shell);
     delete shell.dataset.renderRetries;
     delete shell.dataset.renderFailed;
-    if (shell._pdfTextPending) schedulePdfText(shell);
+    /** @type {[() => void, () => void]} */
+    const finishText = [() => {}, () => schedulePdfText(shell)];
+    /** @type {() => void} */ (finishText[Number(Boolean(shell._pdfTextPending))])();
   }
 
   /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement | null} canvas @param {() => void} cancel
@@ -557,7 +561,10 @@ export function createReaderPdfRenderer(readerContext) {
       return shell._renderPromise;
     }
     if (!force && shell.dataset.renderState === "rendered") {
-      resumePdfText(shell, priority);
+      const eligible = ![Boolean(shell._pdfTextPending), readerContext.normalizePdfPriority(priority) >= 2].includes(false);
+      /** @type {[() => void, () => void]} */
+      const resumeText = [() => {}, () => schedulePdfText(shell)];
+      /** @type {() => void} */ (resumeText[Number(eligible)])();
       return Promise.resolve();
     }
     clearTimeout(shell._pdfTextTimer);

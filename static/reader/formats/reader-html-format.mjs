@@ -568,33 +568,20 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {string} value @param {URL | null} base */
-  function resolveMarkdownLink(value, base) {
-    if (isLocalFragment(value)) return { relative: false, href: null, target: null };
+  /** @param {Element} link @param {URL | null} base */
+  function rewriteMarkdownLink(link, base) {
+    const value = (link.getAttribute("href") || "").trim();
+    if (isLocalFragment(value)) return false;
     const relative = !absoluteReference.test(value);
     const destination = resolveMarkdownDestination(value, base, relative);
-    return {
-      relative,
-      href: relative && destination ? destination.href : null,
-      target: destination ? readerMarkdownLink(destination, base) : null
-    };
-  }
-
-  /** @param {Element} link @param {URL | null} base @param {Map<string, {relative: boolean, href: string | null, target: string | null}>} cache */
-  function rewriteMarkdownLink(link, base, cache) {
-    const raw = link.getAttribute("href") || "";
-    let resolved = cache.get(raw);
-    if (resolved === undefined) {
-      resolved = resolveMarkdownLink(raw.trim(), base);
-      if (cache.size < 512) cache.set(raw, resolved);
-    }
-    if (resolved.target && !link.hasAttribute("download")) {
-      link.setAttribute("href", resolved.target);
-      return !resolved.target.startsWith("#"); // Only document changes need host navigation.
+    const target = destination && !link.hasAttribute("download") ? readerMarkdownLink(destination, base) : null;
+    if (target) {
+      link.setAttribute("href", target);
+      return !target.startsWith("#"); // Only document changes need host navigation.
     }
     // Keep absolute links as sanitized; relative links must not use the Reader's URL.
-    if (resolved.relative) {
-      if (resolved.href !== null) link.setAttribute("href", resolved.href);
+    if (relative) {
+      if (destination) link.setAttribute("href", destination.href);
       else link.removeAttribute("href");
     }
     return false;
@@ -632,10 +619,8 @@ export function createReaderHtmlFormat(readerContext) {
     const base = originalDocumentUrl();
     /** @type {WeakSet<Element>} */
     const readerLinks = new WeakSet();
-    /** @type {Map<string, {relative: boolean, href: string | null, target: string | null}>} */
-    const linkCache = new Map();
     for (const link of article.querySelectorAll("a[href]")) {
-      if (rewriteMarkdownLink(link, base, linkCache)) readerLinks.add(link);
+      if (rewriteMarkdownLink(link, base)) readerLinks.add(link);
     }
     article.addEventListener("click", event => handleMarkdownClick(article, readerLinks, event));
   }
@@ -796,7 +781,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
     if (text.includes("\u3000\u3000\u3000\u3000")) wrapMarkdownSpacing(article);
     prepareMarkdownLinks(article);
-    if (article.querySelector("table")) wrapEbookTables(article);
+    wrapEbookTables(article);
     readerContext.setToc(markdownTocEntries(article));
     readerContext.markReaderContentReady();
     readerContext.status.textContent = "已加载";
@@ -931,7 +916,6 @@ export function createReaderHtmlFormat(readerContext) {
 
   /** @param {Element | DocumentFragment} root */
   function markLegacyLayoutTables(root) {
-    if (!root.querySelector("table")) return;
     const layout = 'table:not([role]:not([role="presentation"],[role="none"]))' +
       ':not(:has(> caption, > thead, > tfoot, > tbody > tr > :is(th,td[headers],td[scope])))';
     const shell = `${layout}[border="0"]`;
@@ -1436,7 +1420,7 @@ export function createReaderHtmlFormat(readerContext) {
   function initializeHtmlFrameDocument(frame, doc, spreadsheet) {
     if (!spreadsheet) {
       doc.documentElement.dataset.readerTheme = document.documentElement.dataset.theme || "dark";
-      if (doc.body.querySelector("table")) wrapEbookTables(doc.body);
+      wrapEbookTables(doc.body);
       normalizeHtmlIndent(doc);
     }
     readerContext.repairHtmlContrast(frame);
@@ -1481,13 +1465,9 @@ export function createReaderHtmlFormat(readerContext) {
         cleanup();
         reject(readerContext.readerAbortError());
       });
-      let revealed = false;
       const poll = () => {
-        if (!revealed) try {
-          if (/** @type {Document} */ (frame.contentDocument).body.firstElementChild) {
-            revealed = true;
-            readerContext.markReaderContentReady();
-          }
+        try {
+          /** @type {Document} */ (frame.contentDocument).body.firstElementChild && readerContext.markReaderContentReady();
         } catch (_) {}
         loaded();
         if (!started) frameTimer = setTimeout(poll, 16);
@@ -1556,7 +1536,6 @@ export function createReaderHtmlFormat(readerContext) {
       const node = /** @type {Text} */ (walker.currentNode);
       const parent = /** @type {HTMLElement} */ (node.parentElement);
       const value = node.data;
-      if (!value.includes("\u3000")) continue;
       const indent = /^[\t\r\n ]*(?:\u3000[ \t]*){3,}(?=\S)/.exec(value);
       if (!indent || parent.closest("pre,code,kbd,samp,table,style,textarea")) continue;
       if (startsHtmlLine(node)) node.data = "\u3000\u3000" + value.slice(indent[0].length);
@@ -1604,20 +1583,7 @@ export function createReaderHtmlFormat(readerContext) {
   const CONTRAST_NEUTRAL_TAGS = new Set(
     "p,div,span,b,strong,i,em,u,s,small,big,sub,sup,blockquote,pre,code,kbd,samp,var,cite,q,abbr,time,h1,h2,h3,h4,h5,h6,ul,ol,li,dl,dt,dd,section,article,main,header,footer,nav,aside,figure,figcaption,details,summary,address,center,ruby,rp,rt,bdi,bdo,data,del,ins,br,wbr,style,script,noscript,template,title".split(",")
   );
-  const CONTRAST_PROPERTIES = new Set([
-    "color", "background", "background-color", "background-image", "all", "animation", "animation-name"
-  ]);
-
-  /** @param {CSSStyleDeclaration} style */
-  function styleAffectsContrast(style) {
-    for (let index = 0; index < style.length; index++) {
-      const name = style.item(index);
-      if ([CONTRAST_PROPERTIES.has(name), name.startsWith("--")].includes(true)) return true;
-    }
-    return false;
-  }
-
-  /** @typedef {{ selectorText?: string, style: CSSStyleDeclaration, cssRules?: CSSRuleList, styleSheet?: CSSStyleSheet }} ContrastRule */
+  const AUTHOR_CONTRAST_STYLE = /@import|^(?:https?:|blob:|data:)|(?:^|[;{])\s*(?:color|background|all|animation|--)/i;
   const PROSE_PALETTES = [
     [[247, 243, 235, 1], [32, 33, 36, 1]],
     [[255, 255, 255, 1], [17, 17, 17, 1]],
@@ -1627,34 +1593,22 @@ export function createReaderHtmlFormat(readerContext) {
 
   /** @param {Document} doc @returns {boolean} */
   function authorStylesConflict(doc) {
-    /** @type {Set<string>} */
-    const selectors = new Set();
-    /** @param {CSSRuleList} rules */
-    const visit = rules => {
-      for (const raw of rules) {
-        const rule = /** @type {ContrastRule} */ (/** @type {unknown} */ (raw));
-        if (typeof rule.selectorText === "string") {
-          if ([!!rule.cssRules?.length, styleAffectsContrast(rule.style)].includes(true)) selectors.add(rule.selectorText);
-        } else if ([!!rule.styleSheet, !!rule.cssRules].includes(true)) {
-          visit(rule.styleSheet ? rule.styleSheet.cssRules : /** @type {CSSRuleList} */ (rule.cssRules));
-        }
-      }
-    };
-    try {
-      // Every sheet except the final Reader prose stylesheet is authored.
-      for (const sheet of [...doc.styleSheets].slice(0, -1)) visit(sheet.cssRules);
-      if (!selectors.size) return false;
-      return !!doc.querySelector(`:is(${[...selectors].join(",")})`);
-    } catch (_) {
-      return true;
+    // Every sheet except the final Reader prose stylesheet is authored. Inline
+    // stylesheets without color/background/custom property declarations cannot
+    // override the neutral prose palette; linked or unreadable sheets fall back.
+    for (const sheet of [...doc.styleSheets].slice(0, -1)) {
+      const node = /** @type {Element} */ (sheet.ownerNode);
+      if (node?.localName !== "style" || AUTHOR_CONTRAST_STYLE.test(String(node.textContent))) return true;
     }
+    return false;
   }
 
   /** @param {Document} doc */
   function neutralProseText(doc) {
     for (const element of contrastTextElements(doc)) {
       if (element === doc.body) return false;
-      for (let /** @type {HTMLElement | null} */ node = element; node && node !== doc.body; node = node.parentElement) {
+      for (let /** @type {HTMLElement} */ node = element; node !== doc.body;
+        node = /** @type {HTMLElement} */ (node.parentElement)) {
         if (!CONTRAST_NEUTRAL_TAGS.has(node.localName)) return false;
       }
     }
@@ -1663,21 +1617,21 @@ export function createReaderHtmlFormat(readerContext) {
 
   /** @param {Document} doc @param {Window} frameWindow */
   function simpleProseContrast(doc, frameWindow) {
-    const sheets = doc.styleSheets, last = sheets[sheets.length - 1];
+    const sheets = doc.styleSheets, last = /** @type {CSSStyleSheet} */ (sheets[sheets.length - 1]);
     // Ordinary offline HTML ends with the known Reader prose stylesheet, which
     // gives neutral prose accessible theme colors; authored rules or inline
     // color declarations still take the computed-style repair path.
     if ([
-      last?.ownerNode?.textContent !== HTML_PROSE_STYLE.slice(7, -8),
+      /** @type {Element} */ (last.ownerNode).textContent !== HTML_PROSE_STYLE.slice(7, -8),
       frameWindow.matchMedia("(forced-colors: active)").matches,
       !!doc.querySelector("[style],[bgcolor],[color],[background]")
     ].includes(true)) return false;
     if (authorStylesConflict(doc)) return false;
-    const palette = PROSE_PALETTES[
+    const palette = /** @type {[Rgba, Rgba]} */ (PROSE_PALETTES[
       Number(doc.documentElement.dataset.readerTheme === "dark") +
       2 * Number(frameWindow.matchMedia("(prefers-contrast: more)").matches)
-    ];
-    const paper = /** @type {Rgba} */ (palette?.[0]), ink = /** @type {Rgba} */ (palette?.[1]);
+    ]);
+    const paper = palette[0], ink = palette[1];
     const light = luminance(paper), foreground = luminance(ink);
     if ((Math.max(light, foreground) + 0.05) / (Math.min(light, foreground) + 0.05) < 3) return false;
     return neutralProseText(doc);

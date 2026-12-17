@@ -22,9 +22,7 @@ export function createReaderSearchBackends(readerContext) {
 
   /** @param {HTMLElement} view */
   function clearSearchHighlights(view) {
-    const marks = view.querySelectorAll("mark.search-match");
-    if (!marks.length) return;
-    for (const mark of marks) mark.replaceWith(/** @type {string} */ (mark.textContent));
+    for (const mark of view.querySelectorAll("mark.search-match")) mark.replaceWith(/** @type {string} */ (mark.textContent));
     view.normalize();
   }
 

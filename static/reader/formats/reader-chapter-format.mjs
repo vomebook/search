@@ -225,11 +225,10 @@ export function createReaderChapterFormat(readerContext) {
     // Reader-owned rows are sorted direct children; don't search through chapter prose.
     /** @param {number} index @param {boolean} [skipArticleAtIndex] */
     const chapterRowAtOrAfter = (index, skipArticleAtIndex = false) => {
-      for (let row = frame.firstElementChild; row; row = row.nextElementSibling) {
-        if (row === layoutStyle) continue;
-        const rowIndex = Number(/** @type {HTMLElement} */ (row).dataset.chapter);
+      for (let row = /** @type {HTMLElement | null} */ (layoutStyle.nextElementSibling); row; row = /** @type {HTMLElement | null} */ (row.nextElementSibling)) {
+        const rowIndex = Number(row.dataset.chapter);
         if (rowIndex > index || (rowIndex === index &&
-            (!skipArticleAtIndex || row.classList.contains("reader-chapter-sentinel")))) return /** @type {HTMLElement} */ (row);
+            (!skipArticleAtIndex || row.classList.contains("reader-chapter-sentinel")))) return row;
       }
       return null;
     };
@@ -251,21 +250,14 @@ export function createReaderChapterFormat(readerContext) {
           marker.replaceWith(article);
         } else frame.insertBefore(article, row);
       };
-      const index = Number(article.dataset.chapter);
       const preservePosition = chapterWindowReady || !readerContext.isReaderGenerationCurrent("navigation", openingGeneration);
-      const landingTarget = chapterNavigating > 0 && index === navigationTargetChapter;
-      // The landing destination aligns right after this insert; capturing and
-      // restoring the old anchor first would only measure the whole book twice.
-      if (landingTarget) insert();
-      else preserveChapterInsert(insert, index, preservePosition);
+      preserveChapterInsert(insert, Number(article.dataset.chapter), preservePosition);
       /** @type {IntersectionObserver} */ (readerContext.chapterManifestObserver).observe(article);
-      // Register the landing article for resize anchoring once it has landed;
-      // observing it here would capture the old viewport before the jump.
-      if (preservePosition && !landingTarget) readerContext.chapterScrollAnchors.observe(article);
+      if (preservePosition) readerContext.chapterScrollAnchors.observe(article);
       return article;
     };
-    /** @param {import("../../../typings/reader-chapter-format-strict").Chapter} chapter @param {boolean} [previous] @param {boolean} [skipPreserve] */
-    const ensureSentinel = (chapter, previous = false, skipPreserve = false) => {
+    /** @param {import("../../../typings/reader-chapter-format-strict").Chapter} chapter @param {boolean} [previous] */
+    const ensureSentinel = (chapter, previous = false) => {
       if (readerContext.readerAbortController.signal.aborted || loaded.has(chapter.index)) return null;
       // Virtualization creates the sentinel before it removes the old article.
       const row = chapterRowAtOrAfter(chapter.index, true);
@@ -285,8 +277,7 @@ export function createReaderChapterFormat(readerContext) {
       });
       const insert = () => frame.insertBefore(marker, row);
       const preservePosition = chapterWindowReady || !readerContext.isReaderGenerationCurrent("navigation", openingGeneration);
-      if (skipPreserve) insert();
-      else preserveChapterInsert(insert, chapter.index, preservePosition);
+      preserveChapterInsert(insert, chapter.index, preservePosition);
       /** @type {IntersectionObserver} */ (previous ? chapterPreviousObserver : readerContext.chapterManifestObserver).observe(marker);
       return marker;
     };
@@ -477,11 +468,10 @@ export function createReaderChapterFormat(readerContext) {
       if ("source_path" in chapter && /(?:^|\/)chm-fallback\.html$/.test(String(chapter.source_path)))
         repairMergedChmToc(article, toc);
       bindChapterTocTargets(article, toc);
-      const landingTarget = chapterNavigating > 0 && chapter.index === navigationTargetChapter;
       const next = chapterAt(chapter.index + 1);
-      if (next) ensureSentinel(next, false, landingTarget);
+      if (next) ensureSentinel(next);
       const previous = chapterAt(chapter.index - 1);
-      if (previous) ensureSentinel(previous, true, landingTarget);
+      if (previous) ensureSentinel(previous, true);
       scheduleChapterWindow();
     }
     const chapterScheduler = VoiceOfMLReaderChapters.createChapterScheduler({
@@ -665,13 +655,8 @@ export function createReaderChapterFormat(readerContext) {
     let trimViewportRect = null;
     const chapterVirtualizer = VoiceOfMLReaderVirtual.createSectionVirtualizer({
       limit: 12,
-      getLoaded: () => {
-        const loadedChapters = [];
-        for (let row = frame.firstElementChild; row; row = row.nextElementSibling)
-          if (row.classList.contains("reader-epub-chapter"))
-            loadedChapters.push(/** @type {HTMLElement & {_chapterSearchHead?: Node | null}} */ (row));
-        return loadedChapters;
-      },
+      getLoaded: () => /** @type {(HTMLElement & {_chapterSearchHead?: Node | null})[]} */ (
+        [...frame.children].slice(1).filter(row => row.classList.contains("reader-epub-chapter"))),
       getIndex: article => Number(article.dataset.chapter),
       getHeight: article => article.getBoundingClientRect().height,
       canVirtualize: (article, index) => {
@@ -735,12 +720,10 @@ export function createReaderChapterFormat(readerContext) {
       const marker = top + 80;
       /** @type {{row: HTMLElement, top: number} | undefined} */
       let next;
-      for (let row = frame.firstElementChild; row; row = row.nextElementSibling) {
-        if ([row === layoutStyle, /** @type {HTMLElement} */ (row).dataset.chapter === undefined].includes(true)) continue;
-        const element = /** @type {HTMLElement} */ (row);
-        const rect = element.getBoundingClientRect();
-        if (rect.top <= marker && rect.bottom > marker) return { row: element, top: rect.top };
-        if (!next && rect.top > top) next = { row: element, top: rect.top };
+      for (let row = /** @type {HTMLElement | null} */ (layoutStyle.nextElementSibling); row; row = /** @type {HTMLElement | null} */ (row.nextElementSibling)) {
+        const rect = row.getBoundingClientRect();
+        if (rect.top <= marker && rect.bottom > marker) return { row, top: rect.top };
+        if (!next && rect.top > top) next = { row, top: rect.top };
       }
       return next;
     }
@@ -832,7 +815,7 @@ export function createReaderChapterFormat(readerContext) {
       for (const bytes of retainedBytes.values()) chapterBudget.release(bytes);
       retainedBytes.clear();
       loaded.clear();
-      if (activeChapterFrame === frame) activeChapterFrame = null;
+      activeChapterFrame = /** @type {HTMLElement | null} */ ([activeChapterFrame, null][Number(activeChapterFrame === frame)]);
     };
     readerContext.trackReaderResource(readerContext.chapterManifestCleanup);
     const chapterManifestLoader = async (/** @type {number} */ index) => {
