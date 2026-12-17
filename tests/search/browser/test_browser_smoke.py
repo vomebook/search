@@ -1341,6 +1341,11 @@ class BrowserBehaviorTest(unittest.TestCase):
         result = self.page.evaluate("""async () => {
           repoList = Array.from({length: 13}, (_, i) => ({name: 'VoiceOfML/Repo-' + String(i).padStart(2, '0'), count: i + 1}));
           await renderFilters(routeRenderId);
+          await new Promise(resolve => {
+            const check = () => document.querySelectorAll('#filter-folder-tree .filter-folder-item[data-path^="Repo-"]').length === 13
+              ? resolve() : setTimeout(check, 0);
+            check();
+          });
           const list = DOM.filterRepoList, toggle = DOM.repoFilterToggle;
           const collapsed = {count: list.querySelectorAll('input').length, hidden: toggle.hidden,
             text: toggle.textContent, textOnly: list.textContent,

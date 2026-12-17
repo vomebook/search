@@ -124,10 +124,13 @@ class SidebarInitialPayloadRouteRaceTests(unittest.TestCase):
         }''')
         self.assertEqual(result["before"]["path"], "")
         self.assertEqual(result["pending"]["path"], "docs")
-        self.assertEqual(result["pending"]["hash"], result["before"]["hash"])
+        self.assertNotEqual(result["pending"]["hash"], result["before"]["hash"])
         self.assertTrue(result["applied"])
         self.assertEqual(result["after"], result["pending"])
-        self.assertNotIn("path=", self.page.evaluate("location.hash"))
+        parameters = parse_qs(result["pending"]["hash"].partition("?")[2])
+        self.assertEqual(parameters.get("view"), ["VOMEBOOK"])
+        self.assertEqual(parameters.get("view_path"), ["docs"])
+        self.assertNotIn("path", parameters)
         self.assertEqual(self.page_errors, [])
 
     def test_pending_navigation_preserves_parameters_and_back_forward_history(self):
@@ -166,7 +169,10 @@ class SidebarInitialPayloadRouteRaceTests(unittest.TestCase):
         }''')
         self.assertTrue(result["applied"])
         self.assertEqual(result["path"], "docs")
-        self.assertEqual(parse_qs(result["hash"].partition("?")[2]).get("path"), None)
+        parameters = parse_qs(result["hash"].partition("?")[2])
+        self.assertEqual(parameters.get("view"), ["VOMEBOOK"])
+        self.assertEqual(parameters.get("view_path"), ["docs"])
+        self.assertIsNone(parameters.get("path"))
         self.page.wait_for_function('''async expected => {
           const db = await searchSession.openSearchSessionDB();
           try {
@@ -236,5 +242,8 @@ class SidebarInitialPayloadRouteRaceTests(unittest.TestCase):
         self.assertEqual(result["state"]["after"], result["wanted"])
         self.assertEqual(result["path"], "docs")
         self.assertEqual(self.page.evaluate("STATE.browserPath"), "docs")
-        self.assertNotIn("path=", self.page.evaluate("location.hash"))
+        parameters = parse_qs(self.page.evaluate("location.hash").partition("?")[2])
+        self.assertEqual(parameters.get("view"), ["VOMEBOOK"])
+        self.assertEqual(parameters.get("view_path"), ["docs"])
+        self.assertNotIn("path", parameters)
         self.assertEqual(self.page_errors, [])
