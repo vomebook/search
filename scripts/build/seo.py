@@ -219,7 +219,9 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
 
     def search_link(repo: str, folder: str = "") -> str:
         short = quote(repo.split("/")[-1], safe="")
-        return origin + ("#/" + short if primary else short + "/") + ("?" + urlencode({"path": folder}) if folder else "")
+        if primary:
+            return origin + "#/" + short + ("?" + urlencode({"path": folder}) if folder else "")
+        return origin + "?" + urlencode({"repo": repo.split("/")[-1]})
 
     def entries(values: list[CatalogRecord]) -> str:
         return "<ul>" + "".join("<li>" + anchor(book_prefix + source_id(record) + "/", record["File"])
