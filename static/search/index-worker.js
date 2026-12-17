@@ -546,7 +546,10 @@ function populateRepoOrders(byRepo, order) {
   for (const repo of Object.keys(repoRecordIndices)) byRepo[repo] = [];
   // Repository buckets were initialized from the same snapshot. Appending in
   // global sort order preserves the same stable ties in each bucket.
-  for (const index of order) /** @type {number[]} */ (byRepo[/** @type {string} */ (/** @type {SearchRecord} */ (records[index]).Repo)]).push(index);
+  for (const index of order) {
+    const repo = /** @type {string} */ (/** @type {SearchRecord} */ (records[index]).Repo || "");
+    /** @type {number[]} */ (byRepo[repo]).push(index);
+  }
 }
 
 function buildNameOrders() {
@@ -1122,6 +1125,7 @@ function scopedBrowseOrder(repo, globalOrder, byRepo) {
 function emptySearchOrder(params) {
   const repos = /** @type {string[]} */ (params.repos || []);
   if (repos.length > 1 || hasBrowseFilters(params)) return null;
+  if (repos.length === 1 && !repos[0]) return null;
   const repo = repos.length === 1 ? repos[0] : null;
   if (params.sort === "name") {
     buildNameOrders();
@@ -1188,13 +1192,27 @@ function pageResult(indices, params) {
   return result;
 }
 
+/** @param {unknown} value @returns {string} */
+function searchOrderKeyValue(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "[" + value.map(searchOrderKeyValue).join(",") + "]";
+  if (typeof Date === "function" && value instanceof Date) return "date:" + value.getTime();
+  if (typeof value === "object") {
+    const record = /** @type {Record<string, unknown>} */ (value);
+    return "{" + Object.keys(record).sort().map(key => JSON.stringify(key) + ":" + searchOrderKeyValue(record[key])).join(",") + "}";
+  }
+  if (typeof value === "number") return "number:" + (Object.is(value, -0) ? "-0" : String(value));
+  if (typeof value === "string") return "string:" + JSON.stringify(value);
+  return typeof value + ":" + String(value);
+}
+
 /** @param {SearchParams} params */
 function searchOrderKey(params) {
   const cacheParams = Object.assign({}, params);
   delete cacheParams.page;
   delete cacheParams.pageSize;
   delete cacheParams.anchorId;
-  return JSON.stringify(cacheParams);
+  return searchOrderKeyValue(cacheParams);
 }
 
 /** @param {number} index @param {string[]} tokens @param {boolean} searchFolders */
