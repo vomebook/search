@@ -679,7 +679,7 @@ export function createReaderChapterFormat(readerContext) {
         const rect = article.getBoundingClientRect(),
           view = trimViewportRect ??= readerContext.viewport.getBoundingClientRect();
         const selection = window.getSelection();
-        return (rect.bottom < view.top - 800 || rect.top > view.bottom + 800) &&
+        return Math.max(view.top - 800 - rect.bottom, rect.top - view.bottom - 800) > 0 &&
           !article.contains(document.activeElement) &&
           !article.querySelector("mark.full-search-highlight") &&
           !(selection && !selection.isCollapsed &&
@@ -736,7 +736,7 @@ export function createReaderChapterFormat(readerContext) {
       /** @type {{row: HTMLElement, top: number} | undefined} */
       let next;
       for (let row = frame.firstElementChild; row; row = row.nextElementSibling) {
-        if (row === layoutStyle || /** @type {HTMLElement} */ (row).dataset.chapter === undefined) continue;
+        if ([row === layoutStyle, /** @type {HTMLElement} */ (row).dataset.chapter === undefined].includes(true)) continue;
         const element = /** @type {HTMLElement} */ (row);
         const rect = element.getBoundingClientRect();
         if (rect.top <= marker && rect.bottom > marker) return { row: element, top: rect.top };
@@ -912,8 +912,8 @@ export function createReaderChapterFormat(readerContext) {
     const frame = activeChapterFrame || readerContext.content.querySelector(".epub-frame");
     let chapter = null, rect = null;
     for (let node = frame?.firstElementChild; node; node = node.nextElementSibling) {
-      if (!node.classList.contains("reader-epub-chapter") &&
-          !node.classList.contains("reader-chapter-placeholder")) continue;
+      if (![node.classList.contains("reader-epub-chapter"),
+        node.classList.contains("reader-chapter-placeholder")].includes(true)) continue;
       chapter = /** @type {HTMLElement} */ (node);
       rect = chapter.getBoundingClientRect();
       if (rect.bottom > marker) break;

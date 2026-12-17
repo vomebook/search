@@ -33,8 +33,8 @@ export function createReaderPdfScheduler(readerContext) {
     const connection = navigator.connection || {};
     // Detached <img> prefetches bypass byte verification. AVIF is loaded only
     // through the bounded page renderer (including its nearby-page queue).
-    return readerContext.pdfPageManifest?.codec !== "avif" && !connection.saveData &&
-      !/** @type {(string | undefined)[]} */ (["slow-2g", "2g"]).includes(connection.effectiveType);
+    return ![readerContext.pdfPageManifest?.codec === "avif", !!connection.saveData,
+      /** @type {(string | undefined)[]} */ (["slow-2g", "2g"]).includes(connection.effectiveType)].includes(true);
   }
 
   /** @param {import('../../../typings/reader-pdf-scheduler-strict').PrefetchRecord | null} record */
