@@ -478,8 +478,10 @@ export function createReaderToc(readerContext) {
       };
       renderVirtualToc();
     } else {
+      const fragment = document.createDocumentFragment();
       for (const [index, entry] of normalizedEntries.entries())
-        list.appendChild(createTocRow(entry, index));
+        fragment.appendChild(createTocRow(entry, index));
+      list.appendChild(fragment);
     }
     readerContext.filterPanel(document.querySelector('#toc-panel'), {resetScroll:false});
     readerContext.updateTocCurrentMark();

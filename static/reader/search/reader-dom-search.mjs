@@ -358,9 +358,10 @@ export function createReaderDomSearch({
     const marks = [];
     try {
       for (const { node, start, end } of [...parts].reverse()) {
-        node.splitText(end);
-        const selected = node.splitText(start),
-          mark = node.ownerDocument.createElement("mark");
+        let selected = node;
+        if (end < node.length) node.splitText(end);
+        if (start > 0) selected = node.splitText(start);
+        const mark = node.ownerDocument.createElement("mark");
         mark.className = "full-search-highlight";
         mark.textContent = selected.data;
         selected.replaceWith(mark);
@@ -567,20 +568,20 @@ export function createReaderDomSearch({
   /** @param {DomSearch.Match[]} hits @param {DomSearch.HighlightOffset[]} offsets @param {number} navigationGeneration */
   function highlightSearchMatches(hits, offsets, navigationGeneration) {
     if (navigationGeneration !== runtime.currentGeneration("navigation")) return;
-    for (let i = hits.length - 1; i >= 0; i--) {
-      const match = hits[i];
+    /** @type {DomSearch.TextPart[]} */
+    const allParts = [];
+    for (const match of hits) {
       if (!match) continue;
       const end = match.index + match.value.length;
-      const parts = [];
       for (let index = locateSearchOffset(match.index, offsets); index < offsets.length; index++) {
         const part = offsets[index];
         if (!part || part.start >= end) break;
-        parts.push({ node: part.node,
+        allParts.push({ node: part.node,
           start: Math.max(match.index, part.start) - part.start,
           end: Math.min(end, part.end) - part.start });
       }
-      if (parts.length) highlightTextParts(parts);
     }
+    if (allParts.length) highlightTextParts(allParts);
   }
   /** @param {Element} root @param {string} fallback @param {string} query @param {number} generation
    * @param {number} [navigationGeneration] @returns {Promise<DomSearch.Result[]>} */

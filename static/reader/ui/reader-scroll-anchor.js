@@ -72,8 +72,12 @@
       const current = measure(snapshot.node);
       if (!current) return false;
       const delta = current.offset - snapshot.offset;
-      if (Math.abs(delta) > 0.5) viewport.scrollTop += delta;
-      anchor = measure(snapshot.node);
+      if (Math.abs(delta) > 0.5) {
+        viewport.scrollTop += delta;
+        anchor = measure(snapshot.node);
+      } else {
+        anchor = current;
+      }
       return true;
     }
 

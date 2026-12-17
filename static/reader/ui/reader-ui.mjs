@@ -303,12 +303,14 @@ export function createReaderUi(readerContext) {
     readerContext.readerPanelInteractionSerial++;
     panel.hidden = false;
     panel.inert = false;
-    void panel.offsetWidth;
-    panel.classList.add("is-open");
+    // Prepare the final view before the single style flush that starts the
+    // opening transition, so no second layout is needed after it.
     readerContext.selectPanel(panelToSelectOnOpen());
     readerContext.updateTocCurrentMark();
     readerContext.readerUiHistoryState =
       readerContext.panelState.selected === "full-search" ? "full-search" : "panel";
+    void panel.offsetWidth;
+    panel.classList.add("is-open");
     // Only an explicit keyboard/assistive activation moves focus. Automatic
     // directory discovery and ordinary pointer opening leave reading alone.
     if (focusPanel) focusPanelControl(panel);
