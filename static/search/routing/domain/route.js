@@ -43,6 +43,12 @@
     return sp;
   }
 
+  /** @param {string} repo */
+  function repoParamValue(repo) {
+    const prefix = "VoiceOfML/";
+    return repo.startsWith(prefix) ? repo.slice(prefix.length) : repo;
+  }
+
   /** @param {URLSearchParams} params */
   function url(params) {
     const query = params.toString();
@@ -68,5 +74,5 @@
       leftSidebarOpen: params.sidebar !== "0", rightSidebarOpen: params.filters === "1", wide: params.wide === "1",
     };
   }
-  globalThis.VoiceOfMLRoute = { parse, buildParams, url, project };
+  globalThis.VoiceOfMLRoute = { parse, buildParams, repoParamValue, url, project };
 })();

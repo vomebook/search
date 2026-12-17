@@ -6,7 +6,7 @@
       if (deps.readerOpen()) return;
       const state = deps.readState();
       const params = deps.buildParams();
-      state.filterRepos.forEach(repo => params.append("repo", repo.split("/").pop() || ""));
+      state.filterRepos.forEach(repo => params.append("repo", VoiceOfMLRoute.repoParamValue(repo)));
       const url = VoiceOfMLRoute.url(params);
       if (deps.currentURL() !== url) deps.replaceURL(url);
       deps.commitAppliedURL(deps.currentURL());

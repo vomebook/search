@@ -202,7 +202,7 @@ const readerReturnPosition = VoiceOfMLReaderReturn.create({
 const readerHost = VoiceOfMLReaderHost.create({
   hashRoute: true, position: readerReturnPosition,
   createNavigation: options => VoiceOfMLReaderNavigation.createNavigation("/search/static/reader.html", options),
-  buildParams: () => buildSearchURLParams({ includeQuery: false, displaySizes: true }),
+  buildParams: () => buildReaderSearchParams(),
   readQuery: () => DOM.searchInput ? DOM.searchInput.value : STATE.query,
   currentParams: () => currentReaderSearchParams(),
   getViewKey: () => getSearchViewKey(),
@@ -1287,6 +1287,12 @@ function normalizeSearchSort(value) {
 
 function buildSearchURLParams(options = {}) {
   return VoiceOfMLRoute.buildParams(readRouteState(), fmtSizeUrl, options);
+}
+
+function buildReaderSearchParams() {
+  const params = buildSearchURLParams({ includeQuery: false, displaySizes: true });
+  for (const repo of STATE.filterRepos) params.append("repo", VoiceOfMLRoute.repoParamValue(repo));
+  return params;
 }
 
 // Only URL-facing state crosses the routing boundary; result/scroll ownership stays here.

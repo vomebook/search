@@ -25,6 +25,7 @@ interface VoiceOfMLRouterDependencies {
 declare var VoiceOfMLRoute: {
   parse(hash: string): { mode: string; repo: string | null; params: VoiceOfMLRouteParams };
   buildParams(state: VoiceOfMLRouteState, formatSize: (value: number) => string | null, options?: VoiceOfMLRouteOptions): URLSearchParams;
+  repoParamValue(repo: string): string;
   url(params: URLSearchParams): string;
   project(params: VoiceOfMLRouteParams, mode: string, initialized: boolean): VoiceOfMLRouteProjection;
 };

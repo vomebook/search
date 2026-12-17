@@ -12,7 +12,7 @@
     let snapshot = null;
     const keys = Object.freeze([
       "q", "min_size", "max_size", "ext", "history", "mirror", "sort",
-      "search_folders", "exact", ...(deps.hashRoute ? ["local"] : []), "sidebar", "filters", "wide"
+      "search_folders", "exact", ...(deps.hashRoute ? ["local"] : []), "sidebar", "filters", "wide", "repo"
     ]);
     const navigation = deps.createNavigation({
       resume: url => deps.navigate(url),
