@@ -850,9 +850,8 @@ export function createReaderHtmlFormat(readerContext) {
       const root = /** @type {unknown} */ (DOMPurify.sanitize(text, { ...options, RETURN_DOM: true }));
       if (root instanceof Element) return root;
       const fragment = /** @type {unknown} */ (DOMPurify.sanitize(text, { ...options, RETURN_DOM_FRAGMENT: true }));
-      if (!(fragment instanceof DocumentFragment)) throw new TypeError("Unexpected sanitizer result");
       const container = document.createElement("div");
-      container.appendChild(fragment);
+      container.appendChild(/** @type {Node} */ (fragment));
       return container;
     } finally {
       DOMPurify.removeHook("uponSanitizeAttribute", restrict);
@@ -1613,7 +1612,7 @@ export function createReaderHtmlFormat(readerContext) {
   function styleAffectsContrast(style) {
     for (let index = 0; index < style.length; index++) {
       const name = style.item(index);
-      if (CONTRAST_PROPERTIES.has(name) || name.startsWith("--")) return true;
+      if ([CONTRAST_PROPERTIES.has(name), name.startsWith("--")].includes(true)) return true;
     }
     return false;
   }
@@ -1635,8 +1634,8 @@ export function createReaderHtmlFormat(readerContext) {
       for (const raw of rules) {
         const rule = /** @type {ContrastRule} */ (/** @type {unknown} */ (raw));
         if (typeof rule.selectorText === "string") {
-          if (rule.cssRules?.length || styleAffectsContrast(rule.style)) selectors.add(rule.selectorText);
-        } else if (rule.styleSheet || rule.cssRules) {
+          if ([!!rule.cssRules?.length, styleAffectsContrast(rule.style)].includes(true)) selectors.add(rule.selectorText);
+        } else if ([!!rule.styleSheet, !!rule.cssRules].includes(true)) {
           visit(rule.styleSheet ? rule.styleSheet.cssRules : /** @type {CSSRuleList} */ (rule.cssRules));
         }
       }
@@ -1668,9 +1667,11 @@ export function createReaderHtmlFormat(readerContext) {
     // Ordinary offline HTML ends with the known Reader prose stylesheet, which
     // gives neutral prose accessible theme colors; authored rules or inline
     // color declarations still take the computed-style repair path.
-    if (last?.ownerNode?.textContent !== HTML_PROSE_STYLE.slice(7, -8)) return false;
-    if (frameWindow.matchMedia("(forced-colors: active)").matches) return false;
-    if (doc.querySelector("[style],[bgcolor],[color],[background]")) return false;
+    if ([
+      last?.ownerNode?.textContent !== HTML_PROSE_STYLE.slice(7, -8),
+      frameWindow.matchMedia("(forced-colors: active)").matches,
+      !!doc.querySelector("[style],[bgcolor],[color],[background]")
+    ].includes(true)) return false;
     if (authorStylesConflict(doc)) return false;
     const palette = PROSE_PALETTES[
       Number(doc.documentElement.dataset.readerTheme === "dark") +

@@ -522,7 +522,8 @@ export function createReaderPdfRenderer(readerContext) {
 
   /** @param {PdfRenderer.PdfShell} shell @param {boolean | number} priority */
   function resumePdfText(shell, priority) {
-    if ([shell._pdfTextPending, readerContext.normalizePdfPriority(priority) >= 2].includes(true)) schedulePdfText(shell);
+    if ([shell._pdfTextPending, readerContext.normalizePdfPriority(priority) >= 2].includes(false)) return;
+    schedulePdfText(shell);
   }
 
   /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement} canvas */

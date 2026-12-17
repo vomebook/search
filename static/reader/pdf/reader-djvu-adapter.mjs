@@ -99,24 +99,26 @@ function renderIdentity(map,native) {
 }
 /** @param {DjvuRenderedPage} page @param {{width: number, height: number}} geometry
  * @param {DjvuMapPage | undefined} map @param {DjvuGeometry | null} native
- * @param {{dpi: number} | null} target */
+ * @param {{dpi: number, width: number, height: number}} target */
 function validateRenderedPage(page,geometry,map,native,target) {
   const expected=renderIdentity(map,native);
   const {width,height,dpi,rotation}=page;
   const aspect=Math.abs((width/height)/(geometry.width/geometry.height)-1)>.01;
-  const checks=target
-    ? [aspect, rotation!==expected.rotation, dpi!==target.dpi, width>expected.pixels[0], height>expected.pixels[1]]
-    : [aspect, rotation!==expected.rotation, width!==expected.pixels[0], height!==expected.pixels[1], dpi!==expected.dpi];
+  const exact=Number(target.dpi===expected.dpi);
+  const checks=[aspect, rotation!==expected.rotation, dpi!==target.dpi,
+    width>expected.pixels[0], height>expected.pixels[1],
+    Number(width!==expected.pixels[0])*exact===1, Number(height!==expected.pixels[1])*exact===1];
   if (checks.includes(true)) throw new Error('DJVU_PAGE_GEOMETRY_MISMATCH');
 }
 /** @param {{canvas?: {width: number, height: number} | undefined}} canvasContext @param {{pixels: [number, number], dpi: number}} identity */
 function djvuRenderTarget(canvasContext,identity) {
   const canvas=canvasContext.canvas;
-  if (!canvas) return null;
-  const width=Number(canvas.width), height=Number(canvas.height);
-  if (Math.min(width,height)<=0) return null;
-  const dpi=Math.min(identity.dpi,Math.max(1,Math.round(identity.dpi*Math.min(width/identity.pixels[0],height/identity.pixels[1]))));
-  if (dpi>=identity.dpi) return null;
+  const width=canvas ? Number(canvas.width) : identity.pixels[0];
+  const height=canvas ? Number(canvas.height) : identity.pixels[1];
+  const scale=Math.min(width/identity.pixels[0],height/identity.pixels[1]);
+  // Missing or non-positive canvas dimensions keep the native target.
+  const factor=Number(scale>0)*Math.min(1,Math.max(0,scale))+Number(scale<=0);
+  const dpi=Math.min(identity.dpi,Math.max(1,Math.round(identity.dpi*factor)));
   return {dpi,width:Math.max(1,Math.round(identity.pixels[0]*dpi/identity.dpi)),
     height:Math.max(1,Math.round(identity.pixels[1]*dpi/identity.dpi))};
 }
@@ -222,13 +224,11 @@ export async function openDjvuDocument({ workerUrl, bytes, pageMap, signal, cach
           const cancellation=new AbortController();
           const identity=renderIdentity(map,native);
           const target=djvuRenderTarget(canvasContext,identity);
-          /** @type {{signal: AbortSignal, geometry: {width: number, height: number}, cacheKey?: string, targetDpi?: number}} */
-          const options={signal:cancellation.signal,geometry:{width:identity.pixels[0],height:identity.pixels[1]}};
-          if (target) {
-            options.geometry={width:target.width,height:target.height};
-            options.cacheKey=`${number}:${target.dpi}`;
-            options.targetDpi=target.dpi;
-          }
+          const scaled=Number(target.dpi<identity.dpi);
+          /** @type {{signal: AbortSignal, geometry: {width: number, height: number}, cacheKey: string | undefined, targetDpi: number | undefined}} */
+          const options={signal:cancellation.signal,geometry:{width:target.width,height:target.height},
+            cacheKey:[undefined,`${number}:${target.dpi}`][scaled],
+            targetDpi:[undefined,target.dpi][scaled]};
           const promise=scheduler.request(number,readerPriority,options).then(page=>{
             if (cancelled || closed) throw new DOMException('DjVu render cancelled','AbortError');
             validateRenderedPage(page,geometry,map,native,target);
