@@ -6,15 +6,14 @@ const test = require('node:test');
 function fixture() {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync('static/search/sidebar/application/filters.js', 'utf8'), context);
-  const view = {routeId: 1, repos: [], selectedRepos: [], selectedExtensions: [], apiAvailable: true, dataLoaded: true};
-  const elements = {repoSection: {style: {}}, repoList: {}, extList: {}};
+  const view = {routeId: 1, repos: [], selectedExtensions: [], apiAvailable: true, dataLoaded: true};
+  const elements = {extList: {}};
   const pendingRepos = [], pendingExtensions = [], revoked = [];
-  let renderedRepos = null, renderedExtensions = null, publishedExtensions = [];
+  let publishedTree = null, renderedExtensions = null, publishedExtensions = [];
   const controller = context.VoiceOfMLSidebarFilters.create({
     readView: () => view,
     elements,
     lists: {
-      renderCheckboxList(container, items, selected, onChange) { renderedRepos = {container, items, selected, onChange}; },
       renderExtensionTree(container, items, rest, selected) { renderedExtensions = {container, items, rest, selected}; },
     },
     orderedExtensions: ['txt', 'pdf'],
@@ -23,11 +22,11 @@ function fixture() {
     fetchExtensions: repo => new Promise(resolve => pendingExtensions.push({repo, resolve})),
     hasExtensionCounts: () => false,
     extensionCounts: () => ({}),
+    publishTree: tree => { publishedTree = tree; },
     publishExtensions: extensions => { publishedExtensions = extensions; },
-    selectRepos(values) { revoked.push(['repos', values]); },
     selectExtensions(values) { revoked.push(['extensions', values]); },
   });
-  return {controller, view, elements, rendered: () => ({renderedRepos, renderedExtensions}), publishedExtensions: () => publishedExtensions,
+  return {controller, view, elements, rendered: () => ({publishedTree, renderedExtensions}), publishedExtensions: () => publishedExtensions,
     pendingRepos, pendingExtensions, revoked};
 }
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -40,10 +39,10 @@ test('repository and extension filters render ordered global metadata without fo
   assert.equal(f.pendingExtensions[0].repo, null);
   f.pendingExtensions[0].resolve([{name: 'pdf', count: 2}, {name: 'txt', count: 3}]);
   await render;
-  const {renderedRepos, renderedExtensions} = f.rendered();
-  assert.equal(renderedRepos.container, f.elements.repoList);
-  assert.deepEqual(Array.from(renderedRepos.items, item => item.key), ['VoiceOfML/A', 'VoiceOfML/B']);
-  assert.equal(renderedRepos.items[1].label, 'B');
+  const {publishedTree, renderedExtensions} = f.rendered();
+  assert.deepEqual(Array.from(publishedTree, item => item.repoFull), ['VoiceOfML/A', 'VoiceOfML/B']);
+  assert.deepEqual(Array.from(publishedTree, item => item.path), ['@A', '@B']);
+  assert.deepEqual(Array.from(publishedTree, item => item.isRepoNode), [true, true]);
   assert.deepEqual(Array.from(renderedExtensions.items, item => item.key), ['txt', 'pdf']);
   assert.deepEqual(Array.from(renderedExtensions.items, item => item.count), [3, 2]);
   assert.deepEqual(Array.from(renderedExtensions.items, item => item.key), ['txt', 'pdf']);

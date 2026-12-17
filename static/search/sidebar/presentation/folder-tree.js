@@ -7,7 +7,7 @@
 
 /** @param {VoiceOfMLFilterFolder[]} tree @param {Record<string, boolean>} collapsed */
 function topFolderBranchState(tree, collapsed) {
-  const branches = (tree || []).flatMap(node => node.name === "根目录" ? (node.children || []) : [node]);
+  const branches = tree || [];
   const enabled = branches.some(node => node.lazy || node.children?.length);
   return { enabled: !!enabled, expanded: !!enabled && branches.some(node => !collapsed[node.path]) };
 }

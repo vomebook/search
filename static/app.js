@@ -1041,10 +1041,6 @@ function cacheDOM() {
   DOM.randomTxtBtn = $("#random-txt-btn");
   DOM.overlay = $("#overlay");
   DOM.toast = $("#toast");
-  DOM.filterRepoSection = $("#filter-repo-section");
-  DOM.filterRepoList = $("#filter-repo-list");
-  DOM.repoFilterCancel = $("#repo-filter-cancel");
-  DOM.repoFilterToggle = $("#repo-filter-toggle");
   DOM.filterFolderSection = $("#filter-folder-section");
   DOM.filterFolderTree = $("#filter-folder-tree");
   DOM.folderFilterCancel = $("#folder-filter-cancel");
@@ -1187,7 +1183,8 @@ function applyRouteSearchParams(params) {
     saveStoredExtensionFilters();
   }
   STATE.filterFolderSelfs = [];
-  STATE.filterFolderSubtrees = [];
+  STATE.filterFolderSubtrees = folderSubtreesForRepos(projected.filterRepos);
+  STATE.folderFilterRepos = projected.filterRepos.slice();
   applyBrowserState(projected.browserRepo, projected.browserPath);
   STATE.sort = projected.sort;
   DOM.sortSelect.value = STATE.sort;
@@ -1629,8 +1626,8 @@ function setupSearchPositionSaving() {
   for (const type of ["change", "click"]) document.addEventListener(type, event => {
     if (!(event.target instanceof Element)) return;
     const selector = type === "change"
-      ? "#sort-select, #search-folders-toggle, #exact-search-toggle, #local-mode-toggle, #filter-repo-list input, #filter-ext-list input, #filter-min-size, #filter-max-size, #filter-min-unit, #filter-max-unit"
-      : "#clear-filters-btn, #repo-filter-cancel, #ext-filter-cancel, #ext-select-all, #ext-deselect-all";
+      ? "#sort-select, #search-folders-toggle, #exact-search-toggle, #local-mode-toggle, #filter-folder-tree input, #filter-ext-list input, #filter-min-size, #filter-max-size, #filter-min-unit, #filter-max-unit"
+      : "#clear-filters-btn, #folder-filter-cancel, #ext-filter-cancel, #ext-select-all, #ext-deselect-all";
     if (event.target.closest(selector)) saveSearchViewSnapshot();
   }, true);
   document.addEventListener("visibilitychange", () => { if (document.hidden) saveSearchPosition(); });
@@ -3025,7 +3022,6 @@ function updateStatusBar() {
 }
 
 function updateFilterCancelButtons() {
-  DOM.repoFilterCancel.hidden = STATE.filterRepos.length === 0;
   DOM.folderFilterCancel.hidden = STATE.filterFolderSelfs.length === 0 && STATE.filterFolderSubtrees.length === 0;
   DOM.extFilterCancel.hidden = STATE.filterExtensions.length === 0;
 }
@@ -3192,6 +3188,10 @@ function fullRepoName(repoShort) {
 function folderFilterRepoShort(path) {
   return String(path).replace(/^@?([^/]*).*$/, "$1");
 }
+/** @param {string[]} repos @returns {string[]} */
+function folderSubtreesForRepos(repos) {
+  return repos.map(repo => "@" + String(repo).split("/").pop()).filter(path => path.length > 1);
+}
 function syncFolderFilterRepos() {
   const previous = STATE.folderFilterRepos;
   const derived = Array.from(new Set(STATE.filterFolderSelfs.concat(STATE.filterFolderSubtrees)
@@ -3248,9 +3248,9 @@ function selectRepoFromResult(repoShort) {
   if (!repoShort) return;
   const full = fullRepoName(repoShort);
   STATE.filterRepos = [full];
-  STATE.folderFilterRepos = [];
+  STATE.folderFilterRepos = [full];
   STATE.filterFolderSelfs = [];
-  STATE.filterFolderSubtrees = [];
+  STATE.filterFolderSubtrees = ["@" + repoShort];
   updateFilterCancelButtons();
   renderRepoFilter(routeRenderId);
   getSidebarFilters();
@@ -3290,11 +3290,9 @@ function getSidebarFilters() {
   });
   sidebarFilters = VoiceOfMLSidebarFilters.create({
     readView: () => ({ routeId: routeRenderId,
-      repos: repoList || [], tree: STATE.folderTree || [], selectedRepos: STATE.filterRepos,
+      repos: repoList || [], tree: STATE.folderTree || [],
       selectedExtensions: STATE.filterExtensions, apiAvailable: apiAvailable, dataLoaded: STATE.dataLoaded }),
-    elements: {repoSection: DOM.filterRepoSection, repoList: DOM.filterRepoList,
-      repoToggle: DOM.repoFilterToggle, folderSection: DOM.filterFolderSection, folderTree: DOM.filterFolderTree,
-      extList: DOM.filterExtList},
+    elements: {extList: DOM.filterExtList},
     tree: sidebarFolderTree,
     publishTree: tree => { STATE.folderTree = tree; STATE.folderTreeCollapsed = STATE.folderTreeCollapsed || {}; },
     lists: sidebarFilterLists, orderedExtensions: ORDERED_EXTENSIONS,
@@ -3303,7 +3301,6 @@ function getSidebarFilters() {
     hasExtensionCounts: () => !!(extensionList && extensionList.length),
     extensionCounts: () => extensionCounts,
     publishExtensions: extensions => { STATE.extensionList = extensions.map(item => item.name); },
-    selectRepos: values => { STATE.filterRepos = values; updateFilterCancelButtons(); scheduleFilterSearch(true); },
     selectExtensions: values => {
       STATE.filterExtensions = values;
       saveStoredExtensionFilters(); updateFilterCancelButtons(); scheduleFilterSearch();
@@ -3809,18 +3806,6 @@ async function init() {
   DOM.themeBtn.addEventListener("click", toggleTheme);
   DOM.mobileToggleBtn.addEventListener("click", toggleMobile);
   DOM.clearFiltersBtn.addEventListener("click", clearAllFilters);
-  DOM.repoFilterCancel.addEventListener("click", function() {
-    STATE.filterRepos = [];
-    STATE.folderFilterRepos = [];
-    STATE.filterFolderSelfs = [];
-    STATE.filterFolderSubtrees = [];
-    updateFilterCancelButtons();
-    renderRepoFilter(routeRenderId);
-    getSidebarFilters();
-    sidebarFolderTree?.render();
-    scheduleFilterSearch(true);
-  });
-  DOM.repoFilterToggle.addEventListener("click", () => getSidebarFilters().toggleRepoList());
   DOM.folderFilterCancel.addEventListener("click", clearFolderFilters);
   DOM.folderToggleAll.addEventListener("click", () => {
     getSidebarFilters();

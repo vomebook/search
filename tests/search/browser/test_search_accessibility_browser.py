@@ -65,10 +65,11 @@ class SearchAccessibilityTests(unittest.TestCase):
         for index in range(sections.count()):
             self.assertTrue(sections.nth(index).is_visible())
         self.assertEqual(self.page.locator('#filter-folder-section').count(), 1)
+        self.assertEqual(self.page.locator('#filter-folder-section .filter-title-leading > span').inner_text(), '路径过滤')
+        self.assertEqual(self.page.locator('#filter-repo-section').count(), 0)
         self.assertTrue(self.page.locator('#filter-folder-tree').is_visible())
         self.page.locator('#filter-ext-list').wait_for(state='visible', timeout=10000)
         self.assertTrue(self.page.locator('#filter-ext-list').is_visible())
-        self.assertEqual(self.page.locator('#repo-filter-toggle').get_attribute('aria-expanded'), 'false')
 
     def test_repository_display_and_accessible_names_keep_original_english_ids(self):
         expected = ['A-Historical-Learning-Data', 'GPCREducation', 'Japanese-Materials',
@@ -987,11 +988,23 @@ class SearchAccessibilityTests(unittest.TestCase):
           repoList=[{name:'VoiceOfML/Large',count:30},{name:'VoiceOfML/Small',count:2},{name:'VoiceOfML/Medium',count:10}];
           STATE.filterRepos=[];routeRenderId++;
           await renderRepoFilter(routeRenderId);
-          return Array.from(DOM.filterRepoList.querySelectorAll('input'),node=>node.value);
+          await new Promise(resolve => {
+            const check = () => document.querySelectorAll('#filter-folder-tree > .filter-folder-item').length === 3
+              ? resolve() : setTimeout(check, 0);
+            check();
+          });
+          return {
+            state: STATE.folderTree.map(node => node.repoFull),
+            dom: Array.from(document.querySelectorAll('#filter-folder-tree > .filter-folder-item')).map(node => node.dataset.repo)
+          };
         }""")
-        self.assertEqual(observed, ['VoiceOfML/Small', 'VoiceOfML/Medium', 'VoiceOfML/Large'])
+        self.assertEqual(observed, {
+            'state': ['VoiceOfML/Small', 'VoiceOfML/Medium', 'VoiceOfML/Large'],
+            'dom': ['Small', 'Medium', 'Large'],
+        })
 
     def test_sidebar_native_repository_directory_file_and_breadcrumb_actions(self):
+        self.page.wait_for_load_state('networkidle')
         self.page.evaluate('''()=>{
           browserRenderId++;
           STATE.leftSidebarOpen=true;updateSidebarVisibility();
@@ -1026,6 +1039,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(self.page.locator('.crumb-item.current').get_attribute('aria-current'), 'location')
 
     def test_nested_sidebar_breadcrumb_preserves_paths_and_parses_markup_once(self):
+        self.page.wait_for_load_state('networkidle')
         sidebar = self.page.evaluate('''()=>{
           const write=Object.getOwnPropertyDescriptor(Element.prototype,'innerHTML');
           let writes=0;
@@ -1083,6 +1097,7 @@ class SearchAccessibilityTests(unittest.TestCase):
                                   'label': '打开文件夹：nested', 'current': 'location'})
 
     def test_sidebar_delegated_folder_and_reader_actions(self):
+        self.page.wait_for_load_state('networkidle')
         self.page.evaluate('''()=>{
           browserRenderId++;
           STATE.mode='global';STATE.browserRepo='Test';STATE.browserRepoFull='VoiceOfML/Test';

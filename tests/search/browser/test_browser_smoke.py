@@ -217,9 +217,9 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.route("https://voiceofml-search.hf.space/**", lambda route: route.abort())
         self.load()
         self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
-        self.page.locator("#filter-repo-list input").first.wait_for(state="attached", timeout=10000)
+        self.page.locator("#filter-folder-tree .filter-folder-item[data-repo] input").first.wait_for(state="attached", timeout=10000)
         self.page.locator("#filter-ext-list input").first.wait_for(state="attached", timeout=10000)
-        self.assertEqual(self.page.locator("#filter-repo-list").get_by_text("暂无").count(), 0)
+        self.assertEqual(self.page.locator("#filter-folder-tree").get_by_text("暂无").count(), 0)
         self.assertEqual(self.page.locator("#filter-ext-list").get_by_text("暂无").count(), 0)
         self.assertEqual(self.page_errors, [])
 
@@ -876,8 +876,8 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.load()
         self.page.locator("#settings-btn").click()
         self.assertEqual(self.page.locator("#right-sidebar details").count(), 0)
+        self.assertEqual(self.page.locator("#filter-repo-section").count(), 0)
         self.assertTrue(self.page.locator("#filter-folder-section").is_visible())
-        self.assertTrue(self.page.locator("#repo-filter-cancel").is_hidden())
         self.assertTrue(self.page.locator("#ext-filter-cancel").is_hidden())
         self.assertTrue(self.page.locator("#folder-filter-cancel").is_hidden())
         self.page.locator("#filter-ext-list input").first.check()
@@ -886,10 +886,15 @@ class BrowserBehaviorTest(unittest.TestCase):
           Repo: "VoiceOfML/VOMEBOOK", File: "路径测试", Extension: "txt", Folder: ["docs"], HasTxt: true,
           Link: "https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/path.txt"
         })""")
-        self.page.locator("#filter-repo-list input").first.check()
-        self.page.locator("#repo-filter-cancel").wait_for(state="visible")
-        self.page.locator("#repo-filter-cancel").click()
+        repo_input = self.page.locator('#filter-folder-tree .filter-folder-item input[value^="@"]').first
+        repo_input.wait_for(state="attached", timeout=10000)
+        repo_input.check()
+        self.page.locator("#folder-filter-cancel").wait_for(state="visible")
+        self.assertNotEqual(self.page.evaluate("STATE.filterRepos.length"), 0)
+        self.assertNotEqual(self.page.evaluate("STATE.filterExtensions.length"), 0)
+        self.page.locator("#folder-filter-cancel").click()
         self.assertEqual(self.page.evaluate("STATE.filterRepos"), [])
+        self.assertEqual(self.page.evaluate("STATE.filterFolderSubtrees.length + STATE.filterFolderSelfs.length"), 0)
         self.assertNotEqual(self.page.evaluate("STATE.filterExtensions"), [])
         self.page.locator("#ext-filter-cancel").click()
         self.assertEqual(self.page.evaluate("STATE.filterExtensions"), [])
@@ -1334,7 +1339,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         with self.server_state.lock:
             self.server_state.delays.pop(path, None)
 
-    def test_repository_filter_list_collapses_to_twelve_with_expand_control(self):
+    def test_path_filter_tree_owns_repository_filtering_without_separate_section(self):
         self.load()
         self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
         self.page.locator("#settings-btn").click()
@@ -1346,41 +1351,46 @@ class BrowserBehaviorTest(unittest.TestCase):
               ? resolve() : setTimeout(check, 0);
             check();
           });
-          const list = DOM.filterRepoList, toggle = DOM.repoFilterToggle;
-          const collapsed = {count: list.querySelectorAll('input').length, hidden: toggle.hidden,
-            text: toggle.textContent, textOnly: list.textContent,
-            treeRepoRows: document.querySelectorAll('#filter-folder-tree .filter-folder-item[data-path^="Repo-"]').length,
-            root: document.querySelector('#filter-folder-tree .filter-folder-item[data-path=""] .folder-name')?.textContent};
-          toggle.click();
-          const expanded = {count: list.querySelectorAll('input').length, text: toggle.textContent};
-          toggle.click();
-          const recollapsed = {count: list.querySelectorAll('input').length, text: toggle.textContent};
-          return {collapsed, expanded, recollapsed, details: document.querySelectorAll('#right-sidebar details').length};
+          const rows = Array.from(document.querySelectorAll('#filter-folder-tree > .filter-folder-item'));
+          return {repoSection: document.querySelectorAll('#filter-repo-section, #filter-repo-list, #repo-filter-toggle, #repo-filter-cancel').length,
+            treeRepoRows: rows.length,
+            firstRepo: rows[0]?.dataset.repo,
+            lastRepo: rows.at(-1)?.dataset.repo,
+            rootRows: document.querySelectorAll('#filter-folder-tree .filter-folder-item[data-path=""]').length,
+            sectionTitle: document.querySelector('#filter-folder-section .filter-title-leading > span')?.textContent,
+            details: document.querySelectorAll('#right-sidebar details').length};
         }""")
-        self.assertEqual(result['collapsed']['count'], 12)
-        self.assertFalse(result['collapsed']['hidden'])
-        self.assertEqual(result['collapsed']['text'], '展开全部 (13)')
-        self.assertEqual(result['collapsed']['treeRepoRows'], 13)
-        self.assertEqual(result['collapsed']['root'], '根目录')
-        self.assertEqual(result['expanded'], {'count': 13, 'text': '收起'})
-        self.assertEqual(result['recollapsed'], {'count': 12, 'text': '展开全部 (13)'})
-        self.assertEqual(result['details'], 0)
+        self.assertEqual(result, {'repoSection': 0, 'treeRepoRows': 13, 'firstRepo': 'Repo-00',
+            'lastRepo': 'Repo-12', 'rootRows': 0, 'sectionTitle': '路径过滤', 'details': 0})
+        checkbox = self.page.locator('#filter-folder-tree input[value="@Repo-00"]')
+        checkbox.check()
+        self.page.wait_for_function("STATE.filterRepos.includes('VoiceOfML/Repo-00') && STATE.filterFolderSubtrees.includes('@Repo-00')", timeout=10000)
+        self.assertTrue(checkbox.is_checked())
+        self.assertTrue(self.page.locator("#folder-filter-cancel").is_visible())
+        self.page.locator("#folder-filter-cancel").click()
+        self.page.wait_for_function("STATE.filterRepos.length === 0 && STATE.filterFolderSubtrees.length === 0", timeout=10000)
+        self.assertFalse(checkbox.is_checked())
+        self.assertTrue(self.page.locator("#folder-filter-cancel").is_hidden())
         self.assertEqual(self.page_errors, [])
 
     def test_legacy_repository_link_selects_repository_filter(self):
         self.load("#/VOMEBOOK?q=legacy&ext=txt")
-        self.page.wait_for_function("STATE.dataLoaded === true && STATE.query === 'legacy'", timeout=30000)
+        self.page.wait_for_function("STATE.dataLoaded === true && STATE.query === 'legacy' && STATE.browserRepo === 'VOMEBOOK'", timeout=30000)
         self.assertEqual(self.page.evaluate("STATE.mode"), "global")
         self.assertIsNone(self.page.evaluate("STATE.repo"))
-        self.assertIsNone(self.page.evaluate("STATE.browserRepo"))
+        self.assertEqual(self.page.evaluate("STATE.browserRepo"), "VOMEBOOK")
+        self.assertEqual(self.page.evaluate("STATE.browserRepoFull"), "VoiceOfML/VOMEBOOK")
         self.assertEqual(self.page.evaluate("STATE.filterRepos"), ["VoiceOfML/VOMEBOOK"])
         params = parse_qs(urlsplit(self.page.evaluate("location.href")).fragment.split("?", 1)[-1])
         self.assertEqual(params.get("repo"), ["VOMEBOOK"])
+        self.assertEqual(params.get("view"), ["VOMEBOOK"])
+        self.page.wait_for_function("document.querySelector('.sidebar-breadcrumb')?.textContent.includes('VOMEBOOK')", timeout=10000)
         self.assertNotIn("VOMEBOOK?", self.page.evaluate("location.hash"))
         self.page.locator("#settings-btn").click()
-        checkbox = self.page.locator('#filter-repo-list input[value="VoiceOfML/VOMEBOOK"]')
+        checkbox = self.page.locator('#filter-folder-tree input[value="@VOMEBOOK"]')
         checkbox.wait_for(state="attached", timeout=10000)
         self.assertTrue(checkbox.is_checked())
+        self.assertTrue(self.page.locator("#folder-filter-cancel").is_visible())
         self.assertEqual(self.page.evaluate("STATE.filterExtensions"), ["txt"])
         self.assertEqual(self.page_errors, [])
 
@@ -1394,12 +1404,14 @@ class BrowserBehaviorTest(unittest.TestCase):
                                "hasChildren": False, "children": []}]}
             ])))
         self.page.locator("#settings-btn").click()
-        self.page.locator('#filter-folder-tree .filter-folder-item[data-path=""]').wait_for(state="attached", timeout=10000)
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item[data-path=""] .folder-name').inner_text(), "根目录")
-        self.assertEqual(self.page.locator("#filter-folder-tree .filter-folder-item").count(),
-                         1 + self.page.evaluate("STATE.folderTree[0].children.length"))
-        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]').count(), 0)
         repo_row = self.page.locator('#filter-folder-tree .filter-folder-item[data-path="VOMEBOOK"]')
+        repo_row.wait_for(state="attached", timeout=10000)
+        self.assertEqual(self.page.locator("#filter-folder-section .filter-title-leading > span").inner_text(), "路径过滤")
+        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item[data-path=""]').count(), 0)
+        self.assertEqual(self.page.locator("#filter-folder-tree .filter-folder-item").count(),
+                         self.page.evaluate("STATE.folderTree.length"))
+        self.assertTrue(self.page.evaluate("STATE.folderTree.every(node => node.isRepoNode && !node.isRoot)"))
+        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]').count(), 0)
         self.assertEqual(repo_row.get_attribute("data-repo"), "VOMEBOOK")
         repo_row.locator(".tree-toggle").click()
         child = self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]')
@@ -1427,7 +1439,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual(body["folder_selfs"], [])
         self.assertEqual(body["folders"], ["docs"])
         self.assertEqual(body["repos"], ["VoiceOfML/VOMEBOOK"])
-        self.page.locator("#repo-filter-cancel").click()
+        self.page.locator("#folder-filter-cancel").click()
         self.page.wait_for_function("STATE.filterRepos.length === 0 && STATE.filterFolderSubtrees.length === 0 && STATE.filterFolderSelfs.length === 0", timeout=10000)
         self.assertTrue(self.page.locator("#folder-filter-cancel").is_hidden())
         self.assertFalse(child.locator("input").is_checked())
@@ -1466,7 +1478,8 @@ class BrowserBehaviorTest(unittest.TestCase):
         repo_tag = self.page.locator("#results-list .result-item .result-repo-tag").first
         repo_tag.wait_for(state="visible", timeout=10000)
         repo_tag.click()
-        self.page.wait_for_function("STATE.filterRepos.includes('VoiceOfML/VOMEBOOK') && STATE.filterFolderSubtrees.length === 0 && !STATE.isLoading", timeout=10000)
+        self.page.wait_for_function("STATE.filterRepos.includes('VoiceOfML/VOMEBOOK') && STATE.filterFolderSubtrees.join(',') === '@VOMEBOOK' && !STATE.isLoading", timeout=10000)
+        self.assertTrue(self.page.locator('#filter-folder-tree input[value="@VOMEBOOK"]').is_checked())
         self.assertEqual(self.page.evaluate("STATE.browserRepo"), "VOMEBOOK")
         self.assertEqual(self.page.evaluate("STATE.browserPath"), "docs")
         self.assertEqual(viewer_params().get("view"), ["VOMEBOOK"])
