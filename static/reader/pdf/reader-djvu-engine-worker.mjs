@@ -22,8 +22,10 @@ const EAGER_RASTER_DPI = /** @type {const} */ ([1, Number.MAX_SAFE_INTEGER]);
 /** @param {unknown} id @param {string} code */
 const fail = (id, code) => self.postMessage({ id, ok: false, error: code });
 
-/** @param {Response} response @returns {Promise<WebAssembly.Module>} */
+/** @param {Response} response @returns {Promise<WebAssembly.Module | Response>} */
 async function compileWasmResponse(response) {
+  if (typeof WebAssembly.compile !== 'function' || typeof response.arrayBuffer !== 'function' ||
+      typeof response.headers?.get !== 'function') return response;
   const header = response.headers.get('Content-Type') || '';
   const separator = header.indexOf(';');
   const type = (separator < 0 ? header : header.slice(0, separator)).trim().toLowerCase();
