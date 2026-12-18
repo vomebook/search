@@ -184,19 +184,13 @@ function editDistanceOne(s1, s2) {
   if (s1.length === s2.length) {
     let differences = 0;
     for (let i = 0; i < s1.length; i++) differences += +(s1.charCodeAt(i) !== s2.charCodeAt(i));
-    return differences > 1 ? 999 : differences;
+    return /** @type {number} */ ([0, 1, 999][Math.min(differences, 2)]);
   }
-  let shorter = s1;
-  let longer = s2;
-  if (s1.length > s2.length) {
-    shorter = s2;
-    longer = s1;
-  }
+  const [shorter, longer] = /** @type {[string, string]} */ ([s1, s2].sort((a, b) => a.length - b.length));
   if (longer.length !== shorter.length + 1) return 999;
   let i = 0;
   while (shorter.charCodeAt(i) === longer.charCodeAt(i)) i++;
-  for (let j = i; j < shorter.length; j++) if (shorter.charCodeAt(j) !== longer.charCodeAt(j + 1)) return 999;
-  return 1;
+  return 1 + 998 * Number(shorter.slice(i) !== longer.slice(i + 1));
 }
 
 /** @param {string} s1 @param {string} s2 @param {number} maxDist */
@@ -253,7 +247,7 @@ function couldBeFuzzy(token, word, maxDist) {
   let diff = 0;
   for (const ch of word) {
     const index = fuzzyTokenChars.indexOf(ch);
-    if (index >= 0 && /** @type {number} */ (remaining[index]) > 0) {
+    if (/** @type {number} */ (remaining[index]) > 0) {
       remaining[index] = /** @type {number} */ (remaining[index]) - 1;
     } else {
       diff += 1;

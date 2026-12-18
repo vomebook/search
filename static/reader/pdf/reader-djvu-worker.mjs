@@ -70,7 +70,8 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
   const worker = createWorker(workerUrl);
   // The main thread already knows which decoder variant the engine preload
   // warmed. Send it with prepare so the worker need not load the inventory.
-  const simd = typeof VoiceOfMLReaderResources === "undefined" ? undefined : VoiceOfMLReaderResources.djvuSupportsSIMD();
+  const resources = /** @type {{VoiceOfMLReaderResources?: {djvuSupportsSIMD(): boolean}}} */ (/** @type {unknown} */ (globalThis)).VoiceOfMLReaderResources;
+  const simd = resources ? resources.djvuSupportsSIMD() : undefined;
   let closed = false, sequence = 0, pageCount = 0, outlineNeedsFullSource = false, outstandingRange = 0;
   /** @type {unknown} */
   let fatal = null;
