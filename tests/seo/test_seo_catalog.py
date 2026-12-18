@@ -1,15 +1,16 @@
-"""Offline fixtures for the small catalog, URL identity and indexing policy."""
+"""Offline fixtures for the complete metadata catalog and indexing policy."""
 import copy
 from html.parser import HTMLParser
 import importlib.util
 import json
 from pathlib import Path
+from unittest.mock import patch
 import unittest
 from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).parents[2]
-MODULE = ROOT / "scripts/build/seo.py"
+MODULE = ROOT / ("backend/seo.py" if (ROOT / "backend").exists() else "scripts/build/seo.py")
 spec = importlib.util.spec_from_file_location("seo_catalog_under_test", MODULE)
 seo = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seo)
@@ -21,6 +22,13 @@ class Facts(HTMLParser):
         self.canonicals = []
         self.links = []
         self.robots = []
+        self.titles = []
+        self.descriptions = []
+        self.properties = {}
+        self.jsonld = []
+        self._in_title = False
+        self._in_ld = False
+        self._buffer = []
         self.feed(text)
 
     def handle_starttag(self, tag, attrs):
@@ -28,23 +36,45 @@ class Facts(HTMLParser):
         if tag == "link" and attrs.get("rel") == "canonical": self.canonicals.append(attrs["href"])
         if tag == "a" and attrs.get("href"): self.links.append(attrs["href"])
         if tag == "meta" and attrs.get("name") == "robots": self.robots.append(attrs["content"])
+        if tag == "meta" and attrs.get("name") == "description": self.descriptions.append(attrs["content"])
+        if tag == "meta" and attrs.get("property"): self.properties[attrs["property"]] = attrs["content"]
+        if tag == "title": self._in_title = True; self._buffer = []
+        if tag == "script" and attrs.get("type") == "application/ld+json": self._in_ld = True; self._buffer = []
+
+    def handle_endtag(self, tag):
+        if tag == "title" and self._in_title:
+            self.titles.append("".join(self._buffer)); self._in_title = False
+        if tag == "script" and self._in_ld:
+            self.jsonld.append(json.loads("".join(self._buffer))); self._in_ld = False
+
+    def handle_data(self, data):
+        if self._in_title or self._in_ld: self._buffer.append(data)
 
 
 class CatalogTests(unittest.TestCase):
     def setUp(self):
-        self.payload = {"v": 2, "rp": ["VoiceOfML/Alpha", "VoiceOfML/Beta"], "fd": [["资料"], []],
-                        "rc": [[0, "书一", "pdf", 0, 10, 0], [0, '坏&标题"<', "txt", 0, 20, 1],
-                               [1, "readme", "md", 1, 30, 1]]}
+        self.payload = {
+            "v": 2,
+            "rp": ["VoiceOfML/Alpha", "VoiceOfML/Beta"],
+            "fd": [["资料"], ["资料", "子目录"], []],
+            "rc": [
+                [0, "书一", "pdf", 0, 10, 0],
+                [0, '坏&标题"<', "txt", 0, 20, 1],
+                [0, "深", "md", 1, 25, 1],
+                [1, "readme", "md", 2, 30, 1],
+            ],
+        }
         self.records = seo.decode_corpus(self.payload)
-        self.pilot = {"samples": [["VoiceOfML/Alpha", "资料/书一.pdf"], ["VoiceOfML/Beta", "readme.md"]],
-                      "folder": ["VoiceOfML/Alpha", "资料"]}
 
-    def build(self, project="pages", records=None, pilot=None):
+    def build(self, project="pages", records=None):
         return seo.build_catalog(self.records if records is None else records, project=project,
-                                 corpus_identity="fixture-generation", pilot=self.pilot if pilot is None else pilot)
+                                 corpus_identity="fixture-generation")
+
+    def folder_pages(self, result):
+        return {path: body for path, body in result["files"].items() if path.startswith("catalog/folders/")}
 
     def test_compact_schema_and_record_references_are_validated(self):
-        self.assertEqual(len(self.records), 3)
+        self.assertEqual(len(self.records), 4)
         self.assertEqual(self.records[0]["Folder"], ["资料"])
         for broken in ({}, {**self.payload, "v": 3}, {**self.payload, "rc": [[99, "bad", "pdf", 0, 1, 0]]}):
             with self.subTest(broken=broken), self.assertRaises(ValueError): seo.decode_corpus(broken)
@@ -62,37 +92,67 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 seo.decode_corpus({**self.payload, field: value, "rc": [[0, "a", "txt", 0, 0, 0]]})
 
-    def test_all_counts_and_complete_leaf_are_preserved(self):
+    def test_every_record_and_directory_is_generated(self):
         result = self.build()
-        self.assertEqual(result["manifest"]["record_count"], 3)
-        self.assertEqual(result["manifest"]["repo_counts"], {"VoiceOfML/Alpha": 2, "VoiceOfML/Beta": 1})
-        self.assertEqual(result["manifest"]["detail_count"], 3)
-        folder = next(body for path, body in result["files"].items() if path.startswith("catalog/folders/"))
-        self.assertIn("完整列出该叶目录的 2 个文件", folder)
-        self.assertIn("书一", folder)
-        self.assertIn("坏&amp;标题", folder)
+        manifest = result["manifest"]
+        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["profile"], "metadata-catalog-all-v1")
+        self.assertEqual(manifest["project"], "pages")
+        self.assertEqual(manifest["record_count"], 4)
+        self.assertEqual(manifest["repo_counts"], {"VoiceOfML/Alpha": 3, "VoiceOfML/Beta": 1})
+        self.assertEqual(manifest["detail_count"], 4)
+        self.assertEqual(manifest["folder_count"], 2)
+        self.assertEqual(manifest["page_count"], 9)
+        self.assertEqual(manifest["sitemap_files"], ["sitemap.xml"])
+        self.assertEqual(len([p for p in result["files"] if p.startswith("book/")]), 4)
+        folders = self.folder_pages(result)
+        self.assertEqual(len(folders), 2)
+        parent = next(body for path, body in folders.items() if "资料" in body and "子目录" in body)
+        self.assertIn("包含 2 个直接文件", parent)
+        self.assertIn("本目录共 3 条记录", parent)
+        self.assertIn("书一", parent)
+        self.assertIn("坏&amp;标题", parent)
+        leaf = next(body for path, body in folders.items() if "深" in body)
+        self.assertIn("包含 1 个直接文件", leaf)
+        self.assertIn("返回上级目录", leaf)
+        self.assertIn("资料", leaf)
 
     def test_pages_has_real_repo_paths_and_exact_self_canonicals(self):
         result = self.build()
         self.assertIn("Alpha/index.html", result["files"])
+        self.assertIn("Beta/index.html", result["files"])
         for path, body in result["files"].items():
             if not path.endswith(".html"): continue
             facts = Facts(body)
             self.assertEqual(facts.canonicals, [seo.PAGES + path.removesuffix("index.html")])
             self.assertEqual(facts.robots, [])
             self.assertIn("<h1>", body)
+            self.assertEqual(len(facts.titles), 1)
+            self.assertIn(seo.BRAND, facts.titles[0])
+            self.assertEqual(len(facts.descriptions), 1)
+            self.assertTrue(facts.descriptions[0])
+            if path.startswith("book/"):
+                self.assertEqual(facts.properties, {})
+            else:
+                self.assertEqual(facts.properties.get("og:site_name"), seo.BRAND)
 
     def test_hf_new_mirrors_do_not_add_a_second_canonical(self):
         result = self.build("hf")
         self.assertNotIn("sitemap.xml", result["files"])
-        self.assertEqual(result["manifest"]["sitemap_urls"], [])
-        for body in result["files"].values():
+        self.assertNotIn("robots.txt", result["files"])
+        self.assertEqual(result["manifest"]["sitemap_files"], [])
+        for path, body in result["files"].items():
             facts = Facts(body)
             self.assertEqual(facts.canonicals, [])
             self.assertEqual(facts.robots, ["noindex,follow"])
             self.assertTrue(any(link.startswith(seo.PAGES) for link in facts.links))
+            self.assertIn(seo.BRAND, facts.titles[0])
         book = next(body for path, body in result["files"].items() if path.startswith("catalog/book/"))
         self.assertIn('href="' + seo.PAGES + 'book/', book)
+        alpha = result["files"]["catalog/Alpha/index.html"]
+        self.assertIn('href="' + seo.PAGES + 'Alpha/"', alpha)
+        folder = next(body for path, body in result["files"].items() if path.startswith("catalog/folders/"))
+        self.assertIn('href="' + seo.PAGES + 'catalog/folders/', folder)
 
     def test_hf_catalog_repo_search_links_filter_that_repo(self):
         result = self.build("hf")
@@ -104,22 +164,61 @@ class CatalogTests(unittest.TestCase):
         result = self.build()
         root = ElementTree.fromstring(result["files"]["sitemap.xml"])
         urls = [element.text for element in root.findall("{*}url/{*}loc")]
-        self.assertEqual(urls, result["manifest"]["sitemap_urls"])
+        expected = [seo.PAGES, *[seo.PAGES + path.removesuffix("index.html")
+                                for path in result["files"] if path.endswith(".html")]]
+        self.assertEqual(urls[0], seo.PAGES)
+        self.assertEqual(set(urls), set(expected))
+        self.assertEqual(len(urls), len(expected))
         self.assertEqual(len(urls), len(set(urls)))
         self.assertNotIn("lastmod", result["files"]["sitemap.xml"])
+        self.assertEqual(result["files"]["robots.txt"], f"User-agent: *\nAllow: /\nSitemap: {seo.PAGES}sitemap.xml\n")
         for url in urls:
             self.assertTrue(url.startswith(seo.PAGES))
             self.assertNotIn("?", url)
             self.assertNotIn("#", url)
             self.assertNotIn("reader.html", url)
 
-    def test_directory_links_reach_every_pilot_detail_without_javascript(self):
+    def test_sitemap_shards_when_large_and_robots_points_to_index(self):
+        with patch.object(seo, "SITEMAP_LIMIT", 3):
+            result = self.build()
+        files = result["manifest"]["sitemap_files"]
+        self.assertGreater(len(files), 1)
+        self.assertEqual(files, [f"sitemap-{index}.xml" for index in range(1, len(files) + 1)])
+        index_root = ElementTree.fromstring(result["files"]["sitemap.xml"])
+        self.assertTrue(index_root.tag.endswith("sitemapindex"))
+        shard_urls = [element.text for element in index_root.findall("{*}sitemap/{*}loc")]
+        self.assertEqual(shard_urls, [seo.PAGES + name for name in files])
+        urls = []
+        for name in files:
+            shard = ElementTree.fromstring(result["files"][name])
+            shard_urls = [element.text for element in shard.findall("{*}url/{*}loc")]
+            self.assertLessEqual(len(shard_urls), 3)
+            urls.extend(shard_urls)
+        expected = {seo.PAGES, *[seo.PAGES + path.removesuffix("index.html")
+                                 for path in result["files"] if path.endswith(".html")]}
+        self.assertEqual(set(urls), expected)
+        self.assertEqual(len(urls), len(expected))
+        self.assertIn(f"Sitemap: {seo.PAGES}sitemap.xml\n", result["files"]["robots.txt"])
+        with patch.object(seo, "SITEMAP_LIMIT", 3):
+            hf = self.build("hf")
+        self.assertEqual(hf["manifest"]["sitemap_files"], [])
+        self.assertFalse(any(path.startswith("sitemap") for path in hf["files"]))
+
+    def test_directory_links_reach_every_detail_without_javascript(self):
         result = self.build()
-        facts = Facts(result["files"]["catalog/index.html"])
-        for detail in result["manifest"]["details"]:
-            self.assertIn(seo.PAGES + "book/" + detail["id"] + "/", facts.links)
-        self.assertNotIn("<script src=", result["files"]["catalog/index.html"])
-        self.assertIn("#/Alpha", result["files"]["Alpha/index.html"])
+        detail_urls = {seo.PAGES + path.removesuffix("index.html")
+                       for path in result["files"] if path.startswith("book/")}
+        linked = set()
+        for path, body in result["files"].items():
+            if not path.endswith(".html") or path.startswith("book/"): continue
+            links = Facts(body).links
+            linked.update(links)
+            self.assertNotIn("<script src=", body)
+        self.assertEqual(detail_urls, {url for url in detail_urls if url in linked})
+        repo_facts = Facts(result["files"]["Alpha/index.html"])
+        self.assertIn(seo.PAGES + "#/Alpha", repo_facts.links)
+        folder_facts = Facts(next(body for body in self.folder_pages(result).values()))
+        self.assertTrue(any(link.startswith(seo.PAGES + "catalog/folders/") for link in folder_facts.links))
 
     def test_text_attributes_and_json_ld_are_escaped(self):
         result = self.build()
@@ -130,6 +229,11 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(json.loads(seo.json_script({"name": "</script>"}))["name"], "</script>")
         self.assertNotIn('"author"', body)
         self.assertNotIn('"isbn"', body)
+        facts = Facts(body)
+        document = facts.jsonld[0]
+        self.assertEqual(document["@type"], "DigitalDocument")
+        self.assertEqual(document["name"], '坏&标题"<')
+        self.assertEqual(facts.properties, {})
 
     def test_reader_ids_match_existing_published_contract_vectors(self):
         record = dict(Repo="VoiceOfML/Test", Folder=[], File="book29", Extension="txt")
@@ -140,28 +244,45 @@ class CatalogTests(unittest.TestCase):
         record = dict(Repo="VoiceOfML/VOMEBOOK", Folder=parts[:-1], File=parts[-1][:-4], Extension="pdf")
         self.assertEqual(seo.source_id(record), vectors["reportedBook"]["id"])
 
-    def test_missing_or_growing_pilot_never_silently_truncates(self):
-        pilot = copy.deepcopy(self.pilot)
-        pilot["samples"][0][1] = "missing.pdf"
-        self.assertEqual(self.build(pilot=pilot)["manifest"]["folder_count"], 1)
-        child = {**self.records[0], "Folder": ["资料", "新增子目录"]}
-        many = [{**self.records[0], "File": f"book{i}"} for i in range(65)]
-        for records in ([*self.records, child], [*self.records, *many], self.records[2:]):
-            for project in ("pages", "hf"):
+    def test_growing_catalog_generates_every_new_record_and_directory(self):
+        child = {**self.records[0], "Folder": ["资料", "新增子目录"], "File": "deep2"}
+        many = [{**self.records[0], "Folder": [], "File": f"root{i}"} for i in range(65)]
+        records = [*self.records, child, *many]
+        for project in ("pages", "hf"):
+            with self.subTest(project=project):
                 result = self.build(project, records=records)
-                self.assertEqual(result["manifest"]["folder_count"], 0)
-                self.assertFalse(any(path.startswith("catalog/folders/") for path in result["files"]))
-                self.assertIn("catalog/index.html", result["files"])
-                self.assertNotIn("一个完整叶目录", result["files"]["catalog/index.html"])
+                self.assertEqual(result["manifest"]["record_count"], len(records))
+                self.assertEqual(result["manifest"]["detail_count"], len(records))
+                self.assertEqual(result["manifest"]["folder_count"], 3)
+                self.assertEqual(len(self.folder_pages(result)), 3)
+                self.assertEqual(len([p for p in result["files"] if p.startswith(("book/", "catalog/book/"))]),
+                                 len(records))
+                catalog = result["files"]["catalog/index.html"]
+                self.assertIn(f"全部 {len(records):,} 条记录均已提供详情页", catalog)
+                self.assertIn("3 个目录页", catalog)
+        root_only = self.build(records=self.records[3:])
+        self.assertEqual(root_only["manifest"]["folder_count"], 0)
+        self.assertEqual(root_only["manifest"]["detail_count"], 1)
+        self.assertEqual(self.folder_pages(root_only), {})
+        self.assertIn("readme", root_only["files"]["Beta/index.html"])
+        self.assertIn("Beta/index.html", root_only["files"])
 
     def test_duplicate_folder_records_and_reserved_routes(self):
         result = self.build(records=[*self.records, *[self.records[0]] * 70])
-        self.assertEqual(result["manifest"]["folder_count"], 1)
-        folder = next(body for path, body in result["files"].items() if path.startswith("catalog/folders/"))
-        self.assertIn("完整列出该叶目录的 2 个文件", folder)
+        self.assertEqual(result["manifest"]["record_count"], 4)
+        self.assertEqual(result["manifest"]["detail_count"], 4)
+        self.assertEqual(result["manifest"]["folder_count"], 2)
+        self.assertEqual(len(self.folder_pages(result)), 2)
+        folder = next(body for body in self.folder_pages(result).values() if "坏&amp;标题" in body)
+        self.assertIn("包含 2 个直接文件", folder)
         for name in ("catalog", "book", "folders", "static", "data", "api", "icons"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "reserved route"):
                 self.build(records=[{**self.records[0], "Repo": "VoiceOfML/" + name}])
+
+    def test_conflicting_generated_route_fails_closed(self):
+        duplicate_short = {**self.records[0], 'Repo': 'Other/Alpha'}
+        with self.assertRaisesRegex(ValueError, 'Duplicate generated route'):
+            self.build(records=[*self.records, duplicate_short])
 
     def test_paths_and_conflicting_identity_fail_closed(self):
         with self.assertRaises(ValueError): seo.relative_path({**self.records[0], "Folder": [".."]})
@@ -194,9 +315,37 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.build(), self.build())
         self.assertEqual(self.records, before)
 
+    def test_brand_and_display_paths_use_the_new_name(self):
+        self.assertEqual(seo.BRAND, "马列之声")
+        self.assertEqual(seo.display_repo("VoiceOfML/Alpha"), "马列之声/Alpha")
+        self.assertIn("马列之声", seo.DESCRIPTION)
+        result = self.build()
+        catalog = Facts(result["files"]["catalog/index.html"])
+        self.assertEqual(catalog.titles, [f"{seo.BRAND} 文库目录"])
+        self.assertEqual(catalog.properties["og:site_name"], seo.BRAND)
+        self.assertEqual(catalog.jsonld[0]["@graph"][0]["name"], seo.BRAND)
+        detail = next(Facts(body) for path, body in result["files"].items() if path.startswith("book/"))
+        self.assertIn(seo.BRAND, detail.titles[0])
+        self.assertIn(seo.BRAND, detail.descriptions[0])
+        self.assertEqual(detail.jsonld[0]["@type"], "DigitalDocument")
+
     def test_reader_shell_is_explicitly_non_indexable(self):
         shell = (ROOT / "static/reader.html").read_text(encoding="utf-8")
         self.assertIn('<meta name="robots" content="noindex, nofollow, noarchive"', shell)
+
+
+@unittest.skipUnless(hasattr(seo, "enrich_search_shell"), "HF-only shell enrichment")
+class HfShellTests(unittest.TestCase):
+    def test_hf_shell_metadata_is_scoped_and_not_a_canonical_override(self):
+        template = '<head><!-- SEO:HEAD --><title>old</title><!-- /SEO:HEAD --></head><body>unchanged</body>'
+        html = seo.enrich_search_shell(template, "VoiceOfML/Alpha", 23)
+        self.assertIn(f"<title>{seo.SITE_TITLE}</title>", html)
+        self.assertNotIn("VoiceOfML", html)
+        self.assertIn("马列之声/Alpha", html)
+        self.assertIn("23 条资料记录", html)
+        self.assertEqual(Facts(html).canonicals, [])
+        self.assertIn("<body>unchanged</body>", html)
+        self.assertEqual(html.count("<title>"), 1)
 
 
 if __name__ == "__main__":
