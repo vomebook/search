@@ -224,6 +224,32 @@ class ReaderSpeechTest(unittest.TestCase):
         finally:
             context.close()
 
+    def test_loaded_speech_ignores_navigation_changed(self):
+        context, page, posts, errors = self.open("txt", TEXT.encode(), "text/plain; charset=utf-8")
+        try:
+            wait(page, "() => !!document.querySelector('.reader-actions [data-speech-toggle]')", 10000)
+            page.evaluate('''() => {
+              const player = window.CCRDSpeech;
+              const original = player.previewLoaded;
+              window.__speechPreviewLoads = 0;
+              player.previewLoaded = (...args) => {
+                window.__speechPreviewLoads++;
+                return original.apply(player, args);
+              };
+              window.__originalSpeechToggle = document.querySelector('.reader-actions [data-speech-toggle]');
+              window.dispatchEvent(new Event('voice-reader-navigation-changed'));
+            }''')
+            page.wait_for_timeout(800)
+            result = page.evaluate('''() => ({
+              same: document.querySelector('.reader-actions [data-speech-toggle]') === window.__originalSpeechToggle,
+              count: document.querySelectorAll('[data-speech-toggle]').length,
+              loads: window.__speechPreviewLoads,
+            })''')
+            self.assertEqual(result, {'same': True, 'count': 1, 'loads': 0})
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+
     def test_ready_does_not_wait_for_speech_adapter(self):
         held = []
         adapter = re.compile(r"/static/reader/ui/reader-speech(?:\.[a-f0-9]{12})?\.mjs$")

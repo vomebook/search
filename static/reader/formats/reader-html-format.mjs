@@ -1580,7 +1580,7 @@ export function createReaderHtmlFormat(readerContext) {
   const CONTRAST_NEUTRAL_TAGS = new Set(
     "p,div,span,b,strong,i,em,u,s,small,big,sub,sup,blockquote,pre,code,kbd,samp,var,cite,q,abbr,time,h1,h2,h3,h4,h5,h6,ul,ol,li,dl,dt,dd,section,article,main,header,footer,nav,aside,figure,figcaption,details,summary,address,center,ruby,rp,rt,bdi,bdo,data,del,ins,br,wbr,style,script,noscript,template,title".split(",")
   );
-  const AUTHOR_CONTRAST_STYLE = /@import|^(?:https?:|blob:|data:)|(?:^|[;{])\s*(?:color|background|all|animation|--)/i;
+  const AUTHOR_CONTRAST_STYLE = /@import|^(?:https?:|blob:|data:)|(?:^|[;{])\s*(?:color|background|all|animation|--)|\\|\/\*/i;
   const PROSE_PALETTES = [
     [[247, 243, 235, 1], [32, 33, 36, 1]],
     [[255, 255, 255, 1], [17, 17, 17, 1]],
