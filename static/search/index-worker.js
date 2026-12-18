@@ -1308,7 +1308,7 @@ function pageResult(indices, params) {
 /** @param {unknown} value @returns {string} */
 function searchOrderKeyValue(value) {
   if (value === null) return "null";
-  if (Array.isArray(value)) return "[" + value.map(searchOrderKeyValue).join(",") + "]";
+  if (Array.isArray(value)) return "[" + value.length + ":" + value.map(searchOrderKeyValue).join(",") + "]";
   if (typeof Date === "function" && value instanceof Date) return "date:" + value.getTime();
   if (typeof value === "object") {
     const record = /** @type {Record<string, unknown>} */ (value);

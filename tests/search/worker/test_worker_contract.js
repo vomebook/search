@@ -2784,6 +2784,20 @@ test("untrusted corpus fields and protocol failures retain their legacy outcomes
   assert.strictEqual((await worker.send("handshake", {}, {protocol:9})).error.code, "PROTOCOL_MISMATCH");
 });
 
+test("cached search orders distinguish sparse arrays from empty arrays", async () => {
+  const input = [
+    {Repo:"R",File:"alpha",Extension:"txt",Folder:["docs"],Size:1,HasTxt:false},
+    {Repo:"S",File:"alpha",Extension:"pdf",Folder:["other"],Size:2,HasTxt:false},
+  ];
+  const {worker} = await loaded(input);
+  const base = {q:"alpha",exact:true,sort:"relevance",pageSize:10};
+  for (const field of ["repos", "folders", "extensions"]) {
+    const all = await worker.request("local-search", {...base, [field]: []});
+    const sparse = await worker.request("local-search", {...base, [field]: Array(1)});
+    assert.strictEqual(all.total, 2, field);
+    assert.strictEqual(sparse.total, 0, field);
+  }
+});
 test("cached search orders distinguish non-finite numeric bounds", async () => {
   const input = [
     {Repo:"A",File:"zero",Extension:"txt",Folder:[],Size:0,HasTxt:false},
