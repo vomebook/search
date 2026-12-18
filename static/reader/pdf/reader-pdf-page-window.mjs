@@ -1716,7 +1716,8 @@ export function createReaderPdfPageWindow(readerContext) {
     else for (const shell of pages.values()) observers.observe(shell);
     readerContext.pdfShellWindow = readerContext.createPdfShellWindow(totalPages, firstShell, createShell, observers.unobserve,
       firstViewport.height / firstViewport.width, pages, djvuOpeningPage);
-    const drawWhileBatching = !readerContext.pdfShellWindow && !previewShell && readerContext.extension === "pdf";
+    const drawWhileBatching = !readerContext.pdfShellWindow && !previewShell &&
+      (readerContext.extension === "pdf" || usesDjvuPageWindow());
     // The target can paint once its batch is connected. Restore and the
     // observers still wait for the full layout.
     const {shellsReady, waitForOpeningBatch} = startShellLayout(createShell, totalPages, 24, drawWhileBatching ? initialPage : 1);

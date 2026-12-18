@@ -1,13 +1,12 @@
 // Isolated decoder worker: the main thread transfers a complete, checked source
 // and receives only strictly decoded, complete native pages.
-import '../../reader-resources.js';
 /** @typedef {typeof import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js')} DjvuEngine */
 /** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmDocument} DjvuDocument */
 /** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmLazyDocument} DjvuLazyDocument */
 /** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmPixmap} DjvuPixmap */
 /** @typedef {'page' | 'geometry' | 'text'} PageOperation */
 /** @typedef {{width: number, height: number, dpi: number, rotation: number}} Geometry */
-/** @typedef {{bytes: ArrayBuffer, total: number, cacheBytes: number, page?: number, targetDpi?: number}} WorkerData */
+/** @typedef {{bytes: ArrayBuffer, total: number, cacheBytes: number, page?: number, targetDpi?: number, simd?: unknown}} WorkerData */
 /** @typedef {'prepare' | 'open' | 'open-range' | 'geometry' | 'text' | 'page' | 'outline' | 'stats'} WorkerOperation */
 /** @type {DjvuEngine | undefined} */
 let engine;
@@ -35,9 +34,15 @@ async function compileWasmResponse(response) {
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
-async function prepareEngine() {
+async function loadEngineSimd() {
+  await import('../../reader-resources.js');
+  return VoiceOfMLReaderResources.djvuSupportsSIMD();
+}
+
+/** @param {unknown} [requestedSimd] */
+async function prepareEngine(requestedSimd) {
   if (engine) return;
-  const simd = VoiceOfMLReaderResources.djvuSupportsSIMD();
+  const simd = typeof requestedSimd === "boolean" ? requestedSimd : await loadEngineSimd();
   // Both URLs are pinned components of the selected decoder, not book bytes.
   // Start compiling the Wasm as soon as its response arrives so compilation
   // overlaps the glue import instead of waiting for both to finish.
@@ -299,7 +304,7 @@ function watchWorkerOperation(id, operation, opening, pending, publish = () => {
  * @returns {Promise<void> | undefined} */
 function dispatchWorkerOperation(data, id, operation, opening) {
   if (operation === 'prepare') {
-    return watchWorkerOperation(id, operation, opening, prepareEngine(), () => self.postMessage({id,ok:true}));
+    return watchWorkerOperation(id, operation, opening, prepareEngine(data.simd), () => self.postMessage({id,ok:true}));
   }
   if (opening) {
     return watchWorkerOperation(id, operation, opening, openDocument(data, id, operation === 'open-range'));

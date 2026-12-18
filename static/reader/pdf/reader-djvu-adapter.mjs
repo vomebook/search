@@ -204,7 +204,7 @@ export async function openDjvuDocument({ workerUrl, bytes, pageMap, signal, cach
         getViewport({scale}) {return {width:geometry.width*scale,height:geometry.height*scale,scale,
           transform:[scale,0,0,-scale,0,geometry.height*scale],
           convertToViewportPoint:(/** @type {number} */ x,/** @type {number} */ y)=>[x*scale,(geometry.height-y)*scale]};},
-        async getTextContent(options = /** @type {{signal?: AbortSignal}} */ ({})) {
+        async getTextContent(options = /** @type {{signal?: AbortSignal, priority?: number}} */ ({})) {
           // A page map describes geometry, not text. Fetch embedded text from
           // the original even when a separately verified page map is present.
           options.signal?.throwIfAborted();
@@ -212,7 +212,7 @@ export async function openDjvuDocument({ workerUrl, bytes, pageMap, signal, cach
           options.signal?.throwIfAborted();
           if (closed) throw new DOMException('DjVu document closed','AbortError');
           if (map) validateTextGeometry(map,textGeometry);
-          const text=await scheduler.requestMetadata('text',number,-1,{signal:options.signal});
+          const text=await scheduler.requestMetadata('text',number,options.priority ?? -1,{signal:options.signal});
           options.signal?.throwIfAborted();
           if (closed) throw new DOMException('DjVu document closed','AbortError');
           return textContent(text,textGeometry,geometry.height);

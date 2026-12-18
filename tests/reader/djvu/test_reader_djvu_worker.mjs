@@ -628,4 +628,47 @@ for(const type of ['error','messageerror','cancel']) {
     good.destroy();assert.equal(match.instance.terminated,true);
   } finally { if(previous===undefined)delete globalThis.OffscreenCanvas;else globalThis.OffscreenCanvas=previous; }
 }
+{
+  const previous=globalThis.VoiceOfMLReaderResources;
+  try {
+    globalThis.VoiceOfMLReaderResources={djvuSupportsSIMD:()=>false};
+    const fake=fakeEngine(),worker=createDjvuWorkerAdapter('/worker',{createWorker:fake.createWorker});
+    await worker.prepare();
+    assert.equal(fake.instance.sends[0].message.simd,false,'prepare carries the selected decoder variant');
+    worker.close();
+  } finally {
+    if(previous===undefined)delete globalThis.VoiceOfMLReaderResources;
+    else globalThis.VoiceOfMLReaderResources=previous;
+  }
+}
+{
+  // Demanded text outranks queued speculative page decode in the shared worker.
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  let release;
+  const fake=fakeEngine({count:2,defer(message,reply){
+    if(message.operation!=='page'||message.page!==1)return false;
+    release=reply;return true;
+  }});
+  const pdf=await openDjvuDocument({workerUrl:'/worker',createWorker:fake.createWorker,bytes:bytes(),pageMap:map});
+  const page1=await pdf.getPage(1),page2=await pdf.getPage(2);
+  await page2.getTextContent();
+  const previous=globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas=class {getContext(){return {putImageData(){}}}};
+  try {
+    const drawContext={canvas:{width:10,height:20},clearRect(){},drawImage(){}};
+    const held=page1.render({canvasContext:drawContext});held.promise.catch(()=>{});
+    await tick();
+    const text=page2.getTextContent({priority:2});
+    const speculative=page2.render({canvasContext:drawContext,readerPriority:1});
+    await tick();
+    release();
+    await Promise.all([held.promise,text,speculative.promise]);
+    const operations=fake.instance.sends.map(({message})=>message.operation).filter(op=>op==='page'||op==='text');
+    assert.deepEqual(operations.slice(-3),['page','text','page'],
+      'demanded text runs before the queued speculative page decode');
+  } finally {
+    pdf.destroy();
+    if(previous===undefined)delete globalThis.OffscreenCanvas;else globalThis.OffscreenCanvas=previous;
+  }
+}
 console.log('DjVu Worker bounds, errors, timeout, cancellation and geometry checks passed');
