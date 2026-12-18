@@ -501,7 +501,7 @@ class ServiceWorkerIntegrationTest(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.page.locator("#search-input").wait_for(state="visible")
         self.page.locator("#results-list .result-item").first.wait_for(timeout=15000)
-        self.assertEqual(self.page.title(), "马列之声 Search")
+        self.assertEqual(self.page.title(), "马列之声ebook")
         self.assertEqual(self.page.evaluate('''() => [getComputedStyle(document.documentElement).colorScheme,
                   document.querySelector('meta[name="theme-color"]').content]'''), ['light', '#fdfbff'])
         self.assertGreater(self.page.locator("#results-list .result-item").count(), 0)

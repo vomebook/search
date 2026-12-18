@@ -70,7 +70,7 @@ async function request(url, options = {}) {
   const page = await request(BASE_URL + "/search/");
   assert.strictEqual(page.statusCode, 200);
   const html = page.body.toString("utf8");
-  assert.match(html, /马列之声 Search[\s\S]*search\/static\/app\.js|search\/static\/app\.js[\s\S]*马列之声 Search/);
+  assert.match(html, /马列之声ebook[\s\S]*search\/static\/app\.js|search\/static\/app\.js[\s\S]*马列之声ebook/);
 
   const assets = [...html.matchAll(/(?:src|href)="([^"]+\.[0-9a-f]{12}\.(?:js|css))"/g)].map(match => match[1]);
   assert.ok(assets.some(url => /app\.[0-9a-f]{12}\.js$/.test(url)));

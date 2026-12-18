@@ -134,7 +134,7 @@ class CatalogTests(unittest.TestCase):
             if path.startswith("book/"):
                 self.assertEqual(facts.properties, {})
             else:
-                self.assertEqual(facts.properties.get("og:site_name"), seo.BRAND)
+                self.assertEqual(facts.properties.get("og:site_name"), seo.SITE_TITLE)
 
     def test_hf_new_mirrors_do_not_add_a_second_canonical(self):
         result = self.build("hf")
@@ -317,13 +317,14 @@ class CatalogTests(unittest.TestCase):
 
     def test_brand_and_display_paths_use_the_new_name(self):
         self.assertEqual(seo.BRAND, "马列之声")
+        self.assertEqual(seo.SITE_TITLE, "马列之声ebook")
         self.assertEqual(seo.display_repo("VoiceOfML/Alpha"), "马列之声/Alpha")
         self.assertIn("马列之声", seo.DESCRIPTION)
         result = self.build()
         catalog = Facts(result["files"]["catalog/index.html"])
         self.assertEqual(catalog.titles, [f"{seo.BRAND} 文库目录"])
-        self.assertEqual(catalog.properties["og:site_name"], seo.BRAND)
-        self.assertEqual(catalog.jsonld[0]["@graph"][0]["name"], seo.BRAND)
+        self.assertEqual(catalog.properties["og:site_name"], seo.SITE_TITLE)
+        self.assertEqual(catalog.jsonld[0]["@graph"][0]["name"], seo.SITE_TITLE)
         detail = next(Facts(body) for path, body in result["files"].items() if path.startswith("book/"))
         self.assertIn(seo.BRAND, detail.titles[0])
         self.assertIn(seo.BRAND, detail.descriptions[0])
