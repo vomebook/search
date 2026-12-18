@@ -363,6 +363,38 @@ function retainCommittedSelectionLookup(memo, nextMemo, before, normalized) {
   folderSelectionMemo = nextMemo;
 }
 
+/** @param {VoiceOfMLFilterFolder} node @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet */
+function lazyNodeHasPartialSelection(node, subtreeSet, selfSet) {
+  const prefix = node.path + "/";
+  return [node.lazy, !hasFolderChildren(node.children),
+    selfSet.has(node.path) || [...subtreeSet, ...selfSet].some(path => path.startsWith(prefix))]
+    .every(Boolean);
+}
+
+/** @param {VoiceOfMLFilterFolder[]} tree @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {{tree: VoiceOfMLFilterFolder[], subtrees: string[], selfs: string[]}} snapshot */
+async function loadInversionBranches(tree, subtreeSet, selfSet, snapshot) {
+  /** @type {{node: VoiceOfMLFilterFolder, loaded: VoiceOfMLFilterFolder[]}[]} */
+  const loadedBranches = [];
+  for (const node of tree) {
+    if (!lazyNodeHasPartialSelection(node, subtreeSet, selfSet)) continue;
+    const loaded = await deps.loadTree(node).catch(() => null);
+    if (!Array.isArray(loaded)) return;
+    loadedBranches.push({node, loaded});
+  }
+  const current = deps.readView();
+  if ([current.tree !== snapshot.tree, current.subtrees !== snapshot.subtrees,
+    current.selfs !== snapshot.selfs].some(Boolean)) return;
+  for (const {node, loaded} of loadedBranches) {
+    node.children = loaded;
+    node.lazy = false;
+    node.hasChildren = loaded.length > 0;
+    node.showSelfToggle = !!node.hasDirectFiles && loaded.length > 0;
+  }
+  folderSelectionMemo = null;
+  renderFilterFolderTree();
+  finishInvertSelection(tree, subtreeSet, selfSet);
+}
+
 /** @param {VoiceOfMLFilterFolder[]} nodes @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {Set<string>} inverted @param {Set<string>} invertedSubtrees */
 function collectInvertedSelfPaths(nodes, subtreeSet, selfSet, inverted, invertedSubtrees) {
   for (const {path, hasDirectFiles, children, lazy} of nodes) {
@@ -526,14 +558,25 @@ function selectAll() {
     persistFolderSelection(subtreeSet, selfSet);
     refreshFilterFolderSelectionState();
 }
-function invertSelection() {
-    const { tree } = deps.readView();
-    if (!tree?.length) return;
-    const nextSubtreeSet = new Set(/** @type {string[]} */ ([]));
-    const nextSelfSet = new Set(/** @type {string[]} */ ([]));
-    collectInvertedSelfPaths(tree, getFolderSubtreeSet(), getFolderSelfSet(), nextSelfSet, nextSubtreeSet);
-    persistFolderSelection(nextSubtreeSet, nextSelfSet);
+/** @param {VoiceOfMLFilterFolder[]} tree @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet */
+function finishInvertSelection(tree, subtreeSet, selfSet) {
+    const nextSubtrees = new Set(/** @type {string[]} */ ([]));
+    const nextSelfs = new Set(/** @type {string[]} */ ([]));
+    collectInvertedSelfPaths(tree, subtreeSet, selfSet, nextSelfs, nextSubtrees);
+    persistFolderSelection(nextSubtrees, nextSelfs);
     refreshFilterFolderSelectionState();
+}
+function invertSelection() {
+    const view = deps.readView();
+    const { tree } = view;
+    if (!tree?.length) return;
+    const subtreeSet = getFolderSubtreeSet(), selfSet = getFolderSelfSet();
+    if (!tree.some(node => lazyNodeHasPartialSelection(node, subtreeSet, selfSet))) {
+      finishInvertSelection(tree, subtreeSet, selfSet);
+      return;
+    }
+    const snapshot = {tree, subtrees: view.subtrees, selfs: view.selfs};
+    loadInversionBranches(tree, subtreeSet, selfSet, snapshot);
 }
 
 /** @param {number} routeId */
