@@ -97,8 +97,13 @@ function handleFolderTreeClick(event) {
     return;
   }
   const toggle = /** @type {HTMLElement | null} */ (target.closest(".tree-toggle"));
-  if (!toggle) return;
-  toggleFolderBranch(row, node, toggle);
+  if (toggle) {
+    toggleFolderBranch(row, node, toggle);
+    return;
+  }
+  if (target.closest('input[type="checkbox"]')) return;
+  const checkbox = /** @type {HTMLInputElement | null} */ (row.querySelector('input[type="checkbox"]'));
+  checkbox?.click();
 }
 
 /** @param {VoiceOfMLFolderElement} row @param {VoiceOfMLFilterFolder} node @param {HTMLElement} toggle */

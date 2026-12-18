@@ -20,7 +20,7 @@ function otherExtensionGroup(rest, selection, checked) {
   const total = rest.reduce((sum, item) => sum + (item.count || 0), 0);
   const collapsed = otherCollapsed;
   const html = [
-    '<div class="filter-folder-item ext-other-row" style="--fdepth:0"><input type="checkbox" value="__OTHER__" ' + (checked ? 'checked' : '') + '><span class="ext-other-spacer" aria-hidden="true"></span><button type="button" class="ext-other-toggle" aria-expanded="' + (collapsed ? 'false' : 'true') + '">其他 (' + rest.length + '种)<span class="folder-count">' + total.toLocaleString() + '</span></button></div>',
+    '<div class="filter-folder-item ext-other-row" style="--fdepth:0"><button type="button" class="tree-toggle ext-other-toggle" aria-label="其他文件类型" title="展开或收起其他文件类型" aria-expanded="' + (collapsed ? 'false' : 'true') + '"><span class="tree-toggle-glyph" aria-hidden="true"></span></button><label class="ext-other-label"><input type="checkbox" value="__OTHER__" ' + (checked ? 'checked' : '') + '><span class="folder-name">其他 (' + rest.length + '种)</span><span class="folder-count">' + total.toLocaleString() + '</span></label></div>',
     '<div class="tree-children ext-other-children" style="display:' + (collapsed ? 'none' : 'block') + '">',
   ];
   for (const child of rest.slice().sort((a, b) => a.name.localeCompare(b.name))) {
@@ -70,7 +70,16 @@ function renderExtensionTree(container, items, rest, selected, onChange) {
     children.id = 'ext-other-children';
     children.inert = otherCollapsed;
     toggleButton.setAttribute('aria-controls', children.id);
+    toggleButton.classList.toggle('expanded', !otherCollapsed);
     toggleButton.addEventListener("click", () => toggleExtensionOther(toggleButton));
+  }
+  const otherRow = container.querySelector('.ext-other-row');
+  if (otherRow) {
+    otherRow.addEventListener('click', function(event) {
+      const target = /** @type {HTMLElement} */ (event.target);
+      if (target.closest('.ext-other-label, .ext-other-toggle')) return;
+      parent?.click();
+    });
   }
 }
 
@@ -81,6 +90,9 @@ function toggleExtensionOther(button) {
   const expanding = otherCollapsed;
   otherCollapsed = !expanding;
   button.setAttribute("aria-expanded", expanding ? "true" : "false");
+  button.setAttribute("aria-label", expanding ? "收起其他文件类型" : "展开其他文件类型");
+  button.title = expanding ? "收起" : "展开";
+  button.classList.toggle("expanded", expanding);
   if (!expanding && children.contains(document.activeElement)) button.focus({ preventScroll: true });
   children.inert = !expanding;
   children.getAnimations().forEach(function(animation) { animation.cancel(); });
