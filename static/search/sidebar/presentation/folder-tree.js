@@ -7,9 +7,13 @@
 
 /** @param {VoiceOfMLFilterFolder[]} tree @param {Record<string, boolean>} collapsed */
 function topFolderBranchState(tree, collapsed) {
-  const branches = tree || [];
-  const enabled = branches.some(node => node.lazy || node.children?.length);
-  return { enabled: !!enabled, expanded: !!enabled && branches.some(node => !collapsed[node.path]) };
+  let enabled = false;
+  for (const node of tree || []) {
+    if (!node.lazy && !node.children?.length) continue;
+    enabled = true;
+    if (!collapsed[node.path]) return { enabled, expanded: true };
+  }
+  return { enabled, expanded: false };
 }
 
 /** @param {boolean} [loading] */
@@ -31,9 +35,9 @@ function setAllFoldersCollapsed(collapsed) {
   const stack = [...deps.readView().tree];
   while (stack.length) {
     const node = stack.pop();
-    if (!node || !node.children || !node.children.length) continue;
+    if (!node || (!node.lazy && !node.children?.length)) continue;
     deps.setCollapsed(node.path, collapsed);
-    for (const child of node.children) stack.push(child);
+    for (const child of node.children || []) stack.push(child);
   }
   if (deps.container.contains(document.activeElement)) {
     deps.toggleAll.focus({ preventScroll: true });
@@ -347,11 +351,15 @@ function retainCommittedSelectionLookup(memo, nextMemo, before, normalized) {
   folderSelectionMemo = nextMemo;
 }
 
-/** @param {VoiceOfMLFilterFolder[]} nodes @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {Set<string>} inverted */
-function collectInvertedSelfPaths(nodes, subtreeSet, selfSet, inverted) {
-  for (const {path, hasDirectFiles, children} of nodes) {
+/** @param {VoiceOfMLFilterFolder[]} nodes @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {Set<string>} inverted @param {Set<string>} invertedSubtrees */
+function collectInvertedSelfPaths(nodes, subtreeSet, selfSet, inverted, invertedSubtrees) {
+  for (const {path, hasDirectFiles, children, lazy} of nodes) {
+    if (lazy) {
+      if (!deps.selection.folderPathCovered(path, subtreeSet)) invertedSubtrees.add(path);
+      continue;
+    }
     if (hasDirectFiles && !selfSet.has(path) && !deps.selection.folderPathCovered(path, subtreeSet)) inverted.add(path);
-    if (children?.length) collectInvertedSelfPaths(children, subtreeSet, selfSet, inverted);
+    if (children?.length) collectInvertedSelfPaths(children, subtreeSet, selfSet, inverted, invertedSubtrees);
   }
 }
 
@@ -509,9 +517,10 @@ function selectAll() {
 function invertSelection() {
     const { tree } = deps.readView();
     if (!tree?.length) return;
+    const nextSubtreeSet = new Set(/** @type {string[]} */ ([]));
     const nextSelfSet = new Set(/** @type {string[]} */ ([]));
-    collectInvertedSelfPaths(tree, getFolderSubtreeSet(), getFolderSelfSet(), nextSelfSet);
-    persistFolderSelection(new Set(), nextSelfSet);
+    collectInvertedSelfPaths(tree, getFolderSubtreeSet(), getFolderSelfSet(), nextSelfSet, nextSubtreeSet);
+    persistFolderSelection(nextSubtreeSet, nextSelfSet);
     refreshFilterFolderSelectionState();
 }
 

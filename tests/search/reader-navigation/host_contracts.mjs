@@ -152,3 +152,14 @@ test('host release is synchronous and disposal reentry keeps the newer reader', 
     assert.equal(host.overlay,null);assert.equal(restores,1);assert.equal(focuses,1);
   }
 });
+
+test('reader return state carries viewer url parameters and strips folder routes on index aliases', () => {
+  const location = new URL('https://example.test/search/');
+  const c = context({location});
+  const host = c.VoiceOfMLReaderHost.create({hashRoute: true, position: {},
+    createNavigation: () => ({})});
+  assert.ok(host.keys.includes('view'));
+  assert.ok(host.keys.includes('view_path'));
+  assert.equal(host.normalizeReaderReturnUrl('/search/index.html#/Repo?path=legacy&view=Repo&view_path=docs'),
+    'https://example.test/search/index.html#/?view=Repo&view_path=docs');
+});

@@ -1453,6 +1453,67 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual(root_body["repos"], ["VoiceOfML/VOMEBOOK"])
         self.assertEqual(self.page_errors, [])
 
+    def test_route_application_refreshes_path_filter_selection_synchronously(self):
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
+        self.page.locator("#settings-btn").click()
+        self.page.locator("#filter-folder-tree .filter-folder-item[data-repo]").first.wait_for(state="attached", timeout=10000)
+        result = self.page.evaluate("""() => {
+          const row = document.querySelector('#filter-folder-tree .filter-folder-item[data-repo]');
+          const node = STATE.folderTree.find(item => item.repoShort === row.dataset.repo);
+          const input = row.querySelector('input');
+          const original = searchWithInitialFallback;
+          searchWithInitialFallback = () => {};
+          try {
+            history.replaceState(null, '', '#/?repo=' + encodeURIComponent(node.repoFull));
+            ROUTER.apply();
+            const selected = {checked: input.checked, cancel: !DOM.folderFilterCancel.hidden, repos: STATE.filterRepos.slice()};
+            history.replaceState(null, '', '#/?');
+            ROUTER.apply();
+            const cleared = {unchecked: !input.checked, hidden: DOM.folderFilterCancel.hidden, repos: STATE.filterRepos.slice()};
+            return {path: node.path, repoFull: node.repoFull, selected, cleared};
+          } finally { searchWithInitialFallback = original; }
+        }""")
+        self.assertEqual(result['selected'], {'checked': True, 'cancel': True, 'repos': [result['repoFull']]})
+        self.assertEqual(result['cleared'], {'unchecked': True, 'hidden': True, 'repos': []})
+        self.assertEqual(self.page_errors, [])
+
+    def test_path_filter_tree_bulk_controls_update_lazy_branches(self):
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
+        self.page.route("https://voiceofml-search.hf.space/api/folders/VOMEBOOK",
+            lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps([
+                {"name": "VOMEBOOK", "path": "", "count": 2, "hasDirectFiles": True, "hasChildren": True,
+                 "children": [{"name": "docs", "path": "docs", "count": 1, "hasDirectFiles": True,
+                               "hasChildren": False, "children": []}]}
+            ])))
+        self.page.locator("#settings-btn").click()
+        self.page.evaluate("""async () => {
+          repoList = [{name: 'VoiceOfML/VOMEBOOK', count: 2}];
+          await renderFilters(routeRenderId);
+        }""")
+        row = self.page.locator('#filter-folder-tree .filter-folder-item[data-repo="VOMEBOOK"]')
+        row.wait_for(state="attached", timeout=10000)
+        checkbox = row.locator('input')
+        self.page.locator("#folder-deselect-all").click()
+        self.page.wait_for_function("STATE.filterFolderSubtrees.join(',') === '@VOMEBOOK' && STATE.filterRepos.includes('VoiceOfML/VOMEBOOK') && !STATE.isLoading", timeout=10000)
+        self.assertTrue(checkbox.is_checked())
+        self.page.locator("#folder-deselect-all").click()
+        self.page.wait_for_function("STATE.filterFolderSubtrees.length === 0 && STATE.filterRepos.length === 0 && !STATE.isLoading", timeout=10000)
+        self.assertFalse(checkbox.is_checked())
+        toggle = self.page.locator("#folder-toggle-all")
+        self.assertEqual(toggle.inner_text(), "展开")
+        toggle.click()
+        child = self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]')
+        child.wait_for(state="attached", timeout=10000)
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+        self.assertEqual(toggle.inner_text(), "收起")
+        toggle.click()
+        self.page.wait_for_function("document.querySelector('#folder-toggle-all').getAttribute('aria-expanded') === 'false'", timeout=10000)
+        self.assertEqual(toggle.inner_text(), "展开")
+        self.assertEqual(child.count(), 0)
+        self.assertEqual(self.page_errors, [])
+
     def test_result_path_filters_right_sidebar_without_changing_left_viewer(self):
         self.load()
         self.page.wait_for_function("STATE.dataLoaded === true && !STATE.isLoading", timeout=30000)

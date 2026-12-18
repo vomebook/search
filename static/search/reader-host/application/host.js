@@ -12,7 +12,8 @@
     let snapshot = null;
     const keys = Object.freeze([
       "q", "min_size", "max_size", "ext", "history", "mirror", "sort",
-      "search_folders", "exact", ...(deps.hashRoute ? ["local"] : []), "sidebar", "filters", "wide", "repo"
+      "search_folders", "exact", ...(deps.hashRoute ? ["local"] : []), "sidebar", "filters", "wide", "repo",
+      "view", "view_path"
     ]);
     const navigation = deps.createNavigation({
       resume: url => deps.navigate(url),
@@ -40,7 +41,7 @@
         const target = new URL(rawUrl || "/search/", location.origin);
         if (target.origin !== location.origin) return new URL("/search/", location.origin).href;
         if (target.pathname === "/") return new URL("/search/", location.origin).href;
-        if (deps.hashRoute && target.pathname === "/search/" && target.hash.startsWith("#/")) {
+        if (deps.hashRoute && ["/search/", "/search/index.html"].includes(target.pathname) && target.hash.startsWith("#/")) {
           stripFolderHashParams(target);
           return target.href;
         }
@@ -195,7 +196,8 @@
     function navigateFromReader(message) {
       try {
         const target = new URL(/** @type {string} */ (message.url), location.origin);
-        if (target.origin !== location.origin || target.pathname !== (deps.hashRoute ? "/search/" : "/")) return;
+        const searchPaths = deps.hashRoute ? ["/search/", "/search/index.html"] : ["/"];
+        if (target.origin !== location.origin || !searchPaths.includes(target.pathname)) return;
         if (deps.hashRoute) {
           if (!target.hash.startsWith("#/")) return;
           stripFolderHashParams(target);

@@ -10,9 +10,12 @@ function fixture() {
   const elements = {extList: {}};
   const pendingRepos = [], pendingExtensions = [], revoked = [];
   let publishedTree = null, renderedExtensions = null, publishedExtensions = [];
+  const tree = {initialized: 0, rendered: 0, refreshed: 0,
+    initialize() { this.initialized++; }, render() { this.rendered++; }, refresh() { this.refreshed++; }};
   const controller = context.VoiceOfMLSidebarFilters.create({
     readView: () => view,
     elements,
+    tree,
     lists: {
       renderExtensionTree(container, items, rest, selected) { renderedExtensions = {container, items, rest, selected}; },
     },
@@ -26,7 +29,7 @@ function fixture() {
     publishExtensions: extensions => { publishedExtensions = extensions; },
     selectExtensions(values) { revoked.push(['extensions', values]); },
   });
-  return {controller, view, elements, rendered: () => ({publishedTree, renderedExtensions}), publishedExtensions: () => publishedExtensions,
+  return {controller, view, elements, tree, rendered: () => ({publishedTree, renderedExtensions}), publishedExtensions: () => publishedExtensions,
     pendingRepos, pendingExtensions, revoked};
 }
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -80,4 +83,17 @@ test('retain only restarts filter rendering while the current batch is incomplet
   f.controller.retain(1);
   assert.equal(f.pendingExtensions.length, 2);
   assert.equal(f.controller.status().done, f.controller.status().token);
+});
+
+
+test('unchanged repository metadata refreshes the rendered path tree selection', async () => {
+  const f = fixture();
+  f.view.apiAvailable = false;
+  f.view.repos = [{name: 'VoiceOfML/A', count: 1}];
+  await f.controller.render(1);
+  assert.equal(f.tree.rendered, 1);
+  f.view.subtrees = ['@A'];
+  await f.controller.render(1);
+  assert.equal(f.tree.rendered, 1);
+  assert.equal(f.tree.refreshed, 1);
 });
