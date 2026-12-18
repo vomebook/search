@@ -12,7 +12,15 @@
 
   /** @param {string | null | undefined} path @returns {string} */
   function encodedRecordPath(path) {
-    return String(path || "").split("/").map(encodeURIComponent).join("/");
+    const text = String(path || "");
+    let encoded = "";
+    let start = 0;
+    for (;;) {
+      const slash = text.indexOf("/", start);
+      if (slash < 0) return encoded + encodeURIComponent(text.slice(start));
+      encoded += encodeURIComponent(text.slice(start, slash)) + "/";
+      start = slash + 1;
+    }
   }
 
   /** @type {typeof globalThis & {buildRecordRelativePath: typeof buildRecordRelativePath, encodeRecordPath: typeof encodeRecordPath}} */

@@ -24,9 +24,7 @@ function readBoundedReaderStream(stream, limit, signal) {
         if (total > limit) throw new Error("READER_ASSETS_LIMIT");
         chunks.push(part.value);
       }
-      var bytes = new Uint8Array(total), offset = 0;
-      chunks.forEach(function(chunk) { bytes.set(chunk, offset); offset += chunk.byteLength; });
-      return bytes;
+      return chunks;
     } catch (error) {
       await Promise.resolve(reader.cancel(error)).catch(function() { return undefined; });
       throw error;
@@ -35,6 +33,15 @@ function readBoundedReaderStream(stream, limit, signal) {
       reader.releaseLock();
     }
   })();
+}
+
+/** @param {Uint8Array[]} chunks @returns {Uint8Array} */
+function concatReaderAssetChunks(chunks) {
+  var total = 0;
+  chunks.forEach(function(chunk) { total += chunk.byteLength; });
+  var bytes = new Uint8Array(total), offset = 0;
+  chunks.forEach(function(chunk) { bytes.set(chunk, offset); offset += chunk.byteLength; });
+  return bytes;
 }
 
 /** @param {AbortSignal} signal @returns {Promise<void>} */
@@ -96,17 +103,19 @@ async function fetchReaderAssetMap(deferDecode = false) {
       await Promise.resolve().then(function() { return /** @type {ReadableStream<Uint8Array>} */ (response.body).cancel(); }).catch(function() { return undefined; });
       throw new Error("READER_ASSETS_LIMIT");
     }
-    var compressed = await readBoundedReaderStream(/** @type {ReadableStream<Uint8Array>} */ (response.body), state.compressedLimit, controller.signal);
+    var compressed = concatReaderAssetChunks(await readBoundedReaderStream(/** @type {ReadableStream<Uint8Array>} */ (response.body), state.compressedLimit, controller.signal));
     if (firstView) await scheduling.waitForReaderAssetFirstPaint(controller.signal, firstViewKey);
     if (controller.signal.aborted) throw new DOMException("Reader assets timed out", "AbortError");
     var expandedStream = /** @type {ReadableStream<Uint8Array<ArrayBuffer>>} */ (new Response(/** @type {Uint8Array<ArrayBuffer>} */ (compressed)).body).pipeThrough(new DecompressionStream("gzip"));
-    var expanded = await readBoundedReaderStream(expandedStream, state.expandedLimit, controller.signal);
+    var expandedChunks = await readBoundedReaderStream(expandedStream, state.expandedLimit, controller.signal);
     // Keep decoding and parsing separate from decompression so a pending
     // interaction can run between these individually expensive operations.
     await yieldReaderAssetLoad(controller.signal);
-    var text = new TextDecoder().decode(expanded);
+    var decoder = new TextDecoder(), textParts = [];
+    for (var i = 0; i < expandedChunks.length; i++) textParts.push(decoder.decode(expandedChunks[i], { stream: true }));
+    textParts.push(decoder.decode());
     await yieldReaderAssetLoad(controller.signal);
-    var data = JSON.parse(text);
+    var data = JSON.parse(textParts.join(""));
     return readerAssetFiles(data);
   } finally {
     clearTimeout(timer);
