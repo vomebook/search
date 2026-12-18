@@ -42,7 +42,12 @@ async function loadEngineSimd() {
 /** @param {unknown} [requestedSimd] */
 async function prepareEngine(requestedSimd) {
   if (engine) return;
-  const simd = typeof requestedSimd === "boolean" ? requestedSimd : await loadEngineSimd();
+  const readSimd = /** @type {() => boolean | Promise<boolean>} */ (
+    /** @type {(() => boolean | Promise<boolean>)[]} */ ([
+      () => /** @type {boolean} */ (requestedSimd),
+      loadEngineSimd
+    ])[Number(typeof requestedSimd !== "boolean")]);
+  const simd = await readSimd();
   // Both URLs are pinned components of the selected decoder, not book bytes.
   // Start compiling the Wasm as soon as its response arrives so compilation
   // overlaps the glue import instead of waiting for both to finish.

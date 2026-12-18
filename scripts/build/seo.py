@@ -470,9 +470,7 @@ def main() -> int:
     output = Path(args.output)
     if (output / 'seo-publication.json').exists():
         raise ValueError('Use a fresh build output; refusing stale catalog artifacts')
-    top_levels = {relative.split('/', 1)[0] for relative in result['files']}
-    if any((output / entry).exists() for entry in top_levels) and any(
-            (output / relative).exists() for relative in result['files']):
+    if output.exists() and any((output / relative).exists() for relative in result['files']):
         raise ValueError('Refusing to overwrite existing catalog or sitemap files')
     for relative, body in result['files'].items():
         target = output / relative
