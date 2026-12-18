@@ -137,7 +137,7 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
         self.assertNotIn('continue-on-error:', firefox)
         self.assertNotIn('if:', firefox)
         for job in (github, firefox):
-            for command in ('python-version: "3.15.3"', 'playwright==1.66.0', 'pypdf==7.4.0',
+            for command in ('python-version: "3.15.3"', 'playwright==1.66.0', 'pypdf==7.4.1',
                             'npm ci --ignore-scripts --no-audit --no-fund',
                             'curl git-lfs', 'qpdf --version',
                             'node scripts/build/copy_reader_vendor.mjs static/vendor'):
@@ -380,7 +380,7 @@ class HfHistoryBridgeTests(unittest.TestCase):
 class DependencyLayoutCiTests(unittest.TestCase):
     def test_static_and_audit_dependencies_keep_distinct_pinned_install_paths(self):
         root = Path(__file__).resolve().parents[2]
-        self.assertEqual((root / "config/dependencies/static-check.txt").read_text().splitlines(), ["ruff==0.17.7", "PyYAML==6.0.5"])
+        self.assertEqual((root / "config/dependencies/static-check.txt").read_text().splitlines(), ["ruff==0.17.8", "PyYAML==6.0.5"])
         audit = (root / ".github/workflows/dependency-audit.yml").read_text()
         self.assertIn('"config/dependencies/**"', audit)
         self.assertIn('python -m pip install -r config/dependencies/audit.txt', audit)

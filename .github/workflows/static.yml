@@ -94,7 +94,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
           cache: ${{ steps.intent.outputs.reader == 'false' && 'npm' || '' }}
           package-manager-cache: ${{ steps.intent.outputs.reader == 'false' }}
       - name: Setup Python
@@ -181,11 +181,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-${{ runner.arch }}-pdf-pip-playwright-1.66.0-pypdf-7.4.0
+          key: ${{ runner.os }}-${{ runner.arch }}-pdf-pip-playwright-1.66.0-pypdf-7.4.1
       - name: Install PDF Python dependencies
         if: steps.intent.outputs.reader == 'false'
         timeout-minutes: 10
-        run: python3 -m pip install playwright==1.66.0 pypdf==7.4.0
+        run: python3 -m pip install playwright==1.66.0 pypdf==7.4.1
       - name: Configure official Ubuntu mirrors
         if: steps.intent.outputs.reader == 'false'
         run: |
@@ -302,7 +302,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
           package-manager-cache: false
       - name: Setup Pages
         uses: actions/configure-pages@v6
