@@ -586,4 +586,46 @@ for(const type of ['error','messageerror','cancel']) {
     assert.ok(limit);limit.callback();await assert.rejects(stuck,/DJVU_WORKER_TIMEOUT/);
   } finally {globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;}
 }
+{
+  // Scaled DjVu renders must still reject a source whose physical geometry
+  // disagrees with the verified page map, and publish matching scaled pages.
+  const pageMap={pages:[{page:1,width:2.4,height:4.8,rotation:0,djvu:{pixels:[10,20],dpi:300}}]};
+  const makeWorker=(actualWidth,actualHeight)=>{
+    let instance;
+    const createWorker=()=>instance={
+      postMessage(message){
+        let value={};
+        if(message.operation==='open') value={count:1};
+        else if(message.operation==='geometry') value={width:actualWidth,height:actualHeight,dpi:300,rotation:0};
+        else if(message.operation==='page') {
+          const dpi=message.targetDpi ?? 300;
+          const width=Math.max(1,Math.round(actualWidth*dpi/300));
+          const height=Math.max(1,Math.round(actualHeight*dpi/300));
+          value={width,height,dpi,rotation:0,pixels:new ArrayBuffer(width*height*4)};
+        }
+        queueMicrotask(()=>this.onmessage({data:{id:message.id,ok:true,...value}}));
+      },terminate(){this.terminated=true}
+    };
+    return {createWorker,get instance(){return instance;}};
+  };
+  const previous=globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas=class {getContext(){return {putImageData(){}}}};
+  try {
+    let drawn=0;
+    const drawContext={canvas:{width:5,height:10},clearRect(){},drawImage(){drawn++;}};
+    const mismatch=makeWorker(20,40);
+    const bad=await openDjvuDocument({workerUrl:'/worker',createWorker:mismatch.createWorker,bytes:bytes(),
+      pageMap,cacheBytes:1024,cachePages:2});
+    await assert.rejects((await bad.getPage(1)).render({canvasContext:drawContext}).promise,
+      /DJVU_PAGE_GEOMETRY_MISMATCH/);
+    assert.equal(drawn,0,'a mismatched scaled page must not be drawn');
+    bad.destroy();assert.equal(mismatch.instance.terminated,true);
+    const match=makeWorker(10,20);
+    const good=await openDjvuDocument({workerUrl:'/worker',createWorker:match.createWorker,bytes:bytes(),
+      pageMap,cacheBytes:1024,cachePages:2});
+    await (await good.getPage(1)).render({canvasContext:drawContext}).promise;
+    assert.equal(drawn,1);
+    good.destroy();assert.equal(match.instance.terminated,true);
+  } finally { if(previous===undefined)delete globalThis.OffscreenCanvas;else globalThis.OffscreenCanvas=previous; }
+}
 console.log('DjVu Worker bounds, errors, timeout, cancellation and geometry checks passed');

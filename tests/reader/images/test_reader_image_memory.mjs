@@ -205,6 +205,67 @@ globalThis.matchMedia = () => ({matches: false});
   }
 }
 
+// Text extraction defers for foreground pages even when the render started
+// speculative and the page became visible before its canvas was drawn.
+{
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const gate = Promise.withResolvers();
+  let shellTop = 10000;
+  const textCalls = [];
+  const classes = new Set();
+  const canvas = {tagName: 'CANVAS', style: {}, width: 300, height: 150, setAttribute() {},
+    getContext() { return {canvas: this}; },
+    classList: {add: value => classes.add(value), remove: value => classes.delete(value),
+      contains: value => classes.has(value)}};
+  const shell = {dataset: {page: '1'}, clientWidth: 100, style: {}, isConnected: true,
+    getBoundingClientRect: () => ({top: shellTop, bottom: shellTop + 120, left: 0, right: 100}),
+    querySelector(selector) {
+      if (selector === 'canvas') return canvas;
+      if (selector === '.reader-page-state') return null;
+      return null;
+    }};
+  const reader = {
+    capability: {mode: 'pdf'}, readerAbortController: new AbortController(), readerResources: new Set(),
+    readerRuntime: {state: {lifecycle: {}}, currentGeneration: () => 1, isCurrent: () => true},
+    isReaderGenerationCurrent: () => true,
+    pdfActiveRenders: 0, pdfRenderWaiters: [], readerPdfTextWaiters: [],
+    pdfScrollDirection: 1, documentState: {page: 1, zoom: 1}, PDF_PREFETCH_MARGIN: 2400,
+    viewport: {getBoundingClientRect: () => ({top: 0, bottom: 800})},
+    content: {querySelector: () => null, querySelectorAll: () => []},
+    pageAtMarker: () => null, pdfSelectionIntersects: () => false, domSearch: {pruneMarks() {}},
+    pdfPixelBudget: () => 1e9,
+    assertReaderActive() {}, readerAbortError: () => new DOMException('closed', 'AbortError'),
+    measurePdf: value => value, awaitReader: value => value, trackReaderResource: () => () => {},
+    renderPdfText: async () => {textCalls.push('text');},
+    trimPdfCanvases() {}, trimPdfSurfaces() {}, scheduleMarkerSync() {},
+    pdfDocument: {async getPage() {
+      shellTop = 0;
+      return {
+        getViewport: ({scale}) => ({width: 100 * scale, height: 120 * scale}),
+        render() { return {promise: gate.promise, cancel() {}}; }
+      };
+    }}
+  };
+  Object.assign(reader, createReaderPdfScheduler(reader), createReaderPdfRenderer(reader));
+  reader.trimPdfSurfaces = () => {};
+  reader.trimPdfCanvases = () => {};
+  const oldDocument = globalThis.document;
+  globalThis.document = {createElement(tag) {assert.equal(tag, 'canvas'); return canvas;}};
+  try {
+    const rendering = reader.renderPdfShell(shell, false, 1);
+    await tick();
+    assert.equal(textCalls.length, 0, 'foreground text must wait for the canvas first paint');
+    gate.resolve();
+    await rendering;
+    assert.equal(textCalls.length, 0, 'text starts only after the rendered canvas frame is published');
+    for (let attempt = 0; attempt < 100 && !textCalls.length; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(textCalls.length, 1);
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
+  }
+}
+
 function fixture() {
   let visible = false, loads = 0, released = 0, epoch = 0, readyLookups = 0, markerReads = 0;
   const classes = new Set(['ready']);
