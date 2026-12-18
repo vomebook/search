@@ -857,7 +857,7 @@ test("deployment workflow builds and uploads minified static artifacts", () => {
   assert.match(prepare, /fetch_reader_assets\.mjs" _site\/data\/reader_assets\.json\.gz "\$\{reader_args\[@\]\}"\s+SEARCH_TEST_DATA_DIR=_site\/data node tests\/search\/data\/test_data_integrity\.js\s+SEARCH_TEST_DATA_DIR=_site\/data node tests\/search\/data\/test_corpus_oracle\.js/);
   assert.ok(prepare.indexOf("node tests/search/data/test_corpus_oracle.js") < prepare.indexOf("uses: actions/upload-pages-artifact"));
   assert.match(sourceGates, /^node tests\/reader\/pdf-v3\/test_dataset_primary_policy\.mjs$/m);
-  assert.match(workflow, /node-version: '26\.15\.0'/);
+  assert.match(workflow, /node-version: '26\.15\.1'/);
   assert.match(prepare, /uses: actions\/setup-python@v7\s*\n\s*with:\s*\n\s*python-version: '3\.15\.3'/);
   assert.ok(prepare.indexOf("uses: actions/setup-python@v7") < prepare.indexOf("python3 scripts/build/seo.py"));
   assert.match(workflow, /name: Validate source JavaScript syntax[\s\S]*node --check static\/reader\/pdf\/reader-pdf-text\.js/);
@@ -953,7 +953,7 @@ test("full release gates run on the exact candidate; Reader can skip only after 
     ["Check content-addressed PDF opening", 30],
   ]) assert.ok(prepare.includes(`- name: ${name}\n        if: steps.intent.outputs.reader == 'false'\n        timeout-minutes: ${timeout}`), name);
   assert.match(prepare, /key: \$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ steps\.pdf-distro\.outputs\.version \}\}-playwright-1\.66\.0-chromium/);
-  assert.match(prepare, /python3 -m pip install playwright==1\.66\.0 pypdf==7\.4\.0/);
+  assert.match(prepare, /python3 -m pip install playwright==1\.66\.0 pypdf==7\.4\.1/);
   assert.match(prepare, /python3 -m playwright install-deps chromium/);
   assert.match(prepare, /python3 -m playwright install chromium/);
   const pdfChecks = [
