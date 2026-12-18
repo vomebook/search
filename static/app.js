@@ -597,7 +597,7 @@ async function doSearchAPI(params, append, requestId) {
     return applySearchPage({ page: params.page, results: cached, total: STATE.total }, true);
   }
   const base = getSearchApiBase();
-  const body = buildSearchApiBody(params);
+  const body = buildSearchApiBody(params, undefined, true);
   const cacheKey = base + "|" + stableSearchStringify(body);
   let data = getCachedSearchResponse(cacheKey);
   if (!data) {
@@ -1903,7 +1903,7 @@ async function fetchPositionPage(query, page, signal, anchorId) {
   }
   if (query.resultBackend !== "api") throw new Error("SEARCH_BACKEND_MISSING");
   const repo = query.mode === "repo" ? query.repo.split("/").pop() : null;
-  const body = buildSearchApiBody(params, query.mode === "repo");
+  const body = buildSearchApiBody(params, query.mode === "repo", true);
   const url = API_BASE + "/api/search" + (repo ? "/" + encodeURIComponent(repo) : "");
   try {
     const data = await fetchSearchPage(url + "|" + stableSearchStringify(body), url, body, signal, WORKER_REQUEST_TIMEOUT);
@@ -2087,7 +2087,7 @@ function setCachedSearchResponse(key, data, defer = false, acquiredAt = Date.now
 
 /** @param {number} page */
 function buildCurrentSearchBody(page) {
-  return buildSearchApiBody(buildLocalSearchParams(page || STATE.page || 1));
+  return buildSearchApiBody(buildLocalSearchParams(page || STATE.page || 1), undefined, true);
 }
 
 /** @param {number} page */
@@ -2099,27 +2099,29 @@ function getSearchApiBase() {
   return STATE.repoFull ? API_BASE + "/api/search/" + STATE.repo : API_BASE + "/api/search";
 }
 
-/** @param {VoiceOfMLSearchRequestBody} body @param {PagesSearchParams} params @param {boolean} repoScoped */
-function applySearchBodyCollectionFilters(body, params, repoScoped) {
+/** @param {VoiceOfMLSearchRequestBody} body @param {PagesSearchParams} params @param {boolean} repoScoped @param {boolean} [foldersNormalized] */
+function applySearchBodyCollectionFilters(body, params, repoScoped, foldersNormalized = false) {
   if (!repoScoped && params.repos?.length) body.repos = params.repos;
   if (params.extensions?.length) body.extensions = params.extensions;
   if (params.folderMatchMode === "mixed") {
-    const selfs = rawFolderFilterPaths(params.folderSelfs);
-    const subtrees = rawFolderSubtreePaths(params.folderSubtrees);
-    const folders = rawFolderFilterPaths(params.folders);
+    const normalize = foldersNormalized
+      ? (/** @type {(paths: string[] | null | undefined) => string[]} */ (paths => paths || []))
+      : rawFolderFilterPaths;
+    const subtrees = foldersNormalized ? (params.folderSubtrees || []) : rawFolderSubtreePaths(params.folderSubtrees);
+    const folders = normalize(params.folders);
     if (folders.length) body.folders = folders;
     body.folder_match_mode = "mixed";
-    body.folder_selfs = selfs;
+    body.folder_selfs = normalize(params.folderSelfs);
     body.folder_subtrees = subtrees;
   }
 }
 
-/** @param {PagesSearchParams} params @param {boolean} [repoScoped] */
-function buildSearchApiBody(params, repoScoped = !!STATE.repoFull) {
+/** @param {PagesSearchParams} params @param {boolean} [repoScoped] @param {boolean} [foldersNormalized] */
+function buildSearchApiBody(params, repoScoped = !!STATE.repoFull, foldersNormalized = false) {
   /** @type {VoiceOfMLSearchRequestBody} */
   const body = { page: params.page || 1, page_size: params.pageSize || STATE.pageSize };
   if (params.q) body.q = params.q;
-  applySearchBodyCollectionFilters(body, params, repoScoped);
+  applySearchBodyCollectionFilters(body, params, repoScoped, foldersNormalized);
   if (params.anchorId !== undefined) body.anchor_id = params.anchorId;
   if (params.minSize !== null) body.min_size = params.minSize;
   if (params.maxSize !== null) body.max_size = params.maxSize;

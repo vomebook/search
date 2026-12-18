@@ -110,6 +110,7 @@ function toggleFolderBranch(row, node, toggle) {
   toggle.title = expanding ? '收起' : '展开';
   if (!expanding) cancelFolderTreeRendering(children);
   else if (node.lazy && !node.children?.length) {
+    toggle.classList.toggle("expanded", expanding);
     children.style.display = "block";
     children.inert = false;
     children.innerHTML = '';
@@ -130,10 +131,12 @@ function folderLabel(node) {
 /** @param {VoiceOfMLFilterFolder} node @param {VoiceOfMLFolderElement} children @param {HTMLElement} toggle */
 async function loadLazyFolderBranch(node, children, toggle) {
   const tree = deps.readView().tree;
+  const token = (children._loadToken = (children._loadToken || 0) + 1);
   folderSelectionMemo = null;
   let loaded = null;
   try { loaded = await deps.loadTree(node); } catch (e) {}
-  if (!children.isConnected || deps.readView().tree !== tree || deps.readView().collapsed[node.path]) return;
+  if (!children.isConnected || deps.readView().tree !== tree || children._loadToken !== token
+      || deps.readView().collapsed[node.path]) return;
   if (!Array.isArray(loaded)) {
     children.innerHTML = '<div style="font-size:12px;color:var(--on-surface-variant);opacity:0.6;padding:4px 0">加载失败</div>';
     return;
@@ -351,7 +354,7 @@ function retainCommittedSelectionLookup(memo, nextMemo, before, normalized) {
   folderSelectionMemo = nextMemo;
 }
 
-/** @param {VoiceOfMLFilterFolder[]} nodes @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {Set<string>} inverted @param {Set<string>} invertedSubtrees */
+/** @param {VoiceOfMLFilterFolder[]} nodes @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {Set<string>} inverted @param {Set<string>} invertedSubtrees */
 function collectInvertedSelfPaths(nodes, subtreeSet, selfSet, inverted, invertedSubtrees) {
   for (const {path, hasDirectFiles, children, lazy} of nodes) {
     if (lazy) {
