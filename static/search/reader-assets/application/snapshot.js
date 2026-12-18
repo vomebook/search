@@ -29,16 +29,27 @@ function loadReaderAssets(deferDecode) {
   return state.pending;
 }
 
+/** @param {VoiceOfMLResultRecord & {extension?: string}} record @param {unknown} asset @returns {Record<string, unknown> | null} */
+function readerAssetFields(record, asset) {
+  return VoiceOfMLReader.assetFields(asset, deps.bucketBase, String(record.Extension || record.extension || ""));
+}
+
+/** @template {VoiceOfMLResultRecord & {extension?: string}} T @param {T} record @param {unknown} asset @param {string} originalLink @returns {T} */
+function applyReaderAssetFields(record, asset, originalLink) {
+  var fields = readerAssetFields(record, asset);
+  var converted = fields ? Object.assign({}, record, fields, { DownloadLink: originalLink }) : record;
+  return /** @type {T} */ (converted);
+}
+
 /** @template {VoiceOfMLResultRecord & {extension?: string}} T @param {T} record @param {string} repo @param {string} relativePath @param {string} originalLink @returns {T} */
 function applyReaderAsset(record, repo, relativePath, originalLink) {
   var asset = state.assets && state.assets[repo + "\0" + relativePath];
-  var fields = VoiceOfMLReader.assetFields(asset, deps.bucketBase, String(record.Extension || record.extension || ""));
-  return fields ? Object.assign({}, record, fields, { DownloadLink: originalLink }) : record;
+  return applyReaderAssetFields(record, asset, originalLink);
 }
 
-/** @param {string} key @param {ReaderAssetDependencies} deps
+/** @param {string} key @param {ReaderAssetDependencies} deps @param {unknown} asset
  * @returns {{sourceRepo: string, converted: VoiceOfMLResultRecord} | null} */
-function convertSnapshotKey(key, deps) {
+function convertSnapshotKey(key, deps, asset) {
   const separator = key.indexOf("\0");
   if (separator <= 0) return null;
   const sourceRepo = key.substring(0, separator);
@@ -46,11 +57,19 @@ function convertSnapshotKey(key, deps) {
   const parts = relativePath.split("/");
   const filename = parts.pop() || "";
   const dot = filename.lastIndexOf(".");
-  if (!(sourceRepo.startsWith("VoiceOfML/") && dot > 0 && !parts.some(function(part) { return !part || part === "." || part === ".."; }))) return null;
-  const record = { Repo: sourceRepo, File: filename.substring(0, dot), Extension: filename.substring(dot + 1), Folder: parts, HasTxt: false };
+  if (!sourceRepo.startsWith("VoiceOfML/") || dot <= 0) return null;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part || part === "." || part === "..") return null;
+  }
+  const record = /** @type {VoiceOfMLResultRecord & {HasTxt: boolean, DownloadLink?: string}} */ ({
+    Repo: sourceRepo, File: filename.substring(0, dot), Extension: filename.substring(dot + 1), Folder: parts, HasTxt: false });
   const originalLink = deps.buildRecordLink(record);
-  const converted = applyReaderAsset(record, sourceRepo, relativePath, originalLink);
-  return converted !== record ? { sourceRepo, converted } : null;
+  const fields = readerAssetFields(record, asset);
+  if (!fields) return null;
+  Object.assign(record, fields);
+  record.DownloadLink = originalLink;
+  return { sourceRepo, converted: record };
 }
 
 /** @param {string} [repo] @returns {Promise<VoiceOfMLResultRecord[]>} */
@@ -71,7 +90,7 @@ async function getConvertedReaderRecords(repo) {
         for (let i = 0; i < keys.length; i++) {
           if (state.assets !== snapshot) return;
           const key = /** @type {string} */ (keys[i]);
-          const item = convertSnapshotKey(key, deps);
+          const item = convertSnapshotKey(key, deps, snapshot[key]);
           if (item) {
             all.push(item.converted);
             (byRepo[item.sourceRepo] || (byRepo[item.sourceRepo] = [])).push(item.converted);
