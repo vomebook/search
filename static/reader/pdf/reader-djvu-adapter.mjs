@@ -212,7 +212,8 @@ export async function openDjvuDocument({ workerUrl, bytes, pageMap, signal, cach
           options.signal?.throwIfAborted();
           if (closed) throw new DOMException('DjVu document closed','AbortError');
           if (map) validateTextGeometry(map,textGeometry);
-          const text=await scheduler.requestMetadata('text',number,options.priority ?? -1,{signal:options.signal});
+          const priority=/** @type {number} */ ([options.priority,-1][Number(options.priority===undefined)]);
+          const text=await scheduler.requestMetadata('text',number,priority,{signal:options.signal});
           options.signal?.throwIfAborted();
           if (closed) throw new DOMException('DjVu document closed','AbortError');
           return textContent(text,textGeometry,geometry.height);

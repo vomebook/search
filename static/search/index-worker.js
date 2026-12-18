@@ -189,17 +189,14 @@ function editDistanceOne(s1, s2) {
     for (let i = 0; i < s1.length; i++) differences += +(s1.charCodeAt(i) !== s2.charCodeAt(i));
     return /** @type {number} */ (EDIT_DISTANCE_ONE_RESULTS[Math.min(differences, 2)]);
   }
-  if (Math.abs(lengthDelta) !== 1) return 999;
-  let shorter = s1;
-  let longer = s2;
-  if (lengthDelta > 0) {
-    shorter = s2;
-    longer = s1;
-  }
+  const pair = /** @type {[string, string]} */ ([s1, s2]);
+  const flip = Number(lengthDelta > 0);
+  const shorter = /** @type {string} */ (pair[flip]);
+  const longer = /** @type {string} */ (pair[1 - flip]);
   let i = 0;
   while (shorter.charCodeAt(i) === longer.charCodeAt(i)) i++;
   for (let j = i; j < shorter.length; j++) if (shorter.charCodeAt(j) !== longer.charCodeAt(j + 1)) return 999;
-  return 1;
+  return 1 + 998 * Number(Math.abs(lengthDelta) > 1);
 }
 
 /** @param {string} s1 @param {string} s2 @param {number} maxDist */
@@ -229,41 +226,32 @@ function editDistance(s1, s2, maxDist) {
 let fuzzyTokenSource = "";
 /** @type {string[]} */
 let fuzzyTokenChars = [];
-/** @type {number[]} */
-let fuzzyTokenCounts = [];
+let fuzzyTokenLength = 0;
 
 /** @param {string} token @param {string} word @param {number} maxDist */
 function couldBeFuzzy(token, word, maxDist) {
   // The caller already restricted the length (including Chinese bigrams).
   if (token.length < 4) return true;
-  // Reuse the token's code-point multiset across candidate words instead of
-  // rebuilding a fresh object and key list for every word.
+  // Reuse the token's code-point list across candidate words instead of
+  // rebuilding a fresh multiset and key list for every word.
   if (token !== fuzzyTokenSource) {
     fuzzyTokenSource = token;
-    fuzzyTokenChars = [];
-    fuzzyTokenCounts = [];
-    for (const ch of token) {
-      const index = fuzzyTokenChars.indexOf(ch);
-      if (index < 0) {
-        fuzzyTokenChars.push(ch);
-        fuzzyTokenCounts.push(1);
-      } else {
-        fuzzyTokenCounts[index] = /** @type {number} */ (fuzzyTokenCounts[index]) + 1;
-      }
-    }
+    fuzzyTokenChars = Array.from(token);
+    fuzzyTokenLength = fuzzyTokenChars.length;
   }
-  const remaining = fuzzyTokenCounts.slice();
+  const remaining = fuzzyTokenChars.slice();
   let diff = 0;
+  let matched = 0;
   for (const ch of word) {
-    const index = fuzzyTokenChars.indexOf(ch);
-    if (/** @type {number} */ (remaining[index]) > 0) {
-      remaining[index] = /** @type {number} */ (remaining[index]) - 1;
-    } else {
+    const index = remaining.indexOf(ch);
+    if (index < 0) {
       diff += 1;
-      if (diff > 2 * maxDist) return false;
+    } else {
+      remaining[index] = "";
+      matched += 1;
     }
   }
-  for (const value of remaining) diff += value;
+  diff += fuzzyTokenLength - matched;
   return diff <= 2 * maxDist;
 }
 
