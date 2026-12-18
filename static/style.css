@@ -1512,25 +1512,16 @@ body.mobile .mobile-selected-count {
   height: 16px;
 }
 
-.ext-other-spacer {
-  width: 2px;
-  flex-shrink: 0;
-}
-
-.ext-other-toggle {
+.ext-other-label {
   flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: inherit;
+  cursor: pointer;
 }
 
-.ext-other-toggle .folder-count {
+.ext-other-label .folder-count {
   margin-left: auto;
 }
 
