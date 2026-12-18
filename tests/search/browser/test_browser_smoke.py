@@ -104,7 +104,7 @@ class BrowserBehaviorTest(unittest.TestCase):
     def test_desktop_loads_real_assets_and_local_initial_data(self):
         self.load()
         self.wait_for_local_results()
-        self.assertEqual(self.page.title(), "马列之声 Search")
+        self.assertEqual(self.page.title(), "马列之声ebook")
         self.assertGreater(self.page.locator("#results-list .result-item").count(), 0)
         self.assertEqual(self.page.locator("link[href='static/style.css']").count(), 1)
         self.assertFalse(self.page.locator("body").evaluate("el => el.classList.contains('mobile')"))

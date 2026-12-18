@@ -42,7 +42,7 @@ class CatalogEntry(NamedTuple):
 PAGES = "https://vomebook.github.io/search/"
 HF = "https://voiceofml-search.hf.space/"
 BRAND = "马列之声"
-SITE_TITLE = f"{BRAND} Search"
+SITE_TITLE = f"{BRAND}ebook"
 DESCRIPTION = f"检索 {BRAND} 公开资料的文件名、路径和格式，浏览完整文库目录，在线阅读或下载原始文件。"
 RESERVED_ROUTES = frozenset({"catalog", "book", "folders", "static", "data", "api", "icons"})
 SITEMAP_LIMIT = 45000
@@ -76,7 +76,7 @@ def metadata(title: str, description: str, url: str, *, canonical: bool,
         values.append('<meta name="robots" content="noindex,follow">')
     if compact:
         return "\n".join(values)
-    for key, value in [("og:type", "website"), ("og:site_name", BRAND),
+    for key, value in [("og:type", "website"), ("og:site_name", SITE_TITLE),
                        ("og:title", title), ("og:description", description), ("og:url", url),
                        ("og:image", image), ("og:image:alt", f"{BRAND} 文库"), ("og:locale", "zh_CN")]:
         values.append(f'<meta property="{key}" content="{escape(value, quote=True)}">')
@@ -333,7 +333,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         url = origin + route
         script = ({"@context": "https://schema.org", "url": url, **entity} if compact else
                   {"@context": "https://schema.org", "@graph": [
-                      {"@type": "WebSite", "@id": origin + "#website", "name": BRAND, "url": origin},
+                      {"@type": "WebSite", "@id": origin + "#website", "name": SITE_TITLE, "url": origin},
                       {"@type": "WebPage", "@id": url, "url": url, "name": title, "description": description,
                        "inLanguage": "zh-CN", "isPartOf": {"@id": origin + "#website"}, "mainEntity": entity}]})
         mirror = ""

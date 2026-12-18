@@ -378,8 +378,8 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           return {playing,parked,late,reopened,reused,freshNav};
         }''')
         self.assertEqual(result['playing'], '朗读中.txt - 马列之声 Reader')
-        self.assertEqual(result['parked'], '马列之声 Search')
-        self.assertEqual(result['late'], '马列之声 Search')
+        self.assertEqual(result['parked'], '马列之声ebook')
+        self.assertEqual(result['late'], '马列之声ebook')
         self.assertEqual(result['reopened'], result['playing'])
         self.assertTrue(result['reused'])
         self.assertTrue(result['freshNav'])
@@ -458,7 +458,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           const reopened=document.title;
           closeReaderOverlay();return {search,reopened,restored:document.title};
         }''')
-        self.assertEqual(result['search'], '马列之声 Search')
+        self.assertEqual(result['search'], '马列之声ebook')
         self.assertEqual(result['reopened'], '第一本 - 马列之声 Reader')
         self.assertEqual(result['restored'], result['search'])
 
