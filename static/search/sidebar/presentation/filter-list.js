@@ -3,6 +3,11 @@
   /** @param {VoiceOfMLFilterListDependencies} deps */
   function create(deps) {
     let otherCollapsed = true;
+    /** @type {Record<string, {label: string, title: string}>} */
+    const otherToggleLabels = {
+      "true": {label: "收起其他文件类型", title: "收起"},
+      "false": {label: "展开其他文件类型", title: "展开"},
+    };
 /** @param {VoiceOfMLFilterCount[]} rest @param {Set<string>} selection */
 function otherState(rest, selection) {
   let count = 0;
@@ -72,13 +77,11 @@ function renderExtensionTree(container, items, rest, selected, onChange) {
     toggleButton.setAttribute('aria-controls', children.id);
     toggleButton.classList.toggle('expanded', !otherCollapsed);
     toggleButton.addEventListener("click", () => toggleExtensionOther(toggleButton));
-  }
-  const otherRow = container.querySelector('.ext-other-row');
-  if (otherRow) {
+    const otherRow = /** @type {HTMLElement} */ (container.querySelector('.ext-other-row'));
     otherRow.addEventListener('click', function(event) {
       const target = /** @type {HTMLElement} */ (event.target);
       if (target.closest('.ext-other-label, .ext-other-toggle')) return;
-      parent?.click();
+      /** @type {HTMLInputElement} */ (parent).click();
     });
   }
 }
@@ -90,8 +93,9 @@ function toggleExtensionOther(button) {
   const expanding = otherCollapsed;
   otherCollapsed = !expanding;
   button.setAttribute("aria-expanded", expanding ? "true" : "false");
-  button.setAttribute("aria-label", expanding ? "收起其他文件类型" : "展开其他文件类型");
-  button.title = expanding ? "收起" : "展开";
+  const labels = /** @type {{label: string, title: string}} */ (otherToggleLabels[String(expanding)]);
+  button.setAttribute("aria-label", labels.label);
+  button.title = labels.title;
   button.classList.toggle("expanded", expanding);
   if (!expanding && children.contains(document.activeElement)) button.focus({ preventScroll: true });
   children.inert = !expanding;
