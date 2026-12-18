@@ -296,10 +296,10 @@ export function createReaderPdfTextRuntime(readerContext) {
       try {
         readerContext.assertReaderActive();
         if (!request.demanded && !readerContext.isReaderGenerationCurrent("search", request.generation)) throw readerContext.readerAbortError();
-        const textOptions = request.controller
-          ? {signal: request.controller.signal, priority: request.demanded ? 2 : -1} : null;
-        const text = await readerContext.awaitReader(textOptions
-          ? pdfPage.getTextContent(textOptions) : pdfPage.getTextContent());
+        const priority = Number(request.demanded) * 3 - 1;
+        const text = await readerContext.awaitReader(request.controller
+          ? pdfPage.getTextContent(/** @type {{signal: AbortSignal}} */ ({signal: request.controller.signal, priority}))
+          : pdfPage.getTextContent());
         request.controller?.signal.throwIfAborted();
         readerContext.cachePdfTextContent(page, text);
         recordNativePdfTextEvidence(sourcePdf, page, text);

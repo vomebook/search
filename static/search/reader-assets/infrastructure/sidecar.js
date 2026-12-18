@@ -111,8 +111,8 @@ async function fetchReaderAssetMap(deferDecode = false) {
     // Keep decoding and parsing separate from decompression so a pending
     // interaction can run between these individually expensive operations.
     await yieldReaderAssetLoad(controller.signal);
-    var decoder = new TextDecoder(), textParts = [];
-    for (var i = 0; i < expandedChunks.length; i++) textParts.push(decoder.decode(expandedChunks[i], { stream: true }));
+    var decoder = new TextDecoder();
+    var textParts = expandedChunks.map(function(chunk) { return decoder.decode(chunk, { stream: true }); });
     textParts.push(decoder.decode());
     await yieldReaderAssetLoad(controller.signal);
     var data = JSON.parse(textParts.join(""));

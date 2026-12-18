@@ -58,10 +58,7 @@ function convertSnapshotKey(key, deps, asset) {
   const filename = parts.pop() || "";
   const dot = filename.lastIndexOf(".");
   if (!sourceRepo.startsWith("VoiceOfML/") || dot <= 0) return null;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part || part === "." || part === "..") return null;
-  }
+  if (parts.some(function(part) { return /^(?:\.{1,2})?$/.test(part); })) return null;
   const record = /** @type {VoiceOfMLResultRecord & {HasTxt: boolean, DownloadLink?: string}} */ ({
     Repo: sourceRepo, File: filename.substring(0, dot), Extension: filename.substring(dot + 1), Folder: parts, HasTxt: false });
   const originalLink = deps.buildRecordLink(record);
