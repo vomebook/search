@@ -513,19 +513,13 @@ export function createReaderPdfRenderer(readerContext) {
     /** @type {() => void} */ (actions[Number(ready)])();
   }
 
-  /** @param {PdfRenderer.PdfShell} shell @param {PdfRenderer.PdfPage} page @param {AbortSignal} signal @param {number} priority */
-  function queuePdfText(shell, page, signal, priority) {
-    const immediate = priority < 2;
-    /** @type {[() => void, () => void]} */
-    const actions = [
-      () => {
-        shell._pdfTextPage = page;
-        shell._pdfTextSignal = signal;
-        shell._pdfTextPending = true;
-      },
-      () => readerContext.renderPdfText(page, shell, signal).catch(() => {})
-    ];
-    /** @type {() => void} */ (actions[Number(immediate)])();
+  /** @param {PdfRenderer.PdfShell} shell @param {PdfRenderer.PdfPage} page @param {AbortSignal} signal */
+  function queuePdfText(shell, page, signal) {
+    // Keep speculative text extraction behind the canvas draw so it cannot
+    // compete with a visible page's render or text layer in the PDF worker.
+    shell._pdfTextPage = page;
+    shell._pdfTextSignal = signal;
+    shell._pdfTextPending = true;
   }
 
   /** @param {PdfRenderer.PdfShell} shell @param {HTMLCanvasElement} canvas */
@@ -561,7 +555,8 @@ export function createReaderPdfRenderer(readerContext) {
       return shell._renderPromise;
     }
     if (!force && shell.dataset.renderState === "rendered") {
-      const eligible = ![Boolean(shell._pdfTextPending), readerContext.normalizePdfPriority(priority) >= 2].includes(false);
+      const eligible = ![Boolean(shell._pdfTextPending), !shell._pdfTextTimer,
+        readerContext.normalizePdfPriority(priority) >= 2].includes(false);
       /** @type {[() => void, () => void]} */
       const resumeText = [() => {}, () => schedulePdfText(shell)];
       /** @type {() => void} */ (resumeText[Number(eligible)])();
@@ -636,7 +631,7 @@ export function createReaderPdfRenderer(readerContext) {
           });
           activeRendering = rendering;
           const untrack = readerContext.trackReaderResource(() => rendering.cancel?.());
-          queuePdfText(shell, page, renderController.signal, livePriority);
+          queuePdfText(shell, page, renderController.signal);
           try {
             // The canvas is the first visible result. Text extraction can need a
             // separate range and must not delay the visual first page.

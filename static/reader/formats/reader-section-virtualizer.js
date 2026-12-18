@@ -28,14 +28,21 @@
       const loaded = getLoaded();
       const count = Math.max(0, loaded.length - maximum);
       if (!count) return { removed: 0, retained: loaded.length };
-      const targets = loaded
-        .filter((node) => getIndex(node) !== centerIndex && canVirtualize(node, getIndex(node)))
+      /** @type {T[]} */
+      const targets = [];
+      loaded
+        .filter((node) => getIndex(node) !== centerIndex)
         .sort(
           (left, right) =>
             Math.abs(getIndex(right) - centerIndex) - Math.abs(getIndex(left) - centerIndex) ||
             getIndex(left) - getIndex(right)
         )
-        .slice(0, count);
+        .some((node) => {
+          const index = getIndex(node);
+          if (!canVirtualize(node, index)) return false;
+          targets.push(node);
+          return targets.length === count;
+        });
       let removed = 0;
       preserve(() => {
         for (const node of targets) {

@@ -30,17 +30,26 @@ export function matchesChapterManifest(saved, current, trustedManifestUrl) {
 /** @param {import('../../../typings/reader-progress-strict').ProgressContext & Pick<import('../../../typings/reader-chapter-format-strict').ChapterFormatContext, 'trustedReaderAssetManifestUrl'>} readerContext */
 export function createReaderProgress(readerContext) {
   const readerDocumentUrl = typeof location === "undefined" ? null : location.href;
+  let saveActivity = 0;
   function scheduleSave() {
     if (readerContext.readerLifecycle.disposed || readerContext.readerAbortController.signal.aborted) return;
     const now = performance.now();
     if (!readerContext.saveDeadline) readerContext.saveDeadline = now + 2000;
-    readerContext.readerRuntime.cancel(readerContext.saveTimer);
+    saveActivity = now;
+    if (readerContext.saveTimer) return;
+    const saveTick = () => {
+      readerContext.saveTimer = 0;
+      const current = performance.now();
+      const target = Math.min(saveActivity + 500, readerContext.saveDeadline);
+      if (current < target) {
+        readerContext.saveTimer = readerContext.readerRuntime.schedule(saveTick, target - current);
+        return;
+      }
+      readerContext.saveDeadline = 0;
+      readerContext.saveProgress();
+    };
     readerContext.saveTimer = readerContext.readerRuntime.schedule(
-      () => {
-        readerContext.saveTimer = 0;
-        readerContext.saveDeadline = 0;
-        readerContext.saveProgress();
-      },
+      saveTick,
       Math.max(0, Math.min(500, readerContext.saveDeadline - now))
     );
   }

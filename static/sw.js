@@ -15,7 +15,7 @@ const HASHED_ASSET_PATTERN = /\.[0-9a-f]{12}\.(?:js|mjs|css)$/;
 /** @type {Promise<void> | null} */
 let cachePruning = null;
 let cachePruningDirty = false;
-/** @typedef {{ sequence: number, cache: Cache, key: Request | string, copy: Response }} MutableWrite */
+/** @typedef {{ sequence: number, cache: Promise<Cache | null>, key: Request | string, copy: Response }} MutableWrite */
 /** @typedef {{ started: number, committed: number, pending: number, writes: Promise<void> | null, queued: MutableWrite | null }} MutableRequests */
 /** @type {Map<string, MutableRequests>} */
 const mutableRequests = new Map();
@@ -24,7 +24,7 @@ function discardMutableCopy(response) {
   // Tee cancellation can wait for the client branch. Never await it here.
   try { if (response.body && typeof response.body.cancel === "function") void response.body.cancel().catch(() => {}); } catch (_) {}
 }
-/** @param {MutableRequests} state @param {number} sequence @param {Cache} cache @param {Request | string} key @param {Response} response @returns {Promise<void>} */
+/** @param {MutableRequests} state @param {number} sequence @param {Promise<Cache | null>} cache @param {Request | string} key @param {Response} response @returns {Promise<void>} */
 function writeMutable(state, sequence, cache, key, response) {
   // Do not create an unread tee for an already obsolete response. While a put
   // is active, coalesce only eligible responses into the newest pending slot.
@@ -43,7 +43,8 @@ function writeMutable(state, sequence, cache, key, response) {
         continue;
       }
       try {
-        await write.cache.put(write.key, write.copy);
+        const cache = /** @type {Cache} */ (await write.cache);
+        await cache.put(write.key, write.copy);
         state.committed = write.sequence;
       } catch (_) {
         discardMutableCopy(write.copy);
@@ -354,13 +355,14 @@ function respondWithCacheStrategy(event, url, networkFirst, cacheKey) {
     }
     return previous;
   }).catch(() => undefined);
-  const networkPromise = Promise.all([cachePromise, immutable ? cachedPromise : null]).then(([cache, cached]) => cached || fetch(revalidatedRequest(event.request)).then(response => {
-    if (cache && !precachedSearchShell && response.ok && response.status !== 206) {
-      cacheWrite = mutable ? writeMutable(mutable, sequence, cache, cacheKey, response)
-        : cache.put(cacheKey, response.clone()).then(() => pruneHashedAssets(cache)).catch(() => {});
-    }
+  /** @param {Response} response @returns {Response} */
+  const storeNetworkResponse = response => {
+    cacheWrite = cacheNetworkResponse(cachePromise, precachedSearchShell, mutable, sequence, cacheKey, response);
     return response;
-  }));
+  };
+  const networkPromise = immutable
+    ? Promise.all([cachePromise, cachedPromise]).then(([, cached]) => cached || fetch(revalidatedRequest(event.request)).then(storeNetworkResponse))
+    : fetch(revalidatedRequest(event.request)).then(storeNetworkResponse);
   // A cached response can finish immediately; keep revalidation and the entire
   // cache write alive independently, without delaying streaming cache misses.
   event.waitUntil(networkPromise.then(() => cacheWrite).catch(() => {}).finally(() => {
@@ -376,4 +378,16 @@ function respondWithCacheStrategy(event, url, networkFirst, cacheKey) {
     if (!response) throw new TypeError("Network unavailable and no cached response");
     return response;
   }));
+}
+
+/** @param {Promise<Cache | null>} cachePromise @param {boolean} precachedSearchShell @param {MutableRequests | null} mutable @param {number} sequence @param {Request | string} cacheKey @param {Response} response @returns {Promise<void> | undefined} */
+function cacheNetworkResponse(cachePromise, precachedSearchShell, mutable, sequence, cacheKey, response) {
+  if (!precachedSearchShell && response.ok && response.status !== 206) {
+    if (mutable) return writeMutable(mutable, sequence, cachePromise, cacheKey, response);
+    return cachePromise.then(cache => {
+      if (!cache) return;
+      return cache.put(cacheKey, response.clone()).then(() => pruneHashedAssets(cache)).catch(() => {});
+    }).catch(() => {});
+  }
+  return undefined;
 }

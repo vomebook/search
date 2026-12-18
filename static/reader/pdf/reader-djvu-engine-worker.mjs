@@ -22,13 +22,23 @@ const EAGER_RASTER_DPI = /** @type {const} */ ([1, Number.MAX_SAFE_INTEGER]);
 /** @param {unknown} id @param {string} code */
 const fail = (id, code) => self.postMessage({ id, ok: false, error: code });
 
+/** @param {Response} response @returns {Promise<WebAssembly.Module>} */
+async function compileWasmResponse(response) {
+  const header = response.headers.get('Content-Type') || '';
+  const separator = header.indexOf(';');
+  const type = (separator < 0 ? header : header.slice(0, separator)).trim().toLowerCase();
+  if (typeof WebAssembly.compileStreaming === 'function' && type === 'application/wasm' &&
+      ['basic', 'cors', 'default'].includes(response.type))
+    return WebAssembly.compileStreaming(Promise.resolve(response));
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
 async function prepareEngine() {
   if (engine) return;
   const simd = VoiceOfMLReaderResources.djvuSupportsSIMD();
   // Both URLs are pinned components of the selected decoder, not book bytes.
-  // Fetch the Wasm while importing its glue instead of waiting for the glue
-  // to finish before discovering the Wasm URL. The decoder still consumes the
-  // same Response and preserves its streaming/MIME fallback behavior.
+  // Start compiling the Wasm as soon as its response arrives so compilation
+  // overlaps the glue import instead of waiting for both to finish.
   const controller = new AbortController();
   const wasmUrl = simd
     ? new URL('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs_bg.wasm', import.meta.url)
@@ -38,17 +48,21 @@ async function prepareEngine() {
   /** @type {Response | undefined} */
   let response;
   try {
-    const [module,wasmResponse] = await Promise.all([
+    const [module,compiled] = await Promise.all([
       simd ? import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js')
            : import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/scalar/djvu_rs.js'),
       fetch(wasmUrl, {signal:controller.signal}).then(value => {
         if (controller.signal.aborted) { value.body?.cancel().catch(() => {}); throw controller.signal.reason; }
         response = value;
-        return value;
+        if (!value.ok) {
+          value.body?.cancel().catch(() => {});
+          throw new Error(`failed to fetch Wasm: ${value.status} ${value.statusText} fetching '${wasmUrl}'`);
+        }
+        return compileWasmResponse(value);
       })
     ]);
     candidate = module;
-    await candidate.default({module_or_path:wasmResponse});
+    await candidate.default({module_or_path:compiled});
   } catch (error) {
     controller.abort(error);
     await response?.body?.cancel().catch(() => {});
