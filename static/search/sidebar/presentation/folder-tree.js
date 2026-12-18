@@ -102,8 +102,7 @@ function handleFolderTreeClick(event) {
     return;
   }
   if (target.closest('input[type="checkbox"]')) return;
-  const checkbox = /** @type {HTMLInputElement | null} */ (row.querySelector('input[type="checkbox"]'));
-  checkbox?.click();
+  /** @type {HTMLInputElement} */ (row.querySelector('input[type="checkbox"]')).click();
 }
 
 /** @param {VoiceOfMLFolderElement} row @param {VoiceOfMLFilterFolder} node @param {HTMLElement} toggle */
@@ -366,9 +365,8 @@ function retainCommittedSelectionLookup(memo, nextMemo, before, normalized) {
 /** @param {VoiceOfMLFilterFolder} node @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet */
 function lazyNodeHasPartialSelection(node, subtreeSet, selfSet) {
   const prefix = node.path + "/";
-  return [node.lazy, !hasFolderChildren(node.children),
-    selfSet.has(node.path) || [...subtreeSet, ...selfSet].some(path => path.startsWith(prefix))]
-    .every(Boolean);
+  const selected = [selfSet.has(node.path), ...[...subtreeSet, ...selfSet].map(path => path.startsWith(prefix))];
+  return [node.lazy, !hasFolderChildren(node.children), selected.some(Boolean)].every(Boolean);
 }
 
 /** @param {VoiceOfMLFilterFolder[]} tree @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {{tree: VoiceOfMLFilterFolder[], subtrees: string[], selfs: string[]}} snapshot */
@@ -388,7 +386,7 @@ async function loadInversionBranches(tree, subtreeSet, selfSet, snapshot) {
     node.children = loaded;
     node.lazy = false;
     node.hasChildren = loaded.length > 0;
-    node.showSelfToggle = !!node.hasDirectFiles && loaded.length > 0;
+    node.showSelfToggle = [node.hasDirectFiles, loaded.length > 0].every(Boolean);
   }
   folderSelectionMemo = null;
   renderFilterFolderTree();
