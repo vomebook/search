@@ -4,7 +4,8 @@
   function create(deps) {
     let filterRenderToken = 0, filterRenderDone = 0;
 
-    let folderTreeKey = "";
+    /** @type {string | null} */
+    let folderTreeKey = null;
 
     /** @param {string} name */
     function repoShortName(name) {
@@ -23,7 +24,7 @@
 
     /** @param {VoiceOfMLFilterCount[]} repos */
     function ensureFolderTree(repos) {
-      const key = repos.map(repo => repo.name).join("|");
+      const key = repos.map(repo => repo.name + ":" + (repo.count || 0)).join("|");
       if (folderTreeKey === key) {
         if (deps.tree) deps.tree.refresh();
         return;

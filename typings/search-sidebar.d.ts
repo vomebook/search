@@ -5,7 +5,7 @@ interface VoiceOfMLFilterFolder extends VoiceOfMLFolderSelectionNode {
 }
 interface VoiceOfMLFolderElement extends HTMLElement {
   _folderNode?: VoiceOfMLFilterFolder; _folderPath?: string; _folderDepth?: number;
-  _childrenRendered?: boolean; _eventsReady?: boolean; _renderTask?: VoiceOfMLFolderRenderTask | null;
+  _childrenRendered?: boolean; _eventsReady?: boolean; _renderTask?: VoiceOfMLFolderRenderTask | null; _loadToken?: number;
   _transitionCleanup?: ((event: {target: EventTarget | null; propertyName: string}) => void) | null;
   _transitionTimer?: ReturnType<typeof setTimeout> | null;
 }

@@ -1514,6 +1514,72 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual(child.count(), 0)
         self.assertEqual(self.page_errors, [])
 
+    def test_lazy_path_filter_ignores_stale_failure_and_marks_expanded_loading_branch(self):
+        self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
+        pending = []
+        self.page.route("https://voiceofml-search.hf.space/api/folders/VOMEBOOK",
+            lambda route: pending.append(route))
+        self.page.locator("#settings-btn").click()
+        self.page.evaluate("""async () => {
+          repoList = [{name: 'VoiceOfML/VOMEBOOK', count: 2}];
+          await renderFilters(routeRenderId);
+        }""")
+        repo_row = self.page.locator('#filter-folder-tree .filter-folder-item[data-repo="VOMEBOOK"]')
+        repo_row.wait_for(state="attached", timeout=10000)
+        toggle = repo_row.locator(".tree-toggle")
+        toggle.click()
+        deadline = time.time() + 5
+        while len(pending) < 1 and time.time() < deadline:
+            self.page.wait_for_timeout(20)
+        self.assertIn("expanded", toggle.get_attribute("class") or "")
+        toggle.click()
+        toggle.click()
+        while len(pending) < 2 and time.time() < deadline:
+            self.page.wait_for_timeout(20)
+        self.assertGreaterEqual(len(pending), 2)
+        pending[1].fulfill(status=200, content_type="application/json", body=json.dumps([
+            {"name": "VOMEBOOK", "path": "", "count": 2, "hasDirectFiles": True, "hasChildren": True,
+             "children": [{"name": "docs", "path": "docs", "count": 1, "hasDirectFiles": True,
+                           "hasChildren": False, "children": []}]}
+        ]))
+        child = self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]')
+        child.wait_for(state="attached", timeout=10000)
+        pending[0].abort()
+        self.page.wait_for_timeout(100)
+        self.assertEqual(child.count(), 1)
+        self.assertNotIn("加载失败", self.page.locator("#filter-folder-tree").inner_text())
+        self.assertEqual(self.page_errors, [])
+
+    def test_at_prefixed_folder_paths_are_normalized_once(self):
+        self.load()
+        result = self.page.evaluate("""() => {
+          const saved = {mode: STATE.mode, repo: STATE.repo, repoFull: STATE.repoFull,
+            repos: STATE.filterRepos.slice(), folderRepos: STATE.folderFilterRepos.slice(),
+            selfs: STATE.filterFolderSelfs.slice(), subtrees: STATE.filterFolderSubtrees.slice()};
+          try {
+            STATE.mode = 'global'; STATE.repo = null; STATE.repoFull = null;
+            STATE.filterRepos = ['VoiceOfML/Test']; STATE.folderFilterRepos = ['VoiceOfML/Test'];
+            STATE.filterFolderSelfs = ['@Test/@cache']; STATE.filterFolderSubtrees = ['@Test/@cache/sub'];
+            const body = buildCurrentSearchBody(1);
+            const direct = buildSearchApiBody({folderMatchMode: 'mixed', folders: ['@Test/@cache'],
+              folderSelfs: ['@Test/@cache'], folderSubtrees: ['@Test/@cache/sub']});
+            const query = {query: '', mode: 'global', repos: ['VoiceOfML/Test'], extensions: [],
+              folders: {self: ['@Test/@cache'], subtree: ['@Test/@cache/sub']}, minSize: null, maxSize: null,
+              sort: 'relevance', searchFolders: true, exact: false, page: 1, pageSize: 100};
+            const position = buildSearchApiBody(buildPositionPageParams(query, 1), false, true);
+            return {
+              body: {folders: body.folders, selfs: body.folder_selfs, subtrees: body.folder_subtrees},
+              direct: {folders: direct.folders, selfs: direct.folder_selfs, subtrees: direct.folder_subtrees},
+              position: {folders: position.folders, selfs: position.folder_selfs, subtrees: position.folder_subtrees},
+            };
+          } finally { Object.assign(STATE, saved); }
+        }""")
+        self.assertEqual(result['body'], {'folders': ['@cache', '@cache/sub'], 'selfs': ['@cache'], 'subtrees': ['@cache/sub']})
+        self.assertEqual(result['direct'], {'folders': ['@cache'], 'selfs': ['@cache'], 'subtrees': ['@cache/sub']})
+        self.assertEqual(result['position'], {'folders': ['@cache', '@cache/sub'], 'selfs': ['@cache'], 'subtrees': ['@cache/sub']})
+        self.assertEqual(self.page_errors, [])
+
     def test_result_path_filters_right_sidebar_without_changing_left_viewer(self):
         self.load()
         self.page.wait_for_function("STATE.dataLoaded === true && !STATE.isLoading", timeout=30000)

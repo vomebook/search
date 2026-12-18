@@ -97,3 +97,14 @@ test('unchanged repository metadata refreshes the rendered path tree selection',
   assert.equal(f.tree.rendered, 1);
   assert.equal(f.tree.refreshed, 1);
 });
+
+test('repository count changes rebuild the path tree', async () => {
+  const f = fixture();
+  f.view.apiAvailable = false;
+  f.view.repos = [{name: 'VoiceOfML/A', count: 1}];
+  await f.controller.render(1);
+  assert.equal(f.tree.rendered, 1);
+  f.view.repos = [{name: 'VoiceOfML/A', count: 2}];
+  await f.controller.render(1);
+  assert.equal(f.tree.rendered, 2);
+});
