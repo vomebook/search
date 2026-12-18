@@ -2099,25 +2099,26 @@ function getSearchApiBase() {
   return STATE.repoFull ? API_BASE + "/api/search/" + STATE.repo : API_BASE + "/api/search";
 }
 
-/** @param {VoiceOfMLSearchRequestBody} body @param {PagesSearchParams} params @param {boolean} repoScoped @param {boolean} [foldersNormalized] */
-function applySearchBodyCollectionFilters(body, params, repoScoped, foldersNormalized = false) {
+/** @param {string[] | null | undefined} paths @param {boolean | undefined} foldersNormalized @param {(paths: string[] | null | undefined) => string[]} normalizeRaw @returns {string[]} */
+function normalizedFolderPaths(paths, foldersNormalized, normalizeRaw) {
+  return foldersNormalized ? (paths || []) : normalizeRaw(paths);
+}
+
+/** @param {VoiceOfMLSearchRequestBody} body @param {PagesSearchParams} params @param {boolean} repoScoped @param {boolean | undefined} foldersNormalized */
+function applySearchBodyCollectionFilters(body, params, repoScoped, foldersNormalized) {
   if (!repoScoped && params.repos?.length) body.repos = params.repos;
   if (params.extensions?.length) body.extensions = params.extensions;
   if (params.folderMatchMode === "mixed") {
-    const normalize = foldersNormalized
-      ? (/** @type {(paths: string[] | null | undefined) => string[]} */ (paths => paths || []))
-      : rawFolderFilterPaths;
-    const subtrees = foldersNormalized ? (params.folderSubtrees || []) : rawFolderSubtreePaths(params.folderSubtrees);
-    const folders = normalize(params.folders);
+    const folders = normalizedFolderPaths(params.folders, foldersNormalized, rawFolderFilterPaths);
     if (folders.length) body.folders = folders;
     body.folder_match_mode = "mixed";
-    body.folder_selfs = normalize(params.folderSelfs);
-    body.folder_subtrees = subtrees;
+    body.folder_selfs = normalizedFolderPaths(params.folderSelfs, foldersNormalized, rawFolderFilterPaths);
+    body.folder_subtrees = normalizedFolderPaths(params.folderSubtrees, foldersNormalized, rawFolderSubtreePaths);
   }
 }
 
 /** @param {PagesSearchParams} params @param {boolean} [repoScoped] @param {boolean} [foldersNormalized] */
-function buildSearchApiBody(params, repoScoped = !!STATE.repoFull, foldersNormalized = false) {
+function buildSearchApiBody(params, repoScoped = !!STATE.repoFull, foldersNormalized) {
   /** @type {VoiceOfMLSearchRequestBody} */
   const body = { page: params.page || 1, page_size: params.pageSize || STATE.pageSize };
   if (params.q) body.q = params.q;

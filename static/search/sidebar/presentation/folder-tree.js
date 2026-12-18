@@ -4,16 +4,19 @@
   function create(deps) {
     /** @param {string[]} a @param {string[]} b */
     const sameValues = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+    let lazyFolderLoadSequence = 0;
+
+    /** @param {readonly unknown[] | null | undefined} children */
+    function hasFolderChildren(children) { return !!children?.length; }
+    /** @param {VoiceOfMLFilterFolder} node */
+    function hasFolderBranches(node) { return !!node.lazy || hasFolderChildren(node.children); }
+    /** @param {VoiceOfMLFilterFolder} node */
+    function needsLazyFolderLoad(node) { return !!node.lazy && !hasFolderChildren(node.children); }
 
 /** @param {VoiceOfMLFilterFolder[]} tree @param {Record<string, boolean>} collapsed */
 function topFolderBranchState(tree, collapsed) {
-  let enabled = false;
-  for (const node of tree || []) {
-    if (!node.lazy && !node.children?.length) continue;
-    enabled = true;
-    if (!collapsed[node.path]) return { enabled, expanded: true };
-  }
-  return { enabled, expanded: false };
+  const branches = (tree || []).filter(hasFolderBranches);
+  return { enabled: branches.length > 0, expanded: branches.some(node => !collapsed[node.path]) };
 }
 
 /** @param {boolean} [loading] */
@@ -35,9 +38,9 @@ function setAllFoldersCollapsed(collapsed) {
   const stack = [...deps.readView().tree];
   while (stack.length) {
     const node = stack.pop();
-    if (!node || (!node.lazy && !node.children?.length)) continue;
+    if (!node || !hasFolderBranches(node)) continue;
     deps.setCollapsed(node.path, collapsed);
-    for (const child of node.children || []) stack.push(child);
+    stack.push(...(node.children || []));
   }
   if (deps.container.contains(document.activeElement)) {
     deps.toggleAll.focus({ preventScroll: true });
@@ -109,7 +112,7 @@ function toggleFolderBranch(row, node, toggle) {
   toggle.setAttribute('aria-label', (expanding ? '收起子文件夹：' : '展开子文件夹：') + label);
   toggle.title = expanding ? '收起' : '展开';
   if (!expanding) cancelFolderTreeRendering(children);
-  else if (node.lazy && !node.children?.length) {
+  else if (needsLazyFolderLoad(node)) {
     toggle.classList.toggle("expanded", expanding);
     children.style.display = "block";
     children.inert = false;
@@ -131,7 +134,7 @@ function folderLabel(node) {
 /** @param {VoiceOfMLFilterFolder} node @param {VoiceOfMLFolderElement} children @param {HTMLElement} toggle */
 async function loadLazyFolderBranch(node, children, toggle) {
   const tree = deps.readView().tree;
-  const token = (children._loadToken = (children._loadToken || 0) + 1);
+  const token = (children._loadToken = ++lazyFolderLoadSequence);
   folderSelectionMemo = null;
   let loaded = null;
   try { loaded = await deps.loadTree(node); } catch (e) {}
@@ -226,7 +229,7 @@ function getFolderSubtreeSet() {
 function initializeFolderTreeCollapsed(nodes) {
   for (const node of nodes || []) {
     if (node.path && !(node.path in deps.readView().collapsed)) deps.setCollapsed(node.path, !!node.lazy);
-    if (node.children && node.children.length > 0) initializeFolderTreeCollapsed(node.children);
+    if (hasFolderChildren(node.children)) initializeFolderTreeCollapsed(node.children);
   }
 }
 
@@ -445,7 +448,7 @@ function folderRowMarkup(node, has, collapsed) {
 
 /** @param {VoiceOfMLFolderElement} container @param {VoiceOfMLFilterFolder} node @param {number} depth @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {Map<VoiceOfMLFolderSelectionNode, VoiceOfMLFolderSelectionState>} lookup */
 function appendFilterTreeNode(container, node, depth, subtreeSet, selfSet, lookup) {
-    const has = !!(node.lazy || node.children?.length);
+    const has = hasFolderBranches(node);
     const row = /** @type {VoiceOfMLFolderElement} */ (document.createElement("div"));
     row.className = "filter-folder-item";
     row.style.setProperty("--fdepth", String(depth));
@@ -476,7 +479,7 @@ function appendFolderChildContainer(container, node, depth, collapsed, toggle) {
     toggle?.setAttribute("aria-expanded", String(!collapsed));
     container.appendChild(childDiv);
     if (collapsed) return;
-    if (node.lazy && !node.children?.length) {
+    if (needsLazyFolderLoad(node)) {
       loadLazyFolderBranch(node, childDiv, /** @type {HTMLButtonElement} */ (toggle));
       return;
     }
