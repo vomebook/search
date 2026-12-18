@@ -266,6 +266,43 @@ test('bulk inversion selects unloaded lazy repositories and clears them on a sec
   assert.deepEqual(f.commits.at(-1), [[], []]);
 });
 
+
+test('bulk inversion loads partially selected lazy repositories before complementing', async () => {
+  const f = fixture();
+  const lazy = {path: '@repo', name: 'repo', children: [], lazy: true, isRoot: false,
+    hasDirectFiles: false, hasChildren: true, showSelfToggle: false};
+  const docs = {path: '@repo/docs', name: 'docs', children: [], lazy: false, isRoot: false,
+    hasDirectFiles: true, hasChildren: false, showSelfToggle: false};
+  const other = {path: '@repo/other', name: 'other', children: [], lazy: false, isRoot: false,
+    hasDirectFiles: true, hasChildren: false, showSelfToggle: false};
+  f.view.tree = [lazy]; f.view.subtrees = ['@repo/docs']; f.view.selfs = [];
+  f.controller.invertSelection();
+  assert.equal(f.loads.length, 1);
+  assert.equal(f.loads[0].node, lazy);
+  f.loads[0].resolve([docs, other]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await Promise.resolve();
+  assert.deepEqual(f.commits.at(-1), [['@repo/other'], []]);
+  assert.equal(lazy.lazy, false);
+});
+
+test('bulk inversion discards a lazy load after the selection changes', async () => {
+  const f = fixture();
+  const lazy = {path: '@repo', name: 'repo', children: [], lazy: true, isRoot: false,
+    hasDirectFiles: false, hasChildren: true, showSelfToggle: false};
+  f.view.tree = [lazy]; f.view.subtrees = ['@repo/docs']; f.view.selfs = [];
+  f.controller.invertSelection();
+  assert.equal(f.loads.length, 1);
+  f.view.subtrees = []; f.view.selfs = [];
+  f.loads[0].resolve([{path: '@repo/other', name: 'other', children: [], hasDirectFiles: true,
+    hasChildren: false, showSelfToggle: false}]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await Promise.resolve();
+  assert.equal(f.commits.length, 0);
+  assert.equal(lazy.lazy, true);
+  assert.deepEqual(f.view.subtrees, []);
+});
+
 test('bulk collapse includes lazy branches and top controls ignore leaf nodes', () => {
   const f = fixture();
   const lazy = {path: '@repo', name: 'repo', children: [], lazy: true, isRoot: false,

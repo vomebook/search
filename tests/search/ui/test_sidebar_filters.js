@@ -10,8 +10,9 @@ function fixture() {
   const elements = {extList: {}};
   const pendingRepos = [], pendingExtensions = [], revoked = [];
   let publishedTree = null, renderedExtensions = null, publishedExtensions = [];
-  const tree = {initialized: 0, rendered: 0, refreshed: 0,
-    initialize() { this.initialized++; }, render() { this.rendered++; }, refresh() { this.refreshed++; }};
+  const tree = {initialized: 0, rendered: 0, refreshed: 0, retained: 0,
+    initialize() { this.initialized++; }, render() { this.rendered++; }, refresh() { this.refreshed++; },
+    retain() { this.retained++; }};
   const controller = context.VoiceOfMLSidebarFilters.create({
     readView: () => view,
     elements,
@@ -52,6 +53,29 @@ test('repository and extension filters render ordered global metadata without fo
   assert.equal(renderedExtensions.selected.includes('zip'), true);
   assert.equal(f.pendingRepos.length, 0);
   assert.equal(f.controller.status().done, f.controller.status().token);
+});
+
+
+test('retain starts filter rendering when called before the first batch', async () => {
+  const f = fixture();
+  f.controller.retain(1);
+  await turn();
+  assert.equal(f.pendingExtensions.length, 1);
+  f.pendingExtensions[0].resolve([{name: 'txt', count: 1}]);
+  await turn();
+  assert.equal(f.tree.rendered, 1);
+  assert.equal(f.controller.status().done, f.controller.status().token);
+});
+
+test('retain forwards the active route to the path tree', async () => {
+  const f = fixture();
+  const render = f.controller.render(1);
+  await turn();
+  f.pendingExtensions[0].resolve([{name: 'txt', count: 1}]);
+  await render;
+  f.controller.retain(3);
+  assert.equal(f.tree.retained, 1);
+  assert.equal(f.pendingExtensions.length, 1);
 });
 
 test('late extension metadata cannot publish over a newer route', async () => {

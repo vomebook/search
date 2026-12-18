@@ -2,7 +2,7 @@
 (function () {
   /** @param {VoiceOfMLFilterDependencies} deps */
   function create(deps) {
-    let filterRenderToken = 0, filterRenderDone = 0;
+    let filterRenderToken = 0, filterRenderDone = -1;
 
     /** @type {string | null} */
     let folderTreeKey = null;
@@ -49,8 +49,9 @@
       if (isCurrentRoute(routeId) && token === filterRenderToken) filterRenderDone = token;
     }
 
-    /** @param {number} [routeId] */
+    /** @param {number} routeId */
     function retainFilterRenderingForRoute(routeId) {
+      if (deps.tree) deps.tree.retain(routeId);
       if (filterRenderDone !== filterRenderToken) renderFilters(routeId);
     }
 
@@ -100,14 +101,11 @@
 
     /** @param {VoiceOfMLFilterCount[]} extData */
     function includeSelectedExtensions(extData) {
-      const extMap = /** @type {Record<string, boolean>} */ ({});
-      for (const item of extData) {
-        if (item && item.name) extMap[item.name] = true;
-      }
+      const names = new Set(extData.map(item => item && item.name).filter(Boolean));
       for (const selected of deps.readView().selectedExtensions) {
-        if (selected && !extMap[selected]) {
+        if (selected && !names.has(selected)) {
           extData.push({name: selected, count: 0});
-          extMap[selected] = true;
+          names.add(selected);
         }
       }
     }
