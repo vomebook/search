@@ -108,7 +108,7 @@ function toggleFolderBranch(row, node, toggle) {
   else if (node.lazy && !node.children?.length) {
     children.style.display = "block";
     children.inert = false;
-    children.innerHTML = '<div style="font-size:12px;color:var(--on-surface-variant);opacity:0.6;padding:4px 0">加载中...</div>';
+    children.innerHTML = '';
     loadLazyFolderBranch(node, children, /** @type {HTMLButtonElement} */ (toggle));
     return;
   } else if (!children._childrenRendered) {
@@ -466,7 +466,6 @@ function appendFolderChildContainer(container, node, depth, collapsed, toggle) {
     container.appendChild(childDiv);
     if (collapsed) return;
     if (node.lazy && !node.children?.length) {
-      childDiv.innerHTML = '<div style="font-size:12px;color:var(--on-surface-variant);opacity:0.6;padding:4px 0">加载中...</div>';
       loadLazyFolderBranch(node, childDiv, /** @type {HTMLButtonElement} */ (toggle));
       return;
     }

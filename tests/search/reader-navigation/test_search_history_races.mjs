@@ -510,7 +510,7 @@ test('restore retires both filter slots without rescheduling the query or consum
   c.size.min.value = '7';
   c.size.min.dispatchEvent(new Event('input'));
   const {timer, filterTimer, sizeTimer} = c.state;
-  assert.deepEqual([timer, filterTimer, sizeTimer].map(id => c.deadlines.get(id)), [100, 200, 500]);
+  assert.deepEqual([timer, filterTimer, sizeTimer].map(id => c.deadlines.get(id)), [100, 0, 500]);
   c.controller.cancelPending(true);
   assert.deepEqual([c.state.timer, c.state.filterTimer, c.state.sizeTimer], [timer, null, null]);
   assert.equal(c.size.min.value, '');

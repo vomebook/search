@@ -93,7 +93,7 @@
     function scheduleFilter() {
       if (disposed) return;
       const token = filters.cancel();
-      filters.schedule(token, 200, () => {
+      filters.schedule(token, 0, () => {
         publish();
         // Committed filters must settle even if a Reader overlay now covers the results.
         if (filters.isCurrent(token)) deps.filterSearch();

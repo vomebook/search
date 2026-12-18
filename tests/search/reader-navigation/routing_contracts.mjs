@@ -208,7 +208,7 @@ test('size controls preserve the exact restored minimum when editing only the ma
   assert.equal(controlState.sizeTimer, pendingSize);
   assert.equal(controlState.filterTimer, pendingFilter);
   assert.equal(timers.get(pendingSize).ms, 500);
-  assert.equal(timers.get(pendingFilter).ms, 200);
+  assert.equal(timers.get(pendingFilter).ms, 0);
   f.c.readerHost.overlay = {};
   timers.get(pendingFilter).fn();
   assert.equal(controlState.filterTimer, null);

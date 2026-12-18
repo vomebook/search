@@ -1539,6 +1539,32 @@ body.mobile .mobile-selected-count {
 }
 
 
+.folder-self-toggle {
+  border: 1px solid var(--outline-variant);
+  background: transparent;
+  color: var(--on-surface-variant);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+
+.folder-self-toggle:not(.active):hover {
+  border-color: var(--outline);
+  color: var(--on-surface);
+}
+
+.folder-self-toggle.active {
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
 .filter-folder-item .folder-count {
   font-size: 10px;
   color: var(--on-surface-variant);
@@ -1911,7 +1937,7 @@ body.theme-transitioning .footer {
   }
   .toggle-switch { display: none; }
   :focus-visible { outline: 3px solid Highlight; outline-offset: -3px; }
-  .result-item.selected { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(.result-item.selected, .folder-self-toggle.active) { outline: 2px solid Highlight; outline-offset: -2px; }
   .result-item.keyboard-focus { outline: 2px solid Highlight; outline-offset: -2px; }
   mark { background: Highlight; color: HighlightText; }
   .scroll-thumb { border: 1px solid ButtonText; }

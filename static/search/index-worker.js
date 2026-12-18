@@ -10,12 +10,12 @@ importScripts("./worker/domain/intersection.js");
 /** @typedef {number[] | Uint32Array} Posting */
 /** @typedef {Record<string, Posting>} PostingIndex */
 /** @typedef {{posting: Posting, repoMatches: CountEntry[]}} ExactSeed */
-/** @typedef {{test(text: string): boolean}} WildcardMatcher */
+/** @typedef {{test(text: string): boolean, literal?: string}} WildcardMatcher */
 /** @typedef {(index: number) => boolean} RecordFilter */
 /** @typedef {Map<number, string[]>} VocabularyByLength */
 /** @typedef {{keys: string[], next: number, byLength: VocabularyByLength}} VocabularyBuild */
 /** @typedef {{keys: string[], next: number}} PostingCompaction */
-/** @typedef {{next: number, all: PostingIndex, files: PostingIndex, folderTokens: Map<string, {parts: ReturnType<typeof tokenizeParts>, units: number}>, folderUnits: number, folderArray?: unknown[], folderParts?: ReturnType<typeof tokenizeParts>, allVocab?: VocabularyBuild, filesVocab?: VocabularyBuild, allCompaction?: PostingCompaction, filesCompaction?: PostingCompaction}} FulltextBuild */
+/** @typedef {{next: number, all: PostingIndex, files: PostingIndex, folderTokens: Map<string, {parts: ReturnType<typeof tokenizeParts>, units: number}>, folderUnits: number, folderParts: WeakMap<unknown[], ReturnType<typeof tokenizeParts>>, allVocab?: VocabularyBuild, filesVocab?: VocabularyBuild, allCompaction?: PostingCompaction, filesCompaction?: PostingCompaction}} FulltextBuild */
 /** @typedef {{name: string, path: string, children: DirectoryNode[], count: number, isRoot?: boolean, hasDirectFiles: boolean, hasChildren?: boolean, showSelfToggle?: boolean}} DirectoryNode */
 /** @typedef {{tree: DirectoryNode[], nodes: Record<string, DirectoryNode>, files: Record<string, number[]>, canonicalPaths: boolean}} DirectoryIndex */
 
@@ -54,6 +54,9 @@ let vocabByLengthFilesOnly = new Map();
 /** @type {Map<string, number[]>} */
 const searchOrderCache = new Map();
 const SEARCH_ORDER_CACHE_MAX = 8;
+/** @type {Map<string, number[] | null>} */
+const asciiSeedCache = new Map();
+const ASCII_SEED_CACHE_MAX = 8;
 // Bound temporary membership allocation for dense-order reuse.
 const SORT_REUSE_MAX_INDICES = 65536;
 const EXACT_INDEX_MAX_INDICES = 65536;
@@ -71,6 +74,8 @@ const SEARCH_ANCHOR_KEY_MAX = 4096;
 let recordIndices = [];
 /** @type {Record<string, number[]>} */
 let repoRecordIndices = Object.create(null);
+/** @type {Record<string, number[]>} */
+let extensionRecordIndices = Object.create(null);
 // Unusual compact metadata retains its legacy field-coercion and error path;
 // only ordinary string fields can use the repository-only wildcard proof.
 let repoWildcardProofSafe = false;
@@ -99,6 +104,12 @@ let fulltextBuild = null;
 const searchJobs = new Map();
 /** @type {MessageChannel | null} */
 let indexYieldChannel = null;
+/** @type {MessageChannel | null} */
+let fulltextScheduleChannel = null;
+/** @type {(() => void) | null} */
+let fulltextScheduleCallback = null;
+let fulltextScheduleEpoch = 0;
+let fulltextSchedulePending = false;
 /** @type {Array<() => void>} */
 const indexYieldQueue = [];
 const FULLTEXT_BATCH_RECORDS = 256;
@@ -303,12 +314,16 @@ function compileOrderedStarMatcher(core) {
   }};
 }
 
-/** @param {string} pattern @param {string} core */
+/** @param {string} pattern @param {string} core @returns {WildcardMatcher} */
 function compileStarMatcher(pattern, core) {
   // Boundary stars may match zero characters in substring matching. Escaping
   // every remaining literal keeps regex work bounded and preserves /i rules.
   if (!core) return compileGlobMatcher(pattern, false);
-  if (!core.includes("*")) return new RegExp(escapeWildcardLiteral(core), "i");
+  if (!core.includes("*")) {
+    const matcher = /** @type {RegExp & {literal?: string}} */ (new RegExp(escapeWildcardLiteral(core), "i"));
+    if (/^[a-z0-9.]+$/i.test(core)) matcher.literal = core.toLowerCase();
+    return matcher;
+  }
   if (!/[\n\r\u2028\u2029]/.test(core)) return compileOrderedStarMatcher(core);
   return compileGlobMatcher(pattern, false);
 }
@@ -657,6 +672,8 @@ function prepareCorpus(nextRecords, fromJSON) {
   const nextRecordIndices = new Array(nextRecords.length);
   /** @type {Record<string, number[]>} */
   const nextRepoRecordIndices = Object.create(null);
+  /** @type {Record<string, number[]>} */
+  const nextExtensionRecordIndices = Object.create(null);
   let nextRepoWildcardProofSafe = true;
   let nextExtensionSearchProofSafe = true;
   /** @type {number[]} */
@@ -674,7 +691,10 @@ function prepareCorpus(nextRecords, fromJSON) {
     if (typeof record.Extension !== "string") nextExtensionSearchProofSafe = false;
     const extension = String(record.Extension || "").toLowerCase();
     repoCounts[repo] = (repoCounts[repo] || 0) + 1;
-    if (extension) countCorpusExtension(extensionCounts, extensionsByRepo, repo, extension);
+    if (extension) {
+      appendIndexByKey(nextExtensionRecordIndices, extension, i);
+      countCorpusExtension(extensionCounts, extensionsByRepo, repo, extension);
+    }
     if (NATIVE_READER_EXTENSIONS.has(extension)) {
       nextReaderRecordIndices.push(i);
       readerByRepo[repo] = (readerByRepo[repo] || 0) + 1;
@@ -695,16 +715,18 @@ function prepareCorpus(nextRecords, fromJSON) {
     nextMetadata.extensionsByRepo[repo] = Object.keys(counts).sort().map((name) => ({ name, count: /** @type {number} */ (counts[name]) }));
   }
   return {
-    nextRecordIds, nextRecordIndices, nextRepoRecordIndices, nextReaderRecordIndices, nextRepoReaderRecordIndices,
-    nextMetadata, nextRepoWildcardProofSafe, nextExtensionSearchProofSafe,
+    nextRecordIds, nextRecordIndices, nextRepoRecordIndices, nextExtensionRecordIndices,
+    nextReaderRecordIndices, nextRepoReaderRecordIndices, nextMetadata,
+    nextRepoWildcardProofSafe, nextExtensionSearchProofSafe,
   };
 }
 
 /** @param {SearchRecord[]} nextRecords @param {boolean} [fromJSON] @param {string | null} [fingerprint] */
 function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   const {
-    nextRecordIds, nextRecordIndices, nextRepoRecordIndices, nextReaderRecordIndices, nextRepoReaderRecordIndices,
-    nextMetadata, nextRepoWildcardProofSafe, nextExtensionSearchProofSafe,
+    nextRecordIds, nextRecordIndices, nextRepoRecordIndices, nextExtensionRecordIndices,
+    nextReaderRecordIndices, nextRepoReaderRecordIndices, nextMetadata,
+    nextRepoWildcardProofSafe, nextExtensionSearchProofSafe,
   } = prepareCorpus(nextRecords, fromJSON);
   // Commit synchronously, in preparation-completion order. Neither the epoch
   // nor the snapshot stamp changes before all fallible corpus preparation ends.
@@ -721,6 +743,8 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   recordIds = nextRecordIds;
   recordIndices = nextRecordIndices;
   repoRecordIndices = nextRepoRecordIndices;
+  extensionRecordIndices = nextExtensionRecordIndices;
+  asciiSeedCache.clear();
   readerRecordIndices = nextReaderRecordIndices;
   repoReaderRecordIndices = nextRepoReaderRecordIndices;
   metadata = nextMetadata;
@@ -738,7 +762,7 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   const generation = corpusVersion.generation + 1;
   corpusVersion = { generation, snapshotGeneration: fingerprint || `worker:${corpusInstance}:${generation}` };
   scheduleSortOrders(generation);
-  scheduleFulltext(generation, 1500);
+  scheduleFulltext(generation, 0);
   repoWildcardProofSafe = nextRepoWildcardProofSafe;
   extensionSearchProofSafe = nextExtensionSearchProofSafe;
   return Object.assign({ state: "corpus-ready", generation }, metadata);
@@ -768,17 +792,17 @@ function appendFilePostingTokens(all, files, tokens, i) {
 /** @param {FulltextBuild} build @param {number} limit @param {number} deadline */
 function appendFulltextRecords(build, limit, deadline) {
   const end = Math.min(records.length, build.next + limit), timed = deadline !== Infinity;
-  const all = build.all, files = build.files, allRecords = records;
+  const all = build.all, files = build.files, allRecords = records, folderCache = build.folderParts;
   while (build.next < end) {
     const i = build.next++;
     const record = /** @type {SearchRecord} */ (allRecords[i]);
     const folders = Array.isArray(record.Folder) ? record.Folder : [];
-    if (folders !== build.folderArray) {
-      build.folderArray = folders;
-      build.folderParts = folderTokenParts(build, folders.join(" "));
-    }
     const fileParts = tokenizeParts(record.File);
-    const folderParts = /** @type {ReturnType<typeof tokenizeParts>} */ (build.folderParts);
+    let folderParts = folderCache.get(folders);
+    if (!folderParts) {
+      folderParts = folderTokenParts(build, folders.join(" "));
+      folderCache.set(folders, folderParts);
+    }
     // Preserve the original all-field alpha-before-Chinese insertion order.
     appendFilePostingTokens(all, files, fileParts.alpha, i);
     appendPostingTokens(all, folderParts.alpha, i);
@@ -790,7 +814,7 @@ function appendFulltextRecords(build, limit, deadline) {
 
 /** @param {number} limit @param {number} deadline */
 function advanceFulltext(limit, deadline) {
-  if (!fulltextBuild) fulltextBuild = { next: 0, all: Object.create(null), files: Object.create(null), folderTokens: new Map(), folderUnits: 0 };
+  if (!fulltextBuild) fulltextBuild = { next: 0, all: Object.create(null), files: Object.create(null), folderTokens: new Map(), folderUnits: 0, folderParts: new WeakMap() };
   const build = fulltextBuild;
   appendFulltextRecords(build, limit, deadline);
   if (build.next < records.length) return;
@@ -853,9 +877,13 @@ function scheduleFulltext(expectedGeneration, delay) {
   if (typeof setTimeout !== "function" || wordIndex) return;
   // Keep lazy construction on devices that explicitly report little memory.
   if (typeof navigator !== "undefined" && /** @type {WorkerNavigator & {deviceMemory: number}} */ (navigator).deviceMemory <= 2) return;
-  fulltextBuildTimer = setTimeout(() => {
-    if (corpusVersion.generation !== expectedGeneration) return;
+  const epoch = ++fulltextScheduleEpoch;
+  fulltextSchedulePending = true;
+  const run = () => {
+    if (epoch !== fulltextScheduleEpoch || corpusVersion.generation !== expectedGeneration) return;
+    fulltextSchedulePending = false;
     fulltextBuildTimer = null;
+    fulltextScheduleCallback = null;
     if (wordIndex) return;
     try {
       advanceFulltext(FULLTEXT_BATCH_RECORDS, Date.now() + FULLTEXT_BATCH_MS);
@@ -865,11 +893,30 @@ function scheduleFulltext(expectedGeneration, delay) {
       fulltextBuild = null;
       return;
     }
-    if (!wordIndex) scheduleFulltext(expectedGeneration, 4);
-  }, delay);
+    if (!wordIndex) scheduleFulltext(expectedGeneration, 0);
+  };
+  if (delay === 0 && typeof MessageChannel !== "undefined") {
+    // Message tasks avoid the nested-timer 4 ms clamp while each small slice
+    // still yields to search and metadata requests.
+    if (!fulltextScheduleChannel) {
+      fulltextScheduleChannel = new MessageChannel();
+      fulltextScheduleChannel.port1.onmessage = () => {
+        const callback = fulltextScheduleCallback || (() => {});
+        fulltextScheduleCallback = () => {};
+        callback();
+      };
+    }
+    fulltextScheduleCallback = run;
+    fulltextScheduleChannel.port2.postMessage(null);
+    return;
+  }
+  fulltextBuildTimer = setTimeout(run, delay);
 }
 
 function cancelFulltextTimer() {
+  fulltextScheduleEpoch++;
+  fulltextSchedulePending = false;
+  fulltextScheduleCallback = null;
   if (fulltextBuildTimer !== null && typeof clearTimeout === "function") clearTimeout(fulltextBuildTimer);
   fulltextBuildTimer = null;
 }
@@ -917,7 +964,7 @@ async function prepareSearchIndex(params, job) {
     }
     assertCurrentSearch(job);
   } finally {
-    if (!wordIndex && job.generation === corpusVersion.generation && !fulltextBuildTimer && searchJobs.size <= 1) scheduleFulltext(job.generation, 4);
+    if (!wordIndex && job.generation === corpusVersion.generation && !fulltextSchedulePending && searchJobs.size <= 1) scheduleFulltext(job.generation, 0);
   }
 }
 
@@ -1009,8 +1056,14 @@ function applyFilters(indices, params, filters) {
   return inScope ? indices.filter(inScope) : indices.slice();
 }
 
-/** @param {SearchParams} params */
-function filterEmptySearch(params) {
+/** @param {number[]} scope @param {Set<unknown> | null | undefined} extensionSet @returns {number[]} */
+function narrowExtensionScope(scope, extensionSet) {
+  const indexed = extensionSet?.size === 1 ? extensionRecordIndices[/** @type {string} */ (extensionSet.values().next().value)] : scope;
+  return indexed && indexed.length < scope.length ? indexed : scope;
+}
+
+/** @param {SearchParams} params @param {ReturnType<typeof buildFilterSets>} filters */
+function emptySearchBase(params, filters) {
   const repos = params.repos;
   let scope = recordIndices;
   if (Array.isArray(repos) && repos.length === 1 && typeof repos[0] === "string" && repos[0]) {
@@ -1019,13 +1072,16 @@ function filterEmptySearch(params) {
     if (params.folderMatchMode === "mixed") {
       // Peek without building an index or changing the directory LRU order.
       const directory = directoryIndexes.get(repo);
-      if (directory?.canonicalPaths) {
-        const filters = buildFilterSets(params);
-        return applyFilters(warmFolderCandidates(directory, filters, scope.length) ?? scope, params, filters);
-      }
+      if (directory?.canonicalPaths) scope = warmFolderCandidates(directory, filters, scope.length) ?? scope;
     }
   }
-  return applyFilters(scope, params);
+  return narrowExtensionScope(scope, filters.extensionSet);
+}
+
+/** @param {SearchParams} params */
+function filterEmptySearch(params) {
+  const filters = buildFilterSets(params);
+  return applyFilters(emptySearchBase(params, filters), params, filters);
 }
 
 /** @param {DirectoryIndex} directory @param {ReturnType<typeof buildFilterSets>} filters @param {number} scopeSize */
@@ -1121,24 +1177,56 @@ function collectExactSeed({posting, repoMatches}, selected) {
   return Array.from(candidates).sort((a, b) => a - b);
 }
 
+/** @param {Set<number>} ids @param {string} term @param {PostingIndex} index */
+function addAsciiVocabMatches(ids, term, index) {
+  for (const word of Object.keys(index)) {
+    if (word.includes(term)) {
+      /** @type {Posting} */ (index[word]).forEach(id => ids.add(id));
+    }
+  }
+}
+
+/** @param {Set<number>} ids @param {string} term @param {CountEntry[]} entries @param {Record<string, number[]>} indices */
+function addAsciiNamedMatches(ids, term, entries, indices) {
+  for (const entry of entries) {
+    if (entry.name.toLowerCase().includes(term)) {
+      /** @type {number[]} */ (indices[entry.name]).forEach(id => ids.add(id));
+    }
+  }
+}
+
+/** @param {string} term @param {number} maxIndices */
+function indexedAsciiCandidates(term, maxIndices) {
+  let base = asciiSeedCache.get(term);
+  if (base === undefined) {
+    const ids = new Set();
+    addAsciiVocabMatches(ids, term, /** @type {PostingIndex} */ (wordIndex));
+    addAsciiNamedMatches(ids, term, metadata.extensions, extensionRecordIndices);
+    addAsciiNamedMatches(ids, term, metadata.repos, repoRecordIndices);
+    base = ids.size > EXACT_INDEX_MAX_INDICES ? null : Array.from(ids).sort((a, b) => a - b);
+    if (asciiSeedCache.size < ASCII_SEED_CACHE_MAX) asciiSeedCache.set(term, base);
+  }
+  if (base === null) return null;
+  return base.length < maxIndices ? base : null;
+}
+
 /** @param {string} term @param {SearchParams} params @param {number} scopeSize @param {number} [maxIndices] */
 function indexedExactCandidates(term, params, scopeSize, maxIndices = EXACT_INDEX_MAX_INDICES) {
   if (!wordIndex || !repoWildcardProofSafe || !extensionSearchProofSafe || !scopeSize) return null;
   const selected = exactSeedRepoSelection(params.repos);
   if (selected === undefined) return null;
+  const limit = Math.min(maxIndices, Math.floor(scopeSize / 2));
+  if (/^[a-z0-9]{2,}$/i.test(term)) return indexedAsciiCandidates(term.toLowerCase(), limit);
   const index = /** @type {PostingIndex} */ (params.searchFolders === false ? wordIndexFilesOnly : wordIndex);
-  const best = chooseExactSeed(term, index, selected, Math.min(maxIndices, Math.floor(scopeSize / 2)));
+  const best = chooseExactSeed(term, index, selected, limit);
   return best === null ? null : collectExactSeed(best, selected);
 }
 
 /** @param {SearchParams} params */
 function hasBrowseFilters(params) {
-  return !!((params.extensions && /** @type {unknown[]} */ (params.extensions).length)
-    || (params.folders && /** @type {unknown[]} */ (params.folders).length)
-    || (params.folderSelfs && /** @type {unknown[]} */ (params.folderSelfs).length)
-    || (params.folderSubtrees && /** @type {unknown[]} */ (params.folderSubtrees).length)
-    || params.minSize != null
-    || params.maxSize != null);
+  const lists = [params.extensions, params.folders, params.folderSelfs, params.folderSubtrees];
+  const bounds = [params.minSize, params.maxSize];
+  return lists.some(value => /** @type {unknown[] | null} */ (value)?.length) || bounds.some(value => value != null);
 }
 
 /** @param {string | null | undefined} repo @param {number[]} globalOrder @param {Record<string, number[]>} byRepo */
@@ -1276,6 +1364,7 @@ function matchesLiteralFields(fields, lower, searchFolders) {
 
 /** @param {ReturnType<typeof getRecordSearchFields>} fields @param {WildcardMatcher} pattern @param {boolean} searchFolders */
 function matchesWildcardFields(fields, pattern, searchFolders) {
+  if (pattern.literal !== undefined) return matchesLiteralFields(fields, pattern.literal, searchFolders);
   return pattern.test(fields.file) || pattern.test(fields.repo) || (searchFolders && pattern.test(fields.folder));
 }
 
