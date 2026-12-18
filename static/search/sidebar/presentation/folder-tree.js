@@ -70,16 +70,15 @@ function refreshFilterFolderSelectionState() {
   const lookup = getFolderSelectionLookup(subtreeSet, selfSet);
   // Bulk selection rewrites thousands of rows at once; suppress per-row pill
   // transitions until the next paint instead of starting them en masse.
-  deps.container.classList?.add("bulk-selecting");
+  deps.container.classList.add("bulk-selecting");
   try {
     /** @type {NodeListOf<VoiceOfMLFolderElement>} */ (deps.container.querySelectorAll(".filter-folder-item")).forEach(function(row) {
       const node = row._folderNode;
       if (node) deps.selection.applyFolderSelectionToNode(node, row, subtreeSet, selfSet, lookup);
     });
   } finally {
-    const clearBulk = function() { deps.container.classList?.remove("bulk-selecting"); };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(function() { requestAnimationFrame(clearBulk); });
-    else clearBulk();
+    const clearBulk = () => deps.container.classList.remove("bulk-selecting");
+    requestAnimationFrame(() => requestAnimationFrame(clearBulk));
   }
 }
 
