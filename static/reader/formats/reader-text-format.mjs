@@ -431,8 +431,8 @@ export function createReaderTextFormat(readerContext) {
       if (outline) blocks.push({ element, length: 0 });
       return element;
     };
-    /** @param {string} value @param {string} encoding */
-    const appendDecoded = async (value, encoding) => {
+    /** @param {string} value @param {string} [encoding] */
+    const appendDecoded = async (value, encoding = "utf-8") => {
       // Unicode can contain a literal replacement character. Keep legacy
       // damaged-codepage cleanup scoped to non-Unicode decoding.
       const text = encoding.startsWith("utf-") ? value : value.replace(/\ufffd/g, "");
@@ -493,7 +493,7 @@ export function createReaderTextFormat(readerContext) {
       const summary = formatVCard(pre.textContent ?? "");
       if (summary !== null) {
         resetText();
-        await appendDecoded(summary, "utf-8");
+        await appendDecoded(summary);
       }
       readerContext.assertReaderActive();
       readerContext.content.appendChild(pre);
@@ -619,9 +619,9 @@ export function createReaderTextFormat(readerContext) {
       // After that, preview just the new chunk's prefix.
       if (!displayedSampleSize) {
         for (let i = 0; i < sampleChunks.length - 1; i++)
-          await appendDecoded(previewDecoder.decode(sampleChunks[i]), "utf-8");
+          await appendDecoded(previewDecoder.decode(sampleChunks[i]));
       }
-      await appendDecoded(previewDecoder.decode(value.subarray(0, asciiLength)), "utf-8");
+      await appendDecoded(previewDecoder.decode(value.subarray(0, asciiLength)));
       displayedSampleSize = prefixLength;
     }
     // Process bytes until the sample selects a decoder; include any tail of
@@ -634,7 +634,7 @@ export function createReaderTextFormat(readerContext) {
         // first high byte, regardless of where the response is split.
         if (committedAscii && sampleLength === 0) {
           const skip = skipAscii(pending, 0);
-          if (skip) await appendDecoded(previewDecoder.decode(pending.subarray(0, skip)), "utf-8");
+          if (skip) await appendDecoded(previewDecoder.decode(pending.subarray(0, skip)));
           if (skip === pending.length) break;
           pending = pending.subarray(skip);
         }
