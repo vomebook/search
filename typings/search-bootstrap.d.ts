@@ -1,7 +1,9 @@
 interface SearchBootstrapView {
   page: number; pageSize: number; query: string; sort: string; searchFolders: boolean; exact: boolean;
   repoFilters: number; extensionFilters: number;
+  repoFilterNames?: string[];
   folderSelfFilters: number; folderSubtreeFilters: number;
+  folderSubtreePaths?: string[];
   minSize: number | null; maxSize: number | null;
   mode: string; repo: string | null; repoFull: string | null;
 }

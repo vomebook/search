@@ -73,6 +73,30 @@ test('bootstrap eligibility uses actual page, every initial filter and site sort
   f.state.mode='global';assert.equal(f.c.getInitialPayloadUrl(),(pages?'/initial':'/data/initial')+'/global.json');
 });
 
+test('bootstrap reuses the static repository page for a single root repository filter',()=>{
+  if (process.env.BOOTSTRAP_BASELINE_SOURCE) return;
+  const f=fixture();f.state.mode='global';f.state.repo=null;f.state.repoFull=null;
+  Object.assign(f.state,{filterRepos:['VoiceOfML/Omnibus'],filterFolderSubtrees:['@Omnibus'],filterExtensions:[],filterFolderSelfs:[]});
+  assert.equal(f.c.canUseInitialSearchPayload(),true);
+  assert.equal(f.c.getInitialPayloadUrl(),(pages?'/initial':'/data/initial')+'/repos/Omnibus.json');
+  const data={...f.payload(),mode:'repo',repo:'VoiceOfML/Omnibus'};
+  assert.equal(f.c.applyInitialSearchPayload(data),true);
+  assert.equal(f.state.total,f.payload().total);
+  for(const change of [
+    s=>s.filterFolderSubtrees=['@Omnibus/docs'],s=>s.filterFolderSelfs=['@Omnibus'],
+    s=>s.filterRepos=['Org/Omnibus'],s=>s.filterRepos=['VoiceOfML/Omnibus','VoiceOfML/Other'],
+    s=>s.filterExtensions=['txt'],s=>s.query='x',s=>s.filterMinSize=1]) {
+    const g=fixture();g.state.mode='global';g.state.repo=null;g.state.repoFull=null;
+    Object.assign(g.state,{filterRepos:['VoiceOfML/Omnibus'],filterFolderSubtrees:['@Omnibus'],filterExtensions:[],filterFolderSelfs:[]});
+    change(g.state);assert.equal(g.c.canUseInitialSearchPayload(),false);
+  }
+  const h=fixture();h.state.mode='global';h.state.repo=null;h.state.repoFull=null;
+  Object.assign(h.state,{filterRepos:['VoiceOfML/Omnibus'],filterFolderSubtrees:['@Omnibus'],filterExtensions:[],filterFolderSelfs:[]});
+  assert.equal(h.c.canUseInitialSearchPayload(),true);
+  assert.equal(h.c.applyInitialSearchPayload({...h.payload(),mode:'repo',repo:'VoiceOfML/Other'}),false);
+  assert.deepEqual(h.events,[]);
+});
+
 test('bootstrap validates payload and mode before cancellation; cancellation reentry prevents commit',()=>{
   for(const data of [null,{}, {results:[],repo:'wrong'}]) {const f=fixture();assert.equal(f.c.applyInitialSearchPayload(data),false);assert.deepEqual(f.events,[]);}
   const f=fixture();f.state.mode='global';assert.equal(f.c.applyInitialSearchPayload(f.payload()),false);
