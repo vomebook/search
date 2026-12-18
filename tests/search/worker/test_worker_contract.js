@@ -1964,6 +1964,69 @@ test("short fuzzy terms use a length-sensitive edit budget", async () => {
   assert.deepStrictEqual(await namesWithCorpus(input, {q:'aplpe', exact:false}), ['apple','ample']);
   assert.strictEqual((await search({q:'手',exact:false})).total, 2);
 });
+test("fuzzy candidate cache and one-edit distance agree with frozen references", () => {
+  const {context} = makeWorker();
+  const checked = vm.runInContext(`(() => {
+    function referenceOne(s1, s2) {
+      if (s1.length === s2.length) {
+        let differences = 0;
+        for (let i = 0; i < s1.length; i++) differences += Number(s1.charCodeAt(i) !== s2.charCodeAt(i));
+        return [0, 1, 999][Math.min(differences, 2)];
+      }
+      const [shorter, longer] = [s1, s2].sort((a, b) => a.length - b.length);
+      let i = 0;
+      while (shorter.charCodeAt(i) === longer.charCodeAt(i)) i++;
+      return 1 + 998 * Number(shorter.slice(i) !== longer.slice(i + 1));
+    }
+    function referenceFuzzy(token, word, maxDist) {
+      if (token.length < 4) return true;
+      const counts = Object.create(null);
+      for (const ch of token) counts[ch] = -~counts[ch];
+      let diff = 0;
+      for (const ch of word) {
+        if (counts[ch] > 0) counts[ch] -= 1;
+        else {
+          diff += 1;
+          if (diff > 2 * maxDist) return false;
+        }
+      }
+      for (const ch of Object.keys(counts)) diff += counts[ch];
+      return diff <= 2 * maxDist;
+    }
+    let seed = 20251219;
+    const random = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n);
+    const alphabet = ["a", "b", "c", "x", "0", "中", "机", "社", "会", "é", "😀", "𠮷",
+      String.fromCharCode(0xd800), String.fromCharCode(0xdfff), ""];
+    const make = maxLength => {
+      let text = "";
+      for (let i = random(maxLength + 1); i > 0; i--) text += alphabet[random(alphabet.length)];
+      return text;
+    };
+    let distances = 0;
+    let fuzzy = 0;
+    for (let i = 0; i < 2500; i++) {
+      const token = make(6);
+      for (let j = 0; j < 4; j++) {
+        const word = make(6);
+        for (const maxDist of [0, 1, 2]) {
+          if (couldBeFuzzy(token, word, maxDist) !== referenceFuzzy(token, word, maxDist)) {
+            return {kind: "fuzzy", token, word, maxDist};
+          }
+          fuzzy += 1;
+        }
+      }
+      const a = make(6);
+      const b = make(6);
+      const expected = referenceOne(a, b);
+      if (editDistanceOne(a, b) !== expected || editDistance(a, b, 1) !== expected) {
+        return {kind: "distance", a, b, expected};
+      }
+      distances += 1;
+    }
+    return [distances, fuzzy];
+  })()`, context);
+  assert.deepStrictEqual(Array.from(checked), [2500, 30000]);
+});
 test("normal search is case-insensitive and retains fuzzy behavior", async () => {
   assert.deepStrictEqual(await names({ q: "ALPHA", exact: false }), ["alpha guide", "beta alpha", "gamma"]);
   assert.deepStrictEqual(await names({ q: "alhpa", exact: false }), ["alpha guide", "beta alpha", "gamma"]);

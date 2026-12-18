@@ -183,13 +183,20 @@ function folderTokenParts(build, text) {
 function editDistanceOne(s1, s2) {
   if (s1.length === s2.length) {
     let differences = 0;
-    for (let i = 0; i < s1.length; i++) differences += Number(s1.charCodeAt(i) !== s2.charCodeAt(i));
-    return /** @type {number} */ ([0, 1, 999][Math.min(differences, 2)]);
+    for (let i = 0; i < s1.length; i++) differences += +(s1.charCodeAt(i) !== s2.charCodeAt(i));
+    return differences > 1 ? 999 : differences;
   }
-  const [shorter, longer] = /** @type {[string, string]} */ ([s1, s2].sort((a, b) => a.length - b.length));
+  let shorter = s1;
+  let longer = s2;
+  if (s1.length > s2.length) {
+    shorter = s2;
+    longer = s1;
+  }
+  if (longer.length !== shorter.length + 1) return 999;
   let i = 0;
   while (shorter.charCodeAt(i) === longer.charCodeAt(i)) i++;
-  return 1 + 998 * Number(shorter.slice(i) !== longer.slice(i + 1));
+  for (let j = i; j < shorter.length; j++) if (shorter.charCodeAt(j) !== longer.charCodeAt(j + 1)) return 999;
+  return 1;
 }
 
 /** @param {string} s1 @param {string} s2 @param {number} maxDist */
@@ -216,22 +223,44 @@ function editDistance(s1, s2, maxDist) {
   return /** @type {number} */ (prev[s2.length]);
 }
 
+let fuzzyTokenSource = "";
+/** @type {string[]} */
+let fuzzyTokenChars = [];
+/** @type {number[]} */
+let fuzzyTokenCounts = [];
+
 /** @param {string} token @param {string} word @param {number} maxDist */
 function couldBeFuzzy(token, word, maxDist) {
   // The caller already restricted the length (including Chinese bigrams).
   if (token.length < 4) return true;
-  /** @type {Record<string, number>} */
-  const counts = Object.create(null);
-  for (const ch of token) counts[ch] = -~/** @type {number} */ (counts[ch]);
+  // Reuse the token's code-point multiset across candidate words instead of
+  // rebuilding a fresh object and key list for every word.
+  if (token !== fuzzyTokenSource) {
+    fuzzyTokenSource = token;
+    fuzzyTokenChars = [];
+    fuzzyTokenCounts = [];
+    for (const ch of token) {
+      const index = fuzzyTokenChars.indexOf(ch);
+      if (index < 0) {
+        fuzzyTokenChars.push(ch);
+        fuzzyTokenCounts.push(1);
+      } else {
+        fuzzyTokenCounts[index] = /** @type {number} */ (fuzzyTokenCounts[index]) + 1;
+      }
+    }
+  }
+  const remaining = fuzzyTokenCounts.slice();
   let diff = 0;
   for (const ch of word) {
-    if (/** @type {number} */ (counts[ch]) > 0) counts[ch] = /** @type {number} */ (counts[ch]) - 1;
-    else {
+    const index = fuzzyTokenChars.indexOf(ch);
+    if (index >= 0 && /** @type {number} */ (remaining[index]) > 0) {
+      remaining[index] = /** @type {number} */ (remaining[index]) - 1;
+    } else {
       diff += 1;
       if (diff > 2 * maxDist) return false;
     }
   }
-  for (const ch of Object.keys(counts)) diff += /** @type {number} */ (counts[ch]);
+  for (const value of remaining) diff += value;
   return diff <= 2 * maxDist;
 }
 
