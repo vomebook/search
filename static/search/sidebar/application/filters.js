@@ -24,7 +24,10 @@
     /** @param {VoiceOfMLFilterCount[]} repos */
     function ensureFolderTree(repos) {
       const key = repos.map(repo => repo.name).join("|");
-      if (folderTreeKey === key) return;
+      if (folderTreeKey === key) {
+        if (deps.tree) deps.tree.refresh();
+        return;
+      }
       folderTreeKey = key;
       const tree = buildFolderTree(repos);
       deps.publishTree?.(tree);

@@ -18,13 +18,17 @@ function fixture() {
   const root = node('', [a, node('ab'), node('empty', [node('empty/x')], false)]);
   const nodes = [root, a, b, c, root.children[1], root.children[2], root.children[2].children[0]];
   const view = {tree: [root], subtrees: [], selfs: [], collapsed: {'': true}, mode: 'repo', routeId: 1};
-  const listeners = {}, commits = [], notices = [], stateLookups = [], lookups = [];
+  const listeners = {}, commits = [], notices = [], stateLookups = [], lookups = [], loads = [];
+  const toggleAll = {disabled: false, attributes: {}, title: '', textContent: '',
+    setAttribute(name, value) { this.attributes[name] = value; },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    focus() {}};
   function element() {
     const input = {setAttribute() {}};
     const button = {classList: {toggle(_, active) { button.active = active; }},
       setAttribute(name, value) { button[name] = value; }};
     const children = [];
-    return {isConnected: true, style: {setProperty() {}}, dataset: {},
+    return {isConnected: true, style: {setProperty() {}}, dataset: {}, contains() { return false; },
       set innerHTML(_) { children.length = 0; }, addEventListener(type, fn) { listeners[type] = fn; },
       replaceChildren() { children.length = 0; }, appendChild(child) { children.push(child); },
       querySelectorAll(selector) { return children.flatMap(child => child.className === selector.slice(1) ?
@@ -44,6 +48,8 @@ function fixture() {
     },
     folderSelectionState(...args) { stateLookups.push(args[3]); return original.folderSelectionState(...args); }};
   const controller = context.VoiceOfMLSidebarFolderTree.create({readView: () => view, container, selection,
+    toggleAll, setCollapsed: (path, collapsed) => { view.collapsed[path] = collapsed; },
+    loadTree: node => new Promise(resolve => loads.push({node, resolve})),
     escape: x => x, commitSelection(subtrees, selfs) {
       commits.push([Array.from(subtrees), Array.from(selfs)]);
       Object.assign(view, {subtrees, selfs});
@@ -56,6 +62,7 @@ function fixture() {
   const toggleSelf = node => listeners.click({target: {closest: selector =>
     selector === '.filter-folder-item' ? {_folderNode: node} : selector === '.folder-self-toggle'}, preventDefault() {}});
   return {view, nodes, controller, selected, change, toggleSelf, commits, notices, hooks, lookups, original, stateLookups,
+    toggleAll, loads,
     get builds() { return lookups.length; }, rows: () => container.querySelectorAll('.filter-folder-item'),
     drain() { while (timers.size) { const [id, fn] = timers.entries().next().value; timers.delete(id); fn(); } }};
 }
@@ -244,4 +251,40 @@ test('pending render uses committed memo or falls back after the selection chang
     assert.equal(f.rows()[38].querySelector('input').checked, true);
     assert.equal(f.rows()[39].querySelector('input').checked, rewrite);
   }
+});
+
+
+test('bulk inversion selects unloaded lazy repositories and clears them on a second inversion', () => {
+  const f = fixture();
+  const lazy = {path: '@repo', name: 'repo', children: [], lazy: true, isRoot: false,
+    hasDirectFiles: false, hasChildren: true, showSelfToggle: false};
+  f.view.tree = [lazy]; f.view.subtrees = []; f.view.selfs = [];
+  f.controller.invertSelection();
+  assert.deepEqual(f.commits.at(-1), [['@repo'], []]);
+  assert.deepEqual([...f.view.subtrees], ['@repo']);
+  f.controller.invertSelection();
+  assert.deepEqual(f.commits.at(-1), [[], []]);
+});
+
+test('bulk collapse includes lazy branches and top controls ignore leaf nodes', () => {
+  const f = fixture();
+  const lazy = {path: '@repo', name: 'repo', children: [], lazy: true, isRoot: false,
+    hasDirectFiles: true, hasChildren: true, showSelfToggle: false};
+  const leaf = {path: '@leaf', name: 'leaf', children: [], lazy: false, isRoot: false,
+    hasDirectFiles: true, hasChildren: false, showSelfToggle: false};
+  f.view.tree = [lazy, leaf]; f.view.collapsed = {'@repo': true}; f.view.subtrees = []; f.view.selfs = [];
+  f.controller.updateControls();
+  assert.equal(f.toggleAll.disabled, false);
+  assert.equal(f.toggleAll.attributes['aria-expanded'], 'false');
+  f.view.collapsed['@leaf'] = false;
+  f.controller.updateControls();
+  assert.equal(f.toggleAll.attributes['aria-expanded'], 'false');
+  f.controller.setAllCollapsed(false);
+  assert.equal(f.view.collapsed['@repo'], false);
+  assert.equal(f.toggleAll.attributes['aria-expanded'], 'true');
+  assert.equal(f.loads.length, 1);
+  assert.equal(f.loads[0].node, lazy);
+  f.controller.setAllCollapsed(true);
+  assert.equal(f.view.collapsed['@repo'], true);
+  assert.equal(f.toggleAll.attributes['aria-expanded'], 'false');
 });

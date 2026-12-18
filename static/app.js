@@ -1185,6 +1185,8 @@ function applyRouteSearchParams(params) {
   STATE.filterFolderSelfs = [];
   STATE.filterFolderSubtrees = folderSubtreesForRepos(projected.filterRepos);
   STATE.folderFilterRepos = projected.filterRepos.slice();
+  sidebarFolderTree?.refresh();
+  if (typeof updateFilterCancelButtons === "function") updateFilterCancelButtons();
   applyBrowserState(projected.browserRepo, projected.browserPath);
   STATE.sort = projected.sort;
   DOM.sortSelect.value = STATE.sort;
@@ -3689,6 +3691,7 @@ function clearAllFilters() {
   STATE.filterFolderSubtrees = [];
   STATE.filterFolderSelfs = [];
   STATE.folderFilterRepos = [];
+  updateFilterCancelButtons();
   saveStoredExtensionFilters();
   STATE.filterMinSize = null;
   STATE.filterMaxSize = null;
