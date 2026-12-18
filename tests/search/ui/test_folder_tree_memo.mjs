@@ -5,10 +5,12 @@ import test from 'node:test';
 
 function fixture() {
   const timers = new Map();
+  const frames = [];
   let timerId = 0;
   const context = vm.createContext({Set, Map, performance: {now: () => 0},
     setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
-    clearTimeout(id) { timers.delete(id); }});
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame(fn) { frames.push(fn); return frames.length; }});
   for (const file of ['domain/folder-selection.js', 'presentation/folder-tree.js']) {
     vm.runInContext(fs.readFileSync(new URL(`../../../static/search/sidebar/${file}`, import.meta.url), 'utf8'), context);
   }
@@ -37,6 +39,9 @@ function fixture() {
         selector === '.folder-self-toggle' && this._folderNode?.showSelfToggle ? button : null; }};
   }
   const container = element();
+  const containerClasses = new Set();
+  container.classList = {add(name) { containerClasses.add(name); }, remove(name) { containerClasses.delete(name); },
+    contains(name) { return containerClasses.has(name); }};
   context.document = {createElement: element};
   const original = context.VoiceOfMLSearchFolderSelection;
   const hooks = {};
@@ -62,8 +67,9 @@ function fixture() {
   const toggleSelf = node => listeners.click({target: {closest: selector =>
     selector === '.filter-folder-item' ? {_folderNode: node} : selector === '.folder-self-toggle'}, preventDefault() {}});
   return {view, nodes, controller, selected, change, toggleSelf, commits, notices, hooks, lookups, original, stateLookups,
-    toggleAll, loads,
+    toggleAll, loads, container,
     get builds() { return lookups.length; }, rows: () => container.querySelectorAll('.filter-folder-item'),
+    frames() { for (const fn of frames.splice(0)) fn(); },
     drain() { while (timers.size) { const [id, fn] = timers.entries().next().value; timers.delete(id); fn(); } }};
 }
 
@@ -324,4 +330,16 @@ test('bulk collapse includes lazy branches and top controls ignore leaf nodes', 
   f.controller.setAllCollapsed(true);
   assert.equal(f.view.collapsed['@repo'], true);
   assert.equal(f.toggleAll.attributes['aria-expanded'], 'false');
+});
+
+test('bulk selection suppresses row transitions until after the next paint', () => {
+  const f = fixture();
+  f.controller.render();
+  assert.equal(f.container.classList.contains('bulk-selecting'), false);
+  f.controller.selectAll();
+  assert.equal(f.container.classList.contains('bulk-selecting'), true);
+  f.frames();
+  assert.equal(f.container.classList.contains('bulk-selecting'), true);
+  f.frames();
+  assert.equal(f.container.classList.contains('bulk-selecting'), false);
 });
