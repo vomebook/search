@@ -68,6 +68,9 @@ function isOutlineEntry(value) {
 export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, timeoutMs = 60000,
   cacheBytes = 32 * 1024 * 1024, rangeReader = null, onRangeFailure, createWorker = url => new Worker(url, { type: 'module' }) } = {}) {
   const worker = createWorker(workerUrl);
+  // The main thread already knows which decoder variant the engine preload
+  // warmed. Send it with prepare so the worker need not load the inventory.
+  const simd = typeof VoiceOfMLReaderResources === "undefined" ? undefined : VoiceOfMLReaderResources.djvuSupportsSIMD();
   let closed = false, sequence = 0, pageCount = 0, outlineNeedsFullSource = false, outstandingRange = 0;
   /** @type {unknown} */
   let fatal = null;
@@ -183,7 +186,7 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
   }
   /** @param {AbortSignal} [signal] */
   async function prepare(signal) {
-    try { await request('prepare', {}, {signal}); }
+    try { await request('prepare', {simd}, {signal}); }
     catch (error) { close(error); throw error; }
   }
   /** @param {AbortSignal} [signal] */

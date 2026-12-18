@@ -46,6 +46,17 @@ test('render promotion preserves shared DjVu extraction across generation change
   assert.strictEqual(await search,await render);assert.equal(calls,1);
 });
 
+test('only visible DjVu text request asks for demand priority',async()=>{
+  globalThis.matchMedia=()=>({matches:false});
+  const {context}=setup(), seen=[];
+  const page={readerDjvuText:true,getTextContent(options){
+    seen.push(options.priority);return Promise.resolve(content('text'));
+  }};
+  await context.loadPdfTextContent(1,page);
+  await context.loadPdfTextContent(2,page,1);
+  assert.deepEqual(seen,[2,-1]);
+});
+
 test('pdf.js receives no signal and active stale extraction remains shared',async()=>{
   globalThis.matchMedia=()=>({matches:false});
   const {context,next}=setup(),gate=deferred();let args,calls=0;
