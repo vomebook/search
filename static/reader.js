@@ -636,6 +636,7 @@ const stopWaitingForSpeech = readerRuntime.events.on("phase", detail => {
   const loadSpeech = () => {
     clearTimeout(speechTimer);
     readerContext.viewport.removeEventListener("scroll", deferSpeech);
+    window.removeEventListener("voice-reader-navigation-changed", deferSpeech);
     void import(moduleUrl).then((/** @type {typeof import('./reader/ui/reader-speech.mjs')} */ module) => {
       if (!readerRuntime.state.lifecycle.disposed && readerRuntime.state.lifecycle.phase === "ready")
         module.createReaderSpeech(readerContext, () => loadScript("/search/static/tts-client.js"), speechResume).installReaderSpeech(true);

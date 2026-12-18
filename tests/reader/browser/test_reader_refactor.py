@@ -3787,6 +3787,26 @@ class ReaderRefactorTest(unittest.TestCase):
             'link': ['rgb(6, 69, 173)', ''],
         })
 
+    def test_html_contrast_repairs_commented_and_escaped_author_styles(self):
+        self.page.add_init_script('localStorage.setItem("theme", "light")')
+        self.serve(r'''<p>Intro</p><style>
+          #comment { /* note */ color: #eee; }
+          #escaped { c\6flor: #eee; }
+        </style><p id="comment">Commented text</p><p id="escaped">Escaped text</p>''', 'text/html')
+        self.open(self.reader_url('html'))
+        result = self.page.evaluate('''() => {
+          const doc = document.querySelector('.html-frame').contentDocument;
+          return Object.fromEntries(['comment','escaped'].map(id => {
+            const node = doc.getElementById(id);
+            return [id, [doc.defaultView.getComputedStyle(node).color,
+                          node.style.getPropertyPriority('color')]];
+          }));
+        }''')
+        self.assertEqual(result, {
+            'comment': ['rgb(17, 17, 17)', 'important'],
+            'escaped': ['rgb(17, 17, 17)', 'important'],
+        })
+
     def test_html_preserves_css_prose_and_tracks_progress_and_headings(self):
         html = "<p>Examples: url(icon.png) and @import theme.css;</p>" + "".join(
             f"<h1 id='chapter-{i}'>Chapter {i}</h1><p style='height:1100px'>text</p>" for i in range(4))
