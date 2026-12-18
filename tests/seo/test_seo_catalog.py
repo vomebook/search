@@ -1,9 +1,12 @@
 """Offline fixtures for the complete metadata catalog and indexing policy."""
 import copy
+import gzip
 from html.parser import HTMLParser
 import importlib.util
 import json
 from pathlib import Path
+import sys
+import tempfile
 from unittest.mock import patch
 import unittest
 from xml.etree import ElementTree
@@ -234,6 +237,49 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(document["@type"], "DigitalDocument")
         self.assertEqual(document["name"], '坏&标题"<')
         self.assertEqual(facts.properties, {})
+
+    def test_source_id_matches_fnv_reference_across_shared_prefixes(self):
+        def reference(url):
+            value = 1469598103934665603
+            for byte in url.encode("utf-8"):
+                value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
+            digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+            result = ""
+            while value:
+                value, digit = divmod(value, 36)
+                result = digits[digit] + result
+            return result.rjust(13, "0")
+        records = [
+            {**self.records[0], "Folder": ["资料", "子目录"], "File": "书一"},
+            {**self.records[0], "Folder": ["资料", "子目录"], "File": "书二"},
+            {**self.records[0], "Folder": ["另一目录"], "File": "书一"},
+            self.records[3],
+        ]
+        for record in records:
+            self.assertEqual(seo.source_id(record), reference(seo.source_url(record)))
+
+    def test_main_refuses_existing_catalog_files_and_accepts_fresh_output(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            corpus = root / "corpus.json.gz"
+            corpus.write_bytes(gzip.compress(json.dumps(self.payload).encode("utf-8")))
+            argv = ["seo.py", "--project", "pages", "--corpus", str(corpus)]
+            fresh = root / "fresh"
+            with patch.object(sys, "argv", [*argv, "--output", str(fresh)]), patch("builtins.print"):
+                self.assertEqual(seo.main(), 0)
+            self.assertTrue((fresh / "Alpha/index.html").is_file())
+            stale = root / "stale"
+            (stale / "Alpha").mkdir(parents=True)
+            (stale / "Alpha/index.html").write_text("old", encoding="utf-8")
+            with patch.object(sys, "argv", [*argv, "--output", str(stale)]):
+                with self.assertRaisesRegex(ValueError, "Refusing to overwrite existing catalog or sitemap files"):
+                    seo.main()
+            published = root / "published"
+            published.mkdir()
+            (published / "seo-publication.json").write_text("{}", encoding="utf-8")
+            with patch.object(sys, "argv", [*argv, "--output", str(published)]):
+                with self.assertRaisesRegex(ValueError, "Use a fresh build output"):
+                    seo.main()
 
     def test_reader_ids_match_existing_published_contract_vectors(self):
         record = dict(Repo="VoiceOfML/Test", Folder=[], File="book29", Extension="txt")

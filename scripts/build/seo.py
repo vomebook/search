@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 import gzip
 import hashlib
+from functools import lru_cache
 from html import escape
 import json
 from pathlib import Path
@@ -145,10 +146,24 @@ def source_url(record: CatalogRecord, action: str = "resolve") -> str:
     return _source_url_for(record["Repo"], relative_path(record), action)
 
 
-def _source_digest(url: str) -> str:
-    value = 1469598103934665603
-    for byte in url.encode("utf-8"):
+def _fnv1a(value: int, data: bytes) -> int:
+    for byte in data:
         value = ((value ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    return value
+
+
+# FNV-1a is streaming, so the shared URL directory prefix state can be reused.
+_PREFIX_STATES: dict[str, int] = {}
+
+
+def _source_digest(url: str) -> str:
+    head, slash, tail = url.rpartition("/")
+    prefix = head + slash
+    value = _PREFIX_STATES.get(prefix)
+    if value is None:
+        value = _fnv1a(1469598103934665603, prefix.encode("utf-8"))
+        _PREFIX_STATES[prefix] = value
+    value = _fnv1a(value, tail.encode("utf-8"))
     digits = "0123456789abcdefghijklmnopqrstuvwxyz"
     result = ""
     while value:
@@ -165,7 +180,7 @@ def _entry_fields(record: CatalogRecord) -> tuple[str, str, str, str]:
     repo = record["Repo"]
     path = relative_path(record)
     source = _source_url_for(repo, path)
-    return repo, path, source_id(record), source
+    return repo, path, _source_digest(source), source
 
 
 def _index_entries(records: list[CatalogRecord]) -> list[CatalogEntry]:
@@ -190,6 +205,7 @@ def _index_entries(records: list[CatalogRecord]) -> list[CatalogEntry]:
     return sorted(seen.values(), key=lambda entry: (entry.repo, entry.path))
 
 
+@lru_cache(maxsize=None)
 def _folder_id(repo: str, folder: tuple[str, ...]) -> str:
     return hashlib.sha256((repo + "\0" + "/".join(folder)).encode()).hexdigest()[:16]
 
@@ -315,6 +331,14 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
     def anchor(route: str, label: str) -> str:
         return f'<a href="{escape(origin + route, quote=True)}">{escape(label)}</a>'
 
+    head_open = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+                 '<meta name="viewport" content="width=device-width,initial-scale=1">')
+    head_mid = '</script><style>' + CATALOG_CSS + '</style></head><body><main>'
+    nav_html = '<nav aria-label="主导航">' + anchor("", "资料检索") + " · " + anchor(catalog, "文库目录") + '</nav>'
+    page_tail = ('<footer class="muted">本页仅整理公开文件元数据，不代表已核实作者、出版或 OCR 准确性。'
+                 '如资料信息或来源有误，请通过原始仓库反馈。</footer>'
+                 '</main></body></html>')
+
     def mirror_route(route: str) -> str:
         if route.startswith(catalog + "book/"):
             return route[len(catalog):]
@@ -340,16 +364,11 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         if not primary:
             mirror = ('<p class="note">这是 HF 导航镜像；<a href="'
                       + escape(PAGES + mirror_route(route), quote=True) + '">打开对应的主目录页</a>。</p>')
-        html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        html = (head_open
                 + metadata(title, description, url, canonical=primary, noindex=not primary, compact=compact)
-                + '<script type="application/ld+json">' + json_script(script) + '</script>'
-                + '<style>' + CATALOG_CSS + '</style></head><body><main>'
-                + '<nav aria-label="主导航">' + anchor("", "资料检索") + " · " + anchor(catalog, "文库目录") + '</nav>'
-                + '<h1>' + escape(title) + '</h1>' + mirror + body
-                + '<footer class="muted">本页仅整理公开文件元数据，不代表已核实作者、出版或 OCR 准确性。'
-                '如资料信息或来源有误，请通过原始仓库反馈。</footer>'
-                + '</main></body></html>')
+                + '<script type="application/ld+json">' + json_script(script) + head_mid
+                + nav_html
+                + '<h1>' + escape(title) + '</h1>' + mirror + body + page_tail)
         if route + "index.html" in pages:
             raise ValueError("Duplicate generated route")
         pages[route + "index.html"] = html
@@ -409,7 +428,8 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
                              ('格式', record['Extension'].upper()), ('文件大小', size)]:
             body += '<dt>' + label + '</dt><dd>' + escape(value) + '</dd>'
         body += '</dl><p><a href="' + escape(origin + 'static/reader.html?id=' + entry.identifier, quote=True) + '">在线阅读</a> · '
-        blob = _source_url_for(entry.repo, entry.path, 'blob')
+        base = f'https://huggingface.co/datasets/{entry.repo}/'
+        blob = base + 'blob/main/' + entry.source[len(base) + len('resolve/main/'):]
         body += '<a href="' + escape(entry.source, quote=True) + '">下载原始文件</a> · <a href="' + escape(blob, quote=True) + '">查看原始文件页面</a></p>'
         body += '<p>资料说明：此条目按原始文件名和仓库路径登记；请以原文件及来源页面核对内容、版本与权利信息。本页不推测作者、ISBN 或出版日期。</p>'
         page(book_prefix + entry.identifier + '/', record['File'] + f' — {BRAND} 资源详情',
@@ -448,10 +468,13 @@ def main() -> int:
     result = build_catalog(decode_corpus(json.loads(gzip.decompress(source))), project=args.project,
                            corpus_identity=hashlib.sha256(source).hexdigest())
     output = Path(args.output)
-    if (output / 'seo-publication.json').exists():
-        raise ValueError('Use a fresh build output; refusing stale catalog artifacts')
-    if any((output / relative).exists() for relative in result['files']):
-        raise ValueError('Refusing to overwrite existing catalog or sitemap files')
+    if output.exists():
+        if (output / 'seo-publication.json').exists():
+            raise ValueError('Use a fresh build output; refusing stale catalog artifacts')
+        top_levels = {relative.split('/', 1)[0] for relative in result['files']}
+        if any((output / entry).exists() for entry in top_levels) and any(
+                (output / relative).exists() for relative in result['files']):
+            raise ValueError('Refusing to overwrite existing catalog or sitemap files')
     for relative, body in result['files'].items():
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
