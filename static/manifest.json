@@ -1,7 +1,7 @@
 {
-  "name": "VoiceOfML Search",
-  "short_name": "VoiceOfML",
-  "description": "搜索 VoiceOfML",
+  "name": "马列之声 Search",
+  "short_name": "马列之声",
+  "description": "搜索 马列之声 文库资料",
   "start_url": "/search/",
   "scope": "/search/",
   "display": "standalone",

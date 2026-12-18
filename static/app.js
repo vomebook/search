@@ -1282,8 +1282,8 @@ const ROUTER = {
   updateUI: function() {
     DOM.headerLogo.href = "/search/";
     if (STATE.mode === "global") {
-      DOM.headerTitle.textContent = "VoiceOfML";
-      DOM.searchInput.placeholder = "搜索 VoiceOfML 数据仓库...";
+      DOM.headerTitle.textContent = "马列之声";
+      DOM.searchInput.placeholder = "搜索 马列之声 数据仓库...";
     } else {
       DOM.headerTitle.textContent = STATE.repo;
       DOM.searchInput.placeholder = "搜索 " + STATE.repo + "...";

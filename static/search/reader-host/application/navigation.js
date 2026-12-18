@@ -428,7 +428,7 @@
       if (next.contentDocument?.URL === "about:blank") return;
       try {
         const title = next.contentDocument?.title;
-        if (title && title !== "VoiceOfML Reader") showTitle(next, title);
+        if (title && title !== "马列之声 Reader") showTitle(next, title);
       } catch (_) {}
       revealMountedFrame(next);
     }
