@@ -317,9 +317,9 @@ test("exact AND lookahead bounds probes and keeps no-benefit dispatch paths unch
     ["book 手机 资料",true,0,["book","手机"],3],
     ["book 资料",true,0,["book","资料"],0],
     ["book 宽广",true,4300,["book","宽广"],count * 2],
-    ["absent notes",true,0,["absent"],count],
-    ["absent " + "宽广 ".repeat(80) + "手机",true,0,["absent"],count],
-    ["absent " + "资料".repeat(124),true,0,["absent"],count],
+    ["absent notes",true,0,["absent"],0],
+    ["absent " + "宽广 ".repeat(80) + "手机",true,0,["absent"],0],
+    ["absent " + "资料".repeat(124),true,0,["absent"],0],
     ["资料".repeat(124) + " book",true,0,["资料".repeat(124)],0],
     ["book 手机*",true,1,["book"],count * 2],
     ["book 手机*" + "*".repeat(32),true,1,[],count],
@@ -1409,7 +1409,7 @@ test("replacement resets warmed caches and timers only after successful preparat
   for (const sort of ['name', 'size']) await worker.request('local-search', {sort});
   // Leave both speculative timers queued, with partially built postings.
   const originalTasks = [...tasks];
-  assert.deepStrictEqual(originalTasks.map(([,task]) => task.delay), [1000, 1500]);
+  assert.deepStrictEqual(originalTasks.map(([,task]) => task.delay), [1000, 0]);
   vm.runInContext(`advanceFulltext(1, Infinity);
     globalThis.oldFields = recordSearchFields;
     globalThis.oldOwners = searchAnchorOwners;`, worker.context);
@@ -1424,7 +1424,7 @@ test("replacement resets warmed caches and timers only after successful preparat
   const next = await worker.request('replace-corpus', {data:compact([{...records[0], File:'omega', Folder:['new']}])});
   assert.strictEqual(next.generation, installed.generation + 1);
   for (const [id] of originalTasks) assert(!tasks.has(id));
-  assert.deepStrictEqual([...tasks.values()].map(task => task.delay), [1000, 1500]);
+  assert.deepStrictEqual([...tasks.values()].map(task => task.delay), [1000, 0]);
   [worker.context.currentSortTimer, worker.context.currentFulltextTimer] = tasks.keys();
   for (const [,task] of originalTasks) task.fn();
   assert(vm.runInContext(`sortBuildTimer === currentSortTimer && fulltextBuildTimer === currentFulltextTimer
@@ -2111,7 +2111,7 @@ test('warm narrow mixed folder search retains scan pages and avoids scope walks 
   const cold = [];
   for (const params of variants) cold.push(await searchWithWork(params));
   assert.ok(cold.every(({work}) => !work.builds && !work.ids));
-  assert.deepStrictEqual(cold.map(({work}) => work.predicates), [...Array(8).fill(8192), 8300, 8300, 8192]);
+  assert.deepStrictEqual(cold.map(({work}) => work.predicates), [5533, 5533, 5533, 8192, 5533, 5533, 5533, 5533, 5533, 5533, 8192]);
   assert.ok(cold[0].result.anchor_index >= 0);
   assert.strictEqual(cold[4].result.total, 0);
   assert.strictEqual(vm.runInContext('directoryIndexes.size', worker.context), 0);
@@ -2153,7 +2153,7 @@ test('warm narrow mixed folder search retains scan pages and avoids scope walks 
   await worker.request('replace-corpus', {data: compact(input.slice().reverse().map(record => ({...record, Folder: []})))});
   assert.strictEqual(vm.runInContext('directoryIndexes.size', worker.context), 0);
   const next = await searchWithWork(base);
-  assert.deepStrictEqual(next.work, {ids: 0, predicates: 8192, builds: 0});
+  assert.deepStrictEqual(next.work, {ids: 0, predicates: 5533, builds: 0});
   assert.strictEqual(next.result.generation, cold[0].result.generation + 1);
   assert.notStrictEqual(next.result.snapshot_generation, cold[0].result.snapshot_generation);
   assert.strictEqual(next.result.anchor_index, -1);

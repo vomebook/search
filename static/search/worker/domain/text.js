@@ -22,8 +22,9 @@ function tokenizeParts(text) {
   const alpha = lower.match(/[a-z0-9]+/g) || [];
   const chineseRuns = lower.match(/[\u4e00-\u9fff\u3400-\u4dbf]+/g) || [];
   for (const run of chineseRuns) {
-    for (const ch of run) chinese.push(ch);
-    for (let i = 0; i < run.length - 1; i++) chinese.push(run.charAt(i) + run.charAt(i + 1));
+    const length = run.length;
+    for (let i = 0; i < length; i++) chinese.push(run.charAt(i));
+    for (let i = 0; i < length - 1; i++) chinese.push(run.slice(i, i + 2));
   }
   return {alpha, chinese};
 }

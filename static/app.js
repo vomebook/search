@@ -3223,7 +3223,10 @@ async function loadFilterRepoTree(node) {
   const repoShort = /** @type {string} */ (node.repoShort);
   let data = null;
   try { data = await catalog.fetchFolderTree(repoShort, /** @type {string} */ (node.repoFull)); } catch (e) {}
-  if (!data?.length && STATE.dataLoaded) data = await loadLocalFilterTree(node.repoFull || "VoiceOfML/" + repoShort);
+  if (!data?.length) {
+    await ensureLocalDataLoaded(false, true);
+    if (STATE.dataLoaded) data = await loadLocalFilterTree(node.repoFull || "VoiceOfML/" + repoShort);
+  }
   if (!Array.isArray(data)) return null;
   const root = data[0];
   node.hasDirectFiles = !!root?.hasDirectFiles;
