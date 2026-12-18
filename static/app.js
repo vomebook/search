@@ -2201,11 +2201,9 @@ function startStartupSearchWork() {
   const view = VoiceOfMLRoute.project(route.params, route.mode, false);
   if (!view.query.trim() || view.useLocalMode) {
     if (view.useLocalMode) {
-      // Default local browsing needs the corpus for every filter, so start its
-      // Worker and payload immediately instead of waiting for an idle callback
-      // that can be postponed until after the visitor already changed a filter.
+      // Warm the Worker handshake for the first filter or restored search, while
+      // leaving corpus loading until positions are restored or a search needs it.
       warmStartupSearchWorker();
-      ensureLocalDataLoaded(false, true);
     }
     return;
   }
