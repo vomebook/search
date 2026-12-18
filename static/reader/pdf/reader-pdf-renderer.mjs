@@ -636,7 +636,7 @@ export function createReaderPdfRenderer(readerContext) {
           });
           activeRendering = rendering;
           const untrack = readerContext.trackReaderResource(() => rendering.cancel?.());
-          queuePdfText(shell, page, renderController.signal, priority);
+          queuePdfText(shell, page, renderController.signal, livePriority);
           try {
             // The canvas is the first visible result. Text extraction can need a
             // separate range and must not delay the visual first page.

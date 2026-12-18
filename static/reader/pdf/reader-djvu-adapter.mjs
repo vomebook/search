@@ -97,17 +97,16 @@ function renderIdentity(map,native) {
   if (native) return {pixels:[native.width,native.height],dpi:native.dpi,rotation:native.rotation};
   throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
 }
-/** @param {DjvuRenderedPage} page @param {{width: number, height: number}} geometry
- * @param {DjvuMapPage | undefined} map @param {DjvuGeometry | null} native
- * @param {{dpi: number, width: number, height: number}} target */
-function validateRenderedPage(page,geometry,map,native,target) {
+/** @param {DjvuRenderedPage} page @param {DjvuMapPage | undefined} map
+ * @param {DjvuGeometry | null} native @param {{dpi: number, width: number, height: number}} target */
+function validateRenderedPage(page,map,native,target) {
   const expected=renderIdentity(map,native);
   const {width,height,dpi,rotation}=page;
-  const aspect=Math.abs((width/height)/(geometry.width/geometry.height)-1)>.01;
-  const exact=Number(target.dpi===expected.dpi);
-  const checks=[aspect, rotation!==expected.rotation, dpi!==target.dpi,
-    width>expected.pixels[0], height>expected.pixels[1],
-    Number(width!==expected.pixels[0])*exact===1, Number(height!==expected.pixels[1])*exact===1];
+  // The worker must return exactly the target raster for this verified map or
+  // native geometry, including its requested scale, rather than any smaller
+  // same-aspect image (which could hide a mismatched source or page map).
+  const checks=[width!==target.width, height!==target.height, dpi!==target.dpi,
+    rotation!==expected.rotation];
   if (checks.includes(true)) throw new Error('DJVU_PAGE_GEOMETRY_MISMATCH');
 }
 /** @param {{canvas?: {width: number, height: number} | undefined}} canvasContext @param {{pixels: [number, number], dpi: number}} identity */
@@ -231,7 +230,7 @@ export async function openDjvuDocument({ workerUrl, bytes, pageMap, signal, cach
             targetDpi:[undefined,target.dpi][scaled]};
           const promise=scheduler.request(number,readerPriority,options).then(page=>{
             if (cancelled || closed) throw new DOMException('DjVu render cancelled','AbortError');
-            validateRenderedPage(page,geometry,map,native,target);
+            validateRenderedPage(page,map,native,target);
             // Publish only after the whole original page is decoded; browser
             // raster scaling supplies the current canvas zoom without network.
             drawPage(page,canvasContext,()=>cancelled || closed);
