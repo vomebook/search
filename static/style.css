@@ -1556,6 +1556,10 @@ body.mobile .mobile-selected-count {
   color: var(--primary);
 }
 
+.filter-folder-tree.bulk-selecting .folder-self-toggle {
+  transition: none;
+}
+
 .filter-folder-item .folder-count {
   font-size: 10px;
   color: var(--on-surface-variant);
