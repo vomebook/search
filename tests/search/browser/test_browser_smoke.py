@@ -1,7 +1,7 @@
 import json
 import time
 import unittest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from tests.support.browser_support import local_server
 
@@ -1655,6 +1655,60 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.wait_for_function("() => STATE.query === '显式搜索' && STATE.filterExtensions.length === 1 && STATE.filterExtensions[0] === 'txt'")
         self.assertEqual(self.page_errors, [])
 
+
+    def test_file_filter_toggle_all_expands_and_collapses_lazy_repositories(self):
+        self.load()
+        self.page.wait_for_function("STATE.folderTree && STATE.folderTree.length > 0", timeout=10000)
+        folder_trees = []
+        def folder_tree(route):
+            url = route.request.url.split("?", 1)[0]
+            if url.endswith("/contents"):
+                return route.fallback()
+            short = unquote(url.rsplit("/", 1)[-1])
+            folder_trees.append(short)
+            body = [{"name": short, "path": "", "count": 2, "hasDirectFiles": True, "hasChildren": True,
+                     "children": [{"name": "docs", "path": "docs", "count": 1, "hasDirectFiles": True,
+                                   "hasChildren": False, "children": []}]}]
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+        self.page.route("https://voiceofml-search.hf.space/api/folders/**", folder_tree)
+        self.page.locator("#settings-btn").click()
+        self.page.wait_for_function("!document.querySelector('#folder-toggle-all').closest('[inert]')", timeout=5000)
+        initial = self.page.evaluate("STATE.folderTree.length")
+        self.page.wait_for_function("!document.querySelector('#folder-toggle-all').disabled", timeout=5000)
+        toggle = self.page.locator("#folder-toggle-all")
+        self.assertEqual((toggle.inner_text(), toggle.get_attribute("aria-expanded")), ("展开", "false"))
+        toggle.click()
+        self.page.wait_for_function("n => STATE.folderTree.every(node => !node.lazy && node.children.length === 1) && document.querySelectorAll('#filter-folder-tree .filter-folder-item').length === n * 2", arg=initial, timeout=10000)
+        self.assertEqual((toggle.inner_text(), toggle.get_attribute("aria-expanded")), ("收起", "true"))
+        self.assertEqual(self.page.locator('#filter-folder-tree .filter-folder-item[data-path="docs"]').count(), initial)
+        self.assertNotIn("加载中", self.page.locator("#filter-folder-tree").inner_text())
+        self.assertGreaterEqual(len(folder_trees), initial)
+        toggle.click()
+        self.page.wait_for_function("n => document.querySelectorAll('#filter-folder-tree .filter-folder-item').length === n", arg=initial, timeout=5000)
+        self.assertEqual((toggle.inner_text(), toggle.get_attribute("aria-expanded")), ("展开", "false"))
+        self.assertEqual(self.page.locator("#filter-folder-tree .filter-folder-item").count(), initial)
+        self.assertEqual(self.page.locator("#filter-folder-tree .tree-children").first.evaluate("el => getComputedStyle(el).display"), "none")
+        self.assertEqual(self.page_errors, [])
+
+    def test_immediate_repository_filter_uses_static_repository_page(self):
+        self.server_state.delays["/search/data/search_data.json.gz"] = 5
+        try:
+            self.load()
+            self.page.locator("#settings-btn").click()
+            checkbox = self.page.locator('#filter-folder-tree input[value="@Omnibus"]')
+            checkbox.wait_for(state="attached", timeout=10000)
+            checkbox.check()
+            self.page.wait_for_function("STATE.filterRepos.includes('VoiceOfML/Omnibus') && !STATE.isLoading && STATE.total === 127", timeout=5000)
+            self.assertFalse(self.page.evaluate("STATE.dataLoaded"))
+            self.assertEqual(self.page.evaluate("STATE._resultBackend"), None)
+            self.assertEqual(self.page.evaluate("STATE.results.length"), 100)
+            self.assertGreater(self.page.locator("#results-list .result-item").count(), 0)
+            self.assertEqual(self.page.evaluate("STATE.results[0]?.Repo"), "VoiceOfML/Omnibus")
+            params = parse_qs(urlsplit(self.page.evaluate("location.href")).fragment.split("?", 1)[-1])
+            self.assertEqual(params.get("repo"), ["Omnibus"])
+            self.assertEqual(self.page_errors, [])
+        finally:
+            self.clear_server_delay("/search/data/search_data.json.gz")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

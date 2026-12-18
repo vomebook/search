@@ -2138,8 +2138,10 @@ function readInitialSearchView() {
     page: STATE.page, query: STATE.query, sort: STATE.sort || "relevance",
     searchFolders: STATE.searchFolders, exact: STATE.exact,
     repoFilters: STATE.filterRepos.length, extensionFilters: STATE.filterExtensions.length,
+    repoFilterNames: STATE.filterRepos.slice(),
     folderSelfFilters: STATE.filterFolderSelfs.length,
     folderSubtreeFilters: STATE.filterFolderSubtrees.length,
+    folderSubtreePaths: STATE.filterFolderSubtrees.slice(),
     minSize: STATE.filterMinSize, maxSize: STATE.filterMaxSize,
     mode: STATE.mode, repo: STATE.repo, repoFull: STATE.repoFull,
   };
@@ -2197,9 +2199,17 @@ function startStartupSearchWork() {
   const route = ROUTER.parse();
   if (route.mode !== "global") return;
   const view = VoiceOfMLRoute.project(route.params, route.mode, false);
-  if (!view.query.trim()) return;
-  if (view.useLocalMode) warmStartupSearchWorker();
-  else if (apiAvailable) startStartupSearchPage(route.params, view);
+  if (!view.query.trim() || view.useLocalMode) {
+    if (view.useLocalMode) {
+      // Default local browsing needs the corpus for every filter, so start its
+      // Worker and payload immediately instead of waiting for an idle callback
+      // that can be postponed until after the visitor already changed a filter.
+      warmStartupSearchWorker();
+      ensureLocalDataLoaded(false, true);
+    }
+    return;
+  }
+  if (apiAvailable) startStartupSearchPage(route.params, view);
 }
 
 function warmStartupSearchWorker() {
@@ -3051,12 +3061,13 @@ function prepareFilterChange(clearResults) {
 
 function doFilterSearch(clearResults = false) {
   prepareFilterChange(clearResults);
+  if (canUseInitialSearchPayload()) return searchWithInitialFallbackFresh();
   return doSearch(false, false, true);
 }
 
 function scheduleFilterSearch(clearResults = false) {
   searchIntentId++;
-  prepareFilterChange(clearResults);
+  prepareFilterChange(clearResults && !canUseInitialSearchPayload());
   if (!cancelActiveSearch()) return;
   const owner = searchId;
   cancelPositionRestore();

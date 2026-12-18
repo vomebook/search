@@ -150,6 +150,7 @@ async function loadLazyFolderBranch(node, children, toggle) {
     return;
   }
   node.children = loaded;
+  folderSelectionMemo = null;
   node.lazy = false;
   node.hasChildren = loaded.length > 0;
   node.showSelfToggle = !!node.hasDirectFiles && loaded.length > 0;
