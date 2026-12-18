@@ -48,7 +48,7 @@ function tiebaPostSection(post, doc) {
   return section;
 }
 
-/** @param {Element | DocumentFragment} root */
+/** @param {DocumentFragment} root */
 function buildReviewedTiebaView(root) {
   const threadTitle = root.querySelector("h3.core_title_txt")?.textContent.trim();
   const doc = root.ownerDocument;
@@ -825,29 +825,24 @@ export function createReaderHtmlFormat(readerContext) {
       restrictOfflineUrlAttribute(node, data);
     };
     DOMPurify.addHook("uponSanitizeAttribute", restrict);
-    const options = {
-      USE_PROFILES: { html: true },
-      ADD_TAGS: ["style"],
-      FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
-      FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
-    };
     try {
-      const root = /** @type {unknown} */ (DOMPurify.sanitize(text, { ...options, RETURN_DOM: true }));
-      if (root instanceof Element) return root;
-      const fragment = /** @type {unknown} */ (DOMPurify.sanitize(text, { ...options, RETURN_DOM_FRAGMENT: true }));
-      const container = document.createElement("div");
-      container.appendChild(/** @type {Node} */ (fragment));
-      return container;
+      return DOMPurify.sanitize(text, {
+        USE_PROFILES: { html: true },
+        RETURN_DOM_FRAGMENT: true,
+        ADD_TAGS: ["style"],
+        FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
+        FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
+      });
     } finally {
       DOMPurify.removeHook("uponSanitizeAttribute", restrict);
     }
   }
 
-  /** @param {Element} root */
-  function stripOfflineStyles(root) {
+  /** @param {HTMLTemplateElement} template */
+  function stripOfflineStyles(template) {
     /** @param {string | null} value */
     const stripUrls = (value) => sanitizeCssReferences(value, { strict: true });
-    for (const style of root.querySelectorAll("style")) {
+    for (const style of template.content.querySelectorAll("style")) {
       const value = style.textContent, stripped = stripUrls(value);
       if (stripped !== value) style.textContent = stripped;
     }
@@ -856,7 +851,7 @@ export function createReaderHtmlFormat(readerContext) {
     // Bound both the entry count and the size of cached declarations per document.
     /** @type {Map<string, string>} */
     const inlineStyles = new Map();
-    for (const element of root.querySelectorAll("[style]")) {
+    for (const element of template.content.querySelectorAll("[style]")) {
       const value = /** @type {string} */ (element.getAttribute("style"));
       const cacheable = value.length <= 256;
       let stripped = cacheable ? inlineStyles.get(value) : undefined;
@@ -868,7 +863,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {Element} root */
+  /** @param {DocumentFragment} root */
   function markWordMobileInsets(root) {
     // Scope the mobile fix to a large authored absolute indent and a short
     // text-only line, never code or table cells.
@@ -882,39 +877,41 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {Element} root @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
-  function renderOfflineArchiveView(root, phpwind, reviewedView, archiveDigest, viewResult) {
-    if (!phpwind && reviewedView === "article" && buildLegacyReadingArticle(root))
-      return root.innerHTML + CLEAN_WEB_HTML_STYLE;
-    const thread = phpwind ? findPhpwindThread(root) : null;
+  /** @param {HTMLTemplateElement} template @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
+  function renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult) {
+    if (!phpwind && reviewedView === "article" && buildLegacyReadingArticle(template.content))
+      return template.innerHTML + CLEAN_WEB_HTML_STYLE;
+    const thread = phpwind ? findPhpwindThread(template.content) : null;
     if (thread) {
-      if (reviewedView === "thread" && buildPhpwindReadingThread(root, thread, archiveDigest))
-        return root.innerHTML + CLEAN_WEB_HTML_STYLE;
-      reflowPhpwindArchive(root, thread);
-      return root.innerHTML + PHPWIND_HTML_STYLE;
+      if (reviewedView === "thread" && buildPhpwindReadingThread(template.content, thread, archiveDigest))
+        return template.innerHTML + CLEAN_WEB_HTML_STYLE;
+      reflowPhpwindArchive(template.content, thread);
+      return template.innerHTML + PHPWIND_HTML_STYLE;
     }
-    if (reviewedView === "tieba" && buildReviewedTiebaView(root)) {
+    if (reviewedView === "tieba" && buildReviewedTiebaView(template.content)) {
       viewResult.tieba = true;
-      return root.innerHTML + CLEAN_WEB_HTML_STYLE + TIEBA_READING_STYLE;
+      return template.innerHTML + CLEAN_WEB_HTML_STYLE + TIEBA_READING_STYLE;
     }
-    markLegacyLayoutTables(root);
-    return root.innerHTML + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
+    markLegacyLayoutTables(template.content);
+    return template.innerHTML + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
   }
 
   /** @param {string} text @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
   function sanitizeOfflineHtml(text, phpwind, reviewedView, archiveDigest, viewResult) {
-    const root = /** @type {Element} */ (/** @type {unknown} */ (sanitizeOfflineMarkup(text)));
+    const clean = sanitizeOfflineMarkup(text);
+    const template = document.createElement("template");
+    template.content.appendChild(clean);
     // The srcdoc parser consumes the first newline immediately after <pre>.
-    root.querySelectorAll("pre").forEach(pre => {
+    template.content.querySelectorAll("pre").forEach(pre => {
       const first = pre.firstChild;
       if (first instanceof Text && first.data.startsWith("\n")) first.insertData(0, "\n");
     });
-    stripOfflineStyles(root);
-    markWordMobileInsets(root);
-    return renderOfflineArchiveView(root, phpwind, reviewedView, archiveDigest, viewResult);
+    stripOfflineStyles(template);
+    markWordMobileInsets(template.content);
+    return renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult);
   }
 
-  /** @param {Element | DocumentFragment} root */
+  /** @param {DocumentFragment} root */
   function markLegacyLayoutTables(root) {
     const layout = 'table:not([role]:not([role="presentation"],[role="none"]))' +
       ':not(:has(> caption, > thead, > tfoot, > tbody > tr > :is(th,td[headers],td[scope])))';
@@ -992,7 +989,7 @@ export function createReaderHtmlFormat(readerContext) {
       /^(?:文章录入：.{0,60}责任编辑：.{0,60}|上一篇文章：.{0,180}下一篇文章：.{0,60}|【复制本文】.{0,160}【关闭窗口】)$/.test(text);
   }
 
-  /** @param {Element | DocumentFragment} root */
+  /** @param {DocumentFragment} root */
   function findLegacyArticle(root) {
     // Extract a known single-article CMS template, not an arbitrary element
     // whose id happens to include “article”. Preserve the full sanitized body.
@@ -1039,7 +1036,7 @@ export function createReaderHtmlFormat(readerContext) {
     return true;
   }
 
-  /** @param {Element | DocumentFragment} root */
+  /** @param {DocumentFragment} root */
   function buildLegacyReadingArticle(root) {
     const layout = findLegacyArticle(root);
     if (!layout) return false;
@@ -1113,7 +1110,7 @@ export function createReaderHtmlFormat(readerContext) {
    * outer: HTMLElement, author: Element}} PhpwindPostLayout */
   /** @typedef {{layouts: PhpwindPostLayout[], shells: Set<Element>}} PhpwindThread */
 
-  /** @param {Element | DocumentFragment} root @returns {PhpwindThread | null} */
+  /** @param {DocumentFragment} root @returns {PhpwindThread | null} */
   function findPhpwindThread(root) {
     const posts = root.querySelectorAll(".tpc_content");
     if (posts.length < 2) return null;
@@ -1168,7 +1165,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {Element | DocumentFragment} root @param {PhpwindThread} thread @param {string} archiveDigest */
+  /** @param {DocumentFragment} root @param {PhpwindThread} thread @param {string} archiveDigest */
   function buildPhpwindReadingThread(root, { layouts }, archiveDigest) {
     // findPhpwindThread returns at least two validated layouts.
     const first = /** @type {PhpwindPostLayout} */ (layouts[0]);
@@ -1233,7 +1230,7 @@ export function createReaderHtmlFormat(readerContext) {
       container.textContent.replace(/[\s|]/g, "") === phpwindNavigation.join("") && canHidePhpwindChrome(container);
   }
 
-  /** @param {Element | DocumentFragment} root @param {Set<Element>} shells */
+  /** @param {DocumentFragment} root @param {Set<Element>} shells */
   function markPhpwindNavigation(root, shells) {
     for (const container of root.children) {
       if (container.querySelector('[data-reader-phpwind="shell"]') || shells.has(container)) break;
@@ -1246,7 +1243,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {Element | DocumentFragment} root @param {PhpwindThread} thread */
+  /** @param {DocumentFragment} root @param {PhpwindThread} thread */
   function reflowPhpwindArchive(root, { layouts, shells }) {
     for (const { post, cell, inner, main, outer, author } of layouts) {
       markPhpwindRole(outer, "shell");
