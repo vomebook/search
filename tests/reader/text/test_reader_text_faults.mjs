@@ -77,3 +77,83 @@ test('VCF header rejection survives a failed stream cancellation without publish
   assert.equal(response.bodyUsed,true);
   assert.equal(response.body.locked,false);
 });
+
+// Sparse large-outline heading isolation and dense outline contracts.
+class FakeText {
+  constructor(value) { this.nodeType=3;this.data=value; }
+  appendData(value) { this.data+=value; }
+  get textContent() { return this.data; }
+}
+class FakeElement {
+  constructor(tag) { this.tag=tag;this.children=[];this.className='';this.dataset={}; }
+  appendChild(node) { this.children.push(node);return node; }
+  replaceChildren(...nodes) { this.children=nodes; }
+  get lastChild() { return this.children.at(-1) ?? null; }
+  get textContent() { return this.children.map(child=>child.textContent).join(''); }
+  set textContent(value) { this.children=value ? [new FakeText(value)] : []; }
+}
+function fixture() {
+  const old={document:globalThis.document,Node:globalThis.Node,security:globalThis.VoiceOfMLReaderSecurity};
+  globalThis.document={createElement:tag=>new FakeElement(tag),createTextNode:value=>new FakeText(value)};
+  globalThis.Node={TEXT_NODE:3};
+  globalThis.VoiceOfMLReaderSecurity={LIMITS:{documentBytes:8_000_000},assertResponseSize(){}};
+  const context={content:new FakeElement('content'),documentState:{title:'synthetic'},searchState:{query:''},
+    nextReaderGeneration(){},clearFullSearchMarks(){},assertReaderActive(){},markReaderContentReady(){},
+    waitForReader:()=>Promise.resolve(),trackReaderResource(){return()=>{};},
+    readerAbortError:()=>new DOMException('closed','AbortError'),awaitReader:promise=>Promise.resolve(promise),
+    status:new FakeElement('status'),fetchReaderResponse:async()=>{throw Error('unexpected retry');},
+    setToc(toc){this.toc=toc;}};
+  Object.assign(context,createReaderTextFormat(context));
+  return {context,restore(){globalThis.document=old.document;globalThis.Node=old.Node;
+    globalThis.VoiceOfMLReaderSecurity=old.security;}};
+}
+const encode = value => new TextEncoder().encode(value);
+const buffered = value => ({headers:new Headers(),body:null,arrayBuffer:async()=>encode(value).buffer});
+const streamed = value => new Response(new ReadableStream({
+  start(controller) {
+    const bytes=encode(value);
+    for(let i=0;i<bytes.length;i+=97)controller.enqueue(bytes.subarray(i,i+97));
+    controller.close();
+  }
+}));
+
+test('sparse large TXT isolates chapter lines without changing streamed text or anchors', async t => {
+  const f=fixture(); t.after(f.restore);
+  f.context.extension='txt';
+  const paragraph='　　这是用于测试流式大文档章节定位的正文段落，包含中文标点与😀表情。\r\n';
+  const chapters=Array.from({length:12},(_,i)=>`第${i+1}章 章节标题${i+1}\r\n${paragraph.repeat(160)}`);
+  const raw=chapters.join('');
+  await f.context.renderPlainText(streamed(raw));
+  const root=f.context.content.children[0];
+  assert.equal(root.textContent,raw);
+  assert.deepEqual(f.context.toc.map(({label,depth})=>[label,depth]),
+    Array.from({length:12},(_,i)=>[`第${i+1}章 章节标题${i+1}`,0]));
+  assert.ok(root.children.length>f.context.toc.length,'chapter lines should be isolated from large blocks');
+  for(const {label,target} of f.context.toc) {
+    const line=`${label}\r\n`;
+    const block=root.children.find(child=>child.children.includes(target));
+    assert.ok(block,'chapter target must remain attached to its block');
+    assert.equal(block.textContent,line);
+    assert.equal(target.className,'reader-text-chapter-anchor');
+    assert.equal(target.textContent,label);
+  }
+  await f.context.renderPlainText(buffered(raw));
+  assert.equal(f.context.content.children.at(-1).textContent,raw);
+  assert.deepEqual(f.context.toc.map(({label,depth})=>[label,depth]),
+    chapters.map((_,i)=>[`第${i+1}章 章节标题${i+1}`,0]));
+});
+
+test('dense large TXT keeps original block grouping and exact outline entries', async t => {
+  const f=fixture(); t.after(f.restore);
+  f.context.extension='txt';
+  const headings=Array.from({length:220},(_,i)=>`第${i+1}章 标题${i+1}\r\n`);
+  const body='正文内容。'.repeat(650);
+  const raw=headings.map(heading=>heading+body+'\r\n').join('');
+  await f.context.renderPlainText(buffered(raw));
+  const root=f.context.content.children[0];
+  assert.equal(root.textContent,raw);
+  assert.equal(f.context.toc.length,220);
+  assert.deepEqual(f.context.toc.map(({label})=>label),headings.map(heading=>heading.trimEnd()));
+  assert.ok(root.children.length<f.context.toc.length,'dense outline should keep existing block grouping');
+  assert.ok(root.children.every(block=>block.textContent.length<=32768));
+});

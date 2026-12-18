@@ -356,8 +356,13 @@ export function createReaderToc(readerContext) {
   const TOC_HINT_HISTORY_WAIT_MS = 150; // Same budget as startup's restoration grace period.
   // A one- or two-entry directory (a cover, a preface) is not worth opening the
   // panel for; the reader opens on the content and the panel stays one tap away.
-  const tocHintHasEnoughEntries = () =>
-    tocEntries().filter((entry) => !entry.group).length > TOC_HINT_MIN_ENTRIES;
+  const tocHintHasEnoughEntries = () => {
+    let count = 0;
+    return tocEntries().some((entry) => {
+      count += Number(!entry.group);
+      return count > TOC_HINT_MIN_ENTRIES;
+    });
+  };
   const cancelTocHint = () => {
     clearTimeout(tocHintTimer);
     tocHintTimer = 0;
@@ -496,12 +501,9 @@ export function createReaderToc(readerContext) {
 
   /** @param {unknown} value */
   function cleanTocLabel(value) {
-    return (
-      String(value || "未命名章节")
-        .replace(/[\uFFFD\u2610-\u2612\u25a1\u0000-\u001F\u007F]/gu, "")
-        .replace(/\s{2,}/gu, " ")
-        .trim() || "未命名章节"
-    );
+    let label = String(value || "未命名章节").replace(/[\uFFFD\u2610-\u2612\u25a1\u0000-\u001F\u007F]/gu, "");
+    if (/\s{2,}/u.test(label)) label = label.replace(/\s{2,}/gu, " ");
+    return label.trim() || "未命名章节";
   }
 
   /** @param {import('../../../typings/reader-toc-strict').TocEntry} entry */

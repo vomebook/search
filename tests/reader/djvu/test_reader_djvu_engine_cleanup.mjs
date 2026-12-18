@@ -15,7 +15,8 @@ const hooks = registerHooks({resolve(specifier, context, nextResolve) {
 
 async function openWorker(t, native, range = false) {
   const replies = [], calls = [];
-  t.mock.method(globalThis, 'fetch', async () => new Response());
+  t.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array([0,97,115,109,1,0,0,0]),
+    {headers: {'Content-Type': 'application/wasm'}}));
   globalThis.djvuNative = native(calls);
   globalThis.VoiceOfMLReaderResources = {djvuSupportsSIMD: () => true};
   globalThis.self = {postMessage(reply, transfer = []) {

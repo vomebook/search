@@ -535,8 +535,8 @@ export function createReaderHtmlFormat(readerContext) {
       /^\/datasets\/VoiceOfML\/[^/]+\/(?:resolve|raw)\/[^/]+\/.+/.test(url.pathname);
   }
 
-  /** @param {URL} url @param {URL | null} base */
-  function readerMarkdownLink(url, base) {
+  /** @param {URL} url @param {string | undefined} baseHref @param {URL} reader */
+  function readerMarkdownLink(url, baseHref, reader) {
     try {
       if (!isReaderDatasetFile(url)) return null;
       const filename = decodeURIComponent(url.pathname.slice(url.pathname.lastIndexOf("/") + 1));
@@ -544,11 +544,11 @@ export function createReaderHtmlFormat(readerContext) {
       if (!ext || VoiceOfMLReader.capability(ext).readerMode !== VoiceOfMLReader.ReaderMode.ORIGINAL) return null;
       const fragment = url.hash;
       if (fragment && !["md", "markdown"].includes(ext)) return null;
-      url = new URL(url.href);
-      url.hash = "";
-      if (fragment && url.href === base?.href.split("#", 1)[0]) return fragment;
-      const reader = new URL(location.pathname, location.origin);
-      reader.searchParams.set("url", url.href);
+      const target = url.href.replace(/#.*$/, "");
+      if (fragment && target === baseHref) return fragment;
+      reader.search = "";
+      reader.hash = "";
+      reader.searchParams.set("url", target);
       reader.searchParams.set("ext", ext);
       reader.hash = fragment;
       return reader.href;
@@ -568,13 +568,14 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
-  /** @param {Element} link @param {URL | null} base */
-  function rewriteMarkdownLink(link, base) {
+  /** @param {Element} link @param {URL | null} base @param {string | undefined} baseHref @param {URL} reader */
+  function rewriteMarkdownLink(link, base, baseHref, reader) {
     const value = (link.getAttribute("href") || "").trim();
     if (isLocalFragment(value)) return false;
     const relative = !absoluteReference.test(value);
     const destination = resolveMarkdownDestination(value, base, relative);
-    const target = destination && !link.hasAttribute("download") ? readerMarkdownLink(destination, base) : null;
+    const target = destination && !link.hasAttribute("download") ?
+      readerMarkdownLink(destination, baseHref, reader) : null;
     if (target) {
       link.setAttribute("href", target);
       return !target.startsWith("#"); // Only document changes need host navigation.
@@ -617,10 +618,12 @@ export function createReaderHtmlFormat(readerContext) {
   function prepareMarkdownLinks(article) {
     // Cache-backed text still resolves relative links against the original file.
     const base = originalDocumentUrl();
+    const baseHref = base?.href.split("#", 1)[0];
+    const reader = new URL(location.pathname, location.origin);
     /** @type {WeakSet<Element>} */
     const readerLinks = new WeakSet();
     for (const link of article.querySelectorAll("a[href]")) {
-      if (rewriteMarkdownLink(link, base)) readerLinks.add(link);
+      if (rewriteMarkdownLink(link, base, baseHref, reader)) readerLinks.add(link);
     }
     article.addEventListener("click", event => handleMarkdownClick(article, readerLinks, event));
   }
@@ -737,24 +740,34 @@ export function createReaderHtmlFormat(readerContext) {
     return chunks;
   }
 
-  /** @param {HTMLElement} article @param {string} html */
-  function appendMarkdownChunk(article, html) {
-    article.appendChild(DOMPurify.sanitize(html, {
+  const MARKDOWN_STREAM_BATCHES = 4;
+
+  /** @param {string} html */
+  function sanitizeMarkdownChunk(html) {
+    return DOMPurify.sanitize(html, {
       USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true
-    }));
+    });
   }
 
   /** @param {HTMLElement} article @param {string} source */
   async function renderMarkdownChunks(article, source) {
     const chunks = markdownTokenChunks(marked.lexer(source));
+    const perBatch = Math.max(1, Math.ceil((chunks.length - 1) / MARKDOWN_STREAM_BATCHES));
     readerContext.assertReaderActive();
-    appendMarkdownChunk(article, marked.parser(/** @type {{raw?: string}[]} */ (chunks[0])));
+    article.appendChild(sanitizeMarkdownChunk(marked.parser(/** @type {{raw?: string}[]} */ (chunks[0]))));
     readerContext.content.appendChild(article);
     readerContext.markReaderContentReady();
+    // Let the first chunk paint before preparing the remaining batches.
+    await readerContext.waitForReader(0, true);
     await readerContext.waitForReader(0);
-    for (let index = 1; index < chunks.length; index++) {
+    const batches = Array.from({ length: Math.ceil((chunks.length - 1) / perBatch) }, (_, offset) =>
+      chunks.slice(1 + offset * perBatch, 1 + (offset + 1) * perBatch));
+    for (const batch of batches) {
       readerContext.assertReaderActive();
-      appendMarkdownChunk(article, marked.parser(/** @type {{raw?: string}[]} */ (chunks[index])));
+      const fragment = document.createDocumentFragment();
+      fragment.append(...batch.map(chunk =>
+        sanitizeMarkdownChunk(marked.parser(/** @type {{raw?: string}[]} */ (chunk)))));
+      article.append(fragment);
       await readerContext.waitForReader(0);
     }
   }
@@ -1575,12 +1588,17 @@ export function createReaderHtmlFormat(readerContext) {
     return htmlMetaEncoding(bytes) ?? readerContext.detectTextEncoding(bytes, hint);
   }
 
-  // Neutral prose tags whose computed color/background follow inheritance
-  // unless an inline style or matching author rule overrides them.
+  // Neutral prose tags whose computed color/background follow inheritance or
+  // the fixed prose link palette unless an inline style or matching author
+  // rule overrides them. Prose link colors keep >= 3:1 contrast on all palettes.
   const CONTRAST_NEUTRAL_TAGS = new Set(
-    "p,div,span,b,strong,i,em,u,s,small,big,sub,sup,blockquote,pre,code,kbd,samp,var,cite,q,abbr,time,h1,h2,h3,h4,h5,h6,ul,ol,li,dl,dt,dd,section,article,main,header,footer,nav,aside,figure,figcaption,details,summary,address,center,ruby,rp,rt,bdi,bdo,data,del,ins,br,wbr,style,script,noscript,template,title".split(",")
+    "a,p,div,span,b,strong,i,em,u,s,small,big,sub,sup,blockquote,pre,code,kbd,samp,var,cite,q,abbr,time,h1,h2,h3,h4,h5,h6,ul,ol,li,dl,dt,dd,section,article,main,header,footer,nav,aside,figure,figcaption,details,summary,address,center,ruby,rp,rt,bdi,bdo,data,del,ins,br,wbr,style,script,noscript,template,title".split(",")
   );
-  const AUTHOR_CONTRAST_STYLE = /@import|^(?:https?:|blob:|data:)|(?:^|[;{])\s*(?:color|background|all|animation|--)|\\|\/\*/i;
+  const AUTHOR_CONTRAST_STYLE = /@import|@property|\/\*|\\|^(?:https?:|blob:|data:)|(?:^|[;{])\s*(?:color|background|all|animation|--)/i;
+  // Inline declarations that can change computed color/background, text fill,
+  // blending or animation. Escapes and custom properties fall back to the
+  // computed-style path; harmless layout declarations skip it safely.
+  const CONTRAST_INLINE_STYLE = /color|background|filter|opacity|(?:^|[;\s])all\s*:|--|\/\*|\\|animation|transition|will-change|text-fill|text-stroke|blend/i;
   const PROSE_PALETTES = [
     [[247, 243, 235, 1], [32, 33, 36, 1]],
     [[255, 255, 255, 1], [17, 17, 17, 1]],
@@ -1621,7 +1639,9 @@ export function createReaderHtmlFormat(readerContext) {
     if ([
       /** @type {Element} */ (last.ownerNode).textContent !== HTML_PROSE_STYLE.slice(7, -8),
       frameWindow.matchMedia("(forced-colors: active)").matches,
-      !!doc.querySelector("[style],[bgcolor],[color],[background]")
+      !!doc.querySelector("[bgcolor],[color],[background]"),
+      [...doc.querySelectorAll("[style]")].some(element =>
+        CONTRAST_INLINE_STYLE.test(String(element.getAttribute("style"))))
     ].includes(true)) return false;
     if (authorStylesConflict(doc)) return false;
     const palette = /** @type {[Rgba, Rgba]} */ (PROSE_PALETTES[

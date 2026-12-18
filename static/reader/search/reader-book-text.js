@@ -13,6 +13,23 @@ const CHECKPOINT_PROJECTION_UNITS = 256 * 1024;
 const CHECKPOINT_PROJECTION_COUNT = 4096;
 const SEARCH_YIELD_MS = 8;
 const SEARCH_YIELD_UNITS = 256 * 1024;
+const FIRST_PAGE_SIZE = 50;
+
+/** @param {BookText.TextPage} page @param {number} start @param {number} length @param {BookText.Box[]} boxes @returns {BookText.Hit} */
+function searchHit(page, start, length, boxes) {
+  const begin = Math.max(0, start - 72), end = Math.min(page.text.length, start + length + 88);
+  return { page: page.page, start, length, boxes,
+    snippet: { text: page.text.slice(begin, end), matchStart: start - begin,
+      matchLength: length, prefix: begin ? "…" : "", suffix: end < page.text.length ? "…" : "" } };
+}
+
+/** @param {BookText.TextPage} page @returns {boolean} */
+function pageHasBoxes(page) { return !!page.text_spans?.length; }
+
+/** @param {BookText.TextPage} page @param {string} match @param {number} index @param {BookText.Projection} previous @param {boolean} hasBoxes */
+function matchBoxes(page, match, index, previous, hasBoxes) {
+  return hasBoxes ? projectMatchBoxes(page, match, index, previous) : [];
+}
 
 /** @param {BookText.TextPage} page @param {string} match @param {number} index @param {BookText.Projection} previous */
 function projectMatchBoxes(page, match, index, previous) {
@@ -32,6 +49,8 @@ export async function searchBookText(book, query, options = {}) {
   const counts = [];
   /** @type {BookText.Checkpoint[]} */
   const checkpoints = [];
+  /** @type {BookText.Hit[]} */
+  const firstHits = [];
   const re = pattern(query);
   let total = 0, deadline = performance.now() + SEARCH_YIELD_MS, pendingUnits = 0;
   if (!query) return { total: 0, page: () => ({ total: 0, offset: 0, pageSize: 50, results: [] }) };
@@ -63,7 +82,7 @@ export async function searchBookText(book, query, options = {}) {
   }
   /** @param {BookText.TextPage} page @param {number} pageIndex @param {number} target @param {number} checkpointPosition */
   function projectionFor(page, pageIndex, target, checkpointPosition) {
-    if (!page.text_spans?.length || page.text.length > CHECKPOINT_PROJECTION_UNITS || target < CHECKPOINT_STRIDE) return null;
+    if (page.text.length > CHECKPOINT_PROJECTION_UNITS || target < CHECKPOINT_STRIDE) return null;
     if (!projectionPage || projectionPage.text !== page.text || projectionPage.pageIndex !== pageIndex)
       projectionPage = {text:page.text, pageIndex, end:0, point:0, checkpoints:new Map()};
     const state = projectionPage;
@@ -91,24 +110,20 @@ export async function searchBookText(book, query, options = {}) {
     const results = [];
     const checkpointPosition = findPageCheckpoint(offset);
     const checkpoint = checkpoints[checkpointPosition];
-    let passed = checkpoint?.ordinal || 0;
-    const firstPage = checkpoint?.pageIndex || 0;
+    let passed = checkpoint ? checkpoint.ordinal : 0;
+    const firstPage = checkpoint ? checkpoint.pageIndex : 0;
     /** @param {BookText.TextPage} page @param {number} pageIndex @param {BookText.Checkpoint | undefined} pageCheckpoint */
     function appendPageMatches(page, pageIndex, pageCheckpoint) {
-      const start = pageCheckpoint?.start ?? 0;
+      const start = pageCheckpoint ? pageCheckpoint.start : 0;
       // Partitioned v3 text carries no boxes and needs no code-point projection.
-      const hasBoxes = !!page.text_spans?.length;
-      const projection = pageCheckpoint ? projectionFor(page, pageIndex, start, checkpointPosition) : null;
+      const hasBoxes = pageHasBoxes(page);
+      const projection = hasBoxes ? projectionFor(page, pageIndex, start, checkpointPosition) : null;
       const previous = projection ? {...projection} : {end: 0, point: 0};
       for (const match of page.text.slice(start).matchAll(re)) {
         const matchIndex = start + match.index;
         if (passed++ < offset) continue;
-        const begin = Math.max(0, matchIndex - 72), end = Math.min(page.text.length, matchIndex + match[0].length + 88);
-        const boxes = hasBoxes ? projectMatchBoxes(page, match[0], matchIndex, previous) : [];
-        results.push({ page: page.page, start: matchIndex, length: match[0].length,
-          boxes,
-          snippet: { text: page.text.slice(begin, end), matchStart: matchIndex - begin,
-            matchLength: match[0].length, prefix: begin ? "…" : "", suffix: end < page.text.length ? "…" : "" } });
+        const boxes = matchBoxes(page, match[0], matchIndex, previous, hasBoxes);
+        results.push(searchHit(page, matchIndex, match[0].length, boxes));
         if (results.length === pageSize) break;
       }
     }
@@ -133,9 +148,10 @@ export async function searchBookText(book, query, options = {}) {
       pageCache.set(key, cached);
       return cached;
     }
-    const results = collectResults(offset, pageSize);
+    const results = !offset && pageSize <= FIRST_PAGE_SIZE
+      ? firstHits.slice(0, pageSize) : collectResults(offset, pageSize);
     const page = { total, offset, pageSize, results };
-    if (pageSize <= 50) {
+    if (pageSize <= FIRST_PAGE_SIZE) {
       pageCache.delete(key);
       pageCache.set(key, page);
       if (pageCache.size > 4) {
@@ -150,20 +166,24 @@ export async function searchBookText(book, query, options = {}) {
   }
   /** @param {number} index @param {number} count */
   function shouldReportProgress(index, count) {
-    return index === 0 || (count && total <= 50) || index % 16 === 15 || index === book.pages.length - 1;
+    return index === 0 || (count && total <= FIRST_PAGE_SIZE) || index % 16 === 15 || index === book.pages.length - 1;
   }
   /** @param {number} index */
   function scanBudgetReached(index) {
     // Check at the 16-page boundaries. The volume guard covers coarse clocks.
     return index % 16 === 0 && (performance.now() >= deadline || pendingUnits >= SEARCH_YIELD_UNITS);
   }
-  for (const [index, page] of book.pages.entries()) {
-    assertSearchCurrent();
+  /** @param {BookText.TextPage} page @param {number} pageIndex @param {string} text */
+  async function scanPageMatches(page, pageIndex, text) {
     let count = 0;
-    const text = page.text;
+    const hasBoxes = pageHasBoxes(page);
+    const firstPrevious = { end: 0, point: 0 };
     for (const match of text.matchAll(re)) {
       if ((total + count) % CHECKPOINT_STRIDE === 0)
-        checkpoints.push({ ordinal: total + count, pageIndex: index, start: match.index, end: match.index + match[0].length });
+        checkpoints.push({ ordinal: total + count, pageIndex, start: match.index, end: match.index + match[0].length });
+      if (total + count < FIRST_PAGE_SIZE)
+        firstHits.push(searchHit(page, match.index, match[0].length,
+          matchBoxes(page, match[0], match.index, firstPrevious, hasBoxes)));
       count++;
       if (count % 2048 === 0) {
         await yieldTask();
@@ -172,6 +192,12 @@ export async function searchBookText(book, query, options = {}) {
         assertSearchCurrent();
       }
     }
+    return count;
+  }
+  for (const [index, page] of book.pages.entries()) {
+    assertSearchCurrent();
+    const text = page.text;
+    const count = await scanPageMatches(page, index, text);
     pendingUnits += text.length;
     counts.push(count);
     total += count;

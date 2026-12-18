@@ -38,10 +38,12 @@ const vCardLabels = new Map([
   ["FN", "姓名"], ["N", "姓名"], ["ORG", "单位"], ["TITLE", "职务"],
   ["TEL", "电话"], ["EMAIL", "电子邮箱"], ["ADR", "地址"], ["URL", "网址"], ["NOTE", "备注"]
 ]);
+const vCardStructuredKeys = new Set(["ORG", "ADR", "N"]);
+const vCardReservedKeys = new Set(["BEGIN", "END", "VERSION"]);
 
 /** @param {string} raw @param {string} key */
 function decodeVCardValue(raw, key) {
-  const structured = key === "ORG" || key === "ADR" || key === "N";
+  const structured = vCardStructuredKeys.has(key);
   const components = [];
   let start = 0, component = "";
   // Consume escapes before delimiters so an escaped semicolon remains text.
@@ -62,13 +64,15 @@ function readVCardField(line) {
   // null rejects the card; undefined skips an unrecognized or empty field.
   // Parameters (including lists of quoted values) are metadata only.
   // Never interpret a URI, attachment or transfer encoding.
-  const [, property, parameters, raw] = /^(?:[\da-z-]+\.)?([\da-z-]+)((?:;[\da-z-]+=(?:"[^"\r\n]*"|[^;:,"\r\n]*)(?:,(?:"[^"\r\n]*"|[^;:,"\r\n]*))*)*):([^\r\n]*)$/i.exec(line) || [];
-  if (!property || raw === undefined) return null;
+  const match = /^(?:[\da-z-]+\.)?([\da-z-]+)((?:;[\da-z-]+=(?:"[^"\r\n]*"|[^;:,"\r\n]*)(?:,(?:"[^"\r\n]*"|[^;:,"\r\n]*))*)*):([^\r\n]*)$/i.exec(line);
+  if (!match) return null;
+  const property = /** @type {string} */ (match[1]), parameters = match[2],
+    raw = /** @type {string} */ (match[3]);
   const key = property.toUpperCase();
-  if (key === "BEGIN" || key === "END" || key === "VERSION") return null;
+  if (vCardReservedKeys.has(key)) return null;
   const label = vCardLabels.get(key);
   if (!label) return undefined;
-  if (parameters && /;(?:encoding|charset)=/i.test(parameters.replace(/"[^"]*"/g, ""))) return null;
+  if (/;(?:encoding|charset)=/i.test(String(parameters).replace(/"[^"]*"/g, ""))) return null;
   const value = decodeVCardValue(raw, key);
   return value.trim() ? { key, text: `${label}：${value}` } : undefined;
 }
@@ -85,9 +89,9 @@ function readVCardLines(lines) {
   let version = "";
   const fields = [];
   for (let index = 1; index < lines.length - 1; index++) {
-    const line = lines[index] ?? "";
-    const versionValue = /^VERSION:([34]\.0)$/i.exec(line)?.[1];
-    if (versionValue) {
+    const line = /** @type {string} */ (lines[index]);
+    if (/^VERSION:[34]\.0$/i.test(line)) {
+      const versionValue = line.slice(8);
       // vCard 4.0 requires VERSION immediately after BEGIN; 3.0 does not.
       if (version || (versionValue === "4.0" && index !== 1)) return null;
       version = versionValue;
@@ -104,7 +108,8 @@ function readVCardLines(lines) {
 function formatVCard(text) {
   // Summarize one vCard 3.0 or 4.0. This is not a contact import or validator.
   const lines = text.replace(/\r?\n[ \t]/g, "").replace(/\r?\n$/, "").split(/\r?\n/);
-  if (lines[0]?.toUpperCase() !== "BEGIN:VCARD" || lines.at(-1)?.toUpperCase() !== "END:VCARD") return null;
+  if (/** @type {string} */ (lines[0]).toUpperCase() !== "BEGIN:VCARD" ||
+      /** @type {string} */ (lines.at(-1)).toUpperCase() !== "END:VCARD") return null;
   return readVCardLines(lines);
 }
 
@@ -188,9 +193,8 @@ function planTextLayout(text) {
   let total = 0, padded = 0, prose = 0, blankLines = 0;
   /** @type {TextLayoutEdit | null} */
   let gap = null;
-  for (const line of text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
-    const raw = line[0], start = line.index;
-    if (!raw) break;
+  for (const line of text.matchAll(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g)) {
+    const raw = /** @type {string} */ (line[0]), start = /** @type {number} */ (line.index);
     const label = raw.trim();
     if (!label) {
       if (gap) gap.end = start + raw.length;
@@ -203,15 +207,84 @@ function planTextLayout(text) {
       gap = null;
       total++;
       if (label.length >= 16 && /[。！？；，、]|[.!?;](?:\s|$)/u.test(label)) prose++;
-      const indent = /^[ \u3000]{8,}/u.exec(raw)?.[0];
+      const indent = /^[ \u3000]{8,}/u.exec(raw);
       if (indent) {
         padded++;
-        indents.push({ start: start + 2, end: start + indent.length });
+        indents.push({ start: start + 2, end: start + /** @type {string} */ (indent[0]).length });
       }
     }
     if (indents.length + gaps.length > TXT_LAYOUT_EDITS) return [];
   }
-  return [...(hasProsePadding(total, padded, prose) ? indents : []), ...gaps];
+  const selected = /** @type {TextLayoutEdit[]} */ (
+    [[], indents][Number(hasProsePadding(total, padded, prose))]
+  );
+  return [...selected, ...gaps];
+}
+
+// Sparse chapter lines are isolated so TOC geometry does not force a full
+// layout of every 32K-character block. Dense outlines stay in their blocks.
+const TXT_HEADING_ISOLATION = 4096;
+
+/** @param {string} text @param {number} index @returns {number} */
+function previousLineStart(text, index) {
+  while (index > 0) {
+    const code = text.charCodeAt(index - 1);
+    if (code === 10 || code === 13) break;
+    index--;
+  }
+  return index;
+}
+
+/** @param {string} text @param {number} index @returns {number} */
+function nextLineEnd(text, index) {
+  while (index < text.length) {
+    const code = text.charCodeAt(index++);
+    if (code === 10) return index;
+    if (code === 13) return text.charCodeAt(index) === 10 ? index + 1 : index;
+  }
+  return text.length;
+}
+
+/** @param {string} value @returns {TextBlock} */
+function newTextBlock(value) {
+  const element = document.createElement("pre");
+  element.className = "reader-text-block";
+  element.textContent = value;
+  return { element, length: value.length };
+}
+
+/**
+ * @param {HTMLElement} pre
+ * @param {TextBlock[]} blocks
+ * @param {TextLayoutEdit[]} edits
+ * @returns {TextBlock[]}
+ */
+function splitHeadingBlocks(pre, blocks, edits) {
+  /** @type {TextBlock[]} */
+  const output = [];
+  let from = 0, editIndex = 0;
+  for (const { element: block, length } of blocks) {
+    const to = from + length, next = edits[editIndex];
+    if (!next || next.start >= to) {
+      output.push({ element: block, length });
+      from = to;
+      continue;
+    }
+    const text = /** @type {string} */ (block.textContent);
+    let cursor = 0;
+    for (let edit; (edit = edits[editIndex]) && edit.start < to;) {
+      const start = previousLineStart(text, edit.start - from);
+      const end = nextLineEnd(text, edit.end - from);
+      if (cursor < start) output.push(newTextBlock(text.slice(cursor, start)));
+      output.push(newTextBlock(text.slice(start, end)));
+      cursor = end;
+      editIndex++;
+    }
+    if (cursor < length) output.push(newTextBlock(text.slice(cursor)));
+    from = to;
+  }
+  pre.replaceChildren(...output.map(entry => entry.element));
+  return output;
 }
 
 /** @param {TextBlock[]} blocks @param {TextLayoutEdit[]} edits @param {boolean} emphasize */
@@ -221,7 +294,7 @@ function typesetPlainText(blocks, edits, emphasize) {
   const toc = [];
   /** @param {HTMLElement} block @param {number} from @param {number} to @param {number} editIndex */
   function typesetBlock(block, from, to, editIndex) {
-    const text = block.textContent ?? "";
+    const text = /** @type {string} */ (block.textContent);
     /** @type {Node[]} */
     const nodes = [];
     let cursor = from;
@@ -229,13 +302,16 @@ function typesetPlainText(blocks, edits, emphasize) {
       const begin = Math.max(from, edit.start), end = Math.min(to, edit.end);
       if (cursor < begin) nodes.push(document.createTextNode(text.slice(cursor - from, begin - from)));
       const span = document.createElement("span");
-      span.className = edit.heading
-        ? emphasize ? "reader-text-chapter-title" : "reader-text-chapter-anchor"
-        : "reader-text-padding";
+      const spanClasses = /** @type {string[][]} */ ([
+        ["reader-text-padding", "reader-text-padding"],
+        ["reader-text-chapter-anchor", "reader-text-chapter-title"]
+      ]);
+      const spanClass = /** @type {string[]} */ (spanClasses[Number(!!edit.heading)]);
+      span.className = /** @type {string} */ (spanClass[Number(emphasize)]);
       span.textContent = text.slice(begin - from, end - from);
       nodes.push(span);
       if (edit.heading && edit.start >= from) {
-        toc.push({ label: edit.heading, depth: edit.depth ?? 0, target: span,
+        toc.push({ label: edit.heading, depth: /** @type {number} */ (edit.depth), target: span,
           activate: () => span.scrollIntoView({ block: "start" }) });
       }
       cursor = end;
@@ -270,6 +346,10 @@ function nonNullAsciiPrefix(bytes, limit) {
 }
 
 const TEXT_ENCODING_SAMPLE_BYTES = 65540;
+const TEXT_LEGACY_CANDIDATES = [
+  ["gb18030", "big5", "windows-1251", "windows-1252"],
+  ["gb18030", "big5"]
+];
 
 /** @param {Uint8Array} bytes @param {number} start */
 function skipAscii(bytes, start) {
@@ -298,10 +378,9 @@ function nulEncoding(bytes) {
   if (firstNull === -1) return undefined;
   let evenNulls = 0, oddNulls = 0;
   for (let index = firstNull; index < bytes.length; index++) {
-    if (!bytes[index]) {
-      if (index % 2 === 0) evenNulls++;
-      else oddNulls++;
-    }
+    const zero = Number(!bytes[index]);
+    evenNulls += zero * ((index + 1) & 1);
+    oddNulls += zero * (index & 1);
   }
   if (oddNulls > bytes.length / 8 && oddNulls > evenNulls * 4) return "utf-16le";
   if (evenNulls > bytes.length / 8 && evenNulls > oddNulls * 4) return "utf-16be";
@@ -316,8 +395,9 @@ function textBlockEnd(text, offset, blockLength) {
     const newline = text.slice(offset, end).lastIndexOf("\n");
     if (newline >= 0) end = offset + newline + 1;
     const previous = text.charCodeAt(end - 1), next = text.charCodeAt(end);
-    if ((previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) ||
-        (previous === 13 && next === 10)) end--;
+    // Surrogate pair or CRLF splits would be invalid block boundaries.
+    if ((((previous & 0xfc00) ^ 0xd800) | ((next & 0xfc00) ^ 0xdc00)) === 0 ||
+        ((previous ^ 13) | (next ^ 10)) === 0) end--;
   }
   return end;
 }
@@ -351,8 +431,8 @@ export function createReaderTextFormat(readerContext) {
       if (outline) blocks.push({ element, length: 0 });
       return element;
     };
-    /** @param {string} value @param {string} [encoding] */
-    const appendDecoded = async (value, encoding = "utf-8") => {
+    /** @param {string} value @param {string} encoding */
+    const appendDecoded = async (value, encoding) => {
       // Unicode can contain a literal replacement character. Keep legacy
       // damaged-codepage cleanup scoped to non-Unicode decoding.
       const text = encoding.startsWith("utf-") ? value : value.replace(/\ufffd/g, "");
@@ -402,7 +482,10 @@ export function createReaderTextFormat(readerContext) {
         if (emphasize) edits.push(...planTextLayout(pre.textContent ?? ""));
         if (!edits.length) return;
         invalidateSearch();
-        const toc = typesetPlainText(blocks, edits, emphasize);
+        const typesetBlocks = !emphasize && edits.length * TXT_HEADING_ISOLATION < position
+          ? splitHeadingBlocks(pre, blocks, edits)
+          : blocks;
+        const toc = typesetPlainText(typesetBlocks, edits, emphasize);
         if (toc.length) readerContext.setToc(toc);
         return;
       }
@@ -410,7 +493,7 @@ export function createReaderTextFormat(readerContext) {
       const summary = formatVCard(pre.textContent ?? "");
       if (summary !== null) {
         resetText();
-        await appendDecoded(summary);
+        await appendDecoded(summary, "utf-8");
       }
       readerContext.assertReaderActive();
       readerContext.content.appendChild(pre);
@@ -536,9 +619,9 @@ export function createReaderTextFormat(readerContext) {
       // After that, preview just the new chunk's prefix.
       if (!displayedSampleSize) {
         for (let i = 0; i < sampleChunks.length - 1; i++)
-          await appendDecoded(previewDecoder.decode(sampleChunks[i]));
+          await appendDecoded(previewDecoder.decode(sampleChunks[i]), "utf-8");
       }
-      await appendDecoded(previewDecoder.decode(value.subarray(0, asciiLength)));
+      await appendDecoded(previewDecoder.decode(value.subarray(0, asciiLength)), "utf-8");
       displayedSampleSize = prefixLength;
     }
     // Process bytes until the sample selects a decoder; include any tail of
@@ -551,7 +634,7 @@ export function createReaderTextFormat(readerContext) {
         // first high byte, regardless of where the response is split.
         if (committedAscii && sampleLength === 0) {
           const skip = skipAscii(pending, 0);
-          if (skip) await appendDecoded(previewDecoder.decode(pending.subarray(0, skip)));
+          if (skip) await appendDecoded(previewDecoder.decode(pending.subarray(0, skip)), "utf-8");
           if (skip === pending.length) break;
           pending = pending.subarray(skip);
         }
@@ -631,11 +714,11 @@ export function createReaderTextFormat(readerContext) {
     const weights = cjkWeights ??= getCjkWeights();
     let cjk = 0, cyrillic = 0, controls = 0, replacements = 0;
     for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      if (code >= 0x3400 && code <= 0x9fff) cjk += /** @type {number} */ (weights[code - 0x3400]);
-      else if (code >= 0x0400 && code <= 0x04ff) cyrillic++;
+      const code = text.charCodeAt(i), cjkIndex = code - 0x3400;
+      if (cjkIndex >>> 0 < 0x6c00) cjk += /** @type {number} */ (weights[cjkIndex]);
+      else if ((code - 0x0400) >>> 0 < 0x100) cyrillic++;
       else if (code === 0xfffd) replacements++;
-      else if (code < 0x20 && code !== 9 && code !== 10 && code !== 13) controls++;
+      else if (code < 0x20 && !(0x2600 & (1 << code))) controls++;
     }
     return Math.max(cjk, cyrillic) - controls * 20 - replacements * 40;
   }
@@ -652,9 +735,9 @@ export function createReaderTextFormat(readerContext) {
       return "utf-8";
     } catch (_) {}
     if (/[\u0400-\u04ff]/.test(hint)) return "windows-1251";
-    const candidates = /[\u3400-\u9fff]/.test(hint)
-      ? ["gb18030", "big5"]
-      : ["gb18030", "big5", "windows-1251", "windows-1252"];
+    const candidates = /** @type {string[]} */ (
+      TEXT_LEGACY_CANDIDATES[Number(/[\u3400-\u9fff]/.test(hint))]
+    );
     let best = "gb18030",
       bestScore = -Infinity;
     for (const encoding of candidates) {

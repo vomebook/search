@@ -161,7 +161,6 @@
     /** @param {Element} node */
     function observe(node) {
       resizeObserver?.observe(node);
-      if (!anchor && !scrolling) capture();
     }
     /** @param {Element} node */
     function unobserve(node) {
