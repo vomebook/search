@@ -179,18 +179,27 @@ function folderTokenParts(build, text) {
   return parts;
 }
 
+const EDIT_DISTANCE_ONE_RESULTS = /** @type {const} */ ([0, 1, 999]);
+
 /** @param {string} s1 @param {string} s2 @returns {number} */
 function editDistanceOne(s1, s2) {
-  if (s1.length === s2.length) {
+  const lengthDelta = s1.length - s2.length;
+  if (lengthDelta === 0) {
     let differences = 0;
     for (let i = 0; i < s1.length; i++) differences += +(s1.charCodeAt(i) !== s2.charCodeAt(i));
-    return /** @type {number} */ ([0, 1, 999][Math.min(differences, 2)]);
+    return /** @type {number} */ (EDIT_DISTANCE_ONE_RESULTS[Math.min(differences, 2)]);
   }
-  const [shorter, longer] = /** @type {[string, string]} */ ([s1, s2].sort((a, b) => a.length - b.length));
-  if (longer.length !== shorter.length + 1) return 999;
+  if (Math.abs(lengthDelta) !== 1) return 999;
+  let shorter = s1;
+  let longer = s2;
+  if (lengthDelta > 0) {
+    shorter = s2;
+    longer = s1;
+  }
   let i = 0;
   while (shorter.charCodeAt(i) === longer.charCodeAt(i)) i++;
-  return 1 + 998 * Number(shorter.slice(i) !== longer.slice(i + 1));
+  for (let j = i; j < shorter.length; j++) if (shorter.charCodeAt(j) !== longer.charCodeAt(j + 1)) return 999;
+  return 1;
 }
 
 /** @param {string} s1 @param {string} s2 @param {number} maxDist */
