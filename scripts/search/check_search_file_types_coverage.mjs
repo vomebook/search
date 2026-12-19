@@ -17,7 +17,7 @@ const rows = (result.stdout || "").split(/\r?\n/).filter(line =>
   /^\s*#\s*file-types\.js\s*\|\s*100(?:\.0+)?\s*\|\s*100(?:\.0+)?\s*\|\s*100(?:\.0+)?\s*\|/.test(line));
 const required = [
   "all 67 ordered filter extensions are pinned, including case-sensitive lookup",
-  "all 77 icon mappings and their case-insensitive lookup are pinned",
+  "all 119 icon mappings and their case-insensitive lookup are pinned",
   "fallback, inherited keys, errors and lowercase invocation match the original",
   "original lexical inventories cannot be reassigned or shadowed through global properties",
   "const bindings retain their original mutable array and map contents",
