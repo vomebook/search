@@ -2,6 +2,7 @@
   "version": 1,
   "scope": "frontend",
   "limit": 12,
+  "branches": 15955,
   "files": {
     "scripts/build/check_reader_release.mjs": {
       "peak": 20,

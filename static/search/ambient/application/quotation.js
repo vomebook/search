@@ -9,23 +9,23 @@
     /** @param {ReturnType<typeof setTimeout> | null} timer */
     function clearTimeout(timer) { globalThis.clearTimeout(/** @type {number} */ (timer)); }
 
-    function hitokotoVisible() { return (() => { const v = (!document.hidden); return /** @type {any} */ ([() => v, () => (!hitokotoState.suspended)][Number(Boolean(v))])(); })(); }
+    function hitokotoVisible() { return !document.hidden && !hitokotoState.suspended; }
 
     function scheduleHitokoto() {
       clearTimeout(hitokotoState.timer);
       hitokotoState.timer = null;
-      if ((() => { const v = (!hitokotoVisible()); return /** @type {any} */ ([() => (hitokotoState.controller), () => v][Number(Boolean(v))])(); })()) return;
+      if (!hitokotoVisible() || hitokotoState.controller) return;
       hitokotoState.timer = setTimeout(fetchHitokoto, Math.max(0, 30000 - (Date.now() - hitokotoState.lastAt)));
     }
 
     /** @param {any} data */
     function showHitokoto(data) {
-      const text = (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (data.hitokoto); return /** @type {any} */ ([() => (data.text), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (data.content), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (data.sentence), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })();
-      if ((() => { const v = (typeof text === "string"); return /** @type {any} */ ([() => v, () => (text)][Number(Boolean(v))])(); })()) typewriter(deps.element(), text);
+      const text = data.hitokoto || data.text || data.content || data.sentence || "";
+      if (typeof text === "string" && text) typewriter(deps.element(), text);
     }
 
     async function fetchHitokoto() {
-      if ((() => { const v = (!hitokotoVisible()); return /** @type {any} */ ([() => (hitokotoState.controller), () => v][Number(Boolean(v))])(); })()) return;
+      if (!hitokotoVisible() || hitokotoState.controller) return;
       clearTimeout(hitokotoState.timer);
       hitokotoState.timer = null;
       const controller = new AbortController();
@@ -35,7 +35,7 @@
         const resp = await fetch("https://vomebook-hitokoto.hf.space/", { signal: controller.signal });
         if (!resp.ok) throw new Error("Hitokoto unavailable");
         const data = await resp.json();
-        if ((() => { const v = ((() => { const v = (hitokotoState.controller !== controller); return /** @type {any} */ ([() => (!hitokotoVisible()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (controller.signal.aborted), () => v][Number(Boolean(v))])(); })()) return;
+        if (hitokotoState.controller !== controller || !hitokotoVisible() || controller.signal.aborted) return;
         showHitokoto(data);
       } catch (_) {
         // Keep the current quotation on transient failures.
@@ -51,19 +51,19 @@
 
     function resumeHitokotoAnimation() {
       const animation = hitokotoState.animation;
-      if ((() => { const v = ((() => { const v = (!animation); return /** @type {any} */ ([() => (/** @type {any} */ (animation).timer), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!hitokotoVisible()), () => v][Number(Boolean(v))])(); })()) return;
+      if (!animation || animation.timer || !hitokotoVisible()) return;
       if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        /** @type {any} */ (animation).el.textContent = /** @type {any} */ (animation).chars.join("");
+        animation.el.textContent = animation.chars.join("");
         hitokotoState.animation = null;
         return;
       }
-      /** @type {any} */ (animation).timer = setTimeout(() => {
-        /** @type {any} */ (animation).timer = null;
+      animation.timer = setTimeout(() => {
+        animation.timer = null;
         if (!hitokotoVisible()) return;
-        /** @type {any} */ (animation).el.textContent = /** @type {any} */ (animation).chars.slice(0, ++/** @type {any} */ (animation).index).join("");
-        if (/** @type {any} */ (animation).index >= /** @type {any} */ (animation).chars.length) hitokotoState.animation = null;
+        animation.el.textContent = animation.chars.slice(0, ++animation.index).join("");
+        if (animation.index >= animation.chars.length) hitokotoState.animation = null;
         else resumeHitokotoAnimation();
-      }, /** @type {any} */ (animation).speed);
+      }, animation.speed);
     }
 
     /** @param {HTMLElement} el @param {string} text @param {number} speed */

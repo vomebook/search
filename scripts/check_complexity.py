@@ -143,18 +143,17 @@ def snapshot(scores, scope):
         "version": 1,
         "scope": scope,
         "limit": LIMIT,
+        "branches": sum(fact.complexity - 1 for fact in scores),
         "files": {path: {"peak": max(values), "excess": sum(value - LIMIT for value in values)}
                   for path, values in sorted(totals.items())},
     }
 
 
-def decision_total(scores):
-    return sum(fact.complexity - 1 for fact in scores)
-
-
 def regressions(old, new):
     if any(old[key] != new[key] for key in ("version", "scope", "limit")):
         raise ValueError("Complexity budget version, source scope or limit mismatch")
+    if new["branches"] > old["branches"]:
+        yield f"Overall decision count {new['branches']} > {old['branches']}"
     for path, counts in new["files"].items():
         cap = old["files"].get(path, {"peak": LIMIT, "excess": 0})
         for kind, actual in counts.items():
@@ -163,7 +162,7 @@ def regressions(old, new):
 
 
 def print_report(scores, budget):
-    print(f"{budget['scope']}: {decision_total(scores)} decisions, "
+    print(f"{budget['scope']}: {budget['branches']} decisions, "
           f"{sum(score.complexity > LIMIT for score in scores)} regions > {LIMIT}, "
           f"{len(budget['files'])} over-limit files")
     for fact in sorted(scores, key=lambda fact: (-fact.complexity, fact.path, fact.line))[:15]:
@@ -192,10 +191,11 @@ if top:
                 ("<module>.C", 1), ("<module>", 2),
             ])
 
-        def test_repository_total_is_reported_but_never_capped(self):
-            self.assertEqual(decision_total([Score("a.py", "sample", 1, 21)]), 20)
-            self.assertEqual(list(regressions(self.budget(21), self.budget(11, 11))), [])
-            self.assertEqual(list(regressions(self.budget(21), self.budget(13))), [])
+        def test_split_alone_does_not_reduce_total_decisions(self):
+            baseline = self.budget(21)
+            self.assertEqual(self.budget(11, 11)["branches"], baseline["branches"])
+            self.assertEqual(list(regressions(baseline, self.budget(11, 11))), [])
+            self.assertEqual(len(list(regressions(baseline, self.budget(8, 8, 8)))), 1)
 
         def test_rejects_new_hotspot_even_with_lower_total(self):
             self.assertEqual(len(list(regressions(self.budget(27), self.budget(13, path="b.py")))), 2)
@@ -250,7 +250,7 @@ def main(argv=None):
         return 1
     if args.mode == "tighten":
         path.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
-    print(f"Complexity: {decision_total(scores)} decisions, {len(current['files'])} over-limit files")
+    print(f"Complexity budget: {current['branches']} decisions, {len(current['files'])} over-limit files")
     return 0
 
 

@@ -37,17 +37,17 @@
 
   /** @param {IDBDatabase} db @param {IDBTransaction} transaction @param {string} name */
   function upgradeStore(db, transaction, name) {
-    const keyPath = (() => { const v = (name === "recent-pages"); return /** @type {any} */ ([() => ("key"), () => ("id")][Number(Boolean(v))])(); })();
-    let store = (() => { const v = (db.objectStoreNames.contains(name)); return /** @type {any} */ ([() => (null), () => (transaction.objectStore(name))][Number(Boolean(v))])(); })();
+    const keyPath = name === "recent-pages" ? "id" : "key";
+    let store = db.objectStoreNames.contains(name) ? transaction.objectStore(name) : null;
     // An incompatible key ABI cannot safely be read or rewritten in place.
-    if ((() => { const v = (store); return /** @type {any} */ ([() => v, () => ((() => { const v = (store.keyPath !== keyPath); return /** @type {any} */ ([() => (store.autoIncrement), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) {
+    if (store && (store.keyPath !== keyPath || store.autoIncrement)) {
       db.deleteObjectStore(name);
       store = null;
     }
     if (!store) store = db.createObjectStore(name, {keyPath});
     if (store.indexNames.contains("savedAt")) {
       const index = store.index("savedAt");
-      if ((() => { const v = ((() => { const v = (index.keyPath !== "savedAt"); return /** @type {any} */ ([() => (index.unique), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (index.multiEntry), () => v][Number(Boolean(v))])(); })()) store.deleteIndex("savedAt");
+      if (index.keyPath !== "savedAt" || index.unique || index.multiEntry) store.deleteIndex("savedAt");
     }
     if (!store.indexNames.contains("savedAt")) store.createIndex("savedAt", "savedAt");
   }
@@ -76,7 +76,7 @@
           request.onerror = request.onblocked = finish;
           request.onsuccess = () => {
             const db = request.result;
-            if ((() => { const v = (expired); return /** @type {any} */ ([() => (owner !== revision), () => v][Number(Boolean(v))])(); })()) { db.close(); return; }
+            if (expired || owner !== revision) { db.close(); return; }
             database = db;
             db.onversionchange = () => { db.close(); if (database === db) close(); };
             try {
@@ -86,12 +86,12 @@
               void completion.result.then(success => {
                 // A committed late read can still fill missing keys, but only
                 // for the current connection. Startup need not wait for deletes.
-                if ((() => { const v = ((() => { const v = (success); return /** @type {any} */ ([() => v, () => (owner === revision)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (database === db)][Number(Boolean(v))])(); })()) {
+                if (success && owner === revision && database === db) {
                   const values = /** @type {SearchPosition[]} */ (read.result);
                   const retained = retainPositions(values);
                   accept(retained);
                   if (retained.length < values.length) setTimeout(() => {
-                    if ((() => { const v = (owner !== revision); return /** @type {any} */ ([() => (database !== db), () => v][Number(Boolean(v))])(); })()) return;
+                    if (owner !== revision || database !== db) return;
                     // Recheck current values within the write transaction: a
                     // different tab may have refreshed a row since the read.
                     try {
@@ -111,7 +111,7 @@
     /** @param {string} name @param {IDBValidKey} key @param {number} [timeoutMs]
      * @param {AbortSignal | null} [signal] @returns {Promise<unknown>} */
     function read(name, key, timeoutMs = 150, signal = null) {
-      if ((() => { const v = (!database?.objectStoreNames.contains(name)); return /** @type {any} */ ([() => (signal?.aborted), () => v][Number(Boolean(v))])(); })()) return Promise.resolve(null);
+      if (!database?.objectStoreNames.contains(name) || signal?.aborted) return Promise.resolve(null);
       return new Promise(resolve => {
         let settled = false;
         /** @type {unknown} */
@@ -135,9 +135,9 @@
     }
     /** @param {string} name @param {object[]} values @param {number} limit @param {number} ttl */
     function writeContent(name, values, limit, ttl) {
-      if ((() => { const v = (!values.length); return /** @type {any} */ ([() => (!database?.objectStoreNames.contains(name)), () => v][Number(Boolean(v))])(); })()) return;
+      if (!values.length || !database?.objectStoreNames.contains(name)) return;
       try {
-        const store = /** @type {any} */ (database).transaction(name, "readwrite").objectStore(name);
+        const store = database.transaction(name, "readwrite").objectStore(name);
         for (const value of values) store.put(value);
         pruneContent(store, limit, ttl);
       } catch (_) {}
@@ -155,7 +155,7 @@
           request.onsuccess = () => {
             const cursor = request.result;
             if (!cursor) return;
-            if ((() => { const v = (!VoiceOfMLPositionPolicy.validPosition(cursor.value)); return /** @type {any} */ ([() => (++count > VoiceOfMLPositionPolicy.POSITION_MAX), () => v][Number(Boolean(v))])(); })()) cursor.delete();
+            if (!VoiceOfMLPositionPolicy.validPosition(cursor.value) || ++count > VoiceOfMLPositionPolicy.POSITION_MAX) cursor.delete();
             cursor.continue();
           };
         }

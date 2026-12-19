@@ -53,7 +53,8 @@ function findVirtualIndex(offset) {
 function ensureSparseVirtualHeights(oldLen, len) {
   VSCROLL.heights.length = len; VSCROLL.measuredRowKeys.length = len;
   const measurementKey = getHeightMeasurementKey();
-  const keys = (() => { const v = ((() => { const v = (deps.hasWindow()); return /** @type {any} */ ([() => (deps.cloning()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (Array.from({length: len - oldLen}, (_, offset) => oldLen + offset)), () => (Object.keys(deps.results()))][Number(Boolean(v))])(); })();
+  const keys = deps.hasWindow() || deps.cloning() ? Object.keys(deps.results())
+    : Array.from({length: len - oldLen}, (_, offset) => oldLen + offset);
   for (const key of keys) if (Number(key) >= oldLen) {
     const cached = VSCROLL.heightCache.get(getResultStableId(deps.results()[Number(key)]));
     if (cached?.measurementKey === measurementKey) VSCROLL.heights[Number(key)] = cached.height;
@@ -64,7 +65,9 @@ function ensureSparseVirtualHeights(oldLen, len) {
 function fillVirtualHeights(oldLen, len, measurementKey) {
   for (let i = oldLen; i < len; i++) {
     const cached = VSCROLL.heightCache.get(getResultStableId(deps.results()[i]));
-    VSCROLL.heights[i] = (() => { const v = (cached?.measurementKey === measurementKey); return /** @type {any} */ ([() => (VSCROLL.estimatedHeight), () => (/** @type {any} */ (cached).height)][Number(Boolean(v))])(); })();
+    VSCROLL.heights[i] = cached?.measurementKey === measurementKey
+      ? cached.height
+      : VSCROLL.estimatedHeight;
   }
 }
 /** @param {number} len */

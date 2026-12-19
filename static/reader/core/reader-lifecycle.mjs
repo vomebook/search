@@ -36,8 +36,7 @@ export function createReaderLifecycle(readerContext) {
   }
 
   function assertReaderActive() {
-    if ([readerContext.readerAbortController.signal.aborted,
-        readerContext.readerRuntime.state.lifecycle.disposed].some(Boolean))
+    if (readerContext.readerAbortController.signal.aborted || readerContext.readerRuntime.state.lifecycle.disposed)
       throw readerContext.readerAbortError();
   }
 
@@ -62,9 +61,7 @@ export function createReaderLifecycle(readerContext) {
   function awaitReader(promise, extraSignal = null) {
     return new Promise((resolve, reject) => {
       let settled = false;
-      const signals = /** @type {AbortSignal[]} */ (
-        [readerContext.readerAbortController.signal, extraSignal].filter(Boolean)
-      );
+      const signals = extraSignal ? [readerContext.readerAbortController.signal, extraSignal] : [readerContext.readerAbortController.signal];
       /** @template U @param {(value: U) => void} callback @param {U} value */
       const finish = (callback, value) => {
         if (settled) return;
@@ -93,8 +90,7 @@ export function createReaderLifecycle(readerContext) {
         signal.removeEventListener("abort", abort);
         resolve();
       };
-      const handles = [() => setTimeout(done, delay), () => requestAnimationFrame(done)];
-      const handle = /** @type {() => number} */ (handles[Number(animationFrame)])();
+      const handle = animationFrame ? requestAnimationFrame(done) : setTimeout(done, delay);
       signal.addEventListener("abort", abort, { once: true });
     }));
   }
@@ -122,16 +118,13 @@ export function createReaderLifecycle(readerContext) {
 
   /** @param {unknown} error */
   function isInterruptedDocumentError(error) {
-    return [
-      readerErrorCode(error) === "READER_BODY_INTERRUPTED",
-      ["text", "markdown", "html"].includes(readerContext.capability?.mode || "")
-    ].every(Boolean);
+    return readerErrorCode(error) === "READER_BODY_INTERRUPTED" &&
+      ["text", "markdown", "html"].includes(readerContext.capability?.mode || "");
   }
 
   /** @param {unknown} error */
   function readerErrorValue(error) {
-    const value = /** @type {{name?: unknown, message?: unknown} | null | undefined} */ (error);
-    return `${[value?.name, ""].find(Boolean)} ${[value?.message, error, ""].find(Boolean)}`;
+    return `${(/** @type {{name?: unknown} | null | undefined} */ (error))?.name || ""} ${(/** @type {{message?: unknown} | null | undefined} */ (error))?.message || error || ""}`;
   }
 
   /** @param {string} value */
@@ -145,7 +138,7 @@ export function createReaderLifecycle(readerContext) {
   }
 
   /** @param {unknown} error @param {string} [fallback] */
-  function classifyReaderError(error, fallback) {
+  function classifyReaderError(error, fallback = "READER_PARSE") {
     if (readerErrorCode(error) === "READER_PDF_RATE_LIMIT") return "READER_PDF_TRANSPORT";
     if (isDirectReaderErrorCode(readerErrorCode(error))) return (/** @type {{code?: unknown}} */ (error)).code;
     if (readerErrorCode(error) === "DJVU_RANGE_TRANSIENT") return "READER_DJVU_TRANSPORT";
@@ -153,16 +146,13 @@ export function createReaderLifecycle(readerContext) {
     const value = readerErrorValue(error);
     if (isNetworkReaderError(value)) return "READER_NETWORK";
     if (isCorruptReaderError(value)) return "READER_CORRUPT";
-    return /** @type {string} */ ([fallback, "READER_PARSE"].find(value => value !== undefined));
+    return fallback;
   }
 
   function markReaderContentReady() {
-    const remove = () => readerContext.loadingIndicator.remove();
-    if ([
-      readerContext.capability?.mode === "epub-chapters",
-      readerContext.loadingIndicator.isConnected
-    ].every(Boolean)) readerContext.chapterScrollAnchors.preserve(remove);
-    else remove();
+    if (readerContext.capability?.mode === "epub-chapters" && readerContext.loadingIndicator.isConnected)
+      readerContext.chapterScrollAnchors.preserve(() => readerContext.loadingIndicator.remove());
+    else readerContext.loadingIndicator.remove();
     readerContext.readerContentReady = true;
   }
 
@@ -175,18 +165,12 @@ export function createReaderLifecycle(readerContext) {
 
   /** @param {string} name @param {number} value */
   function isReaderGenerationCurrent(name, value) {
-    return /** @type {() => boolean} */ ([
-      () => readerContext.readerRuntime.isCurrent(name, value),
-      () => false
-    ][Number(readerContext.readerAbortController.signal.aborted)])();
+    return !readerContext.readerAbortController.signal.aborted && readerContext.readerRuntime.isCurrent(name, value);
   }
 
   /** @param {unknown} error @param {number} generation */
   function reportNavigationError(error, generation) {
-    if ([
-      readerContext.isReaderGenerationCurrent("navigation", generation),
-      (/** @type {{name?: unknown} | null | undefined} */ (error))?.name !== "AbortError"
-    ].every(Boolean))
+    if (readerContext.isReaderGenerationCurrent("navigation", generation) && (/** @type {{name?: unknown} | null | undefined} */ (error))?.name !== "AbortError")
       console.warn("Reader navigation failed", error);
   }
 
@@ -206,20 +190,18 @@ export function createReaderLifecycle(readerContext) {
     VoiceOfMLReaderStore.dispose?.();
   }
 
-  const failureMessages = /** @type {Record<string, string>} */ ({
-    READER_DOCUMENT_INTERRUPTED: "正文下载中断，原阅读进度已保留。请重试加载完整文件。",
-    READER_CHAPTER_MANIFEST_TRANSIENT: "章节列表暂时无法加载，请重试加载。",
-    READER_DJVU_TRANSPORT: "DjVu 数据暂时无法读取，请重试加载整本文件。"
-  });
-
   /** @param {string} code @param {string} message */
   function failureDescription(code, message) {
-    return failureMessages[code] ?? message;
+    return code === "READER_DOCUMENT_INTERRUPTED"
+      ? "正文下载中断，原阅读进度已保留。请重试加载完整文件。"
+      : code === "READER_CHAPTER_MANIFEST_TRANSIENT" ? "章节列表暂时无法加载，请重试加载。"
+      : code === "READER_DJVU_TRANSPORT" ? "DjVu 数据暂时无法读取，请重试加载整本文件。"
+      : message;
   }
 
   /** @param {string} code @param {boolean} waitForProgress */
   function shouldOfferErrorRetry(code, waitForProgress) {
-    return [waitForProgress, ["READER_ENGINE_NETWORK", "READER_RESTORE", "READER_CHAPTER_MANIFEST_TRANSIENT"].includes(code)].some(Boolean);
+    return waitForProgress || ["READER_ENGINE_NETWORK", "READER_RESTORE", "READER_CHAPTER_MANIFEST_TRANSIENT"].includes(code);
   }
 
   /** @param {Element} surface @param {boolean} waitForProgress */
@@ -247,7 +229,7 @@ export function createReaderLifecycle(readerContext) {
 
   /** @param {string} message @param {string} [code] */
   function fail(message, code = "READER_PARSE") {
-    if ([readerContext.readerLifecycle.disposed, readerContext.readerAbortController.signal.aborted].some(Boolean)) return;
+    if (readerContext.readerLifecycle.disposed || readerContext.readerAbortController.signal.aborted) return;
     // Capture the current eligible position before clearing the page shells.
     // saveProgress itself rejects unrestored positions and honours history opt-out.
     if (code === "READER_DJVU_TRANSPORT") void readerContext.saveProgress().catch(() => {});
@@ -267,7 +249,7 @@ export function createReaderLifecycle(readerContext) {
     readerContext.content.innerHTML = `<div class="reader-error" role="alert"></div>`;
     const surface = /** @type {Element} */ (readerContext.content.querySelector(".reader-error"));
     surface.textContent = visibleMessage;
-    const waitForProgress = [closePanel, code === "READER_DOCUMENT_INTERRUPTED"].some(Boolean);
+    const waitForProgress = closePanel || code === "READER_DOCUMENT_INTERRUPTED";
     if (shouldOfferErrorRetry(code, waitForProgress)) appendErrorRetry(surface, waitForProgress);
     readerContext.status.textContent = "无法打开";
   }

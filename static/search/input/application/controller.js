@@ -17,7 +17,7 @@
     function schedule(token, delay, run) {
       if (!isCurrent(token)) return;
       timer = clock.setTimeout(() => {
-        if ((() => { const v = (!isCurrent(token)); return /** @type {any} */ ([() => (timer === null), () => v][Number(Boolean(v))])(); })()) return;
+        if (!isCurrent(token) || timer === null) return;
         timer = null;
         run();
       }, delay);
@@ -28,9 +28,9 @@
   /** @param {string} value @param {string} unit */
   function sizeInputToBytes(value, unit) {
     const number = parseFloat(value);
-    if ((() => { const v = (isNaN(number)); return /** @type {any} */ ([() => (number < 0), () => v][Number(Boolean(v))])(); })()) return null;
+    if (isNaN(number) || number < 0) return null;
     const factors = /** @type {Record<string, number>} */ ({ B: 1, KB: 1024, MB: 1048576, GB: 1073741824 });
-    return Math.round(number * ((() => { const v = (factors[unit]); return /** @type {any} */ ([() => (1), () => v][Number(Boolean(v))])(); })()));
+    return Math.round(number * (factors[unit] || 1));
   }
 
   /** @param {VoiceOfMLInputDependencies} deps @returns {VoiceOfMLInputController} */
@@ -53,7 +53,7 @@
     }
 
     function pendingQuery() {
-      return (() => { const v = ((() => { const v = (query.timer !== null); return /** @type {any} */ ([() => v, () => (!state.composing)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (null), () => (input.value.trim())][Number(Boolean(v))])(); })();
+      return query.timer !== null && !state.composing ? input.value.trim() : null;
     }
 
     function applySize() {
@@ -67,7 +67,7 @@
     }
     /** @param {boolean} [preserveDraft] */
     function syncSize(preserveDraft = false) {
-      if ((() => { const v = (preserveDraft); return /** @type {any} */ ([() => v, () => (sizeEdit.timer !== null)][Number(Boolean(v))])(); })()) return;
+      if (preserveDraft && sizeEdit.timer !== null) return;
       const [min, max] = size.read();
       const lower = size.format(min), upper = size.format(max);
       size.min.value = lower.value;
@@ -117,9 +117,9 @@
 
     function invalidateVisit() { state.generation++; cancelTimer(); }
     function captureDraft(renew = false) {
-      if ((() => { const v = (disposed); return /** @type {any} */ ([() => (state.ready), () => v][Number(Boolean(v))])(); })()) return;
+      if (disposed || state.ready) return;
       state.dirty = true;
-      if ((() => { const v = (renew); return /** @type {any} */ ([() => (!state.owner), () => v][Number(Boolean(v))])(); })()) state.owner = ownership.draft(deps.getHref(), deps.getEntryKey());
+      if (renew || !state.owner) state.owner = ownership.draft(deps.getHref(), deps.getEntryKey());
       publish();
     }
     function cancelDraft() { if (state.owner) state.owner.cancelled = true; }
@@ -127,14 +127,15 @@
       return ownership.draftIsCurrent(state.owner, deps.getHref(), deps.getEntryKey());
     }
     function debounce() {
-      if ((() => { const v = ((() => { const v = ((() => { const v = (disposed); return /** @type {any} */ ([() => (state.composing), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!state.ready), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!deps.canSubmit()), () => v][Number(Boolean(v))])(); })()) return;
+      if (disposed || state.composing || !state.ready || !deps.canSubmit()) return;
       const token = cancelTimer();
       // Publication may synchronously cancel, replace or dispose this operation.
-      if ((() => { const v = ((() => { const v = ((() => { const v = (disposed); return /** @type {any} */ ([() => (!query.isCurrent(token)), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (state.composing), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!state.ready), () => v][Number(Boolean(v))])(); })()) return;
+      if (disposed || !query.isCurrent(token) || state.composing || !state.ready) return;
       const owner = ownership.visit(state.generation, null);
       query.schedule(token, 100, () => {
         publish();
-        if ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (disposed); return /** @type {any} */ ([() => (!query.isCurrent(token)), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (state.composing), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!deps.canSubmit()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!ownership.visitIsCurrent(owner, state.generation, null)), () => v][Number(Boolean(v))])(); })()) return;
+        if (disposed || !query.isCurrent(token) || state.composing || !deps.canSubmit() ||
+            !ownership.visitIsCurrent(owner, state.generation, null)) return;
         deps.submit(input.value.trim());
       });
       publish();
@@ -142,8 +143,8 @@
     /** @param {Event} event */
     function onInput(event) {
       const edit = /** @type {InputEvent} */ (event);
-      const compositionInput = (() => { const v = ((() => { const v = (edit.isComposing); return /** @type {any} */ ([() => (edit.inputType === "insertCompositionText"), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (edit.inputType === "insertFromComposition"), () => v][Number(Boolean(v))])(); })();
-      captureDraft((() => { const v = (!state.composing); return /** @type {any} */ ([() => v, () => (!compositionInput)][Number(Boolean(v))])(); })());
+      const compositionInput = edit.isComposing || edit.inputType === "insertCompositionText" || edit.inputType === "insertFromComposition";
+      captureDraft(!state.composing && !compositionInput);
       deps.syncInput();
       if (!compositionInput) debounce();
     }
@@ -169,7 +170,7 @@
       for (const type of navigationEvents) navigation.removeEventListener(type, cancelDraft, true);
     }
     function mount() {
-      if ((() => { const v = (mounted); return /** @type {any} */ ([() => (disposed), () => v][Number(Boolean(v))])(); })()) return;
+      if (mounted || disposed) return;
       mounted = true;
       for (const type of navigationEvents) navigation.addEventListener(type, cancelDraft, true);
       input.addEventListener("input", onInput);
@@ -192,7 +193,7 @@
     }
     /** @param {boolean} current */
     function finishStartup(current) {
-      if ((() => { const v = (disposed); return /** @type {any} */ ([() => (state.ready), () => v][Number(Boolean(v))])(); })()) return;
+      if (disposed || state.ready) return;
       removeNavigationListeners();
       state.ready = true;
       if (!current) invalidateVisit();
@@ -200,7 +201,7 @@
       state.dirty = false;
       state.owner = null;
       publish();
-      if ((() => { const v = (dirty); return /** @type {any} */ ([() => v, () => (current)][Number(Boolean(v))])(); })()) debounce();
+      if (dirty && current) debounce();
     }
     function dispose() {
       if (disposed) return;

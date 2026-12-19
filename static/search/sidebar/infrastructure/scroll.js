@@ -14,12 +14,12 @@ let sidebarScrollPersistTimer = 0;
 
 /** @param {string | null} repo @param {string} path */
 function sidebarScrollKeyFor(repo, path) {
-  return (() => { const v = (repo); return /** @type {any} */ ([() => ("global"), () => (`repo:${repo}|path:${(() => { const v = (path); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })()}`)][Number(Boolean(v))])(); })();
+  return repo ? `repo:${repo}|path:${path || ""}` : "global";
 }
 
 /** @param {string} key @param {number} top */
 function setSidebarScrollPosition(key, top) {
-  if ((() => { const v = ((() => { const v = (!key); return /** @type {any} */ ([() => (!Number.isFinite(top)), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (top < 0), () => v][Number(Boolean(v))])(); })()) return;
+  if (!key || !Number.isFinite(top) || top < 0) return;
   sidebarScrollPositions.delete(key);
   sidebarScrollPositions.set(key, Math.round(top));
   while (sidebarScrollPositions.size > SIDEBAR_SCROLL_LIMIT) {
@@ -41,9 +41,9 @@ function loadSidebarScrollPositions() {
     const raw = sessionStorage.getItem(SIDEBAR_SCROLL_STORAGE_KEY);
     if (!raw) return;
     const stored = JSON.parse(raw);
-    if ((() => { const v = (!stored); return /** @type {any} */ ([() => (typeof stored !== "object"), () => v][Number(Boolean(v))])(); })()) return;
+    if (!stored || typeof stored !== "object") return;
     for (const [key, value] of Object.entries(stored)) {
-      if ((() => { const v = ((() => { const v = (typeof key === "string"); return /** @type {any} */ ([() => v, () => (Number.isFinite(value))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (value >= 0)][Number(Boolean(v))])(); })()) {
+      if (typeof key === "string" && Number.isFinite(value) && value >= 0) {
         sidebarScrollPositions.set(key, Math.round(value));
       }
     }
@@ -65,9 +65,9 @@ function persistSidebarScrollPositions() {
 }
 
 function rememberSidebarScroll() {
-  if ((() => { const v = ((() => { const v = (!deps.content()); return /** @type {any} */ ([() => (!activeSidebarScrollKey), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (sidebarScrollRestoring), () => v][Number(Boolean(v))])(); })()) return;
+  if (!deps.content() || !activeSidebarScrollKey || sidebarScrollRestoring) return;
   const top = deps.content().scrollTop;
-  if ((() => { const v = (Number.isFinite(top)); return /** @type {any} */ ([() => v, () => (top >= 0)][Number(Boolean(v))])(); })()) setSidebarScrollPosition(activeSidebarScrollKey, top);
+  if (Number.isFinite(top) && top >= 0) setSidebarScrollPosition(activeSidebarScrollKey, top);
 }
 
 /** @param {string} key */
@@ -78,8 +78,8 @@ function activateSidebarScrollKey(key) {
 }
 
 function restoreSidebarScroll() {
-  if ((() => { const v = (!deps.content()); return /** @type {any} */ ([() => (!activeSidebarScrollKey), () => v][Number(Boolean(v))])(); })()) return;
-  const target = (() => { const v = (sidebarScrollPositions.get(activeSidebarScrollKey)); return /** @type {any} */ ([() => (0), () => v][Number(Boolean(v))])(); })();
+  if (!deps.content() || !activeSidebarScrollKey) return;
+  const target = sidebarScrollPositions.get(activeSidebarScrollKey) || 0;
   const max = Math.max(0, deps.content().scrollHeight - deps.content().clientHeight);
   const next = Math.min(target, max);
   sidebarScrollRestoring = true;
@@ -93,7 +93,7 @@ function restoreSidebarScroll() {
 }
 
 function handleSidebarScroll() {
-  if ((() => { const v = (sidebarScrollRestoring); return /** @type {any} */ ([() => (sidebarScrollFrame), () => v][Number(Boolean(v))])(); })()) return;
+  if (sidebarScrollRestoring || sidebarScrollFrame) return;
   sidebarScrollFrame = requestAnimationFrame(() => {
     sidebarScrollFrame = 0;
     rememberSidebarScroll();

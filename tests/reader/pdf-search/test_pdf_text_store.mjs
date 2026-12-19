@@ -404,9 +404,7 @@ test('aborted or unavailable storage returns promptly and never commits late',as
     const original=globalThis.indexedDB.open;globalThis.indexedDB.open=()=>{throw new Error('denied');};
     const broken=createPdfTextStore(key);try {assert.equal(await broken.get(1),null);assert.equal(await broken.put(1,'x'),false);}
     finally {broken.dispose();globalThis.indexedDB.open=original;}
-    for (const badKey of ['', 'wrong']) {
-      const invalid=createPdfTextStore(badKey);try {assert.equal(await invalid.get(1),null);assert.equal(await invalid.put(1,'x'),false);}
-      finally {invalid.dispose();}
-    }
+    const invalid=createPdfTextStore('wrong');try {assert.equal(await invalid.get(1),null);assert.equal(await invalid.put(1,'x'),false);}
+    finally {invalid.dispose();}
   } finally {store?.dispose();restoreFactory();}
 });

@@ -13,7 +13,7 @@
     const AbortControllerImpl = options.AbortControllerImpl || root.AbortController;
     const setTimer = options.setTimer || root.setTimeout.bind(root);
     const clearTimer = options.clearTimer || root.clearTimeout.bind(root);
-    const initialIdleMs = /** @type {number} */ ([options.initialIdleMs, 10000].find(Boolean));
+    const initialIdleMs = options.initialIdleMs || 10000;
     /** @type {Map<string | object, RequestRecord>} */
     const pending = new Map();
     /** @type {Set<RequestRecord>} */
@@ -25,7 +25,8 @@
       if (record.settled) return;
       record.settled = true;
       clearTimer(/** @type {number} */ (record.timeout));
-      [record.clearAttempt, record.removeCallerAbort].forEach((cleanup) => cleanup?.());
+      record.clearAttempt?.();
+      record.removeCallerAbort?.();
       active.delete(record);
     }
 
@@ -53,14 +54,14 @@
      * @param {ReadableStreamDefaultReader<Uint8Array> | null} sourceReader
      * @param {ReadableStreamReadResult<Uint8Array> | null} firstChunk */
     function wrapResponse(record, response, sourceReader, firstChunk) {
-      const ResponseImpl = root.Response;
-      const ReadableStreamImpl = root.ReadableStream;
-      const unavailable = [!response?.body?.getReader, !ResponseImpl, !ReadableStreamImpl];
-      if (unavailable.includes(true)) {
+      const ResponseImpl = root.Response || (typeof Response === "function" ? Response : null);
+      const ReadableStreamImpl =
+        root.ReadableStream || (typeof ReadableStream === "function" ? ReadableStream : null);
+      if (!response?.body?.getReader || !ResponseImpl || !ReadableStreamImpl) {
         settle(record);
         return response;
       }
-      const reader = sourceReader || /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
+      const reader = sourceReader || response.body.getReader();
       let publishedBytes = false;
       /** @param {unknown} cause */
       const interrupted = (cause) => Object.assign(new Error("Reader response interrupted", {cause}), {
@@ -70,8 +71,8 @@
       const stream = new ReadableStreamImpl({
         start(controller) {
           record.abortBody = (reason) => {
-            const timeout = /** @type {{name?: string} | null | undefined} */ (reason)?.name === "TimeoutError";
-            controller.error([reason, interrupted(reason)][Number(publishedBytes) * Number(timeout)]);
+            controller.error(publishedBytes && /** @type {{name?: string} | null | undefined} */ (reason)?.name === "TimeoutError"
+              ? interrupted(reason) : reason);
             reader.cancel(reason).catch(() => {});
           };
         },
@@ -91,7 +92,7 @@
             if (record.settled) return;
             settle(record);
             // Once bytes have escaped this attempt, never restart this body.
-            controller.error([error, interrupted(error)][Number(publishedBytes)]);
+            controller.error(publishedBytes ? interrupted(error) : error);
           }
         },
         cancel(reason) {
@@ -108,7 +109,7 @@
 
     /** @param {Response} response @returns {response is Response & {body: ReadableStream<Uint8Array>}} */
     function hasSuccessfulBody(response) {
-      return [response.ok, Boolean(response.body?.getReader)].every(Boolean);
+      return response.ok && !!response.body?.getReader;
     }
 
     /** @param {Response & {body: ReadableStream<Uint8Array>}} response @param {number} limit */
@@ -165,15 +166,12 @@
       if (callerSignal?.aborted) return Promise.reject(callerSignal.reason);
       // Share plain GETs only. Other options can change the body, validators,
       // range or cancellation owner even when the URL is identical.
-      const shareable = [typeof url === "string", Object.keys(requestInit).every((key) => key === "priority")].every(Boolean);
-      const key = /** @type {object | string} */ ([{}, JSON.stringify([String(url), timeoutMs, bufferLimit])][Number(shareable)]);
+      const shareable = typeof url === "string" && Object.keys(requestInit).every((key) => key === "priority");
+      const key = shareable ? JSON.stringify([String(url), timeoutMs, bufferLimit]) : {};
       if (pending.has(key)) return responseForCaller(/** @type {RequestRecord} */ (pending.get(key)));
       const controller = new AbortControllerImpl();
-      const recoverInitial = [
-        typeof url === "string",
-        timeoutMs > initialIdleMs * 2,
-        Object.keys(requestInit).every(key => ["priority", "signal"].includes(key))
-      ].every(Boolean);
+      const recoverInitial = typeof url === "string" && timeoutMs > initialIdleMs * 2 &&
+        Object.keys(requestInit).every(key => key === "priority" || key === "signal");
       /** @type {RequestRecord} */
       const record = {
         controller,
@@ -199,7 +197,7 @@
           };
           const arm = () => {
             clearTimer(idle);
-            if ([recoverInitial, attempt === 0].every(Boolean)) idle = setTimer(() => transport.abort(
+            if (recoverInitial && attempt === 0) idle = setTimer(() => transport.abort(
               new DOMException("Reader initial response stalled", "TimeoutError")
             ), initialIdleMs);
           };
@@ -216,9 +214,8 @@
           });
           try {
             arm();
-            const cacheOptions = /** @type {Array<{cache: RequestCache} | null>} */ ([null, { cache: "reload" }]);
-            const cacheInit = /** @type {{cache: RequestCache} | null} */ (cacheOptions[Number(Boolean(attempt))]);
-            const response = await owned(fetchImpl(url, { ...requestInit, ...cacheInit, signal: transport.signal }),
+            const response = await owned(fetchImpl(url, { ...requestInit,
+              ...(attempt ? { cache: "reload" } : {}), signal: transport.signal }),
               response => response.body?.cancel(transport.signal.reason).catch(() => {}));
             let firstChunk = null;
             // Bounded metadata is unpublished until EOF, so a failed body can
@@ -291,7 +288,7 @@
       /** @param {RequestInfo | URL} url @param {number} timeoutMs @param {number} limit
        * @param {ReaderRequestInit} [requestInit] @returns {Promise<Response>} */
       requestBuffered(url, timeoutMs, limit, requestInit = {}) {
-        if ([!Number.isSafeInteger(limit), limit < 0].some(Boolean)) return Promise.reject(new RangeError("Invalid response limit"));
+        if (!Number.isSafeInteger(limit) || limit < 0) return Promise.reject(new RangeError("Invalid response limit"));
         return request(url, timeoutMs, requestInit, limit);
       },
       dispose,

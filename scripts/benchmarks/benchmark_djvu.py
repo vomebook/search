@@ -20,24 +20,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 
-def pick(flag, yes, no):
-    return yes if flag else no
-
-
-def update_if(condition, target, update):
-    if condition:
-        target.update(update())
-
-
-def live_source(args):
-    return pick(args.reader_url, args.reader_url, args.live_id)
-
-
-def fixture_report_hash(fixture):
-    from tests.support.reader_native_fixture import RAW
-    return hashlib.sha256(fixture_bytes(fixture, RAW)).hexdigest()
-
-
 @contextlib.contextmanager
 def local_server(root, prefix):
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -102,18 +84,17 @@ def category(url):
     path = parsed.path
     if path.endswith('/api/reader-bucket-resource'):
         bucket_path = parse_qs(parsed.query).get('path', [''])[0]
-        resource = any((reading_image(bucket_path), bucket_path.endswith('/page-manifest.json')))
-        return pick(resource, 'reading_image', 'ocr_resource')
-    if path.endswith('/api/reader-content'):
-        return 'source'
-    if path.endswith('/api/reader-source-revision'):
-        return 'revision'
+        if reading_image(bucket_path) or bucket_path.endswith('/page-manifest.json'):
+            return 'reading_image'
+        return 'ocr_resource'
+    for endpoint, kind in (('/api/reader-content', 'source'), ('/api/reader-source-revision', 'revision')):
+        if path.endswith(endpoint):
+            return kind
     if '/djvu-rs-reader/' in path:
-        if path.endswith('.wasm'):
-            return 'decoder_wasm'
-        if path.endswith('.js'):
-            return 'decoder_js'
-    return pick(reading_image(path), 'reading_image', 'other')
+        for extension, kind in (('.wasm', 'decoder_wasm'), ('.js', 'decoder_js')):
+            if path.endswith(extension):
+                return kind
+    return 'reading_image' if reading_image(path) else 'other'
 
 
 def snapshot_requests(rows):
@@ -197,7 +178,7 @@ def install_live_proxy(page, reader_url, timeout, pinned_revision, live_validato
     def relay(route):
         remote='https://voiceofml-search.hf.space'+urlsplit(route.request.url).path+'?'+urlsplit(route.request.url).query
         response=route.fetch(url=remote,timeout=timeout)
-        if all((urlsplit(route.request.url).path.endswith('/api/reader-content'), route.request.method=='GET')):
+        if urlsplit(route.request.url).path.endswith('/api/reader-content') and route.request.method=='GET':
             live_validators.append(response.headers.get('etag'))
         route.fulfill(response=response)
     def resolve(route):
@@ -207,12 +188,12 @@ def install_live_proxy(page, reader_url, timeout, pinned_revision, live_validato
             metadata=response.json()
             source=metadata.get('url','')
             parsed=urlsplit(source)
-            if not all((response.ok, parsed.scheme=='https', parsed.hostname in ('huggingface.co','hf-mirror.com'),
-                        metadata.get('extension')=='djvu')):
+            if not response.ok or parsed.scheme!='https' or parsed.hostname not in ('huggingface.co','hf-mirror.com') or metadata.get('extension')!='djvu':
                 raise ValueError('live ID did not resolve to a DjVu dataset source')
-            if not all((not pinned_revision, '/resolve/main/' in source)):
-                raise ValueError('live source is not a mutable main link')
-            metadata['url']=pin_source_url(source, pinned_revision)
+            if pinned_revision:
+                if '/resolve/main/' not in source:
+                    raise ValueError('live source is not a mutable main link')
+                metadata['url']=source.replace('/resolve/main/',f'/resolve/{pinned_revision}/',1)
             route.fulfill(response=response,json=metadata)
         except Exception as error:
             event_failures.append(str(error))
@@ -222,15 +203,11 @@ def install_live_proxy(page, reader_url, timeout, pinned_revision, live_validato
     page.route('**/api/reader-content?**',relay)
 
 
-def pin_source_url(source, revision):
-    return source.replace('/resolve/main/', f'/resolve/{revision}/', 1)
-
-
 def pin_fixture_url(reader_url, revision):
     parts = urlsplit(reader_url)
     values = parse_qsl(parts.query, keep_blank_values=True)
-    values = [(key, source_value.replace('/resolve/main/', f'/resolve/{revision}/', 1) if key == 'url' else source_value)
-              for key, source_value in values]
+    values = [(key, value.replace('/resolve/main/', f'/resolve/{revision}/', 1) if key == 'url' else value)
+              for key, value in values]
     return parts._replace(query=urlencode(values)).geturl()
 
 
@@ -279,12 +256,12 @@ def measure_jump(page, target, timeout, textless):
 
 
 def check_ocr_fixture(state, target, text, ocr_mismatch):
-    expected = pick(ocr_mismatch, f'Page{target}text', state['texts'][target-1])
+    expected = f'Page{target}text' if ocr_mismatch else state['texts'][target-1]
     if expected not in text:
         raise RuntimeError('OCR/source text did not match the fixture verification case')
-    if all((ocr_mismatch, state['page_attempts'])):
+    if ocr_mismatch and state['page_attempts']:
         raise RuntimeError('OCR pages were fetched after a source hash mismatch')
-    if any((not state['source'], any(row['range'] is not None for row in state['source']))):
+    if not state['source'] or any(row['range'] is not None for row in state['source']):
         raise RuntimeError('OCR fixture must authenticate the complete source')
 
 
@@ -297,20 +274,18 @@ def canvas_digest(page, target):
 
 
 def check_measurement(page, requests, fixture, errors, event_failures, expected_etag, live_validators):
-    if any((errors, event_failures)):
+    if errors or event_failures:
         raise RuntimeError(f'page errors: {errors}; routing errors: {event_failures}')
-    if any((any(row['kind'] == 'reading_image' for row in requests),
-            page.locator('.reader-page img').count())):
+    if any(row['kind'] == 'reading_image' for row in requests) or page.locator('.reader-page img').count():
         raise RuntimeError('DjVu unexpectedly requested a reading-page image')
     if fixture == 'separated':
         check_separated_fixture(requests)
-    if all((expected_etag, any((not live_validators,
-                                any(value != expected_etag for value in live_validators))))):
+    if expected_etag and (not live_validators or any(value != expected_etag for value in live_validators)):
         raise RuntimeError('source ETag differs from the expected benchmark identity')
 
 
 def check_separated_fixture(requests):
-    if not any((row['kind'] == 'source' and row.get('if_range') for row in requests)):
+    if not any(row['kind'] == 'source' and row.get('if_range') for row in requests):
         raise RuntimeError('synthetic jump did not exercise an If-Range request')
 
 
@@ -336,7 +311,9 @@ def measure(browser, reader_url, *, fixture, prefix, mode, stall_ms, target, tim
     state = None
     if fixture:
         state = install_fixture(page, reader_url, fixture, prefix, mode, stall_ms, ocr_mismatch)
-        reader_url = pin_fixture_url(state['url'], pinned_revision) if pinned_revision else state['url']
+        reader_url = state['url']
+        if pinned_revision:
+            reader_url = pin_fixture_url(reader_url, pinned_revision)
     elif mode == 'stall':
         raise ValueError('stall mode is only supported for the offline fixture')
     elif live_proxy:
@@ -382,11 +359,10 @@ def measurement_result(first, source_at_first, jump, details, canvas_pixels, req
 
 
 def summarize(rows):
-    values_by_key = {'first_canvas':[row['first']['marks']['firstCanvas'] for row in rows],
-                     'jump_canvas':[row['jump']['ms'] for row in rows]}
     return {key:{'median_ms':round(statistics.median(values),2),'min_ms':round(min(values),2),
                  'max_ms':round(max(values),2),'samples':len(values)}
-            for key, values in values_by_key.items()}
+            for key, values in {'first_canvas':[row['first']['marks']['firstCanvas'] for row in rows],
+                                'jump_canvas':[row['jump']['ms'] for row in rows]}.items() if values}
 
 
 def parse_args():
@@ -414,29 +390,28 @@ def parse_args():
 
 
 def validate_run_options(parser, args):
-    if any((args.iterations<1, args.target<2, args.timeout_ms<1000, args.stall_ms<0)):
+    if args.iterations<1 or args.target<2 or args.timeout_ms<1000 or args.stall_ms<0:
         parser.error('invalid iteration, target, timeout or stall')
-    trace = args.mode == 'trace'
-    if any((trace != bool(args.trace), all((trace, args.iterations != 1)))):
+    if (args.mode == 'trace') != bool(args.trace) or (args.mode == 'trace' and args.iterations != 1):
         parser.error('trace mode requires --trace and --iterations 1; other modes cannot use --trace')
 
 
 def validate_source_options(parser, args):
-    if all((args.reader_url, args.live_id)):
+    if args.reader_url and args.live_id:
         parser.error('--reader-url and --live-id are mutually exclusive')
-    live = live_source(args)
-    if all((live, args.mode == 'stall')):
+    live = args.reader_url or args.live_id
+    if live and args.mode == 'stall':
         parser.error('stall mode is for the offline fixture only')
     validate_fixture_options(parser, args, live)
     validate_source_pins(parser, args)
-    if all((args.textless, not live)):
+    if args.textless and not live:
         parser.error('--textless is for live sources only')
 
 
 def validate_fixture_options(parser, args, live):
     if args.live_id and not re.fullmatch(r'[a-z0-9]{13}', args.live_id):
         parser.error('live ID must have 13 lowercase alphanumeric characters')
-    if all((args.ocr_mismatch, any((live, args.fixture != 'ocr')))):
+    if args.ocr_mismatch and (live or args.fixture != 'ocr'):
         parser.error('--ocr-mismatch requires the offline OCR fixture')
 
 
@@ -451,27 +426,26 @@ def start_report(args, target_root):
     import subprocess
     revision=subprocess.run(['git','rev-parse','HEAD'],cwd=target_root,text=True,capture_output=True,check=False)
     dirty=subprocess.run(['git','status','--porcelain=v1','--untracked-files=all'],cwd=target_root,text=True,capture_output=True,check=False)
-    live = live_source(args)
+    live = args.reader_url or args.live_id
     report={'started_at':datetime.now(timezone.utc).isoformat(),'mode':args.mode,'browser':args.browser,
             'reader_root':str(target_root),
-            'reader_head':pick(revision.returncode==0, revision.stdout.strip(), None),
-            'reader_dirty':pick(dirty.returncode==0, bool(dirty.stdout), None),
-            'viewport':{'width':390,'height':844},'fixture':pick(live, None, args.fixture),
-            'cache_policy':pick(args.reader_url,
-                           'fresh context each run; service workers blocked; live runs use no routed requests',
-                           pick(args.live_id,
-                                'fresh context each run; service workers blocked; local Reader with routed live original requests',
-                                'fresh context each run; service workers blocked; fixture uses routed requests')),
-            'stall_ms':pick(args.mode=='stall', args.stall_ms, None),'target':args.target,'runs':[]}
+            'reader_head':revision.stdout.strip() if revision.returncode==0 else None,
+            'reader_dirty':bool(dirty.stdout) if dirty.returncode==0 else None,
+            'viewport':{'width':390,'height':844},'fixture':None if live else args.fixture,
+            'cache_policy':'fresh context each run; service workers blocked; live runs use no routed requests' if args.reader_url else
+                           'fresh context each run; service workers blocked; local Reader with routed live original requests' if args.live_id else
+                           'fresh context each run; service workers blocked; fixture uses routed requests',
+            'stall_ms':args.stall_ms if args.mode=='stall' else None,'target':args.target,'runs':[]}
     report['ocr_mismatch']=args.ocr_mismatch
     report['pinned_revision']=bool(args.source_revision)
     report['textless_allowed']=args.textless
-    update_if(args.reader_url, report,
-              lambda: {'reader_url_sha256':hashlib.sha256(args.reader_url.encode()).hexdigest()})
-    update_if(args.live_id, report,
-              lambda: {'live_id_sha256':hashlib.sha256(args.live_id.encode()).hexdigest()})
-    update_if(not live, report,
-              lambda: {'fixture_source_sha256':fixture_report_hash(args.fixture)})
+    if args.reader_url:
+        report['reader_url_sha256']=hashlib.sha256(args.reader_url.encode()).hexdigest()
+    if args.live_id:
+        report['live_id_sha256']=hashlib.sha256(args.live_id.encode()).hexdigest()
+    if not live:
+        from tests.support.reader_native_fixture import RAW
+        report['fixture_source_sha256'] = hashlib.sha256(fixture_bytes(args.fixture, RAW)).hexdigest()
     return report
 
 

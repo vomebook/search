@@ -19,7 +19,7 @@
     const terms = [...new Set(query.split(/[\s*?]+/).filter((t) => t.length > 0))]
       .sort((a, b) => b.length - a.length)
       .map((tok) => tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const regex = (() => { const v = (terms.length); return /** @type {any} */ ([() => (null), () => (new RegExp(terms.join("|"), "gi"))][Number(Boolean(v))])(); })();
+    const regex = terms.length ? new RegExp(terms.join("|"), "gi") : null;
     if (highlightRegexCache.size >= 20) highlightRegexCache.delete(/** @type {string} */ (highlightRegexCache.keys().next().value));
     highlightRegexCache.set(query, regex);
     return regex;
@@ -27,8 +27,8 @@
 
   /** @param {unknown} text @param {string | null | undefined} query @returns {string | undefined} */
   function highlightSearchText(text, query) {
-    if ((() => { const v = (!query); return /** @type {any} */ ([() => (!text), () => v][Number(Boolean(v))])(); })()) return escapeSearchHTML(text);
-    const regex = searchHighlightRegex(/** @type {any} */ (query));
+    if (!query || !text) return escapeSearchHTML(text);
+    const regex = searchHighlightRegex(query);
     if (!regex) return escapeSearchHTML(text);
     const source = String(text);
     let result = "", last = 0;

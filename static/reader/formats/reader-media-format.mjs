@@ -29,13 +29,6 @@
  * @property {(response: Promise<Response>, engines: Promise<unknown>) => Promise<Uint8Array>} readPreparedBytes
  * @property {HTMLElement | null} swfPlayer
  */
-const MEDIA_MODES = new Map([
-  ["audio", { className: "reader-audio", label: "音频", playsInline: false }],
-  ["video", { className: "reader-video", label: "视频", playsInline: true }]
-]);
-const DEFAULT_MEDIA_MODE = { className: "reader-video", label: "视频", playsInline: false };
-const RETRY_URL_PRIVATE_FIELDS = /** @type {const} */ (["username", "password", "hash"]);
-
 /** @param {ReaderMediaContext} readerContext */
 export function createReaderMediaFormat(readerContext) {
   /** @param {unknown} seconds */
@@ -62,15 +55,14 @@ export function createReaderMediaFormat(readerContext) {
     // The host registers only audio/video modes. Keep the original dynamic
     // createElement call: changing or validating mode would alter JS behavior.
     const media = /** @type {(HTMLAudioElement | HTMLVideoElement) & {_readerSourceRetry?: boolean, playsInline: boolean}} */ (document.createElement(mode));
-    const modeInfo = Object.assign({}, DEFAULT_MEDIA_MODE, MEDIA_MODES.get(mode));
-    media.className = modeInfo.className;
+    media.className = mode === "audio" ? "reader-audio" : "reader-video";
     media.controls = true;
-    const mediaLabel = modeInfo.label;
+    const mediaLabel = mode === "audio" ? "音频" : "视频";
     media.setAttribute("aria-label", `${readerContext.documentState.title} ${mediaLabel}`);
     media.preload = "metadata";
-    if (modeInfo.playsInline) media.playsInline = true;
+    if (mode === "video") media.playsInline = true;
     const refresh = () => {
-      if ([readerContext.readerAbortController.signal.aborted, media._readerSourceRetry].some(Boolean)) return;
+      if (readerContext.readerAbortController.signal.aborted || media._readerSourceRetry) return;
       (/** @type {Element} */ (readerContext.mediaPanel.querySelector(".media-panel-time"))).textContent =
         `${readerContext.formatMediaTime(media.currentTime)} / ${readerContext.formatMediaTime(media.duration)}`;
       readerContext.scheduleMarkerSync();
@@ -122,10 +114,10 @@ export function createReaderMediaFormat(readerContext) {
       // download already use the same trusted Bucket proxy. Never add a query
       // parameter or switch to a raw URL to force the retry.
       return target.pathname === "/api/reader-bucket-resource" &&
-        RETRY_URL_PRIVATE_FIELDS.every(field => target[field] === "") && readerContext.validSource(target.href);
+        !target.username && !target.password && !target.hash && readerContext.validSource(target.href);
     })();
     const retryProxy = () => {
-      if ([readerContext.readerAbortController.signal.aborted, sourceRetried, !canRetry].some(Boolean)) return false;
+      if (readerContext.readerAbortController.signal.aborted || sourceRetried || !canRetry) return false;
       readerContext.saveProgress();
       retryPosition = readerContext.documentState.restorationReady
         ? {time:media.currentTime, playing:!media.paused, rate:media.playbackRate} : null;
@@ -148,8 +140,8 @@ export function createReaderMediaFormat(readerContext) {
     };
     const loaded = () => {
       if (retryPosition) {
-        const duration = Number.isFinite(media.duration) ? media.duration : Infinity;
-        if (Number.isFinite(retryPosition.time)) media.currentTime = Math.min(retryPosition.time, duration);
+        if (Number.isFinite(retryPosition.time)) media.currentTime = Number.isFinite(media.duration)
+          ? Math.min(retryPosition.time, media.duration) : retryPosition.time;
         media.playbackRate = retryPosition.rate;
         if (retryPosition.playing) media.play().catch(() => {});
         retryPosition = null;
@@ -188,18 +180,6 @@ export function createReaderMediaFormat(readerContext) {
     return readerContext.readPreparedBytes(response, engines);
   }
 
-  /** @param {{version?: unknown}} factory */
-  function isBundledRuffle(factory) {
-    return typeof factory.version === "string" && factory.version.startsWith("0.7.1+");
-  }
-
-  /** @param {unknown} data @returns {boolean} */
-  function canShareSwfBuffer(data) {
-    if (!(data instanceof Uint8Array) || !(data.buffer instanceof ArrayBuffer)) return false;
-    const buffer = data.buffer;
-    return [data.byteOffset === 0, data.byteLength === buffer.byteLength].every(Boolean);
-  }
-
   /** @param {unknown} data */
   async function renderSwf(data) {
     readerContext.assertReaderActive();
@@ -215,7 +195,9 @@ export function createReaderMediaFormat(readerContext) {
     // The bundled Ruffle 0.7.1 wraps data in new Uint8Array(data). Give it
     // the whole buffer to avoid a full-file copy. Preserve the original input
     // for other engines or views that don't span their entire buffer.
-    if (isBundledRuffle(factory) && canShareSwfBuffer(data)) data = /** @type {Uint8Array} */ (data).buffer;
+    if (typeof factory.version === "string" && factory.version.startsWith("0.7.1+") &&
+        data instanceof Uint8Array && data.buffer instanceof ArrayBuffer &&
+        data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) data = data.buffer;
     await player.ruffle().load({ data });
     readerContext.markReaderContentReady();
     readerContext.status.textContent = "Flash 内容";

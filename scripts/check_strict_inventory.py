@@ -32,19 +32,18 @@ REQUIRED_FRONTEND_FLAGS = (
 
 
 def browser_sources(root: Path) -> set[str]:
-    def included(path):
-        return all((path.is_file(), path.suffix in (".js", ".mjs"),
-                    path.relative_to(root).parts[1] != "vendor"))
-    return set(map(lambda path: path.relative_to(root).as_posix(),
-                   filter(included, (root / "static").rglob("*"))))
+    return {path.relative_to(root).as_posix() for path in (root / "static").rglob("*")
+            if path.is_file() and path.suffix in (".js", ".mjs")
+            and path.relative_to(root).parts[1] != "vendor"}
 
 
 def backend_sources(root: Path) -> set[str]:
     # Search deploys static assets and the SEO builder; app/backend may be added later.
     paths = list((root / "backend").rglob("*.py")) + list((root / "scripts/build").rglob("*.py"))
-    paths.extend(filter(lambda path: path.is_file(), (root / "app.py",)))
-    return set(map(lambda path: path.relative_to(root).as_posix(),
-                   filter(lambda path: "__pycache__" not in path.relative_to(root).parts, paths)))
+    if (root / "app.py").is_file():
+        paths.append(root / "app.py")
+    return {path.relative_to(root).as_posix() for path in paths
+            if "__pycache__" not in path.relative_to(root).parts}
 
 
 def group_errors(name, sources, strict, baseline, previous_debt):
@@ -52,25 +51,25 @@ def group_errors(name, sources, strict, baseline, previous_debt):
     if len(baseline) != len(set(baseline)):
         errors.append(f"duplicate {name} debt entries")
     if previous_debt is not None:
-        errors.extend(map(lambda path: f"strict debt cannot grow: {path}",
-                          sorted(set(baseline) - set(previous_debt.get(name, [])))))
+        for path in sorted(set(baseline) - set(previous_debt.get(name, []))):
+            errors.append(f"strict debt cannot grow: {path}")
     missing = sources - strict
-    errors.extend(map(lambda path: f"new {name} source is not in a strict gate: {path}",
-                      sorted(missing - set(baseline))))
-    errors.extend(map(lambda path: f"stale {name} debt entry (remove it): {path}",
-                      sorted(set(baseline) - missing)))
+    errors.extend(f"new {name} source is not in a strict gate: {path}"
+                  for path in sorted(missing - set(baseline)))
+    errors.extend(f"stale {name} debt entry (remove it): {path}"
+                  for path in sorted(set(baseline) - missing))
     return errors
 
 
 def suppression_errors(root):
-    errors = list(map(lambda path: f"inline Python type suppression or mode directive is forbidden: {path}",
-                      filter(lambda path: re.search(r"#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|strict|basic|off))\b",
-                                                    (root / path).read_text()),
-                             sorted(backend_sources(root)))))
-    errors.extend(map(lambda path: f"inline JavaScript type suppression is forbidden: {path}",
-                      filter(lambda path: re.search(r"@ts-(?:nocheck|ignore|expect-error)\b",
-                                                    (root / path).read_text()),
-                             sorted(browser_sources(root)))))
+    errors = []
+    for path in sorted(backend_sources(root)):
+        if re.search(r"#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|strict|basic|off))\b",
+                     (root / path).read_text()):
+            errors.append(f"inline Python type suppression or mode directive is forbidden: {path}")
+    for path in sorted(browser_sources(root)):
+        if re.search(r"@ts-(?:nocheck|ignore|expect-error)\b", (root / path).read_text()):
+            errors.append(f"inline JavaScript type suppression is forbidden: {path}")
     return errors
 
 
@@ -81,11 +80,13 @@ def inventory_errors(root: Path, js_strict: set[str], js_basic: set[str],
         "browser_js": (browser_sources(root), js_strict),
         "backend_python": (backend_sources(root), py_strict),
     }
-    errors = ["debt inventory must contain browser_js and backend_python only"] * (set(debt) != set(groups))
-    errors.extend(sum(map(lambda item: group_errors(item[0], *item[1], debt.get(item[0], []), previous_debt),
-                          groups.items()), []))
-    errors.extend(map(lambda path: f"browser source is not in the basic gate: {path}",
-                      sorted(browser_sources(root) - js_basic)))
+    errors: list[str] = []
+    if set(debt) != set(groups):
+        errors.append("debt inventory must contain browser_js and backend_python only")
+    for name, (sources, strict) in groups.items():
+        errors.extend(group_errors(name, sources, strict, debt.get(name, []), previous_debt))
+    for path in sorted(browser_sources(root) - js_basic):
+        errors.append(f"browser source is not in the basic gate: {path}")
     errors.extend(suppression_errors(root))
     return errors
 
@@ -108,37 +109,37 @@ def compiler_output(root: Path, config: str, flag: str) -> str:
 
 
 def compiler_files(root: Path, config: str) -> set[str]:
-    resolved = map(lambda line: Path(line).resolve(),
-                   compiler_output(root, config, "--listFilesOnly").splitlines())
-    return set(map(lambda path: path.relative_to(root).as_posix(),
-                   filter(lambda path: path.is_relative_to(root), resolved)))
+    paths: set[str] = set()
+    for line in compiler_output(root, config, "--listFilesOnly").splitlines():
+        path = Path(line).resolve()
+        if path.is_relative_to(root):
+            paths.add(path.relative_to(root).as_posix())
+    return paths
 
 
 def frontend_debt_errors(browser, strict, debt):
-    return list(map(lambda path: f"browser source must be checked with all seven frontend flags: {path}",
-                    sorted((browser - strict) & set(debt.get("browser_js", [])))))
+    return [f"browser source must be checked with all seven frontend flags: {path}"
+            for path in sorted((browser - strict) & set(debt.get("browser_js", [])))]
 
 
 def type_command_errors(root, types):
-    commands = set(map(lambda command: command.strip(), types.split("&&")))
-    missing = next(filter(lambda project: f"tsc --project {project}" not in commands,
-                          STRICT_FRONTEND_PROJECTS), None)
-    if missing is not None:
-        raise RuntimeError(f"{missing}: npm run types must compile this strict frontend project")
+    commands = {command.strip() for command in types.split("&&")}
+    for project in STRICT_FRONTEND_PROJECTS:
+        if f"tsc --project {project}" not in commands:
+            raise RuntimeError(f"{project}: npm run types must compile this strict frontend project")
 
 
 def strict_options_errors(config, module_detection, options):
     implied = ("strictNullChecks", "noImplicitAny", "strictFunctionTypes", "strictBindCallApply",
                "strictPropertyInitialization", "noImplicitThis", "useUnknownInCatchVariables",
                "alwaysStrict", "strictBuiltinIteratorReturn")
-    checks = ("strict", "allowJs", "checkJs", "noEmit")
-    if any((not all(map(lambda key: options.get(key) is True, checks)),
-            options.get("noCheck", False) is not False,
-            any(map(lambda key: options.get(key, True) is not True, implied)))):
+    if (not all(options.get(key) is True for key in ("strict", "allowJs", "checkJs", "noEmit"))
+            or options.get("noCheck", False) is not False
+            or any(options.get(key, True) is not True for key in implied)):
         raise RuntimeError(f"{config}: strict JavaScript checking must remain enabled")
-    bad_required = next(filter(lambda flag: options.get(flag) is not True, REQUIRED_FRONTEND_FLAGS), None)
-    if bad_required is not None:
-        raise RuntimeError(f"{config}: effective {bad_required} must be enabled")
+    for flag in REQUIRED_FRONTEND_FLAGS:
+        if options.get(flag) is not True:
+            raise RuntimeError(f"{config}: effective {flag} must be enabled")
     if options.get("moduleDetection") != module_detection:
         raise RuntimeError(f"{config}: effective moduleDetection must be {module_detection}")
 
@@ -166,8 +167,7 @@ def main() -> int:
         raise RuntimeError("backend strict type gate must use strict mode")
     py_strict = set(py_config["include"])
     debt = json.loads((ROOT / DEBT_FILE).read_text())
-    previous = next(map(lambda arg: json.loads(Path(arg).read_text()),
-                        sys.argv[1:2] * (len(sys.argv) == 2)), None)
+    previous = json.loads(Path(sys.argv[1]).read_text()) if len(sys.argv) == 2 else None
     if len(sys.argv) > 2:
         raise RuntimeError("usage: python scripts/check_strict_inventory.py [BASELINE_DEBT_JSON]")
     browser = browser_sources(ROOT)

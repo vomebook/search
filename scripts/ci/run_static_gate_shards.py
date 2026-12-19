@@ -2,7 +2,6 @@
 """Optional fail-closed parallel runner for the static unittest gate."""
 import argparse
 import importlib
-import itertools
 import json
 import os
 import pathlib
@@ -24,14 +23,10 @@ if str(ROOT) not in sys.path:
 
 
 def frozen_ids(module_name, groups):
-    if not isinstance(groups, list):
+    if not isinstance(groups, list) or not (1 <= len(groups) <= 32) or any(not isinstance(g, list) or not g for g in groups):
         raise ValueError('expected nonempty ID lists')
-    invalid_group = lambda g: (True, not g)[isinstance(g, list)]
-    if any((not (1 <= len(groups) <= 32), any(map(invalid_group, groups)))):
-        raise ValueError('expected nonempty ID lists')
-    frozen = list(itertools.chain.from_iterable(groups))
-    invalid_id = lambda x: not getattr(x, 'startswith', lambda _: False)(module_name + '.')
-    if any((any(map(invalid_id, frozen)), len(set(frozen)) != len(frozen))):
+    frozen = [x for group in groups for x in group]
+    if any(not isinstance(x, str) or not x.startswith(module_name + '.') for x in frozen) or len(set(frozen)) != len(frozen):
         raise ValueError('invalid or duplicate IDs')
     return frozen
 
@@ -50,12 +45,11 @@ def loaded_case_class(loader, module, frozen):
         raise ValueError(str(loader.errors))
     ids, classes = [], set()
     for case in suite_cases(suite):
-        if any((isinstance(case, unittest.TestSuite),
-                not isinstance(case, unittest.TestCase))):
+        if isinstance(case, unittest.TestSuite) or not isinstance(case, unittest.TestCase):
             raise ValueError('unsupported suite or case')
         classes.add(type(case))
         ids.append(case.id())
-    if any((len(classes) != 1, len(ids) != len(set(ids)), set(ids) != set(frozen))):
+    if len(classes) != 1 or len(ids) != len(set(ids)) or set(ids) != set(frozen):
         raise ValueError('case class or ID mismatch')
     return next(iter(classes))
 
@@ -64,7 +58,7 @@ def validate(module_name, groups):
     """Validate before starting workers; also usable by isolated fixture tests."""
     frozen = frozen_ids(module_name, groups)
     module = importlib.import_module(module_name)
-    if any(map(lambda n: hasattr(module, n), ('load_tests', 'setUpModule', 'tearDownModule'))):
+    if any(hasattr(module, n) for n in ('load_tests', 'setUpModule', 'tearDownModule')):
         raise ValueError('module hooks unsupported')
     loader = unittest.TestLoader()
     cls = loaded_case_class(loader, module, frozen)
@@ -80,9 +74,9 @@ def validate_case_class(cls, module_name):
              'doClassCleanups', 'addClassCleanup', 'countTestCases', 'debug', 'defaultTestResult',
              '_callTestMethod', '_callSetUp', '_callTearDown', '_callCleanup', 'doCleanups')
     for base in cls.__mro__:
-        if any((base is unittest.TestCase, base is object)):
+        if base is unittest.TestCase or base is object:
             continue
-        if any(map(lambda n: n in base.__dict__, hooks)):
+        if any(n in base.__dict__ for n in hooks):
             raise ValueError('custom case or class hook unsupported')
 
 
@@ -90,11 +84,12 @@ def validate_names(loader, frozen, cls):
     # Validate each fully qualified name using the same loader used by workers.
     for name in frozen:
         loaded = loader.loadTestsFromName(name)
-        cases = list(suite_cases(loaded))
-        if any(map(lambda case: type(case) is not cls, cases)):
-            raise ValueError('name resolves to unsupported object')
-        found = list(map(lambda case: case.id(), cases))
-        if any((found != [name], bool(loader.errors))):
+        found = []
+        for case in suite_cases(loaded):
+            if type(case) is not cls:
+                raise ValueError('name resolves to unsupported object')
+            found.append(case.id())
+        if found != [name] or loader.errors:
             raise ValueError('name does not resolve uniquely: ' + name)
 
 
@@ -116,20 +111,18 @@ class RecordingResult(unittest.TextTestResult):
 def worker(module, groups, index, result_path):
     validate(module, groups)
     loader = unittest.TestLoader()
-    suite = unittest.TestSuite(map(loader.loadTestsFromName, groups[index]))
+    suite = unittest.TestSuite(loader.loadTestsFromName(name) for name in groups[index])
     result = unittest.TextTestRunner(verbosity=2, resultclass=RecordingResult).run(suite)
-    success = result.wasSuccessful()
     data = dict(started=result.started, stopped=result.stopped,
-                wasSuccessful=success,
-                skips=list(map(lambda pair: {
-                    'id': getattr(pair[0], 'test_case', pair[0]).id(),
-                    'kind': ('case', 'subtest')[hasattr(pair[0], 'test_case')],
-                    'reason': pair[1]}, result.skipped)),
+                wasSuccessful=result.wasSuccessful(),
+                skips=[{'id': getattr(test, 'test_case', test).id(),
+                        'kind': 'subtest' if hasattr(test, 'test_case') else 'case',
+                        'reason': reason} for test, reason in result.skipped],
                 failures=len(result.failures), errors=len(result.errors),
                 expectedFailures=len(result.expectedFailures),
                 unexpectedSuccess=len(result.unexpectedSuccesses))
     pathlib.Path(result_path).write_text(json.dumps(data))
-    return (1, 0)[success]
+    return 0 if result.wasSuccessful() else 1
 
 
 def check_result(path, group, allowed_skips):
@@ -138,15 +131,11 @@ def check_result(path, group, allowed_skips):
         raise ValueError('invalid result')
     for key in ('started', 'stopped'):
         ids = data.get(key)
-        if not isinstance(ids, list):
-            raise ValueError('invalid ' + key)
-        if any(map(lambda x: not isinstance(x, str), ids)):
-            raise ValueError('invalid ' + key)
-        if sorted(ids) != sorted(group):
+        if not isinstance(ids, list) or any(not isinstance(x, str) for x in ids) or sorted(ids) != sorted(group):
             raise ValueError('invalid ' + key)
     check_skips(data.get('skips'), group, allowed_skips)
     for key in ('failures', 'errors', 'expectedFailures', 'unexpectedSuccess'):
-        if any((type(data.get(key)) is not int, data.get(key) != 0)):
+        if type(data.get(key)) is not int or data[key] != 0:
             raise ValueError('invalid ' + key)
     if data.get('wasSuccessful') is not True:
         raise ValueError('unsuccessful result')
@@ -157,17 +146,13 @@ def check_skips(skips, group, allowed_skips):
         raise ValueError('invalid skips')
     seen = set()
     for skip in skips:
-        if not isinstance(skip, dict):
+        if (not isinstance(skip, dict) or set(skip) != {'id', 'kind', 'reason'}
+                or not isinstance(skip['id'], str) or skip['id'] in seen
+                or skip['id'] not in group or skip['kind'] != 'case'
+                or skip['id'] not in allowed_skips
+                or skip['reason'] != allowed_skips[skip['id']]):
             raise ValueError('invalid skips')
-        if set(skip) != {'id', 'kind', 'reason'}:
-            raise ValueError('invalid skips')
-        ident = skip['id']
-        if not isinstance(ident, str):
-            raise ValueError('invalid skips')
-        if any((ident in seen, ident not in group, skip['kind'] != 'case',
-                ident not in allowed_skips, skip['reason'] != allowed_skips.get(ident))):
-            raise ValueError('invalid skips')
-        seen.add(ident)
+        seen.add(skip['id'])
 
 
 def launch_shard(tmp, groups, index):
@@ -199,7 +184,7 @@ def check_finished_shards(processes, finished, groups, allowed_skips, note):
         if info is None:
             continue
         finished.add(i)
-        if any((info.si_code != os.CLD_EXITED, info.si_status != 0)):
+        if info.si_code != os.CLD_EXITED or info.si_status != 0:
             note(f'shard {i + 1} exited abnormally: {info.si_status}')
             continue
         try:
@@ -210,13 +195,13 @@ def check_finished_shards(processes, finished, groups, allowed_skips, note):
 
 def wait_for_shards(processes, groups, allowed_skips, deadline, interrupted, note, failed):
     finished = set()
-    while all((not failed(), len(finished) < len(processes))):
+    while not failed() and len(finished) < len(processes):
         check_finished_shards(processes, finished, groups, allowed_skips, note)
         if interrupted:
             note(f'interrupted by signal {interrupted[0]}')
         if time.monotonic() > deadline:
             note('timeout')
-        if any((not failed(), len(finished) < len(processes))):
+        if not failed() and len(finished) < len(processes):
             time.sleep(0.05)
 
 
@@ -231,7 +216,7 @@ def signal_shards(processes, note):
                 pass
             except Exception as exc:
                 note(f'cleanup signal failed for {process.pid}: {exc}')
-        if all((sig == signal.SIGTERM, bool(processes))):
+        if sig == signal.SIGTERM and processes:
             time.sleep(0.2)
 
 
@@ -286,7 +271,7 @@ def run_groups(groups, timeout=1800, allowed_skips=None):
                 collect_output(processes, note)
             if interrupted:
                 note(f'interrupted by signal {interrupted[0]}')
-            return (0, 1)[failure is not None]
+            return 1 if failure else 0
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)
@@ -299,12 +284,9 @@ def load_project(project, root=ROOT):
     if (root / 'pyrightconfig.json').is_file() != (project == 'hf'):
         raise ValueError('project file marker mismatch')
     manifest = json.loads((root / MANIFEST_DIR / f'static_gate_ids.{project}.json').read_text())
-    if not isinstance(manifest, dict):
-        raise ValueError('manifest metadata mismatch')
-    if set(manifest) != {'version', 'project', 'module', 'groups'}:
-        raise ValueError('manifest metadata mismatch')
-    if any((type(manifest['version']) is not int, manifest['version'] != 1,
-            manifest['project'] != project, manifest['module'] != TARGET)):
+    if (not isinstance(manifest, dict) or set(manifest) != {'version', 'project', 'module', 'groups'}
+            or type(manifest['version']) is not int or manifest['version'] != 1
+            or manifest['project'] != project or manifest['module'] != TARGET):
         raise ValueError('manifest metadata mismatch')
     return manifest['groups']
 

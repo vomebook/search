@@ -1,7 +1,4 @@
 /** @typedef {import('../../../typings/reader-chapter-search-strict').Response} SearchResponse */
-const LEGACY_TEXT_PATTERN = /&(?:#[xX][0-9a-fA-F]+;?|#\d+;?|[a-zA-Z][a-zA-Z0-9]+;?)|[\s\u0085\u001c-\u001f]+|[^&\s\u0085\u001c-\u001f]+|&/gu;
-const PLAIN_TEXT_PATTERN = /[\s\u0085\u001c-\u001f]+|[^\s\u0085\u001c-\u001f]+/gu;
-const WHITESPACE_ONLY_PATTERN = /^[\s\u0085\u001c-\u001f]+$/u;
 /** @param {import('../../../typings/reader-chapter-search-strict').Configuration} configuration */
 export function createChapterSearch(configuration) {
   const worker = new Worker("/search/static/reader/search/workers/reader-chapter-search-worker.mjs", { type: "module" });
@@ -19,8 +16,7 @@ export function createChapterSearch(configuration) {
   worker.onmessage = (event) => {
     /** @type {SearchResponse} */
     const data = event.data;
-    if (!pending) return;
-    if (pending.id !== data.id) return;
+    if (!pending || pending.id !== data.id) return;
     if (data.progress) {
       pending.progress?.(data);
       return;
@@ -105,13 +101,16 @@ export function chapterTextMap(roots, textProfile) {
   /** @param {Text} node */
   const collectNode = (node) => {
     // Python's Unicode whitespace also includes NEL and the four separators.
-    const pattern = legacy ? LEGACY_TEXT_PATTERN : PLAIN_TEXT_PATTERN;
+    const pattern = legacy
+      ? /&(?:#[xX][0-9a-fA-F]+;?|#\d+;?|[a-zA-Z][a-zA-Z0-9]+;?)|[\s\u0085\u001c-\u001f]+|[^&\s\u0085\u001c-\u001f]+|&/gu
+      : /[\s\u0085\u001c-\u001f]+|[^\s\u0085\u001c-\u001f]+/gu;
     for (const match of node.data.matchAll(pattern)) {
       const raw = match[0], start = match.index, end = start + raw.length;
       let text = raw;
       if (decoder && raw.startsWith("&")) { decoder.innerHTML = raw; text = decoder.value; }
-      if (WHITESPACE_ONLY_PATTERN.test(text)) pendingSpace ||= { node, start, end };
-      else append(text, node, start, end, text === raw);
+      if (/^[\s\u0085\u001c-\u001f]+$/u.test(text)) {
+        pendingSpace ||= { node, start, end };
+      } else append(text, node, start, end, text === raw);
     }
   };
   /** @param {Node} root */
@@ -139,13 +138,10 @@ export function chapterTextMap(roots, textProfile) {
       for (let index = firstChapterRun(runs, start); index < runs.length; index++) {
         const run = runs[index];
         if (!run || run.from >= end) break;
-        const contained = run.node && body.contains(run.node);
-        if ([run.to <= start, !contained].some(Boolean)) continue;
-        /** @type {[number, number]} */
-        const offsets = run.linear
-          ? [Math.max(start - run.from, 0), Math.max(run.to - end, 0)] : [0, 0];
-        const part = { node: /** @type {Text} */ (run.node),
-          start: run.start + offsets[0], end: run.end - offsets[1] };
+        if (run.to <= start || !run.node || !body.contains(run.node)) continue;
+        const part = { node: run.node,
+          start: run.linear ? run.start + Math.max(start - run.from, 0) : run.start,
+          end: run.linear ? run.end - Math.max(run.to - end, 0) : run.end };
         const last = output[output.length - 1];
         if (last?.node === part.node) last.end = part.end;
         else output.push(part);

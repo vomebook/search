@@ -5,7 +5,7 @@ function create(deps, scheduling) {
 const state = { compressedLimit: 32 * 1024 * 1024, expandedLimit: 128 * 1024 * 1024 };
 /** @param {ReadableStream<Uint8Array>} stream @param {number} limit @param {AbortSignal} signal */
 function readBoundedReaderStream(stream, limit, signal) {
-  if ((() => { const v = (!stream); return /** @type {any} */ ([() => (typeof stream.getReader !== "function"), () => v][Number(Boolean(v))])(); })()) throw new Error("READER_ASSETS_UNAVAILABLE");
+  if (!stream || typeof stream.getReader !== "function") throw new Error("READER_ASSETS_UNAVAILABLE");
   var reader = stream.getReader();
   /** @type {Uint8Array[]} */
   var chunks = [];
@@ -15,11 +15,11 @@ function readBoundedReaderStream(stream, limit, signal) {
   return (async function() {
     try {
       while (true) {
-        if ((() => { const v = (signal); return /** @type {any} */ ([() => v, () => (signal.aborted)][Number(Boolean(v))])(); })()) throw new DOMException("Reader assets timed out", "AbortError");
+        if (signal && signal.aborted) throw new DOMException("Reader assets timed out", "AbortError");
         var part = await reader.read();
-        if ((() => { const v = (signal); return /** @type {any} */ ([() => v, () => (signal.aborted)][Number(Boolean(v))])(); })()) throw new DOMException("Reader assets timed out", "AbortError");
+        if (signal && signal.aborted) throw new DOMException("Reader assets timed out", "AbortError");
         if (part.done) break;
-        if ((() => { const v = (!part.value); return /** @type {any} */ ([() => (!/** @type {any} */ (part.value).byteLength), () => v][Number(Boolean(v))])(); })()) continue;
+        if (!part.value || !part.value.byteLength) continue;
         total += part.value.byteLength;
         if (total > limit) throw new Error("READER_ASSETS_LIMIT");
         chunks.push(part.value);
@@ -68,24 +68,24 @@ function yieldReaderAssetLoad(signal) {
 
 /** @param {Response} response */
 function validateReaderAssetResponse(response) {
-  if ((() => { const v = ((() => { const v = (!response.ok); return /** @type {any} */ ([() => (!response.body), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (typeof DecompressionStream === "undefined"), () => v][Number(Boolean(v))])(); })()) throw new Error("READER_ASSETS_UNAVAILABLE");
+  if (!response.ok || !response.body || typeof DecompressionStream === "undefined") throw new Error("READER_ASSETS_UNAVAILABLE");
 }
 
 /** @param {Response} response @returns {number} */
 function compressedReaderAssetLength(response) {
-  return Number((() => { const v = ((() => { const v = (response.headers); return /** @type {any} */ ([() => v, () => (response.headers.get)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (response.headers.get("content-length"))][Number(Boolean(v))])(); })());
+  return Number(response.headers && response.headers.get && response.headers.get("content-length"));
 }
 
 /** @param {number} compressedLength @returns {boolean} */
 function exceedsCompressedReaderAssetLimit(compressedLength) {
-  return (() => { const v = (Number.isFinite(compressedLength)); return /** @type {any} */ ([() => v, () => (compressedLength > state.compressedLimit)][Number(Boolean(v))])(); })();
+  return Number.isFinite(compressedLength) && compressedLength > state.compressedLimit;
 }
 
 /** @param {unknown} data @returns {ReaderAssetMap} */
 function readerAssetFiles(data) {
   const payload = /** @type {{v?: unknown; f?: unknown} | null} */ (data);
-  if ((() => { const v = ((() => { const v = ((() => { const v = (!payload); return /** @type {any} */ ([() => (/** @type {any} */ (payload).v !== 1), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!/** @type {any} */ (payload).f), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (typeof /** @type {any} */ (payload).f !== "object"), () => v][Number(Boolean(v))])(); })()) throw new Error("READER_ASSETS_UNAVAILABLE");
-  return /** @type {ReaderAssetMap} */ (/** @type {any} */ (payload).f);
+  if (!payload || payload.v !== 1 || !payload.f || typeof payload.f !== "object") throw new Error("READER_ASSETS_UNAVAILABLE");
+  return /** @type {ReaderAssetMap} */ (payload.f);
 }
 
 async function fetchReaderAssetMap(deferDecode = false) {
@@ -93,7 +93,7 @@ async function fetchReaderAssetMap(deferDecode = false) {
   var timer = setTimeout(function() { controller.abort(); }, 10000);
   // renderBrowser runs inside route application. Capture the settled view key
   // in a microtask, rather than the intermediate state seen on entry.
-  var firstView = (() => { const v = (deferDecode); return /** @type {any} */ ([() => (null), () => (Promise.resolve().then(() => deps.getSearchViewKey()).catch(() => null))][Number(Boolean(v))])(); })();
+  var firstView = deferDecode ? Promise.resolve().then(() => deps.getSearchViewKey()).catch(() => null) : null;
   try {
     var firstViewKey = firstView ? await firstView : null;
     var response = await fetch("/search/data/reader_assets.json.gz", { signal: controller.signal });

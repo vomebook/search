@@ -20,13 +20,13 @@ function updateScrollTrack() {
 let dragThumbScrollTop = null;
 function updateScrollThumb() {
   const drag = VSCROLL.dragMetrics;
-  const scrollTop = (() => { const v = ((() => { const v = (drag); return /** @type {any} */ ([() => v, () => (dragThumbScrollTop)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (getResultScrollTop())][Number(v === null) + Number(v === undefined)])(); })();
-  const scrollHeight = (() => { const v = (drag); return /** @type {any} */ ([() => (getVirtualTotalHeight()), () => (/** @type {any} */ (drag).scrollHeight)][Number(Boolean(v))])(); })();
+  const scrollTop = (drag && dragThumbScrollTop) ?? getResultScrollTop();
+  const scrollHeight = drag ? drag.scrollHeight : getVirtualTotalHeight();
   const clientHeight = DOM.resultsContainer.clientHeight;
-  if ((() => { const v = (scrollHeight <= clientHeight); return /** @type {any} */ ([() => (!DOM.scrollTrack.clientHeight), () => v][Number(Boolean(v))])(); })()) { DOM.scrollTrack.classList.remove("visible"); return; }
+  if (scrollHeight <= clientHeight || !DOM.scrollTrack.clientHeight) { DOM.scrollTrack.classList.remove("visible"); return; }
   DOM.scrollTrack.classList.add("visible");
-  const trackHeight = (() => { const v = (drag); return /** @type {any} */ ([() => (DOM.scrollTrack.clientHeight), () => (/** @type {any} */ (drag).trackHeight)][Number(Boolean(v))])(); })();
-  const th = (() => { const v = (drag); return /** @type {any} */ ([() => (Math.max(40, Math.min(trackHeight, (clientHeight / scrollHeight) * trackHeight))), () => (/** @type {any} */ (drag).thumbHeight)][Number(Boolean(v))])(); })();
+  const trackHeight = drag ? drag.trackHeight : DOM.scrollTrack.clientHeight;
+  const th = drag ? drag.thumbHeight : Math.max(40, Math.min(trackHeight, (clientHeight / scrollHeight) * trackHeight));
   const tt = Math.min(1, scrollTop / Math.max(1, scrollHeight - clientHeight)) * (trackHeight - th);
   DOM.scrollThumb.style.height = th + "px";
   DOM.scrollThumb.style.transform = "translateY(" + tt + "px)";
@@ -42,12 +42,13 @@ function setupQuickScroll() {
   /** @type {number | null} */ let pendingScrollTop = null;
   function applyPendingScrollTop() {
     dragFrame = 0;
-    if ((() => { const v = (pendingScrollTop === null); return /** @type {any} */ ([() => (!VSCROLL.isDraggingThumb), () => v][Number(Boolean(v))])(); })()) return;
-    const delta = /** @type {any} */ (pendingScrollTop) - ((() => { const v = (dragThumbScrollTop); return /** @type {any} */ ([() => v, () => (startST)][Number(v === null) + Number(v === undefined)])(); })());
+    if (pendingScrollTop === null || !VSCROLL.isDraggingThumb) return;
+    const delta = pendingScrollTop - (dragThumbScrollTop ?? startST);
     dragThumbScrollTop = pendingScrollTop;
     // Use the frozen scale for interior motion, but apply it to the
     // compensated position. Only the endpoints follow the live range.
-    const top = (() => { const v = (pendingScrollTop === 0); return /** @type {any} */ ([() => ((() => { const v = (pendingScrollTop === maxScrollTop); return /** @type {any} */ ([() => (getResultScrollTop() + delta), () => (getVirtualTotalHeight() - DOM.resultsContainer.clientHeight)][Number(Boolean(v))])(); })()), () => (0)][Number(Boolean(v))])(); })();
+    const top = pendingScrollTop === 0 ? 0 : pendingScrollTop === maxScrollTop
+      ? getVirtualTotalHeight() - DOM.resultsContainer.clientHeight : getResultScrollTop() + delta;
     setResultScrollTop(top);
     pendingScrollTop = null;
     renderVisible();

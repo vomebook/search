@@ -10,16 +10,6 @@
   /** @typedef {import('../../../typings/reader-contract-strict').ReaderRecord} ReaderRecord */
   /** @typedef {"pdf" | "chapter"} OpeningKind */
 
-  /** @template [T=string] @param {ReaderRecord} record @param {readonly string[]} keys @returns {T | undefined} */
-  function firstValue(record, keys) {
-    const values = /** @type {Record<string, T | undefined>} */ (record);
-    for (const key of keys) {
-      const value = values[key];
-      if (value) return value;
-    }
-    return undefined;
-  }
-
   /** @param {OpeningKind} kind */
   function openingSource(kind) {
     const params = new URLSearchParams(location.search);
@@ -246,13 +236,14 @@
     const normalized = String(extension || "").toLowerCase();
     // Native DjVu reuses the paginated document UI but never PDF.js.
     const mode = normalized === "djvu" ? "pdf" : modes[normalized];
-    const featureMode = mode || "unsupported";
     return Object.freeze({
       extension: normalized,
       mode: mode || null,
       readerMode: mode ? ReaderMode.ORIGINAL : ReaderMode.UNSUPPORTED,
       article: !!mode,
-      features: Object.freeze({ ...features[featureMode] })
+      features: Object.freeze({
+        ...(mode && features[mode] || features.unsupported)
+      })
     });
   }
 
@@ -274,19 +265,6 @@
   const imageAvifDocumentPathPattern = new RegExp(`^${imageRoot}document\\.avif$`);
   const imageAvifPagePathPattern = new RegExp(`^${imageRoot}pages/page-(?!000000)[0-9]{6}\\.avif$`);
   const versionedBucketPathPattern = new RegExp(`^${assetRoot}[0-9a-f]{16}/(?:${assetPages}|${assetOcr})$`);
-  const pageImageFormats = Object.freeze(["webp", "avif"]);
-  const pdfDjvuPathPattern = /^objects\/([0-9a-f]{2})\/\1[0-9a-f]{62}\/[0-9a-f]{16}\/document\.djvu$/;
-  const pdfDocumentPathPattern = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/document\.pdf$/;
-  const versionedPdfPathPatterns = [versionedBucketPathPattern, v3BucketPathPattern, staticBucketPathPattern];
-  const basePdfPathPatterns = [bucketPathPattern, v3BucketPathPattern, staticBucketPathPattern];
-  const readerAssetPathPatterns = [staticBucketPathPattern, v2ChapterPathPattern, bucketPathPattern, imageAvifDocumentPathPattern];
-  /** @param {string} path @param {readonly RegExp[]} patterns */
-  function matchesAny(path, patterns) {
-    for (const pattern of patterns) {
-      if (pattern.test(path)) return true;
-    }
-    return false;
-  }
   /** @type {Readonly<Record<string, string>>} */
   const assetModes = Object.freeze({
     p: "pdf",
@@ -302,13 +280,16 @@
 
   /** @param {string} path @param {boolean} versioned */
   function isPdfBucketPath(path, versioned) {
-    return pdfDjvuPathPattern.test(path) || pdfDocumentPathPattern.test(path) ||
-      matchesAny(path, versioned ? versionedPdfPathPatterns : basePdfPathPatterns);
+    return /^objects\/([0-9a-f]{2})\/\1[0-9a-f]{62}\/[0-9a-f]{16}\/document\.djvu$/.test(path) ||
+      /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/document\.pdf$/.test(path) ||
+      (versioned ? versionedBucketPathPattern : bucketPathPattern).test(path) ||
+      v3BucketPathPattern.test(path) || staticBucketPathPattern.test(path);
   }
 
   /** @param {string} path @param {boolean} [versioned] @param {string} [bucket] */
   function isBucketPath(path, versioned = false, bucket = pdfPagesBucket) {
-    if (bucket === readerAssetsBucket) return matchesAny(path, readerAssetPathPatterns);
+    if (bucket === readerAssetsBucket) return staticBucketPathPattern.test(path) || v2ChapterPathPattern.test(path) ||
+      bucketPathPattern.test(path) || imageAvifDocumentPathPattern.test(path);
     return bucket === pdfPagesBucket && isPdfBucketPath(path, versioned);
   }
 
@@ -376,7 +357,7 @@
         source.pageUrl = (page, format = "webp") => {
           if (!Number.isInteger(page) || page < 1 || page > 999999)
             throw new Error("PDF_PAGE_INVALID");
-          if (!pageImageFormats.includes(format)) throw new Error("PDF_ASSET_INVALID");
+          if (format !== "webp" && format !== "avif") throw new Error("PDF_ASSET_INVALID");
           const filename = `pages/page-${String(page).padStart(6, "0")}.${format}`;
           return source.assetUrl(`${rootPath}/${filename}`);
         };
@@ -408,7 +389,7 @@
   /** @param {Asset} asset @param {string} bucketBase */
   function ocrAssetFields(asset, bucketBase) {
     const path = String(asset.o || "");
-    const bucket = [asset.b, asset.ob].includes(pdfPagesBucket);
+    const bucket = asset.b === pdfPagesBucket || asset.ob === pdfPagesBucket;
     if (!path.endsWith("/ocr-manifest.json") || !bucket || !isBucketPath(path, true)) return null;
     return { ReaderOcrManifest: bucketAssetUrl(bucketBase, path), ReaderOcrMode: String(asset.om || "") };
   }
@@ -420,13 +401,8 @@
     const mode = /** @type {string} */ (asset.m);
     if (avif && (mode !== "i" || asset.c)) return null;
     const chapterBucket = asset.cb === readerAssetsBucket && v2ChapterPathPattern.test(String(asset.c || ""));
-    const invalid = [
-      path.endsWith(".djvu"),
-      !Object.prototype.hasOwnProperty.call(assetModes, mode),
-      !validPath,
-      Boolean(asset.cb) && !chapterBucket
-    ];
-    if (invalid.includes(true)) return null;
+    if (path.endsWith(".djvu") || !Object.prototype.hasOwnProperty.call(assetModes, mode) ||
+        !validPath || (asset.cb && !chapterBucket)) return null;
     return { mode, avif, chapterBucket };
   }
 
@@ -456,7 +432,7 @@
       ReaderLink: bucketAssetUrl(bucketBase, /** @type {string} */ (chapterBucket ? asset.c : path)),
       ReaderExtension: readerExtension,
       ReaderChapterManifest: asset.c ? bucketAssetUrl(bucketBase, asset.c) : "",
-      ReaderOcrManifest: ocr ? ocr.ReaderOcrManifest : "",
+      ReaderOcrManifest: ocr?.ReaderOcrManifest ?? "",
       ReaderOcrMode: String(asset.om || ""),
       ReaderPdfDocument: pdfDocumentUrl(asset, bucketBase)
     };
@@ -479,18 +455,18 @@
 
   /** @param {ReaderRecord} record */
   function readerDestination(record) {
-    const originalLink = firstValue(record, ["Link", "link"]);
-    const originalExtension = firstValue(record, ["Extension", "extension"]);
-    const source = firstValue(record, ["ReaderLink", "readerLink"]) || originalLink;
-    const ext = firstValue(record, ["ReaderExtension", "readerExtension"]) || originalExtension || "";
+    const originalLink = record.Link || record.link;
+    const originalExtension = record.Extension || record.extension;
+    const source = record.ReaderLink || record.readerLink || originalLink;
+    const ext = record.ReaderExtension || record.readerExtension || originalExtension || "";
     if (!source || capability(ext).readerMode === ReaderMode.UNSUPPORTED) return null;
     return { originalLink, originalExtension, source, ext };
   }
 
   /** @param {ReaderRecord} record */
   function readerFolderPath(record) {
-    const repo = String(firstValue(record, ["Repo", "repo"]) || "").split("/").pop();
-    const folders = /** @type {string | string[] | undefined} */ (firstValue(record, ["Folder", "folder"]));
+    const repo = String(record.Repo || record.repo || "").split("/").pop();
+    const folders = record.Folder || record.folder;
     const folder = Array.isArray(folders) ? folders.join("/") : "";
     return repo && (folder ? `${repo}/${folder}` : repo);
   }
@@ -500,10 +476,10 @@
     const path = readerFolderPath(record);
     const extras = {
       download,
-      ocr_manifest: firstValue(record, ["ReaderOcrManifest", "readerOcrManifest"]),
+      ocr_manifest: record.ReaderOcrManifest || record.readerOcrManifest,
       pdf_document: record.ReaderPdfDocument,
-      chapter_manifest: firstValue(record, ["ReaderChapterManifest", "readerChapterManifest", "ChapterManifest", "chapterManifest"]),
-      return: firstValue(record, ["ReturnUrl", "returnUrl"]),
+      chapter_manifest: record.ReaderChapterManifest || record.readerChapterManifest || record.ChapterManifest || record.chapterManifest,
+      return: record.ReturnUrl || record.returnUrl,
       path,
       folder_url: record.FolderUrl || record.folderUrl
     };
@@ -518,9 +494,9 @@
     const destination = readerDestination(record);
     if (!destination) return "";
     const { originalLink, originalExtension, source, ext } = destination;
-    const download = firstValue(record, ["DownloadLink", "downloadLink"]);
+    const download = record.DownloadLink || record.downloadLink;
     const originalSource = download || originalLink || "";
-    const title = (firstValue(record, ["File", "name"]) || "") + (originalExtension ? "." + originalExtension : "");
+    const title = (record.File || record.name || "") + (originalExtension ? "." + originalExtension : "");
     const base = basePath || "/search/static/reader.html";
     if (/^https:\/\/huggingface\.co\/datasets\/VoiceOfML\//.test(originalSource)) {
       return base + "?" + new URLSearchParams({ id: shortSourceId(originalSource), title, ext });

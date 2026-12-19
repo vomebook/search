@@ -114,7 +114,7 @@ def business_record(step, shard):
     require(isinstance(step, dict), 'invalid business step')
     require_all((isinstance(step.get('name'), str), isinstance(step.get('run'), str)), 'invalid business step')
     require(set(step) <= {'name', 'run', 'env', 'working-directory', 'timeout-minutes'}, 'unexpected business step field')
-    return {'fields': dict(filter(lambda item: item[0] != 'run', step.items())),
+    return {'fields': {k: v for k, v in step.items() if k != 'run'},
             'run_sha256': hashlib.sha256(step['run'].encode()).hexdigest(), 'shard': shard}
 
 
@@ -195,7 +195,7 @@ def backend_selection(run):
     require(re.fullmatch(r'[A-Za-z0-9_. \t\n]+', selection), 'unsupported backend test array syntax')
     names = tuple(selection.split())
     require_all((bool(names), len(names) == len(set(names)),
-                 all(map(lambda name: re.fullmatch(r'tests(?:\.[a-zA-Z_][a-zA-Z_0-9]*)+', name), names))),
+                 all(re.fullmatch(r'tests(?:\.[a-zA-Z_][a-zA-Z_0-9]*)+', name) for name in names)),
                 'invalid backend test selection')
     return names, run[:match.start(1)] + run[match.end(1):]
 
@@ -251,7 +251,7 @@ def apply_browser_image_setup(job, steps):
     require(labels.count(anchor) == 1, f'{job}: missing or duplicate browser setup anchor')
     require(labels.count('Install qpdf') == int('Install qpdf' in expected), f'{job}: qpdf history differs')
     require(list(map(labels.count, sorted(expected))) == [1] * len(expected), f'{job}: browser setup history differs')
-    keep = list(filter(lambda s: name(s) not in expected, steps))
+    keep = [s for s in steps if name(s) not in expected]
     restore = {False: lambda _, items, __: items, True: scope_browser_host_setup}[job in JOBS]
     keep = restore(job, keep, steps)
     keep.insert(list(map(name, keep)).index(anchor), record(smoke))
@@ -279,19 +279,19 @@ def scope_browser_host_setup(job, keep, steps):
 
 def remove_foliate_setup(steps, *, hf=False, records=False):
     """Transform only the exact authenticated setup entries, once each."""
-    directory = dict((('working-directory', 'huggingface-search'),)[:hf])
+    directory = {'working-directory': 'huggingface-search'} if hf else {}
     install = {'name': 'Install pinned Foliate runtime', 'timeout-minutes': 10,
                **directory, 'run': 'node scripts/build/fetch_foliate_reader.mjs static/foliate-reader'}
     vendor = {'name': 'Install pinned Reader vendors', 'timeout-minutes': 5,
               **directory, 'run': 'node scripts/build/copy_reader_vendor.mjs static/vendor --foliate-output static/foliate-reader/vendor'}
-    old_install = (install, {'label': install['name'], 'setup': install})[records]
-    old_vendor = (vendor, {'label': vendor['name'], 'setup': vendor})[records]
-    labels = list(map(lambda item: (item.get('name'), item.get('label'))[records], steps))
+    def entry(step):
+        return {'label': step['name'], 'setup': step} if records else step
+    old_install, old_vendor = entry(install), entry(vendor)
+    labels = [item.get('label') if records else item.get('name') for item in steps]
     for old, name in ((old_install, install['name']), (old_vendor, vendor['name'])):
         require_all((labels.count(name) == 1, old in steps), f'{name}: expected exactly one unchanged setup')
-    raw_vendor = {**vendor, 'run': 'node scripts/build/copy_reader_vendor.mjs static/vendor'}
-    replacement = (raw_vendor, {'label': raw_vendor['name'], 'setup': raw_vendor})[records]
-    return list(map(lambda item: (item, replacement)[item == old_vendor],
+    replacement = entry({**vendor, 'run': 'node scripts/build/copy_reader_vendor.mjs static/vendor'})
+    return list(map(lambda item: replacement if item == old_vendor else item,
                     filter(lambda item: item != old_install, steps)))
 
 
@@ -338,7 +338,7 @@ PARALLEL_WORKERS = {
 
 def parallel_wrapper(job, commands, workers=4):
     """Wrap reviewed argv commands in the bounded parallel command runner."""
-    script = ('scripts/ci/run_parallel_commands.py', '../scripts/ci/run_parallel_commands.py')[job == 'huggingface-search']
+    script = '../scripts/ci/run_parallel_commands.py' if job == 'huggingface-search' else 'scripts/ci/run_parallel_commands.py'
     lines = ['set -euo pipefail', f"python3 -B {script} --workers {workers} <<'EOF'"]
     lines.extend(' '.join(command) for command in commands)
     lines.append('EOF')
@@ -366,8 +366,7 @@ def wrap_mutation_commands(run):
         'EOF\n',
     ]
     prefix = 'python -B scripts/check_search_words_mutation.py'
-    indexes = list(map(lambda item: item[0],
-                       filter(lambda item: item[1].startswith(prefix), enumerate(lines))))
+    indexes = [index for index, line in enumerate(lines) if line.startswith(prefix)]
     require(bool(indexes), 'unexpected mutation command layout')
     require(indexes == list(range(indexes[0], len(lines))), 'unexpected mutation command layout')
     for line in lines[indexes[0]:]:
@@ -427,10 +426,10 @@ def warmed_shell_commands(run):
     node, *lines = run.splitlines()
     prefix = 'python3 -B -m unittest -v '
     require(len(lines) == 4, 'unexpected Service Worker test invocations')
-    require(all(map(lambda line: line.startswith(prefix), lines)), 'unexpected Service Worker test invocations')
+    require(all(line.startswith(prefix) for line in lines), 'unexpected Service Worker test invocations')
     arguments = [line.removeprefix(prefix) for line in lines]
     require(len(set(arguments)) == 4, 'invalid Service Worker test selection')
-    require(all(map(lambda value: ' ' not in value, arguments)), 'invalid Service Worker test selection')
+    require(all(' ' not in value for value in arguments), 'invalid Service Worker test selection')
     return tuple(node.split()), (*prefix.split(), *arguments)
 
 
@@ -456,9 +455,8 @@ def warmed_execution(record, run, _by_name, _original):
 
 def coverage_venv_cache(records):
     """Restore the isolated coverage venv when its exact dependency key matches."""
-    index = next(map(lambda item: item[0], filter(
-        lambda item: item[1].get('setup', {}).get('name') == 'Install isolated coverage dependencies',
-        enumerate(records))), None)
+    index = next((i for i, record in enumerate(records)
+                  if record.get('setup', {}).get('name') == 'Install isolated coverage dependencies'), None)
     require(index is not None, 'missing isolated coverage dependency setup')
     install = records[index]['setup']
     require(install.get('if') == "${{ matrix.shard == 'static' }}", 'coverage setup condition changed')
@@ -499,14 +497,14 @@ def business_execution(job, name, record, by_name, original):
     handler = SPECIAL_EXECUTIONS.get((job, name), SPECIAL_EXECUTIONS.get(('*', name)))
     if handler:
         return handler(record, original[name]['run'], by_name, original)
-    commands = (UNITTEST_RUNS.get(name),
-                (unittest_command(('tests.reader.browser.test_reader_refactor',), (),
-                                  hf=job == 'huggingface-search'),))[name == FULL_SUITE]
+    commands = ((unittest_command(('tests.reader.browser.test_reader_refactor',), (),
+                                  hf=job == 'huggingface-search'),)
+                if name == FULL_SUITE else UNITTEST_RUNS.get(name))
     parallel = name in PARALLEL_STEP_NAMES.get(job, ())
     workers = PARALLEL_WORKERS.get(name, 4)
     if commands:
-        return ({**record, 'argv': commands},
-                {**record, 'parallel_run': parallel_wrapper(job, commands, workers)})[parallel]
+        return ({**record, 'parallel_run': parallel_wrapper(job, commands, workers)} if parallel
+                else {**record, 'argv': commands})
     if parallel:
         return {**record, 'parallel_run': parallel_wrapper(job, simple_commands(original[name]['run']), workers)}
     return record
@@ -514,10 +512,8 @@ def business_execution(job, name, record, by_name, original):
 
 def execution_policy(job, records, historical_steps):
     """Apply reviewed CI optimizations without rewriting the historical evidence."""
-    original = dict(map(lambda step: (step['name'], step),
-                        filter(lambda step: 'name' in step, historical_steps)))
-    by_name = dict(map(lambda record: (record['fields']['name'], record),
-                       filter(lambda record: 'fields' in record, records)))
+    original = {step['name']: step for step in filter(lambda step: 'name' in step, historical_steps)}
+    by_name = {record['fields']['name']: record for record in filter(lambda record: 'fields' in record, records)}
     verify_chapter_subset(job, by_name, original)
     adjusted = []
     for record in records:
@@ -533,7 +529,7 @@ def execution_policy(job, records, historical_steps):
 
 def verify_historical_steps(job, records, original_steps):
     named = list(filter(lambda step: isinstance(step, dict) and 'name' in step, original_steps))
-    names = list(map(lambda step: step['name'], named))
+    names = [step['name'] for step in named]
     require(len(names) == len(set(names)), f'{job}: duplicate original names')
     by_name = dict(zip(names, named))
     seen = set()
@@ -542,8 +538,7 @@ def verify_historical_steps(job, records, original_steps):
         require_all((name in by_name, name not in seen), f'{job}: unknown or duplicate historical step {name}')
         require(record == business_record(by_name[name], record['shard']), f'{job}: historical step mismatch {name}')
         seen.add(name)
-    accounted = seen | set(map(lambda record: record['label'],
-                               filter(lambda record: 'setup' in record, records)))
+    accounted = seen | {record['label'] for record in filter(lambda record: 'setup' in record, records)}
     for name in names:
         require(name in accounted, f'{job}: historical step missing: {name}')
 
@@ -562,12 +557,9 @@ def verify_policy(contract, original_bytes):
 
 def manifest_assignment_name(node):
     targets = getattr(node, 'targets', ())
-    target = next(iter(targets), None)
-    if any(((type(node), len(targets)) != (ast.Assign, 1),
-            not isinstance(target, ast.Name))):
+    if (type(node), len(targets)) != (ast.Assign, 1) or not isinstance(targets[0], ast.Name):
         return None
-    name = target.id
-    return (None, name)[name in ('common_core', 'business')]
+    return targets[0].id if targets[0].id in ('common_core', 'business') else None
 
 
 def summary_manifest(summary):
@@ -592,10 +584,11 @@ def summary_manifest(summary):
             return list(map(literal, node.elts))
         raise ContractError('nonliteral manifest')
 
-    assignments = list(map(lambda node: (manifest_assignment_name(node), node), tree.body))
-    for name, node in filter(lambda pair: pair[0], assignments):
-        require(name not in values, f'duplicate manifest assignment: {name}')
-        values[name] = literal(node.value)
+    for node in tree.body:
+        name = manifest_assignment_name(node)
+        if name:
+            require(name not in values, f'duplicate manifest assignment: {name}')
+            values[name] = literal(node.value)
     require('business' in values, 'missing manifest')
     return values['business']
 
@@ -617,7 +610,7 @@ def business_shard(job, condition, step):
     if (job, step) == ('huggingface-search', 'Test Hugging Face history bridge'):
         require(condition == "${{ matrix.shard == 'static' }}", 'HF history pre-check condition changed')
         return 'static'
-    match = _SHARD.fullmatch(str(condition).strip())
+    match = _SHARD.fullmatch(condition.strip()) if isinstance(condition, str) else None
     require(match is not None, f'{job}: invalid condition for {step}')
     return match.group(1)
 

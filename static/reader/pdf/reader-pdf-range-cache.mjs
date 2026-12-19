@@ -14,24 +14,18 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
   /** @param {string} key */
   const remove = key => { const row = entries.get(key); if (row) { bytes -= row.bytes.byteLength; entries.delete(key); } };
   /** @param {string} url @param {PdfRangeVersion} version */
-  const valid = (url, version) => {
-    const etag = version?.etag;
-    return [typeof url === "string", String(url).length <= 4096, typeof etag === "string",
-      /^"[^"\r\n]+"$/.test(etag || ""), String(etag).length <= 256,
-      Number.isSafeInteger(version?.total), (version?.total || 0) > 0].every(Boolean);
-  };
+  const valid = (url, version) => typeof url === "string" && url.length <= 4096 &&
+    /^"[^"\r\n]+"$/.test(version?.etag || "") && version.etag.length <= 256 &&
+    Number.isSafeInteger(version.total) && version.total > 0;
   /** @param {string} url @param {number} begin @param {number} end @param {PdfRangeVersion} version */
-  const validRangeRequest = (url, begin, end, version) => {
-    if (!valid(url, version)) return false;
-    return [Number.isSafeInteger(begin), Number.isSafeInteger(end), begin >= 0, end > begin,
-      end <= version.total].every(Boolean);
-  };
+  const validRangeRequest = (url, begin, end, version) => valid(url, version) &&
+    Number.isSafeInteger(begin) && Number.isSafeInteger(end) && begin >= 0 && end > begin && end <= version.total;
   /** @param {string} url @param {number} begin @param {number} end @param {PdfRangeVersion} version
    * @returns {Uint8Array | null} */
   function takeRange(url, begin, end, version) {
     for (const [key, row] of entries) {
-      if ([row.url !== url, row.etag !== version.etag, row.total !== version.total,
-          begin < row.begin, end > row.end].some(Boolean)) continue;
+      if (row.url !== url || row.etag !== version.etag || row.total !== version.total ||
+          begin < row.begin || end > row.end) continue;
       entries.delete(key); entries.set(key, row);
       // PDF.js transfers ArrayBuffers. Never let it detach our retained bytes.
       return row.bytes.slice(begin - row.begin, end - row.begin);
@@ -41,9 +35,8 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
   /** @param {string} url @param {number} begin @param {number} end @param {PdfRangeVersion} version */
   function removeConflictingRows(url, begin, end, version) {
     for (const [key, row] of entries) {
-      if (row.url !== url) continue;
-      if ([row.etag !== version.etag, row.total !== version.total,
-          [row.begin >= begin, row.end <= end].every(Boolean)].some(Boolean)) remove(key);
+      if (row.url === url && (row.etag !== version.etag || row.total !== version.total ||
+          (row.begin >= begin && row.end <= end))) remove(key);
     }
   }
   const prune = () => {
@@ -61,10 +54,10 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
   return Object.freeze({
     /** @param {string} url @param {number} begin @param {number} end */
     version(url, begin, end) {
-      if ([!Number.isSafeInteger(begin), !Number.isSafeInteger(end), begin < 0, end <= begin].some(Boolean)) return null;
+      if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || begin < 0 || end <= begin) return null;
       prune();
       for (const row of entries.values()) {
-        if ([row.url === url, begin >= row.begin, Math.min(end, row.total) <= row.end].every(Boolean))
+        if (row.url === url && begin >= row.begin && Math.min(end, row.total) <= row.end)
           return {etag:row.etag, total:row.total};
       }
       return null;
@@ -77,10 +70,10 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
     },
     /** @param {string} url @param {number} begin @param {Uint8Array} value @param {PdfRangeVersion} version */
     put(url, begin, value, version) {
-      if ([!valid(url, version), value.byteLength > 2 * 1024 * 1024, value.byteLength > maxBytes].some(Boolean)) return;
+      if (!valid(url, version) || value.byteLength > 2 * 1024 * 1024 || value.byteLength > maxBytes) return;
       prune();
       const end = begin + value.byteLength;
-      if ([!Number.isSafeInteger(begin), begin < 0, end > version.total].some(Boolean)) return;
+      if (!Number.isSafeInteger(begin) || begin < 0 || end > version.total) return;
       removeConflictingRows(url, begin, end, version);
       const key = JSON.stringify([url, version.etag, version.total, begin, end]);
       remove(key);
@@ -89,7 +82,7 @@ export function createPdfRangeCache({maxBytes = 8 * 1024 * 1024, maxEntries = 64
       entries.set(key, {url, begin, end, etag:version.etag, total:version.total, bytes:retained, at});
       nextExpiry = Math.min(nextExpiry, at + maxAgeMs);
       bytes += retained.byteLength;
-      while ([bytes > maxBytes, entries.size > maxEntries].some(Boolean)) remove(/** @type {string} */ (entries.keys().next().value));
+      while (bytes > maxBytes || entries.size > maxEntries) remove(/** @type {string} */ (entries.keys().next().value));
     },
     get byteLength() { return bytes; },
     get size() { return entries.size; }
@@ -103,8 +96,8 @@ export function sharedPdfRangeCache() {
   /** @type {Window} */
   let owner = window;
   try {
-    if ([parent !== window, parent.location.origin === location.origin,
-        [...parent.document.querySelectorAll("iframe.reader-overlay")].some(frame => /** @type {HTMLIFrameElement} */ (frame).contentWindow === window)].every(Boolean)) owner = parent;
+    if (parent !== window && parent.location.origin === location.origin &&
+        [...parent.document.querySelectorAll("iframe.reader-overlay")].some(frame => /** @type {HTMLIFrameElement} */ (frame).contentWindow === window)) owner = parent;
   } catch (_) {}
   const key = Symbol.for("voice-reader-pdf-ranges-v1");
   try {

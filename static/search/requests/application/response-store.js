@@ -15,7 +15,7 @@
     /** @template {VoiceOfMLSearchWindowPageData} T @param {T} data @returns {T} */
     function cloneSearchData(data) {
       const page = /** @type {T & {results?: unknown[], total?: unknown, page?: unknown, page_size?: unknown}} */ (data);
-      if ((() => { const v = (!page); return /** @type {any} */ ([() => (!Array.isArray(page.results)), () => v][Number(Boolean(v))])(); })()) return data;
+      if (!page || !Array.isArray(page.results)) return data;
       deps.rememberSearchPageMetadata(data);
       const copy = {
         ...page,
@@ -24,7 +24,7 @@
         page: page.page,
         page_size: page.page_size,
       };
-      const identity = (() => { const v = (identities.get(page)); return /** @type {any} */ ([() => ({}), () => v][Number(Boolean(v))])(); })();
+      const identity = identities.get(page) || {};
       identities.set(page, identity);
       identities.set(copy, identity);
       return copy;
@@ -33,8 +33,8 @@
     /** @param {string} key */
     function getCachedSearchResponse(key) {
       const pending = pendingWrites.get(key);
-      if ((() => { const v = (pending); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (pending).viewKey === deps.getSearchViewKey())][Number(Boolean(v))])(); })()) {
-        if (Date.now() - /** @type {any} */ (pending).acquiredAt < deps.ttl) return cloneSearchData(/** @type {any} */ (pending).data);
+      if (pending && pending.viewKey === deps.getSearchViewKey()) {
+        if (Date.now() - pending.acquiredAt < deps.ttl) return cloneSearchData(pending.data);
         pendingWrites.delete(key);
       }
       const cached = cache.get(key);
@@ -58,7 +58,7 @@
     function setCachedSearchResponse(key, data, defer = false, acquiredAt = Date.now()) {
       const cached = cache.get(key)?.data;
       const identity = identities.get(data);
-      if ((() => { const v = ((() => { const v = (cached); return /** @type {any} */ ([() => v, () => (identity)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (identities.get(/** @type {any} */ (cached)) === identity)][Number(Boolean(v))])(); })()) return;
+      if (cached && identity && identities.get(cached) === identity) return;
       if (!defer) {
         pendingWrites.delete(key);
         cache.set(key, { time: acquiredAt, data: cloneSearchData(data) });
@@ -68,7 +68,7 @@
       pendingWrites.delete(key);
       pendingWrites.set(key, { data: cloneSearchData(data), viewKey: deps.getSearchViewKey(), acquiredAt });
       while (pendingWrites.size > 3) pendingWrites.delete(/** @type {string} */ (pendingWrites.keys().next().value));
-      if ((() => { const v = (writeFrame); return /** @type {any} */ ([() => (writeTimer !== null), () => v][Number(Boolean(v))])(); })()) return;
+      if (writeFrame || writeTimer !== null) return;
       writeFrame = requestAnimationFrame(() => {
         writeFrame = 0;
         writeTimer = setTimeout(() => {
