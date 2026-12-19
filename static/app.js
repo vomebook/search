@@ -1004,7 +1004,7 @@ function cacheDOM() {
   DOM.announcement = $("#search-announcement");
   DOM.headerTitle = $("#header-title");
   DOM.headerLogo = $("#header-logo");
-  DOM.headerLogo.setAttribute('aria-label', '马列之声主页');
+  DOM.headerLogo.setAttribute('aria-label', 'VoiceOfML主页');
   DOM.searchBox = $("#search-box");
   DOM.searchInput = $("#search-input");
   DOM.hamburgerBtn = $("#hamburger-btn");
@@ -1282,7 +1282,7 @@ const ROUTER = {
   updateUI: function() {
     DOM.headerLogo.href = "/search/";
     if (STATE.mode === "global") {
-      DOM.headerTitle.textContent = "马列之声";
+      DOM.headerTitle.textContent = "VoiceOfML";
       DOM.searchInput.placeholder = "搜索 马列之声 数据仓库...";
     } else {
       DOM.headerTitle.textContent = STATE.repo;
