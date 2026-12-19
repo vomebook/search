@@ -306,7 +306,6 @@ interface ReaderResourcesApi {
   djvuSupportsSIMD(): boolean;
   ruffleAssets(base: string): string[];
   engineAssets(extension: string, base: string, workerWrapper?: string): string[];
-  apiOrigin?(): string;
 }
 
 interface ReaderContractApi {
