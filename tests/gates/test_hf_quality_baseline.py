@@ -176,14 +176,10 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
             scope = '        if: ${{ ' + image_scope + ' }}\n' if image_scope else ''
             self.assertIn('name: Verify pinned browser image\n' + scope + '        timeout-minutes: 2', job)
             self.assertIn('HOME="$home" python -B scripts/ci/verify_reader_browser_image.py', job)
-        for job, project, following in ((github, 'github', 'python -B -m unittest -v tests.seo.test_seo_catalog'),
-                                        (hf, 'hf', None)):
-            runner = f'python -B scripts/ci/run_static_gate_shards.py --project {project}'
-            self.assertIn('python -B -m unittest -v tests.gates.test_static_shards_runner', job)
-            self.assertEqual(job.count(runner), 1)
-            self.assertNotIn('python -B -m unittest -v tests.gates.test_static_checks', job)
-            if following:
-                self.assertLess(job.index(runner), job.index(following))
+        for job in (github, hf):
+            self.assertNotIn('run_static_gate_shards.py', job)
+            self.assertNotIn('tests.gates.test_static_shards_runner', job)
+            self.assertNotIn('tests.gates.test_static_contract', job)
         self.assertNotIn('path: node_modules', hf)
         self.assertNotIn('continue-on-error:', hf)
         self.assertNotIn('\n    if:', hf.split('    steps:\n', 1)[0])

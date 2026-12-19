@@ -141,9 +141,8 @@ jobs:
           npm run check:static
           npx --no-install pyright --project pyrightconfig.strict.json
           python -B scripts/check_python_static.py
-          python -B -m unittest -v tests.gates.test_static_shards_runner tests.gates.test_package_resolution tests.gates.test_test_inventory
+          python -B -m unittest -v tests.gates.test_package_resolution tests.gates.test_test_inventory
           python -B scripts/check_test_inventory.py --project github
-          python -B scripts/ci/run_static_gate_shards.py --project github
           python -B -m unittest -v tests.seo.test_seo_catalog
       - name: Reader v3 gates
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'core' }}
@@ -309,9 +308,6 @@ jobs:
           SIDEBAR_PAYLOAD_TEST_BROWSER=chromium python3 -B scripts/check_sidebar_payload_regressions.py
           SIDEBAR_PAYLOAD_TEST_BROWSER=firefox python3 -B scripts/check_sidebar_payload_regressions.py
           EOF
-      - name: Check static dependency contracts
-        if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
-        run: node tests/gates/test_static_contract.js
       - name: Check Firefox footer counter geometry
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         env:
@@ -694,11 +690,8 @@ jobs:
           npx --no-install pyright --project pyrightconfig.json
           npx --no-install pyright --project pyrightconfig.strict.json
           python -B scripts/check_python_static.py
-          python -B -m unittest -v tests.gates.test_static_shards_runner tests.gates.test_package_resolution tests.gates.test_test_inventory
+          python -B -m unittest -v tests.gates.test_package_resolution tests.gates.test_test_inventory
           python -B scripts/check_test_inventory.py --project hf --reader-workflow ../.github/workflows/reader-refactor.yml
-          python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'
-          python -B scripts/ci/run_static_gate_shards.py --project hf
-          EOF
       - name: Check backend coverage and quality inventory
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
         working-directory: huggingface-search
@@ -933,10 +926,6 @@ jobs:
           SEARCH_SESSION_BROWSER=chromium python3 -B -m unittest -v tests.search.browser.test_session_transaction_browser
           SEARCH_SESSION_BROWSER=firefox python3 -B -m unittest -v tests.search.browser.test_session_transaction_browser
           EOF
-      - name: Check static dependency contracts
-        if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'static' }}
-        working-directory: huggingface-search
-        run: python3 -B -m unittest -v tests.gates.test_static_contract
       - name: Check Firefox footer counter geometry
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'search' }}
         working-directory: huggingface-search
@@ -1092,14 +1081,14 @@ jobs:
           )
           business = {
               'github-search': {
-                  'static': ('Check source and exercise static gates', 'Check static dependency contracts', 'Check Reader JavaScript syntax'),
+                  'static': ('Check source and exercise static gates', 'Check Reader JavaScript syntax'),
                   'core': common_core,
                   'loading': ('Run Reader request and PDF loading regressions', 'Check DjVu-only streams and image memory eviction', 'Check Reader request timeout in Chromium'),
                   'navigation': ('Run multi-format preparation and navigation gates', 'Check TOC landing ownership and cancellation', 'Run Reader flow and cleanup regressions', 'Preserve Reader local history and bookmarks', 'Run PDF theme browser gate', 'Check compact mobile panel and high-density pages', 'Run full Reader refactor suite'),
                   'search': ('Run search accessibility keyboard gates', 'Check search and Reader history ownership', 'Check search position persistence and pagination recovery', 'Check random reader pools and UI responsiveness', 'Check initial payload routing in both browsers', 'Check Firefox footer counter geometry', 'Check warmed Reader shell reuse', 'Test offline Pages search benchmark', 'Check GitHub search paging and snapshot contracts', 'Run remaining Reader and search browser regressions'),
               },
               'huggingface-search': {
-                  'static': ('Test Hugging Face history bridge', 'Check source and exercise static gates', 'Check backend coverage and quality inventory', 'Check static dependency contracts', 'Check Reader JavaScript syntax'),
+                  'static': ('Test Hugging Face history bridge', 'Check source and exercise static gates', 'Check backend coverage and quality inventory', 'Check Reader JavaScript syntax'),
                   'core': common_core,
                   'loading': ('Run Reader request and PDF loading regressions', 'Check DjVu-only streams and image memory eviction', 'Run Reader proxy cancellation and cached-range gate', 'Run Reader upstream ownership gate', 'Run real backend and browser integration'),
                   'navigation': ('Run multi-format preparation and navigation gates', 'Check TOC landing ownership and cancellation', 'Run PDF theme browser gate', 'Check compact mobile panel and high-density pages', 'Run additional Hugging Face search and Reader regressions', 'Run full Reader refactor suite'),

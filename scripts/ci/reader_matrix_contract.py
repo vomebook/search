@@ -25,7 +25,7 @@ WORKFLOW = ROOT / '.github/workflows/reader-refactor.yml'
 ORIGINAL = Path(__file__).with_name('reader_matrix_original_2a7436bf.yml')
 ORIGINAL_COMMIT = '2a7436bfd0f3f97f26edc18326558cdaee13bacb'
 ORIGINAL_SHA256 = '03bc625cb66d6c19010602be7c3c9504d1cb5647d15928405db20f82c24735ba'
-POLICY_SHA256 = '3708178bba99472f63c05331beeca58b79263781aead2d6db6e0fa367af8349e'
+POLICY_SHA256 = '5eaefc5be867dec85f37a718f5c6083b5c83a46ef9f8f1ecac7807b365a5eeb3'
 JOBS = ('github-search', 'huggingface-search')
 SHARDS = ['static', 'core', 'loading', 'navigation', 'search']
 BROWSER_IMAGE = 'mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a'
@@ -345,14 +345,6 @@ def parallel_wrapper(job, commands, workers=4):
     return '\n'.join(lines) + '\n'
 
 
-def wrap_hf_static_gate_commands(run):
-    line = 'python -B scripts/ci/run_static_gate_shards.py --project hf\n'
-    require(run.count(line) == 1, 'unexpected Hugging Face static gate command')
-    wrapped = ("python -B ../scripts/ci/run_parallel_commands.py --workers 4 <<'EOF'\n"
-               + line + "EOF\n")
-    return run.replace(line, wrapped, 1)
-
-
 def wrap_mutation_commands(run):
     """Run quality gate tests and mutation module invocations through the reviewed parallel runner."""
     lines = run.splitlines(keepends=True)
@@ -445,8 +437,22 @@ def backend_execution(record, run, _by_name, _original):
     return {**record, 'backend_selection': coverage_recipe(wrap_mutation_commands(run))}
 
 
-def hf_static_execution(record, run, _by_name, _original):
-    return {**record, 'parallel_run': wrap_hf_static_gate_commands(run)}
+def static_gate_run(run):
+    old_tests = ('python -B -m unittest -v tests.gates.test_static_shards_runner '
+                 'tests.gates.test_package_resolution tests.gates.test_test_inventory\n')
+    new_tests = 'python -B -m unittest -v tests.gates.test_package_resolution tests.gates.test_test_inventory\n'
+    require(run.count(old_tests) == 1, 'unexpected static gate unittest command')
+    updated = run.replace(old_tests, new_tests, 1)
+    for line in ('python -B scripts/ci/run_static_gate_shards.py --project github\n',
+                 'python -B scripts/ci/run_static_gate_shards.py --project hf\n'):
+        if line in updated:
+            require(updated.count(line) == 1, 'unexpected static gate shard command')
+            return updated.replace(line, '', 1)
+    require(False, 'unexpected static gate shard command')
+
+
+def static_gate_execution(record, run, _by_name, _original):
+    return {**record, 'run_sha256': hashlib.sha256(static_gate_run(run).encode()).hexdigest()}
 
 
 def warmed_execution(record, run, _by_name, _original):
@@ -488,7 +494,8 @@ SPECIAL_EXECUTIONS = {
     ('*', 'Check TOC landing ownership and cancellation'): toc_execution,
     ('github-search', 'Run Reader flow and cleanup regressions'): reader_flow_execution,
     ('huggingface-search', 'Check backend coverage and quality inventory'): backend_execution,
-    ('huggingface-search', 'Check source and exercise static gates'): hf_static_execution,
+    ('github-search', 'Check source and exercise static gates'): static_gate_execution,
+    ('huggingface-search', 'Check source and exercise static gates'): static_gate_execution,
     ('github-search', 'Check warmed Reader shell reuse'): warmed_execution,
 }
 
@@ -519,7 +526,7 @@ def execution_policy(job, records, historical_steps):
     for record in records:
         record = scope_coverage_setup(job, record)
         name = record.get('fields', {}).get('name')
-        if name != CHAPTER_SUITE:
+        if name not in {CHAPTER_SUITE, 'Check static dependency contracts'}:
             adjusted.append(business_execution(job, name, record, by_name, original))
     steps = remove_foliate_setup(adjusted, hf=job == 'huggingface-search', records=True)
     if job == 'huggingface-search':

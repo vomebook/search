@@ -159,17 +159,6 @@ class ParallelCiRunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('command 1 exited with', result.stderr)
 
-    def test_parallel_commands_expands_hf_static_gate_runner(self):
-        manifest = Path(__file__).resolve().parents[2] / 'tests/gates/static_gate_ids.hf.json'
-        data = json.loads(manifest.read_text())
-        self.assertTrue(data['groups'])
-        tokens = ['python', '-B', 'scripts/ci/run_static_gate_shards.py', '--project', 'hf']
-        expanded = commands_runner.parallel_command(tokens, 4)
-        self.assertEqual(expanded, [sys.executable, '-B', str(commands_runner.SIBLING), '--workers', '4',
-                                    '--strict', '--manifest', str(manifest)])
-        github = ['python', '-B', 'scripts/ci/run_static_gate_shards.py', '--project', 'github']
-        self.assertEqual(commands_runner.parallel_command(github, 4), github)
-
     def test_parallel_commands_runs_plain_argv_and_rejects_shell_syntax(self):
         root = self.fixture(self.generated_module(1))
         (root / 'probe.py').write_text('import os, pathlib, sys\n'

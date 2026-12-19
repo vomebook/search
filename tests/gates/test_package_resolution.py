@@ -19,15 +19,15 @@ class LocalTestPackageTests(unittest.TestCase):
             env = {**os.environ, 'PYTHONPATH': directory, 'PYTHONDONTWRITEBYTECODE': '1'}
             script = (
                 'from pathlib import Path; import tests; '
-                'from tests.gates import test_static_shards_runner; '
+                'from tests.gates import test_test_inventory; '
                 'print(Path(tests.__file__).resolve()); '
-                'print(Path(test_static_shards_runner.__file__).resolve())'
+                'print(Path(test_test_inventory.__file__).resolve())'
             )
             result = subprocess.run([sys.executable, '-B', '-c', script], cwd=ROOT, env=env,
                                     text=True, capture_output=True, check=False, timeout=15)  # noqa: S603
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [str(ROOT / 'tests/__init__.py'),
-                                                       str(ROOT / 'tests/gates/test_static_shards_runner.py')])
+                                                       str(ROOT / 'tests/gates/test_test_inventory.py')])
 
 
 if __name__ == '__main__':
