@@ -782,7 +782,7 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   const generation = corpusVersion.generation + 1;
   corpusVersion = { generation, snapshotGeneration: fingerprint || `worker:${corpusInstance}:${generation}` };
   scheduleSortOrders(generation);
-  scheduleFulltext(generation, 0);
+  scheduleFulltext(generation, typeof MessageChannel === "undefined" ? 0 : 25);
   repoWildcardProofSafe = nextRepoWildcardProofSafe;
   extensionSearchProofSafe = nextExtensionSearchProofSafe;
   return Object.assign({ state: "corpus-ready", generation }, metadata);
