@@ -67,6 +67,7 @@ declare var VoiceOfMLSidebarFilters: {
 interface VoiceOfMLSidebarEntries {
   folders?: VoiceOfMLSidebarFolder[] | null; files?: VoiceOfMLSidebarFile[] | null;
   repos?: VoiceOfMLFilterCount[];
+  tree?: VoiceOfMLFilterFolder[] | null;
 }
 interface VoiceOfMLSidebarScrollDependencies {content(): HTMLElement; storageKey: string}
 interface VoiceOfMLSidebarScrollController {
