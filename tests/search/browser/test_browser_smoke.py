@@ -369,8 +369,7 @@ class BrowserBehaviorTest(unittest.TestCase):
     def test_sidebar_header_breadcrumb_and_expanded_viewer_state(self):
         self.load()
         heights = self.page.evaluate("[document.querySelector('.sidebar-header').getBoundingClientRect().height, document.querySelector('.status-bar').getBoundingClientRect().height]")
-        self.assertGreaterEqual(heights[0], 36)
-        self.assertGreaterEqual(heights[1], 36)
+        self.assertEqual(heights[0], heights[1])
         self.assertEqual(self.page.locator("#sidebar-title").inner_text(), "文件查看")
         self.assertEqual(self.page.locator("#sidebar-back-btn").count(), 0)
         self.page.locator("#sidebar-content .repo-list-item").first.wait_for(state="visible")

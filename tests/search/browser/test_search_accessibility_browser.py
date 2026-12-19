@@ -97,6 +97,70 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#mobile-toggle-btn').get_attribute('aria-label'), '切换到手机版')
         self.assertEqual(self.page.locator('#header svg:not([aria-hidden="true"])').count(), 0)
 
+    def test_status_and_sidebar_top_bars_share_row_alignment(self):
+        page = self.page
+        page.locator('#settings-btn').click()
+        if page.locator('#left-sidebar').evaluate("el => el.classList.contains('collapsed')"):
+            page.locator('#hamburger-btn').click()
+        page.wait_for_function("""() => !document.querySelector('#left-sidebar').classList.contains('collapsed')
+          && !document.querySelector('#right-sidebar').classList.contains('collapsed')""")
+
+        def measure():
+            return page.evaluate("""() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+              const box = selector => {
+                const rect = document.querySelector(selector).getBoundingClientRect();
+                return {top: rect.top, bottom: rect.bottom, height: rect.height};
+              };
+              const center = selector => {
+                const rect = document.querySelector(selector).getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0 ? (rect.top + rect.bottom) / 2 : null;
+              };
+              resolve({
+                leftHeader: box('#left-sidebar .sidebar-header'),
+                rightHeader: box('#right-sidebar .sidebar-header'),
+                status: box('#status-bar'),
+                multi: box('#multi-action-bar'),
+                leftRow: box('#left-sidebar .sidebar-breadcrumb'),
+                rightRow: box('#right-sidebar .filter-section'),
+                firstCenters: ['#sidebar-title', '#result-count', '#filters-title',
+                  '#sidebar-expand-btn', '#multi-toggle-label', '.sort-group', '#close-filters-btn']
+                  .map(center).filter(value => value !== null),
+              });
+            })))""")
+
+        def assert_same_row(boxes):
+            for box in boxes[1:]:
+                self.assertAlmostEqual(box['top'], boxes[0]['top'], places=2)
+                self.assertAlmostEqual(box['bottom'], boxes[0]['bottom'], places=2)
+                self.assertAlmostEqual(box['height'], boxes[0]['height'], places=2)
+
+        def assert_center_aligned(centers):
+            self.assertGreaterEqual(len(centers), 2)
+            for center in centers[1:]:
+                self.assertAlmostEqual(center, centers[0], delta=0.5)
+
+        desktop = measure()
+        self.assertTrue(page.locator('#multi-action-bar').is_hidden())
+        assert_same_row([desktop['leftHeader'], desktop['status'], desktop['rightHeader']])
+        assert_same_row([desktop['leftRow'], desktop['rightRow']])
+        self.assertAlmostEqual(desktop['leftRow']['top'], desktop['status']['bottom'], places=2)
+        assert_center_aligned(desktop['firstCenters'])
+
+        page.locator('#multi-select-toggle').check()
+        selected = measure()
+        self.assertTrue(page.locator('#multi-action-bar').is_visible())
+        assert_same_row([selected['leftHeader'], selected['status'], selected['rightHeader']])
+        assert_same_row([selected['leftRow'], selected['multi'], selected['rightRow']])
+        self.assertAlmostEqual(selected['multi']['top'], selected['status']['bottom'], places=2)
+        self.assertAlmostEqual(page.locator('#results-container').bounding_box()['y'], selected['multi']['bottom'], delta=0.5)
+
+        page.set_viewport_size({'width': 375, 'height': 667})
+        page.evaluate('STATE.isMobile=true;applyMobileMode()')
+        mobile = measure()
+        assert_same_row([mobile['leftHeader'], mobile['status'], mobile['rightHeader']])
+        assert_same_row([mobile['leftRow'], mobile['multi'], mobile['rightRow']])
+        assert_center_aligned(mobile['firstCenters'])
+
     def instrument_clear(self, page):
         page.evaluate('''() => {
           saveHistory(['remembered']);

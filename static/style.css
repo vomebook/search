@@ -2,6 +2,7 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "SF Mono", "Cascadia Code", "Consolas", "Menlo", monospace;
   --header-h: 48px;
+  --toolbar-h: 40px;
   --surface: #1a1c1e;
   --surface-variant: #282a2d;
   --surface-container: #1e2022;
@@ -565,9 +566,9 @@ ul, li {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 38px;
-  min-height: 38px;
-  padding: 4px 12px;
+  height: var(--toolbar-h);
+  min-height: var(--toolbar-h);
+  padding: 0 12px;
   font-size: 12px;
   font-weight: 600;
   color: var(--on-surface-variant);
@@ -631,12 +632,13 @@ ul, li {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px 8px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--outline-variant);
   flex-wrap: nowrap;
   font-size: 12px;
   flex-shrink: 0;
-  min-height: 32px;
+  height: var(--toolbar-h);
+  min-height: var(--toolbar-h);
   overflow-x: auto;
   overflow-y: hidden;
   white-space: nowrap;
@@ -824,11 +826,10 @@ button.browser-item { width: 100%; text-align: left; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 16px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--outline-variant);
   flex-shrink: 0;
-  min-height: 36px;
-  height: auto;
+  min-height: var(--toolbar-h);
   flex-wrap: wrap;
   gap: 4px 8px;
 }
@@ -846,6 +847,7 @@ button.browser-item { width: 100%; text-align: left; }
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .sort-group {
@@ -1324,7 +1326,7 @@ body.mobile .mobile-selected-count {
 #exact-search-section,
 #local-mode-section {
   padding: 0 12px;
-  height: 40px;
+  height: var(--toolbar-h);
   box-sizing: border-box;
 }
 
@@ -1743,7 +1745,7 @@ body.mobile .search-kbd {
 }
 
 body.mobile .status-bar {
-  padding: 4px 8px;
+  padding: 0 8px;
   gap: 4px;
 }
 
@@ -1960,7 +1962,7 @@ body.theme-transitioning .footer {
   align-items: center;
   gap: 8px;
   padding: 0 12px;
-  height: 40px;
+  height: var(--toolbar-h);
   background: var(--surface-variant);
   border-bottom: 1px solid var(--outline-variant);
   box-sizing: border-box;
