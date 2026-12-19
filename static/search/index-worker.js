@@ -36,6 +36,12 @@ let records = [];
 let recordIds = [];
 /** @type {WeakMap<Partial<SearchRecord>, {file: string, repo: string, folder: string}>} */
 let recordSearchFields = new WeakMap();
+/** @type {string[]} */
+let nameSortKeys = [];
+/** @type {number[]} */
+let nameSortSurrogate = [];
+/** @type {number[]} */
+let sizeSortValues = [];
 /** @type {[unknown, string][]} */
 const EMPTY_FOLDER_ENTRIES = [[undefined, ""], [null, ""], [false, ""], [0, ""], [NaN, ""], ["", ""]];
 /** @type {Map<unknown, string>} */
@@ -45,6 +51,8 @@ let folderSearchLowerCache = new Map(EMPTY_FOLDER_CACHE);
 let metadata = emptyMetadata();
 /** @type {PostingIndex | null} */
 let wordIndex = null;
+/** @type {string[]} */
+let asciiVocabWords = [];
 /** @type {PostingIndex | null} */
 let wordIndexFilesOnly = null;
 /** @type {VocabularyByLength} */
@@ -565,20 +573,36 @@ function stableRecordId(record, occurrence) {
   return [record.Repo || "", path, String(occurrence)].join("\u001f");
 }
 
-/** @param {number} a @param {number} b */
-function compareRecordName(a, b) {
-  // Sort inputs are indices from the current corpus snapshot.
-  return compareCodepoints(String(/** @type {SearchRecord} */ (records[a]).File || "").toLowerCase(), String(/** @type {SearchRecord} */ (records[b]).File || "").toLowerCase());
+/** @param {number} index */
+function nameSortKey(index) {
+  const key = String(/** @type {SearchRecord} */ (records[index]).File || "").toLowerCase();
+  nameSortKeys[index] = key;
+  nameSortSurrogate[index] = Number(/[\uD800-\uDFFF]/.test(key));
+  return key;
 }
 
 /** @param {number} index */
-function numericRecordSize(index) {
-  return Number(/** @type {SearchRecord} */ (records[index]).Size) || 0;
+function sizeSortKey(index) {
+  const value = Number(/** @type {SearchRecord} */ (records[index]).Size) || 0;
+  sizeSortValues[index] = value;
+  return value;
+}
+
+/** @param {number} a @param {number} b */
+function compareRecordName(a, b) {
+  let left = nameSortKeys[a], right = nameSortKeys[b];
+  if (left === undefined) left = nameSortKey(a);
+  if (right === undefined) right = nameSortKey(b);
+  return (Number(nameSortSurrogate[a]) | Number(nameSortSurrogate[b]))
+    ? compareCodepoints(left, right) : left < right ? -1 : left > right ? 1 : 0;
 }
 
 /** @param {number} a @param {number} b */
 function compareRecordSize(a, b) {
-  return numericRecordSize(b) - numericRecordSize(a) || compareRecordName(a, b);
+  let left = sizeSortValues[a], right = sizeSortValues[b];
+  if (left === undefined) left = sizeSortKey(a);
+  if (right === undefined) right = sizeSortKey(b);
+  return right - left || compareRecordName(a, b);
 }
 
 /** @param {Record<string, number[]>} byRepo @param {number[]} order */
@@ -594,19 +618,7 @@ function populateRepoOrders(byRepo, order) {
 
 function buildNameOrders() {
   if (nameOrderReady) return;
-  // Ordinary decoded records have immutable string names; compute the key
-  // once instead of lowercasing during every sort comparison.
-  if (repoWildcardProofSafe) {
-    const keys = records.map(record => String(record.File || "").toLowerCase());
-    const hasSurrogate = keys.map(key => /[\uD800-\uDFFF]/.test(key));
-    sortedByName = recordIndices.slice().sort((a, b) => {
-      const left = /** @type {string} */ (keys[a]), right = /** @type {string} */ (keys[b]);
-      return hasSurrogate[a] || hasSurrogate[b] ? compareCodepoints(left, right)
-        : left < right ? -1 : left > right ? 1 : 0;
-    });
-  } else {
-    sortedByName = recordIndices.slice().sort(compareRecordName);
-  }
+  sortedByName = recordIndices.slice().sort(compareRecordName);
   repoSortedByName = Object.create(null);
   populateRepoOrders(repoSortedByName, sortedByName);
   nameOrderReady = true;
@@ -760,6 +772,9 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   recordSearchFields = new WeakMap();
   folderSearchLowerCache = new Map(EMPTY_FOLDER_CACHE);
   records = nextRecords;
+  nameSortKeys = new Array(records.length);
+  nameSortSurrogate = new Array(records.length);
+  sizeSortValues = new Array(records.length);
   recordIds = nextRecordIds;
   recordIndices = nextRecordIndices;
   repoRecordIndices = nextRepoRecordIndices;
@@ -770,6 +785,7 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   metadata = nextMetadata;
   wordIndex = null;
   wordIndexFilesOnly = null;
+  asciiVocabWords = [];
   vocabByLength = new Map();
   vocabByLengthFilesOnly = new Map();
   sortedByName = [];
@@ -853,6 +869,7 @@ function advanceFulltext(limit, deadline) {
   wordIndexFilesOnly = build.files;
   vocabByLength = build.allVocab.byLength;
   vocabByLengthFilesOnly = build.filesVocab.byLength;
+  asciiVocabWords = build.allVocab.keys.filter(word => /^[a-z0-9]+$/.test(word));
   fulltextBuild = null;
 }
 
@@ -1199,7 +1216,7 @@ function collectExactSeed({posting, repoMatches}, selected) {
 
 /** @param {Set<number>} ids @param {string} term @param {PostingIndex} index */
 function addAsciiVocabMatches(ids, term, index) {
-  for (const word of Object.keys(index)) {
+  for (const word of asciiVocabWords) {
     if (word.includes(term)) {
       /** @type {Posting} */ (index[word]).forEach(id => ids.add(id));
     }
