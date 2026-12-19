@@ -1,8 +1,4 @@
-"""Deterministic metadata catalog for every record and directory.
-
-The same file is copied to Pages' scripts/build/seo.py. Pages owns the
-indexable catalog; HF serves noindex mirrors of the same routes.
-"""
+"""Deterministic metadata catalog for every record and directory on Pages."""
 from __future__ import annotations
 
 import argparse
@@ -41,12 +37,12 @@ class CatalogEntry(NamedTuple):
 
 
 PAGES = "https://vomebook.github.io/search/"
-HF = "https://voiceofml-search.hf.space/"
 BRAND = "马列之声"
 SITE_TITLE = f"{BRAND}ebook"
 DESCRIPTION = f"检索 {BRAND} 公开资料的文件名、路径和格式，浏览完整文库目录，在线阅读或下载原始文件。"
 RESERVED_ROUTES = frozenset({"catalog", "book", "folders", "static", "data", "api", "icons"})
 SITEMAP_LIMIT = 45000
+FOLDER_PAGE_SIZE = 500
 FolderKey = tuple[str, tuple[str, ...]]
 Anchor = Callable[[str, str], str]
 Subtree = Mapping[FolderKey, int]
@@ -66,16 +62,15 @@ def display_repo(repo: str) -> str:
     return BRAND + "/" + repo.split("/")[-1]
 
 
-def metadata(title: str, description: str, url: str, *, canonical: bool,
-             noindex: bool = False, compact: bool = False) -> str:
-    image = (PAGES if url.startswith(PAGES) else HF) + "icons/icon-512.png"
+def metadata(title: str, description: str, url: str, *, compact: bool = False) -> str:
+    image = PAGES + "icons/icon-512.png"
     values = [f"<title>{escape(title)}</title>",
-              f'<meta name="description" content="{escape(description, quote=True)}">']
-    if canonical:
-        values.append(f'<link rel="canonical" href="{escape(url, quote=True)}">')
-    if noindex:
-        values.append('<meta name="robots" content="noindex,follow">')
+              f'<meta name="description" content="{escape(description, quote=True)}">',
+              f'<link rel="canonical" href="{escape(url, quote=True)}">']
     if compact:
+        for key, value in [("og:type", "article"), ("og:site_name", SITE_TITLE),
+                           ("og:title", title), ("og:description", description), ("og:url", url)]:
+            values.append(f'<meta property="{key}" content="{escape(value, quote=True)}">')
         return "\n".join(values)
     for key, value in [("og:type", "website"), ("og:site_name", SITE_TITLE),
                        ("og:title", title), ("og:description", description), ("og:url", url),
@@ -89,15 +84,14 @@ def metadata(title: str, description: str, url: str, *, canonical: bool,
 
 
 def _catalog_tables(payload: object) -> tuple[list[object], list[object], list[object]]:
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or cast(dict[str, object], payload).get("v") != 2:
         raise ValueError("SEO requires the current compact-v2 corpus")
     payload = cast(dict[str, object], payload)
-    if payload.get("v") != 2:
-        raise ValueError("SEO requires the current compact-v2 corpus")
-    repos, folders, rows = payload.get("rp"), payload.get("fd"), payload.get("rc")
-    if not (isinstance(repos, list) and isinstance(folders, list) and isinstance(rows, list)):
+    tables = tuple(payload.get(key) for key in ("rp", "fd", "rc"))
+    if not all(isinstance(table, list) for table in tables):
         raise ValueError("Invalid compact tables")
-    return cast(list[object], repos), cast(list[object], folders), cast(list[object], rows)
+    repos, folders, rows = cast(tuple[list[object], list[object], list[object]], tables)
+    return repos, folders, rows
 
 
 def _catalog_row_reference(raw_row: object, repos: list[object], folders: list[object]) -> list[object]:
@@ -131,9 +125,7 @@ def decode_corpus(payload: object) -> list[CatalogRecord]:
 def relative_path(record: CatalogRecord) -> str:
     name = record["File"] + ("." + record["Extension"] if record["Extension"] else "")
     path = "/".join([*record["Folder"], name])
-    if ("\x00" in path or "\\" in path or path in (".", "..")
-            or path.startswith(("./", "../")) or path.endswith(("/.", "/.."))
-            or "/./" in path or "/../" in path):
+    if "\x00" in path or "\\" in path or any(part in (".", "..") for part in path.split("/")):
         raise ValueError("Unsafe source path")
     return path
 
@@ -242,9 +234,7 @@ def _sitemap_urlset(urls: list[str]) -> str:
             + ''.join('<url><loc>' + escape(url) + '</loc></url>' for url in urls) + '</urlset>')
 
 
-def add_sitemap(primary: bool, page_urls: list[str], pages: dict[str, str]) -> list[str]:
-    if not primary:
-        return []
+def add_sitemap(page_urls: list[str], pages: dict[str, str]) -> list[str]:
     urls = [PAGES, *page_urls]
     if len(urls) <= SITEMAP_LIMIT:
         pages['sitemap.xml'] = _sitemap_urlset(urls)
@@ -311,22 +301,31 @@ def _repo_counts(by_repo: dict[str, list[CatalogEntry]]) -> dict[str, int]:
     return {repo: len(records) for repo, records in sorted(by_repo.items())}
 
 
+def _detail_labels(entries: list[CatalogEntry]) -> dict[str, str]:
+    counts = Counter(entry.record["File"] for entry in entries)
+    labels: dict[str, str] = {}
+    for entry in entries:
+        if counts[entry.record["File"]] < 2:
+            continue
+        folder = "/".join(entry.record["Folder"]) or "根目录"
+        extension = entry.record["Extension"].upper() or "无扩展名"
+        labels[entry.identifier] = f"{entry.repo.split('/')[-1]}/{folder} [{extension}]"
+    return labels
+
+
 def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity: str) -> CatalogResult:
-    if project not in ("pages", "hf"):
+    if project != "pages":
         raise ValueError("Unknown project")
-    primary = project == "pages"
-    origin = PAGES if primary else HF
+    origin = PAGES
     catalog = "catalog/"
-    repo_prefix = "" if primary else catalog
-    book_prefix = "book/" if primary else catalog + "book/"
     entries = _index_entries(records)
+    labels = _detail_labels(entries)
     by_repo: defaultdict[str, list[CatalogEntry]] = defaultdict(list)
     for entry in entries:
         by_repo[entry.repo].append(entry)
     folders, children, dirs, subtree = _folder_index(entries)
     pages: dict[str, str] = {}
     page_urls: list[str] = []
-    repo_routes: set[str] = {catalog + repo_route(repo) for repo in by_repo}
 
     def anchor(route: str, label: str) -> str:
         return f'<a href="{escape(origin + route, quote=True)}">{escape(label)}</a>'
@@ -339,36 +338,27 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
                  '如资料信息或来源有误，请通过原始仓库反馈。</footer>'
                  '</main></body></html>')
 
-    def mirror_route(route: str) -> str:
-        if route.startswith(catalog + "book/"):
-            return route[len(catalog):]
-        if route in repo_routes:
-            return route[len(catalog):]
-        return route
-
     def search_link(repo: str, folder: str = "") -> str:
         short = quote(repo.split("/")[-1], safe="")
-        if primary:
-            return origin + "#/" + short + ("?" + urlencode({"path": folder}) if folder else "")
-        return origin + "?" + urlencode({"repo": repo.split("/")[-1]})
+        return origin + "#/" + short + ("?" + urlencode({"path": folder}) if folder else "")
 
     def page(route: str, title: str, description: str, body: str,
              entity: dict[str, object], *, compact: bool = False) -> None:
         url = origin + route
         script = ({"@context": "https://schema.org", "url": url, **entity} if compact else
                   {"@context": "https://schema.org", "@graph": [
-                      {"@type": "WebSite", "@id": origin + "#website", "name": SITE_TITLE, "url": origin},
+                      {"@type": "WebSite", "@id": origin + "#website", "name": SITE_TITLE, "url": origin,
+                       "potentialAction": {"@type": "SearchAction", "target": {
+                           "@type": "EntryPoint",
+                           "urlTemplate": origin + "#/?q={search_term_string}"},
+                           "query-input": "required name=search_term_string"}},
                       {"@type": "WebPage", "@id": url, "url": url, "name": title, "description": description,
                        "inLanguage": "zh-CN", "isPartOf": {"@id": origin + "#website"}, "mainEntity": entity}]})
-        mirror = ""
-        if not primary:
-            mirror = ('<p class="note">这是 HF 导航镜像；<a href="'
-                      + escape(PAGES + mirror_route(route), quote=True) + '">打开对应的主目录页</a>。</p>')
         html = (head_open
-                + metadata(title, description, url, canonical=primary, noindex=not primary, compact=compact)
+                + metadata(title, description, url, compact=compact)
                 + '<script type="application/ld+json">' + json_script(script) + head_mid
                 + nav_html
-                + '<h1>' + escape(title) + '</h1>' + mirror + body + page_tail)
+                + '<h1>' + escape(title) + '</h1>' + body + page_tail)
         if route + "index.html" in pages:
             raise ValueError("Duplicate generated route")
         pages[route + "index.html"] = html
@@ -376,12 +366,11 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
 
     def render_catalog() -> None:
         repo_links = "<ul>" + "".join(
-            "<li>" + anchor(repo_prefix + repo_route(repo), repo.split("/")[-1])
+            "<li>" + anchor(repo_route(repo), repo.split("/")[-1])
             + f" — {len(by_repo[repo]):,} 条记录</li>" for repo in sorted(by_repo)) + "</ul>"
         body = ('<p>按来源仓库浏览公开资料。下列数量是文件元数据记录数，不是去重后的书籍数。</p>' + repo_links
-                + f'<p>全部 {len(entries):,} 条记录均已提供详情页，并按目录提供 {len(dirs) - len(by_repo):,} 个目录页。</p>')
-        if primary:
-            body += f'<p><a href="{PAGES}sitemap.xml">站点地图</a></p>'
+                + f'<p>全部 {len(entries):,} 条记录均已提供详情页，并按目录提供 {len(dirs) - len(by_repo):,} 个目录页。</p>'
+                + f'<p><a href="{PAGES}sitemap.xml">站点地图</a></p>')
         page(catalog, f"{BRAND} 文库目录", DESCRIPTION, body,
              {"@type": "ItemList", "numberOfItems": len(by_repo)})
 
@@ -396,46 +385,65 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         body += '<h2>文件格式</h2><p>' + _format_line([e.record for e in repo_entries]) + '</p>'
         if child_names:
             body += '<h2>子目录</h2>' + _dirs_html(child_names, subtree, repo, anchor)
-        body += '<h2>文件</h2>' + _entries_html(root_entries, book_prefix, anchor)
-        page(repo_prefix + repo_route(repo), f"{repo.split('/')[-1]} 资料目录 — {BRAND}",
+        body += '<h2>文件</h2>' + _entries_html(root_entries, "book/", anchor)
+        page(repo_route(repo), f"{repo.split('/')[-1]} 资料目录 — {BRAND}",
              f"{display} 的完整目录；共 {len(repo_entries):,} 条元数据记录，支持在线检索、阅读和原始文件下载。",
              body, {"@type": "CollectionPage", "name": display, "numberOfItems": len(repo_entries)})
 
     def render_folder(repo: str, folder: tuple[str, ...]) -> None:
-        direct = folders.get((repo, folder), [])
+        direct = sorted(folders.get((repo, folder), []), key=lambda item: item.path)
         child_names = sorted(children.get((repo, folder), ()))
         total = subtree[(repo, folder)]
         parent = folder[:-1]
-        body = _breadcrumb(anchor, repo, folder, repo_prefix)
-        body += (f'<p>原始目录：<code>{escape("/".join(folder))}</code>；本目录共 {total:,} 条记录，'
-                 f'包含 {len(direct):,} 个直接文件。')
-        body += ' ' + anchor(_folder_link_route(repo_prefix, repo, parent), '返回上级目录') + '</p>'
-        if child_names:
-            body += '<h2>子目录</h2>' + _subdirs_html(child_names, folder, subtree, repo, anchor)
-        body += '<h2>文件</h2>' + _entries_html(direct, book_prefix, anchor)
         route = _folder_route(folder, repo)
-        page(route, _folder_title(folder, repo),
-             f"{display_repo(repo)}/{'/'.join(folder)} 的目录，共 {total:,} 条记录，包含 {len(direct):,} 个直接文件。",
-             body, {"@type": "CollectionPage", "name": f"{display_repo(repo)}/{'/'.join(folder)}", "numberOfItems": total})
+        page_count = max(1, (len(direct) + FOLDER_PAGE_SIZE - 1) // FOLDER_PAGE_SIZE)
+        for index in range(page_count):
+            current = index + 1
+            page_route = route if current == 1 else route + f"page-{current}/"
+            suffix = "" if page_count == 1 else f"（第 {current}/{page_count} 页）"
+            body = _breadcrumb(anchor, repo, folder, "")
+            body += (f'<p>原始目录：<code>{escape("/".join(folder))}</code>；本目录共 {total:,} 条记录，'
+                     f'包含 {len(direct):,} 个直接文件。')
+            body += ' ' + anchor(_folder_link_route("", repo, parent), '返回上级目录') + '</p>'
+            if index == 0 and child_names:
+                body += '<h2>子目录</h2>' + _subdirs_html(child_names, folder, subtree, repo, anchor)
+            if page_count > 1:
+                prev_link = (f'<a href="{escape(origin + (route if current == 2 else route + f"page-{current - 1}/"), quote=True)}" rel="prev">上一页</a>'
+                             if current > 1 else "")
+                next_link = (f'<a href="{escape(origin + route + f"page-{current + 1}/", quote=True)}" rel="next">下一页</a>'
+                             if current < page_count else "")
+                body += ('<nav class="pager" aria-label="文件分页">' + prev_link
+                         + f'<span aria-current="page">第 {current}/{page_count} 页</span>' + next_link + '</nav>')
+            chunk = direct[index * FOLDER_PAGE_SIZE:(index + 1) * FOLDER_PAGE_SIZE]
+            body += '<h2>文件</h2>' + _entries_html(chunk, "book/", anchor)
+            description = (f"{display_repo(repo)}/{'/'.join(folder)} 的目录，共 {total:,} 条记录，"
+                           f"包含 {len(direct):,} 个直接文件"
+                           + ("" if page_count == 1 else f"，第 {current}/{page_count} 页") + "。")
+            page(page_route, _folder_title(folder, repo) + suffix, description, body,
+                 {"@type": "CollectionPage", "name": f"{display_repo(repo)}/{'/'.join(folder)}",
+                  "numberOfItems": total})
 
     def render_entry(entry: CatalogEntry) -> None:
         record = entry.record
         folder = tuple(record["Folder"])
+        label = labels.get(entry.identifier, "")
         size = str(record.get('Size', '未知')) + (' bytes' if type(record.get('Size')) in (int, float) else '')
-        folder_link = anchor(_folder_link_route(repo_prefix, entry.repo, folder), "/".join(folder) or display_repo(entry.repo))
-        body = '<p>' + anchor("", "资料检索") + ' / ' + anchor(repo_prefix + repo_route(entry.repo), display_repo(entry.repo)) + ' / ' + folder_link + '</p><dl>'
-        for label, value in [('文件名', record['File']), ('仓库', display_repo(entry.repo)), ('原始路径', entry.path),
+        folder_link = anchor(_folder_link_route("", entry.repo, folder), "/".join(folder) or display_repo(entry.repo))
+        body = '<p>' + anchor("", "资料检索") + ' / ' + anchor(repo_route(entry.repo), display_repo(entry.repo)) + ' / ' + folder_link + '</p><dl>'
+        for field, value in [('文件名', record['File']), ('仓库', display_repo(entry.repo)), ('原始路径', entry.path),
                              ('格式', record['Extension'].upper()), ('文件大小', size)]:
-            body += '<dt>' + label + '</dt><dd>' + escape(value) + '</dd>'
+            body += '<dt>' + field + '</dt><dd>' + escape(value) + '</dd>'
         body += '</dl><p><a href="' + escape(origin + 'static/reader.html?id=' + entry.identifier, quote=True) + '">在线阅读</a> · '
         base = f'https://huggingface.co/datasets/{entry.repo}/'
         blob = base + 'blob/main/' + entry.source[len(base) + len('resolve/main/'):]
         body += '<a href="' + escape(entry.source, quote=True) + '">下载原始文件</a> · <a href="' + escape(blob, quote=True) + '">查看原始文件页面</a></p>'
         body += '<p>资料说明：此条目按原始文件名和仓库路径登记；请以原文件及来源页面核对内容、版本与权利信息。本页不推测作者、ISBN 或出版日期。</p>'
-        page(book_prefix + entry.identifier + '/', record['File'] + f' — {BRAND} 资源详情',
-             f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {display_repo(entry.repo)}；查看路径、在线阅读与原始下载入口。',
-             body, {"@type": "DigitalDocument", "name": record['File'], "encodingFormat": record['Extension'],
-                    "isBasedOn": blob}, compact=True)
+        title = f"{record['File']} — {label} — {BRAND}" if label else f"{record['File']} — {BRAND} 资源详情"
+        description = (f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {display_repo(entry.repo)}（{label}）；查看路径、在线阅读与原始下载入口。'
+                       if label else f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {display_repo(entry.repo)}；查看路径、在线阅读与原始下载入口。')
+        page("book/" + entry.identifier + '/', title, description, body,
+             {"@type": "DigitalDocument", "name": record['File'], "encodingFormat": record['Extension'],
+              "isBasedOn": blob}, compact=True)
 
     render_catalog()
     for repo in sorted(by_repo):
@@ -445,9 +453,8 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
             render_folder(repo, folder)
     for entry in entries:
         render_entry(entry)
-    sitemap_files = add_sitemap(primary, page_urls, pages)
-    if primary:
-        pages['robots.txt'] = f"User-agent: *\nAllow: /\nSitemap: {PAGES}sitemap.xml\n"
+    sitemap_files = add_sitemap(page_urls, pages)
+    pages['robots.txt'] = f"User-agent: *\nAllow: /\nSitemap: {PAGES}sitemap.xml\n"
     manifest: dict[str, object] = {
         'version': 1, 'profile': 'metadata-catalog-all-v1', 'project': project,
         'corpus_identity': corpus_identity, 'record_count': len(entries),
@@ -457,10 +464,9 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
     }
     return {'files': pages, 'manifest': manifest}
 
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--project', choices=('pages', 'hf'), required=True)
+    parser.add_argument('--project', choices=('pages',), required=True)
     parser.add_argument('--corpus', default='data/search_data.json.gz')
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
