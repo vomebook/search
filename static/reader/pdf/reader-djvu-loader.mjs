@@ -15,19 +15,18 @@ import { resolveDjvuSource } from "./reader-djvu-identity.mjs";
 /** @typedef {DjvuContext & {fail(message: string, code: string): void}} NativeDjvuContext */
 /** @typedef {Awaited<ReturnType<typeof openDjvuRange>>} DjvuRange */
 /** @param {unknown} error @returns {error is Record<string, unknown>} */
-function isErrorDetail(error) { return [error !== null, [typeof error === 'object', typeof error === 'function'].some(Boolean)].every(Boolean); }
+function isErrorDetail(error) { return error !== null && (typeof error === 'object' || typeof error === 'function'); }
 /** @param {DjvuRange | undefined} range @returns {DjvuRange} */
 function requireRange(range) { if (!range) throw new Error('DJVU_RANGE_INVALID'); return range; }
 /** @param {Response} response @param {DjvuRange} range */
 function sameOutlineSource(response,range) {
   const encoding=response.headers.get('Content-Encoding'),size=response.headers.get('Content-Length');
-  if ([response.status !== 200, response.headers.get('ETag') !== range.etag,
-      [!!encoding, encoding !== 'identity'].every(Boolean)].some(Boolean)) return false;
-  return [size === null, [/^\d+$/.test(String(size)), Number(size) === range.total].every(Boolean)].some(Boolean);
+  if (response.status!==200 || response.headers.get('ETag')!==range.etag || (encoding && encoding!=='identity')) return false;
+  return size===null || (/^\d+$/.test(size) && Number(size)===range.total);
 }
 /** @param {AbortSignal} signal */
 function checkOutlineAbort(signal) {
-  if (signal.aborted) throw [new DOMException('DjVu outline cancelled','AbortError'), signal.reason][Number(!!signal.reason)];
+  if (signal.aborted) throw signal.reason || new DOMException('DjVu outline cancelled','AbortError');
 }
 /** @param {DjvuContext} context @param {URL} resolved @param {DjvuRange} range @param {AbortSignal} signal @param {number} cacheBytes */
 async function openFullOutline(context,resolved,range,signal,cacheBytes) {
@@ -39,7 +38,7 @@ async function openFullOutline(context,resolved,range,signal,cacheBytes) {
   const packed=await VoiceOfMLReaderSecurity.readBytes(response,range.total);
   checkOutlineAbort(signal);
   if (packed.byteLength!==range.total) throw new Error('DJVU_SOURCE_CHANGED');
-  const bytes=[packed.byteOffset === 0, packed.byteLength === packed.buffer.byteLength].every(Boolean) ? packed.buffer :
+  const bytes=packed.byteOffset===0 && packed.byteLength===packed.buffer.byteLength ? packed.buffer :
     packed.buffer.slice(packed.byteOffset,packed.byteOffset+packed.byteLength);
   const full=await openDjvuDocument({workerUrl,bytes,signal,cacheBytes,cachePages:1});
   const destroy=()=>{signal.removeEventListener('abort',destroy);full.destroy();};
@@ -50,14 +49,13 @@ async function openFullOutline(context,resolved,range,signal,cacheBytes) {
 /** @param {unknown} failure */
 function transportAllowsFallback(failure) {
   const detail=isErrorDetail(failure) ? failure : null;
-  return [!failure, ['AbortError','TimeoutError'].includes(String(detail?.name)), detail?.code === 'DJVU_RANGE_UNSUPPORTED'].some(Boolean);
+  return !failure || ['AbortError','TimeoutError'].some(value=>value===detail?.name) || detail?.code === 'DJVU_RANGE_UNSUPPORTED';
 }
 /** @param {unknown} error */
 function supportsFallback(error) {
   const detail=isErrorDetail(error) ? error : null;
-  const codeValue = detail?.code, messageValue = detail?.message;
-  const code = [messageValue, codeValue][Number(!!codeValue)];
-  return ['DJVU_RANGE_UNSUPPORTED','DJVU_LAZY_UNSUPPORTED','DJVU_LAZY_METADATA_UNSUPPORTED'].includes(String(code));
+  const code=detail?.code || detail?.message;
+  return ['DJVU_RANGE_UNSUPPORTED','DJVU_LAZY_UNSUPPORTED','DJVU_LAZY_METADATA_UNSUPPORTED'].some(value=>value===code);
 }
 /** @param {unknown} transportFailure @param {unknown} error */
 function requireSupportedFallback(transportFailure,error) {
@@ -93,7 +91,7 @@ async function openFullNative(context,resolved,signal,cacheBytes) {
     if (context.ocrManifestUrl) await attachHistoricalOcr(context,hash,signal);
     signal.throwIfAborted();
     const preparedWorker = await preparing;
-    const bytes = [packed.byteOffset === 0, packed.byteLength === packed.buffer.byteLength].every(Boolean)
+    const bytes = packed.byteOffset === 0 && packed.byteLength === packed.buffer.byteLength
       ? packed.buffer : packed.buffer.slice(packed.byteOffset,packed.byteOffset+packed.byteLength);
     const opened = await openDjvuDocument({workerUrl,bytes,signal,cacheBytes,cachePages:2,preparedWorker});
     const document = Object.assign(opened,{sourceSha256:hash});
@@ -129,7 +127,7 @@ export async function openNativeDjvu(context) {
   const signal = context.readerAbortController.signal;
   signal.throwIfAborted();
   const resolving = resolveDjvuSource(context,context.sourceUrl,signal);
-  const cacheBytes=/** @type {number} */ ([64*1024*1024, 32*1024*1024][Number(matchMedia('(max-width: 700px)').matches)]);
+  const cacheBytes=matchMedia('(max-width: 700px)').matches ? 32*1024*1024 : 64*1024*1024;
   // Historical OCR is retained only under the already-established full-source
   // SHA-256 check below. Until the bytes can be independently authenticated,
   // never substitute OCR from an unverified metadata claim.
@@ -145,7 +143,7 @@ function checkNativeFallback(error, prepareFailure, rangeAuthorized, signal, tra
     throw failure.error;
   }
   if (signal.aborted) throw error;
-  if ([!rangeAuthorized, [!isErrorDetail(error), /** @type {{code?: unknown} | null} */ (error)?.code !== 'DJVU_RANGE_UNSUPPORTED'].some(Boolean)].every(Boolean)) throw error;
+  if (!rangeAuthorized && (!isErrorDetail(error) || error.code !== 'DJVU_RANGE_UNSUPPORTED')) throw error;
   requireSupportedFallback(transportFailure,error);
 }
 
@@ -164,16 +162,15 @@ async function openRangedNative(context,resolving,signal,cacheBytes) {
   let rangeAuthorized = false, documentOpened = false;
   /** @type {import('./reader-djvu-worker.mjs').DjvuRangeReader} */
   const deferredRange = {get ownedReads(){return range?.ownedReads === true;},
-    get total(){return Number(rangeAuthorized) * (range?.total ?? 0);}, get failure(){return range?.failure},
-    read:(offset,length)=>requireRange([undefined, range][Number(!!rangeAuthorized)]).read(offset,length), close:()=>range?.close()};
+    get total(){return rangeAuthorized ? (range?.total ?? 0) : 0}, get failure(){return range?.failure},
+    read:(offset,length)=>requireRange(rangeAuthorized ? range : undefined).read(offset,length), close:()=>range?.close()};
   const prepareFailure = {error: /** @type {unknown} */ (null)};
   const preparing=Promise.resolve().then(()=>{
     stopBootstrap.signal.throwIfAborted();
     documentWorker=createDjvuWorkerAdapter(workerUrl,{cacheBytes,rangeReader:deferredRange,onRangeFailure(error){
       // Text, outline and speculative reads share this worker. Their caller
       // can disappear even though the terminal failure affects the whole book.
-      if ([!!documentOpened, !signal.aborted, isErrorDetail(error),
-          /** @type {{code?: unknown} | null} */ (error)?.code === 'DJVU_RANGE_TRANSIENT'].every(Boolean))
+      if (documentOpened && !signal.aborted && isErrorDetail(error) && error.code === 'DJVU_RANGE_TRANSIENT')
         context.fail('DjVu 数据读取失败。','READER_DJVU_TRANSPORT');
     }});
     return documentWorker.prepare(stopBootstrap.signal);
@@ -236,7 +233,7 @@ export async function openDirectDjvu(context, manifest, pageMapPromise) {
   // Prepare only the decoder while loading the checked source and page map.
   // The Worker must not receive any document bytes until both are verified.
   const download = new AbortController();
-  const cacheBytes = [64 * 1024 * 1024, 32 * 1024 * 1024][Number(matchMedia("(max-width: 700px)").matches)];
+  const cacheBytes = matchMedia("(max-width: 700px)").matches ? 32 * 1024 * 1024 : 64 * 1024 * 1024;
   /** @type {ReturnType<typeof createDjvuWorkerAdapter> | undefined} */
   let worker;
   const stopDownload = () => {
@@ -251,7 +248,7 @@ export async function openDirectDjvu(context, manifest, pageMapPromise) {
     // A checksummed immutable primary has an exact expected length. Reject a
     // larger body immediately rather than buffering up to the generic ceiling.
     const bytes = await VoiceOfMLReaderSecurity.readBytes(response, Math.min(ref.bytes, VoiceOfMLReaderSecurity.LIMITS.documentBytes));
-    signal.throwIfAborted();
+    signal.throwIfAborted?.();
     if (bytes.byteLength !== ref.bytes) throw new Error("DJVU_PRIMARY_SIZE_MISMATCH");
     const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
       .map(value => value.toString(16).padStart(2, "0")).join("");
@@ -270,7 +267,7 @@ export async function openDirectDjvu(context, manifest, pageMapPromise) {
     const [packed, pageMap] = await Promise.all([source, pageMapPromise]);
     context.assertReaderActive();
     const preparedWorker = await preparing;
-    const bytes = [packed.byteOffset === 0, packed.byteLength === packed.buffer.byteLength].every(Boolean)
+    const bytes = packed.byteOffset === 0 && packed.byteLength === packed.buffer.byteLength
       ? packed.buffer : packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength);
     const document = await openDjvuDocument({workerUrl, bytes, pageMap, signal, cacheBytes,
       cachePages: 2, preparedWorker});

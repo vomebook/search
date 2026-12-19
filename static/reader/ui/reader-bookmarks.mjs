@@ -4,8 +4,7 @@ import { captureHtmlDisclosure } from "./reader-progress.mjs";
 export function createReaderBookmarks(readerContext) {
   /** @param {import('../../../typings/reader-progress-strict').ProgressState | null} entry */
   function consumeBookmarkHandoff(entry) {
-    if (!entry) return;
-    if ([entry.id !== readerContext.params.get("bookmark"), entry.url !== readerContext.params.get("bookmark_source")].some(Boolean))
+    if (!entry || entry.id !== readerContext.params.get("bookmark") || entry.url !== readerContext.params.get("bookmark_source"))
       return;
     const opening = new URL(location.href);
     /** @param {string | URL} url */
@@ -17,9 +16,9 @@ export function createReaderBookmarks(readerContext) {
     };
     /** @param {unknown} raw */
     const cleanMatchingUrl = (raw) => {
-      if (![typeof raw === "string", Boolean(raw)].every(Boolean)) return null;
+      if (typeof raw !== "string" || !raw) return null;
       try {
-        const url = new URL(/** @type {string} */ (raw), location.origin);
+        const url = new URL(raw, location.origin);
         if (shareKey(url) !== shareKey(opening)) return null;
         url.searchParams.delete("bookmark");
         url.searchParams.delete("bookmark_source");
@@ -35,27 +34,25 @@ export function createReaderBookmarks(readerContext) {
       const url = cleanMatchingUrl(owner.location.href);
       if (!url) return;
       const state = /** @type {{ voiceReaderOverlay?: boolean, readerUrl?: unknown } | null} */ (owner.history.state);
-      const readerUrl = state?.voiceReaderOverlay ? cleanMatchingUrl(state.readerUrl) : null;
+      const readerUrl = state?.voiceReaderOverlay && cleanMatchingUrl(state.readerUrl);
       owner.history.replaceState(readerUrl ? { ...state, readerUrl } : state, "", url);
     };
     function cleanOverlayHistory() {
       try {
-        const parentState = /** @type {{ voiceReaderOverlay?: boolean, readerUrl?: unknown } | null} */ (
-          window.parent.history.state);
-        const overlay = [
-          readerContext.isReaderOverlayFrame(), parentState?.voiceReaderOverlay === true,
-          parentState ? cleanMatchingUrl(parentState.readerUrl) : false
-        ].every(Boolean);
-        if (overlay) cleanHistory(window.parent);
+        if (
+          readerContext.isReaderOverlayFrame() &&
+          /** @type {{ voiceReaderOverlay?: boolean } | null} */ (window.parent.history.state)?.voiceReaderOverlay === true &&
+          cleanMatchingUrl(/** @type {{ readerUrl?: unknown }} */ (window.parent.history.state).readerUrl)
+        )
+          cleanHistory(window.parent);
       } catch (_) {}
     }
     function cleanStoredNavigation() {
       try {
         const saved = /** @type {{ readerUrl?: unknown, shareUrl?: unknown } | null} */ (JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null"));
-        const record = saved || {};
-        const readerUrl = cleanMatchingUrl(record.readerUrl),
-          shareUrl = cleanMatchingUrl(record.shareUrl);
-        if ([Boolean(readerUrl), Boolean(shareUrl)].every(Boolean))
+        const readerUrl = cleanMatchingUrl(saved?.readerUrl),
+          shareUrl = cleanMatchingUrl(saved?.shareUrl);
+        if (readerUrl && shareUrl)
           sessionStorage.setItem(
             "reader-navigation-current",
             JSON.stringify({ ...saved, readerUrl, shareUrl })
@@ -101,7 +98,7 @@ export function createReaderBookmarks(readerContext) {
     const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     walker.currentNode = node;
     let excerpt = /** @type {Text} */ (node).data.slice(offset);
-    while ([excerpt.length < 220, walker.nextNode()].every(Boolean)) excerpt += ` ${/** @type {Text} */ (walker.currentNode).data}`;
+    while (excerpt.length < 220 && walker.nextNode()) excerpt += ` ${/** @type {Text} */ (walker.currentNode).data}`;
     return excerpt.replace(/\s+/g, " ").trim().slice(0, 160);
   }
 
@@ -211,11 +208,11 @@ export function createReaderBookmarks(readerContext) {
             return;
           }
           const restoreFocus = row.contains(document.activeElement);
-          const next = [row.nextElementSibling?.querySelector("button"), row.previousElementSibling?.querySelector("button"),
-            readerContext.bookmarksAllButton].find(Boolean);
+          const next = row.nextElementSibling?.querySelector("button") || row.previousElementSibling?.querySelector("button") ||
+            readerContext.bookmarksAllButton;
           row.remove();
           if (!list.querySelector(".panel-item")) readerContext.emptyPanel(list, "暂无书签");
-          if (restoreFocus) /** @type {HTMLElement} */ (next).focus({ preventScroll: true });
+          if (restoreFocus) next.focus({ preventScroll: true });
         });
         const edit = document.createElement("button");
         edit.type = "button";
@@ -255,8 +252,7 @@ export function createReaderBookmarks(readerContext) {
     const page = Number(shell?.dataset.page) || readerContext.documentState.page;
     const scrollTop = readerContext.viewport.scrollTop;
     const pageOffset = shell ? Math.max(0, scrollTop - readerContext.readerPageScrollTop(shell)) : 0;
-    const pageHeight = [Boolean(shell), pdfModes.has(mode)].every(Boolean)
-      ? /** @type {HTMLElement} */ (shell).getBoundingClientRect().height : 0;
+    const pageHeight = shell && pdfModes.has(mode) ? shell.getBoundingClientRect().height : 0;
     const pageOffsetFraction = pageHeight > 0 ? Math.min(1, pageOffset / pageHeight) : undefined;
     return { page, scrollTop, pageOffset, pageOffsetFraction };
   }
@@ -264,11 +260,9 @@ export function createReaderBookmarks(readerContext) {
   /** @param {string | null | undefined} mode */
   function captureBookmarkContext(mode) {
     const progress = readerContext.readerProgressPercent();
-    const htmlWindow = readerContext.htmlFrame ? readerContext.htmlFrame.contentWindow : null;
-    const htmlScrollTop = htmlWindow ? htmlWindow.scrollY : 0;
-    const pagedDocument = [
-      Boolean(readerContext.documentState.pageCount), mode !== "text", mode !== "markdown"
-    ].every(Boolean);
+    const htmlScrollTop = readerContext.htmlFrame?.contentWindow?.scrollY ?? 0;
+    const pagedDocument = Boolean(readerContext.documentState.pageCount) &&
+      mode !== "text" && mode !== "markdown";
     return { progress, htmlScrollTop, pagedDocument };
   }
 
@@ -331,12 +325,9 @@ export function createReaderBookmarks(readerContext) {
   function setBookmarkDialogModal(open) {
     document.documentElement.classList.toggle("bookmark-dialog-open", open);
     if (open) {
-      for (let node = /** @type {HTMLElement | null} */ (readerContext.bookmarkPopover);
-        [Boolean(node), node !== document.body].every(Boolean);
-        node = /** @type {HTMLElement} */ (node).parentElement) {
-        for (const sibling of /** @type {HTMLCollectionOf<HTMLElement>} */ (
-          /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (node).parentElement).children))
-          if ([sibling !== node, !readerContext.bookmarkInertSiblings.has(sibling)].every(Boolean)) {
+      for (let node = /** @type {HTMLElement | null} */ (readerContext.bookmarkPopover); node && node !== document.body; node = node.parentElement) {
+        for (const sibling of /** @type {HTMLCollectionOf<HTMLElement>} */ (/** @type {HTMLElement} */ (node.parentElement).children))
+          if (sibling !== node && !readerContext.bookmarkInertSiblings.has(sibling)) {
             readerContext.bookmarkInertSiblings.set(sibling, sibling.inert);
             sibling.inert = true;
           }
@@ -349,7 +340,7 @@ export function createReaderBookmarks(readerContext) {
 
   /** @param {import('../../../typings/reader-store-strict').BookmarkEntry | null} entry */
   function canOpenBookmarkPopover(entry) {
-    if ([!entry, readerContext.pdfDocument?._pdfInfo?.readerPageCountPending].every(Boolean)) return false;
+    if (!entry && readerContext.pdfDocument?._pdfInfo?.readerPageCountPending) return false;
     return readerContext.bookmarkPopover.hidden;
   }
 
@@ -358,13 +349,13 @@ export function createReaderBookmarks(readerContext) {
    * @param {import('../../../typings/reader-store-strict').BookmarkEntry | import('../../../typings/reader-bookmarks-strict').BookmarkSnapshot} snapshot
    */
   function fillBookmarkPopover(entry, snapshot) {
-    const prompt = entry ? `编辑书签 · ${entry.label}` : `在${snapshot.label}添加书签？`;
-    const saveLabel = entry ? "保存书签" : "添加书签";
-    /** @type {HTMLElement} */ (document.querySelector("#bookmark-prompt")).textContent = prompt;
+    /** @type {HTMLElement} */ (document.querySelector("#bookmark-prompt")).textContent = entry
+      ? `编辑书签 · ${entry.label}`
+      : `在${snapshot.label}添加书签？`;
     readerContext.bookmarkLabelInput.value = snapshot.label || "";
     readerContext.bookmarkExcerptInput.value = typeof snapshot.excerpt === "string" ? snapshot.excerpt : "";
     const save = /** @type {HTMLButtonElement} */ (document.querySelector("#bookmark-add"));
-    save.textContent = saveLabel;
+    save.textContent = entry ? "保存书签" : "添加书签";
     save.disabled = false;
   }
 

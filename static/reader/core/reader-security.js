@@ -13,121 +13,10 @@ function (root) {
     chapterBytes: 8 * 1024 * 1024,
     chapterTotalBytes: 512 * 1024 * 1024
   });
-  const HEX64 = /^[0-9a-f]{64}$/;
-  const CHAPTER_IMAGE_CODECS = ["png", "jxl", "mixed"];
-  const PDF_PAGE_CODECS = ["webp", "jxl", "png", "mixed"];
-  const PDF_IMAGE_CODECS = ["jxl", "png", "mixed"];
-  const PREVIEW_CODECS = ["png", "jxl", "webp"];
-  const INVALID_CHAPTER_PATH = /^[a-z][a-z0-9+.-]*:|\\|(?:^|\/)(?:\.{1,2})?(?:\/|$)/i;
-  const PDF_OCR_PATH = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/(?:[0-9a-f]{16}\/)?ocr\/(?:page-[0-9]{6}\.json\.gz|book-text\.json\.gz)$/;
-  const PDF_OCR_PAGE_PATH = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/(?:[0-9a-f]{16}\/)?pages\/page-[0-9]{6}\.(?:webp|jxl|png)$/;
-  const PDF_OCR_ROOT = /^(objects\/[0-9a-f]{2}\/[0-9a-f]{64}(?:\/[0-9a-f]{16})?)/;
-  const OCR_PAGE_MANIFEST_PATH = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/(?:[0-9a-f]{16}\/)?page-manifest\.json$/;
-
   /** @param {string} code */
   function error(code) {
     return Object.assign(new Error(code), { code });
   }
-
-  /** @param {unknown} value */
-  function isString(value) {
-    return typeof value === "string";
-  }
-  /** @param {unknown} value @param {unknown} expected */
-  function isExact(value, expected) {
-    return value === expected;
-  }
-  /** @param {unknown} value */
-  function isUndefined(value) {
-    return value === undefined;
-  }
-  /** @param {unknown} value */
-  function isNonEmptyString(value) {
-    return typeof value === "string" && !!value.trim();
-  }
-  /** @param {unknown} value @param {unknown} max */
-  function isNonEmptyStringMax(value, max) {
-    return typeof value === "string" && !!value.trim() && value.length <= /** @type {number} */ (max);
-  }
-  /** @param {unknown} value @param {unknown} max */
-  function isStringMax(value, max) {
-    return typeof value === "string" && value.length <= /** @type {number} */ (max);
-  }
-  /** @param {unknown} value */
-  function isHex64(value) {
-    return typeof value === "string" && HEX64.test(value);
-  }
-  /** @param {unknown} value */
-  function isFinitePositive(value) {
-    return Number.isFinite(value) && /** @type {number} */ (value) > 0;
-  }
-  /** @param {unknown} value */
-  function isPositiveInteger(value) {
-    return Number.isInteger(value) && /** @type {number} */ (value) > 0;
-  }
-  /** @param {unknown} value */
-  function isPositiveSafeInteger(value) {
-    return Number.isSafeInteger(value) && /** @type {number} */ (value) > 0;
-  }
-  /** @param {unknown} value @param {unknown} max */
-  function isPositiveSafeIntegerMax(value, max) {
-    return Number.isSafeInteger(value) && /** @type {number} */ (value) > 0 &&
-      /** @type {number} */ (value) <= /** @type {number} */ (max);
-  }
-  /** @param {unknown} value @param {unknown} bounds */
-  function isIntegerInRange(value, bounds) {
-    const [minimum, maximum] = /** @type {[number, number]} */ (bounds);
-    return Number.isInteger(value) && /** @type {number} */ (value) >= minimum &&
-      /** @type {number} */ (value) <= maximum;
-  }
-  /** @param {unknown} value @param {unknown} allowed */
-  function isOneOf(value, allowed) {
-    return /** @type {readonly unknown[]} */ (allowed).includes(value);
-  }
-  /** @param {unknown} value @param {unknown} allowed */
-  function isOptionalOneOf(value, allowed) {
-    return value === undefined || isOneOf(value, allowed);
-  }
-  /** @param {unknown} value @param {unknown} length */
-  function hasLength(value, length) {
-    return Array.isArray(value) && value.length === /** @type {number} */ (length);
-  }
-  /** @param {unknown} value @param {unknown} max */
-  function isBoundedArray(value, max) {
-    return Array.isArray(value) && value.length <= /** @type {number} */ (max);
-  }
-  /** @param {unknown} value */
-  function isNonEmptyArray(value) {
-    return Array.isArray(value) && value.length > 0;
-  }
-  /**
-   * @typedef {(value: unknown, argument: unknown) => boolean} FieldPredicate
-   * @typedef {readonly [key: string, predicate: FieldPredicate, argument?: unknown]} FieldSpec
-   */
-  /** @param {unknown} value @param {readonly FieldSpec[]} fields */
-  function fieldsValid(value, fields) {
-    const record = /** @type {Record<string, unknown> | null | undefined} */ (value);
-    for (const [key, predicate, argument] of fields) {
-      if (!predicate(record?.[key], argument)) return false;
-    }
-    return true;
-  }
-  /** @param {unknown} value @param {readonly FieldSpec[]} fields @param {string} code */
-  function validateFields(value, fields, code) {
-    if (!fieldsValid(value, fields)) throw error(code);
-  }
-  /** @template T @param {readonly T[]} items @param {(item: T) => void} validate */
-  function validateEach(items, validate) {
-    for (const item of items) validate(item);
-  }
-  /** @template T @param {readonly T[] | undefined} items @param {number} max @param {(item: T, context: any) => void} validate
-   * @param {unknown} context @param {string} code */
-  function validateList(items, max, validate, context, code) {
-    if (items === undefined) return;
-    if (!Array.isArray(items) || items.length > max) throw error(code);
-    for (const item of items) validate(item, context);
-  }
-
   /** @template {Response} T @param {T} response @param {number} limit @returns {T} */
   function assertResponseSize(response, limit) {
     const length = Number(response?.headers?.get?.("content-length"));
@@ -241,19 +130,12 @@ function (root) {
     }
   }
 
-  /** @param {unknown} path */
-  function pdfSourceRoot(path) {
-    return typeof path === "string" ? path.split("/").slice(0, 3).join("/") : "";
-  }
-  /** @param {string} sourceSha */
-  function sourceObjectRoot(sourceSha) {
-    return `objects/${sourceSha.slice(0, 2)}/${sourceSha}`;
-  }
-
   /** @param {import('../../../typings/reader-security-strict').ChapterCandidate} chapter */
   function validateChapterPath(chapter) {
-    const path = chapter.path;
-    if (typeof path !== "string" || !path.trim() || INVALID_CHAPTER_PATH.test(path))
+    if (typeof chapter.path !== "string" || !chapter.path.trim() ||
+        /^[a-z][a-z0-9+.-]*:/i.test(chapter.path) || chapter.path.startsWith("/") ||
+        chapter.path.includes("\\") ||
+        chapter.path.split("/").some((part) => part === ".." || part === "." || !part))
       throw error("EPUB_INVALID");
   }
 
@@ -270,7 +152,8 @@ function (root) {
   function validateChapterEntries(chapters) {
     let declaredBytes = 0, expectedIndex = 1;
     for (const chapter of chapters) {
-      validateFields(chapter, [["index", isExact, expectedIndex]], "EPUB_INVALID");
+      if (!chapter || !Number.isInteger(chapter.index) || chapter.index !== expectedIndex)
+        throw error("EPUB_INVALID");
       expectedIndex += 1;
       validateChapterPath(chapter);
       declaredBytes += chapterDeclaredBytes(chapter);
@@ -281,28 +164,25 @@ function (root) {
   /** @param {NonNullable<import('../../../typings/reader-security-strict').ChapterManifestCandidate['toc']>[number]} item
    * @param {import('../../../typings/reader-security-strict').ChapterManifestCandidate} manifest */
   function validateChapterTocItem(item, manifest) {
-    validateFields(item, [
-      ["title", isNonEmptyString],
-      ["chapter", isIntegerInRange, [1, manifest.chapters.length]],
-      ["depth", isIntegerInRange, [0, 64]],
-      ["fragment", isString]
-    ], "EPUB_INVALID");
+    if (!item || typeof item.title !== "string" || !item.title.trim() ||
+        !Number.isInteger(item.chapter) || item.chapter < 1 || item.chapter > manifest.chapters.length ||
+        !Number.isInteger(item.depth) || item.depth < 0 || item.depth > 64 ||
+        typeof item.fragment !== "string") throw error("EPUB_INVALID");
   }
 
   /** @param {import('../../../typings/reader-security-strict').ChapterManifestCandidate} manifest */
   function validateChapterToc(manifest) {
-    validateList(manifest.toc, Infinity, validateChapterTocItem, manifest, "EPUB_INVALID");
+    if (manifest.toc === undefined) return;
+    if (!Array.isArray(manifest.toc)) throw error("EPUB_INVALID");
+    for (const item of manifest.toc) validateChapterTocItem(item, manifest);
   }
 
   /** @param {unknown} input @returns {import('../../../typings/reader-security-strict').ValidatedChapterManifest} */
   function validateChapterManifest(input) {
     // The candidate is untrusted: the checks below determine what is accepted.
     const manifest = /** @type {import('../../../typings/reader-security-strict').ChapterManifestCandidate} */ (/** @type {unknown} */ (input));
-    validateFields(manifest, [
-      ["version", isExact, 1],
-      ["kind", isExact, "epub-chapters"],
-      ["chapters", isNonEmptyArray]
-    ], "EPUB_INVALID");
+    if (manifest?.version !== 1 || manifest?.kind !== "epub-chapters" ||
+        !Array.isArray(manifest.chapters) || !manifest.chapters.length) throw error("EPUB_INVALID");
     if (manifest.chapters.length > LIMITS.chapters) throw error("READER_RESOURCE_LIMIT");
     if (validateChapterEntries(manifest.chapters) > LIMITS.chapterTotalBytes)
       throw error("READER_RESOURCE_LIMIT");
@@ -312,117 +192,40 @@ function (root) {
     return /** @type {import('../../../typings/reader-security-strict').ValidatedChapterManifest} */ (/** @type {unknown} */ (manifest));
   }
 
-  /** @param {unknown} ref */
-  function validatePdfImageRef(ref) {
-    validateFields(ref, [
-      ["sha256", isHex64],
-      ["bytes", isPositiveSafeIntegerMax, LIMITS.chapterBytes]
-    ], "PDF_MANIFEST_INVALID");
-  }
-  /** @param {unknown} ref */
-  function validatePreviewImageRef(ref) {
-    validateFields(ref, [["codec", isOneOf, PREVIEW_CODECS]], "PDF_MANIFEST_INVALID");
-  }
-
   /** @param {import('../../../typings/reader-security-strict').PdfPageManifestCandidate} manifest @param {number} pageCount */
   function validatePdfPageImages(manifest, pageCount) {
-    const codec = manifest.codec;
-    if (PDF_IMAGE_CODECS.includes(codec)) {
-      if (!hasLength(manifest.images, pageCount)) throw error("PDF_MANIFEST_INVALID");
-      validateEach(manifest.images, validatePdfImageRef);
-    }
-    if (!CHAPTER_IMAGE_CODECS.includes(codec)) return;
-    validateFields(manifest, [
-      ["source_format", isExact, "djvu"],
-      ["source_sha256", isHex64]
-    ], "PDF_MANIFEST_INVALID");
-    if (codec === "mixed") validateEach(manifest.images, validatePreviewImageRef);
+    if (["jxl", "png", "mixed"].includes(manifest.codec) &&
+        (!Array.isArray(manifest.images) || manifest.images.length !== pageCount ||
+          manifest.images.some((ref) => typeof ref?.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(ref.sha256) ||
+            !Number.isSafeInteger(ref.bytes) || ref.bytes < 1 || ref.bytes > LIMITS.chapterBytes)))
+      throw error("PDF_MANIFEST_INVALID");
+    if (["png", "mixed"].includes(manifest.codec) && (manifest.source_format !== "djvu" ||
+        (typeof manifest.source_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.source_sha256)) ||
+        manifest.codec === "mixed" && manifest.images.some((ref) => !["png", "jxl", "webp"].includes(ref.codec))))
+      throw error("PDF_MANIFEST_INVALID");
   }
 
   /** @param {NonNullable<import('../../../typings/reader-security-strict').PdfPageManifestCandidate['toc']>[number]} item @param {number} pageCount */
   function validatePdfPageTocItem(item, pageCount) {
-    validateFields(item, [
-      ["title", isNonEmptyStringMax, 500],
-      ["page", isIntegerInRange, [1, pageCount]],
-      ["depth", isIntegerInRange, [0, 32]]
-    ], "PDF_MANIFEST_INVALID");
+    if (!item || typeof item.title !== "string" || !item.title.trim() || item.title.length > 500 ||
+        !Number.isInteger(item.page) || item.page < 1 || item.page > pageCount ||
+        !Number.isInteger(item.depth) || item.depth < 0 || item.depth > 32)
+      throw error("PDF_MANIFEST_INVALID");
   }
 
   /** @param {import('../../../typings/reader-security-strict').PdfPageManifestCandidate} manifest @param {number} pageCount */
   function validatePdfPageToc(manifest, pageCount) {
-    validateList(manifest.toc, 2000, validatePdfPageTocItem, pageCount, "PDF_MANIFEST_INVALID");
-  }
-
-  /** @param {unknown} page @param {number} index @param {string} expected @param {string} code */
-  function validateOcrPagePath(page, index, expected, code) {
-    const path = /** @type {{o?: unknown} | null | undefined} */ (page)?.o;
-    const root = typeof path === "string" ? PDF_OCR_ROOT.exec(path)?.[1] || "" : "";
-    validateFields(page, [
-      ["p", isExact, index + 1],
-      ["o", isOcrPagePathFor, { root, expected }]
-    ], code);
-    return root;
-  }
-  /** @param {unknown} value @param {unknown} args */
-  function isOcrPagePathFor(value, args) {
-    const { root, expected } = /** @type {{root: string, expected: string}} */ (args);
-    return typeof value === "string" && PDF_OCR_PATH.test(value) &&
-      value === `${root}/ocr/page-${expected}.json.gz`;
-  }
-
-  /** @param {unknown} value @param {string} format @param {string} root @param {string} expected */
-  function validOcrPreviewPath(value, format, root, expected) {
-    return typeof value === "string" && PDF_OCR_PAGE_PATH.test(value) &&
-      value.endsWith(`/pages/page-${expected}.${format}`) && pdfSourceRoot(value) === pdfSourceRoot(root);
-  }
-  /** @param {import('../../../typings/reader-security-strict').PdfOcrReferenceCandidate} page
-   * @param {"w" | "j" | "r"} field @param {string} format @param {string} root @param {string} expected */
-  function isOcrPreviewPath(page, field, format, root, expected) {
-    return validOcrPreviewPath(page[field], format, root, expected);
-  }
-  /** @param {unknown} value @param {unknown} args */
-  function isOptionalOcrPreview(value, args) {
-    const [format, root, expected] = /** @type {[string, string, string]} */ (args);
-    return value === undefined || validOcrPreviewPath(value, format, root, expected);
-  }
-
-  /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest
-   * @param {import('../../../typings/reader-security-strict').PdfOcrReferenceCandidate} page @param {string} root @param {string} expected */
-  function validateOcrPngPreview(manifest, page, root, expected) {
-    if (page.r === undefined) return;
-    if (!isOcrPreviewPath(page, "r", "png", root, expected)) throw error("PDF_OCR_MANIFEST_INVALID");
-    validateFields(manifest, [["source_format", isExact, "djvu"]], "PDF_OCR_MANIFEST_INVALID");
-    validateFields(page, [
-      ["w", isUndefined],
-      ["j", isUndefined],
-      ["rbucket", isExact, "vomebook/pdf-pages-v2"],
-      ["rs", isHex64],
-      ["rb", isPositiveSafeInteger]
-    ], "PDF_OCR_MANIFEST_INVALID");
-  }
-
-  /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest
-   * @param {import('../../../typings/reader-security-strict').PdfOcrReferenceCandidate} page
-   * @param {number} index @param {string} previousRoot */
-  function validateOcrManifestPage(manifest, page, index, previousRoot) {
-    const expected = String(index + 1).padStart(6, "0");
-    const root = validateOcrPagePath(page, index, expected, "PDF_OCR_MANIFEST_INVALID");
-    validateFields(page, [
-      ["w", isOptionalOcrPreview, ["webp", root, expected]],
-      ["j", isOptionalOcrPreview, ["jxl", root, expected]]
-    ], "PDF_OCR_MANIFEST_INVALID");
-    validateOcrPngPreview(manifest, page, root, expected);
-    if (pdfSourceRoot(root) !== sourceObjectRoot(manifest.source_sha256) ||
-        (previousRoot && pdfSourceRoot(previousRoot) !== pdfSourceRoot(root)))
-      throw error("PDF_OCR_MANIFEST_INVALID");
-    return root;
+    if (manifest.toc === undefined) return;
+    if (!Array.isArray(manifest.toc) || manifest.toc.length > 2000) throw error("PDF_MANIFEST_INVALID");
+    for (const item of manifest.toc) validatePdfPageTocItem(item, pageCount);
   }
 
   /** @param {import('../../../typings/reader-security-strict').PdfPageManifestCandidate} manifest @param {number} pageCount */
   function validatePdfPageOcr(manifest, pageCount) {
     if (manifest.ocr === undefined) return;
-    validateFields(manifest, [["source_sha256", isHex64]], "PDF_MANIFEST_INVALID");
-    if (!hasLength(manifest.ocr, pageCount)) throw error("PDF_MANIFEST_INVALID");
+    if (typeof manifest.source_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.source_sha256))
+      throw error("PDF_MANIFEST_INVALID");
+    if (!Array.isArray(manifest.ocr) || manifest.ocr.length !== pageCount) throw error("PDF_MANIFEST_INVALID");
     for (const [index, page] of manifest.ocr.entries()) validatePdfPageOcrEntry(manifest, page, index);
   }
 
@@ -431,122 +234,138 @@ function (root) {
   function validatePdfPageOcrEntry(manifest, page, index) {
     const expected = String(index + 1).padStart(6, "0");
     const root = validateOcrPagePath(page, index, expected, "PDF_MANIFEST_INVALID");
-    if (pdfSourceRoot(root) !== sourceObjectRoot(manifest.source_sha256))
+    if (pdfSourceRoot(root) !== `objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}` ||
+        (typeof page.os !== "string" || !/^[0-9a-f]{64}$/.test(page.os)) ||
+        !Number.isSafeInteger(page.ob) || page.ob < 1)
       throw error("PDF_MANIFEST_INVALID");
-    validateFields(page, [
-      ["os", isHex64],
-      ["ob", isPositiveSafeInteger]
-    ], "PDF_MANIFEST_INVALID");
   }
 
   /** @param {unknown} input @returns {import('../../../typings/reader-security-strict').ValidatedPdfPageManifest} */
   function validatePdfPageManifest(input) {
     const manifest = /** @type {import('../../../typings/reader-security-strict').PdfPageManifestCandidate} */ (/** @type {unknown} */ (input));
-    validateFields(manifest, [
-      ["version", isExact, 2],
-      ["kind", isExact, "pdf-pages"],
-      ["page_count", isPositiveInteger],
-      ["pages", isUndefined]
-    ], "PDF_MANIFEST_INVALID");
+    if (!manifest || manifest.version !== 2 || manifest.kind !== "pdf-pages")
+      throw error("PDF_MANIFEST_INVALID");
+    if (!Number.isInteger(manifest.page_count) || manifest.page_count < 1 || manifest.pages !== undefined)
+      throw error("PDF_MANIFEST_INVALID");
     const pageCount = manifest.page_count;
     if (pageCount > LIMITS.pdfPages) throw error("READER_RESOURCE_LIMIT");
-    validateFields(manifest, [["codec", isOptionalOneOf, PDF_PAGE_CODECS]], "PDF_MANIFEST_INVALID");
+    if (manifest.codec !== undefined && !["webp", "jxl", "png", "mixed"].includes(manifest.codec))
+      throw error("PDF_MANIFEST_INVALID");
     validatePdfPageImages(manifest, pageCount);
     validatePdfPageToc(manifest, pageCount);
     validatePdfPageOcr(manifest, pageCount);
     return /** @type {import('../../../typings/reader-security-strict').ValidatedPdfPageManifest} */ (/** @type {unknown} */ (manifest));
   }
+  const PDF_OCR_PATH = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/(?:[0-9a-f]{16}\/)?ocr\/(?:page-[0-9]{6}\.json\.gz|book-text\.json\.gz)$/;
+  const PDF_OCR_PAGE_PATH = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/(?:[0-9a-f]{16}\/)?pages\/page-[0-9]{6}\.(?:webp|jxl|png)$/;
+  const PDF_OCR_ROOT = /^(objects\/[0-9a-f]{2}\/[0-9a-f]{64}(?:\/[0-9a-f]{16})?)/;
+  /** @param {unknown} path */
+  function pdfSourceRoot(path) {
+    return typeof path === "string" ? path.split("/").slice(0, 3).join("/") : "";
+  }
+  /** @param {import('../../../typings/reader-security-strict').PdfOcrReferenceCandidate} page
+   * @param {number} index @param {string} expected @param {string} code */
+  function validateOcrPagePath(page, index, expected, code) {
+    const root = typeof page?.o === "string" ? PDF_OCR_ROOT.exec(page.o)?.[1] || "" : "";
+    if (!page || page.p !== index + 1 || !PDF_OCR_PATH.test(page.o) ||
+        page.o !== `${root}/ocr/page-${expected}.json.gz`) throw error(code);
+    return root;
+  }
+
+  /** @param {import('../../../typings/reader-security-strict').PdfOcrReferenceCandidate} page
+   * @param {"w" | "j" | "r"} field @param {string} format @param {string} root @param {string} expected */
+  function isOcrPreviewPath(page, field, format, root, expected) {
+    return typeof page[field] === "string" && PDF_OCR_PAGE_PATH.test(page[field]) &&
+      page[field].endsWith(`/pages/page-${expected}.${format}`) && pdfSourceRoot(page[field]) === pdfSourceRoot(root);
+  }
+
+  /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest
+   * @param {import('../../../typings/reader-security-strict').PdfOcrReferenceCandidate} page @param {string} root @param {string} expected */
+  function validateOcrPngPreview(manifest, page, root, expected) {
+    if (page.r === undefined) return;
+    if (!isOcrPreviewPath(page, "r", "png", root, expected) ||
+        manifest.source_format !== "djvu" || page.w !== undefined || page.j !== undefined ||
+        page.rbucket !== "vomebook/pdf-pages-v2" || (typeof page.rs !== "string" || !/^[0-9a-f]{64}$/.test(page.rs)) ||
+        !Number.isSafeInteger(page.rb) || page.rb < 1) throw error("PDF_OCR_MANIFEST_INVALID");
+  }
+
+  /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest
+   * @param {import('../../../typings/reader-security-strict').PdfOcrReferenceCandidate} page
+   * @param {number} index @param {string} previousRoot */
+  function validateOcrManifestPage(manifest, page, index, previousRoot) {
+    const expected = String(index + 1).padStart(6, "0");
+    const root = validateOcrPagePath(page, index, expected, "PDF_OCR_MANIFEST_INVALID");
+    if ((page.w !== undefined && !isOcrPreviewPath(page, "w", "webp", root, expected)) ||
+        (page.j !== undefined && !isOcrPreviewPath(page, "j", "jxl", root, expected)))
+      throw error("PDF_OCR_MANIFEST_INVALID");
+    validateOcrPngPreview(manifest, page, root, expected);
+    if (pdfSourceRoot(root) !== `objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}` ||
+        (previousRoot && pdfSourceRoot(previousRoot) !== pdfSourceRoot(root))) throw error("PDF_OCR_MANIFEST_INVALID");
+    return root;
+  }
 
   /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest */
   function validateOcrManifestPages(manifest) {
-    validateFields(manifest, [["page_count", isIntegerInRange, [1, LIMITS.pdfPages]]], "PDF_OCR_MANIFEST_INVALID");
-    if (!hasLength(manifest.pages, manifest.page_count)) throw error("PDF_OCR_MANIFEST_INVALID");
+    if (!Number.isInteger(manifest.page_count) || manifest.page_count < 1 ||
+        manifest.page_count > LIMITS.pdfPages || !Array.isArray(manifest.pages) ||
+        manifest.pages.length !== manifest.page_count) throw error("PDF_OCR_MANIFEST_INVALID");
     let root = "";
     for (const [index, page] of manifest.pages.entries()) root = validateOcrManifestPage(manifest, page, index, root);
     return root;
   }
 
-  /** @param {unknown} value @param {unknown} root */
-  function isOcrBookTextPath(value, root) {
-    return typeof value === "string" && PDF_OCR_PATH.test(value) &&
-      value.endsWith("/ocr/book-text.json.gz") &&
-      pdfSourceRoot(value) === pdfSourceRoot(/** @type {string} */ (root));
-  }
-
   /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest @param {string} root */
   function validateOcrBookText(manifest, root) {
-    validateFields(manifest.book_text, [
-      ["path", isOcrBookTextPath, root],
-      ["sha256", isHex64],
-      ["bytes", isPositiveSafeInteger]
-    ], "PDF_OCR_MANIFEST_INVALID");
+    if (!manifest.book_text || typeof manifest.book_text.path !== "string" ||
+        !PDF_OCR_PATH.test(manifest.book_text.path) || !manifest.book_text.path.endsWith('/ocr/book-text.json.gz') ||
+        pdfSourceRoot(manifest.book_text.path) !== pdfSourceRoot(root) ||
+        (typeof manifest.book_text.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.book_text.sha256)) ||
+        !Number.isSafeInteger(manifest.book_text.bytes) || manifest.book_text.bytes < 1)
+      throw error("PDF_OCR_MANIFEST_INVALID");
   }
 
   /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest @param {string} root */
   function validateOcrPageManifestRef(manifest, root) {
-    if (manifest.page_manifest === undefined) return;
-    validateFields(manifest.page_manifest, [
-      ["path", isOcrPageManifestPath, root]
-    ], "PDF_OCR_MANIFEST_INVALID");
-  }
-  /** @param {unknown} value @param {unknown} root */
-  function isOcrPageManifestPath(value, root) {
-    return typeof value === "string" && OCR_PAGE_MANIFEST_PATH.test(value) &&
-      pdfSourceRoot(value) === pdfSourceRoot(/** @type {string} */ (root));
+    if (manifest.page_manifest !== undefined &&
+        (!manifest.page_manifest || typeof manifest.page_manifest.path !== "string" ||
+          !/^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/(?:[0-9a-f]{16}\/)?page-manifest\.json$/.test(manifest.page_manifest.path) ||
+          pdfSourceRoot(manifest.page_manifest.path) !== pdfSourceRoot(root)))
+      throw error("PDF_OCR_MANIFEST_INVALID");
   }
 
   /** @param {unknown} input @returns {import('../../../typings/reader-security-strict').ValidatedPdfOcrManifest} */
   function validatePdfOcrManifest(input) {
     const manifest = /** @type {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} */ (/** @type {unknown} */ (input));
-    validateFields(manifest, [
-      ["version", isExact, 1],
-      ["kind", isExact, "pdf-ocr"],
-      ["complete", isExact, true],
-      ["source_sha256", isHex64]
-    ], "PDF_OCR_MANIFEST_INVALID");
-    if (!/layout-v\d+(?:-|$)/.test(String(manifest.profile || "")))
-      throw error("PDF_OCR_MANIFEST_INVALID");
+    if (!manifest || manifest.version !== 1 || manifest.kind !== "pdf-ocr" ||
+        manifest.complete !== true || (typeof manifest.source_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.source_sha256)) ||
+        !/layout-v\d+(?:-|$)/.test(String(manifest.profile || ""))) throw error("PDF_OCR_MANIFEST_INVALID");
     const root = validateOcrManifestPages(manifest);
     validateOcrBookText(manifest, root);
     validateOcrPageManifestRef(manifest, root);
     return /** @type {import('../../../typings/reader-security-strict').ValidatedPdfOcrManifest} */ (/** @type {unknown} */ (manifest));
   }
-
   /** @param {unknown} box */
   function isInvalidOcrBox(box) {
-    if (!hasLength(box, 4)) return true;
-    for (const value of /** @type {unknown[]} */ (box)) {
-      if (!Number.isFinite(value) || /** @type {number} */ (value) < 0 || /** @type {number} */ (value) > 1)
-        return true;
-    }
-    const [x0, y0, x1, y1] = /** @type {[number, number, number, number]} */ (box);
-    return x1 < x0 || y1 < y0;
-  }
-  /** @param {unknown} box */
-  function isValidOcrBox(box) {
-    return !isInvalidOcrBox(box);
+    return !Array.isArray(box) || box.length !== 4 || box.some((value) => !Number.isFinite(value)) ||
+      box[0] < 0 || box[1] < 0 || box[2] > 1 || box[3] > 1 || box[2] < box[0] || box[3] < box[1];
   }
 
   /** @param {import('../../../typings/reader-security-strict').PdfOcrPageCandidate['blocks'][number]} block */
   function validateOcrBlock(block) {
-    validateFields(block, [
-      ["t", isStringMax, 4096],
-      ["b", isValidOcrBox]
-    ], "PDF_OCR_PAGE_INVALID");
+    const box = block?.b;
+    if (!block || typeof block.t !== "string" || block.t.length > 4096 || isInvalidOcrBox(box))
+      throw error("PDF_OCR_PAGE_INVALID");
   }
 
   /** @param {unknown} input @param {number} pageNumber @returns {import('../../../typings/reader-security-strict').ValidatedPdfOcrPage} */
   function validatePdfOcrPage(input, pageNumber) {
     const payload = /** @type {import('../../../typings/reader-security-strict').PdfOcrPageCandidate} */ (/** @type {unknown} */ (input));
-    validateFields(payload, [
-      ["version", isExact, 1],
-      ["kind", isExact, "pdf-ocr-page"],
-      ["page", isExact, pageNumber],
-      ["blocks", isBoundedArray, 10000],
-      ["width", isFinitePositive],
-      ["height", isFinitePositive]
-    ], "PDF_OCR_PAGE_INVALID");
-    validateEach(payload.blocks, validateOcrBlock);
+    if (!payload || payload.version !== 1 || payload.kind !== "pdf-ocr-page" ||
+        payload.page !== pageNumber || !Array.isArray(payload.blocks) || payload.blocks.length > 10000 ||
+        !Number.isFinite(payload.width) || payload.width <= 0 ||
+        !Number.isFinite(payload.height) || payload.height <= 0)
+      throw error("PDF_OCR_PAGE_INVALID");
+    for (const block of payload.blocks) validateOcrBlock(block);
     return /** @type {import('../../../typings/reader-security-strict').ValidatedPdfOcrPage} */ (/** @type {unknown} */ (payload));
   }
   root.VoiceOfMLReaderSecurity = Object.freeze({

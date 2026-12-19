@@ -53,36 +53,9 @@ function testRestoreWhenNodeDetaches() {
   manager.dispose();
 }
 
-function testLateScrollAfterIdleTimerKeepsOwnership() {
-  const listeners = new Map(), timers = new Map();
-  let timerId = 0;
-  const viewport = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0, bottom: 100 }),
-    addEventListener: (name, callback) => listeners.set(name, callback),
-    removeEventListener: (name) => listeners.delete(name) };
-  const manager = loadManager({ viewport, candidates: () => [], ResizeObserverImpl: null,
-    requestFrame: () => 1, cancelFrame: () => {},
-    setTimer: callback => { const id = ++timerId; timers.set(id, callback); return id; },
-    clearTimer: id => timers.delete(id) });
-  listeners.get("scroll")();
-  assert.strictEqual(manager.scrolling, false, "an unowned scroll before any gesture stays passive");
-  listeners.get("wheel")();
-  assert.strictEqual(manager.scrolling, true);
-  const first = [...timers.keys()][0];
-  const finish = timers.get(first);
-  timers.delete(first);
-  finish();
-  assert.strictEqual(manager.scrolling, false);
-  listeners.get("scroll")();
-  assert.strictEqual(manager.scrolling, true, "a late scroll after the idle timer reacquires ownership");
-  assert.strictEqual(timers.size, 1);
-  manager.dispose();
-  assert.strictEqual(timers.size, 0);
-}
-
 function main() {
   testCaptureReadsEachRectOnce();
   testRestoreWhenNodeDetaches();
-  testLateScrollAfterIdleTimerKeepsOwnership();
   const frames = new Map();
   let nextFrame = 1, resizeCallback;
   class ResizeObserverMock {

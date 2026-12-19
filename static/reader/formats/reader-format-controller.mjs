@@ -1,23 +1,7 @@
-const IMAGE_FALLBACK_EXTENSIONS = new Set(["jpg", "jpeg", "png", "gif", "bmp", "webp"]);
-
-/**
- * @template T
- * @param {T | null | undefined} value
- * @param {(value: T) => void} callback
- */
-function whenPresent(value, callback) {
-  if (value) callback(value);
-}
-
-/** @param {unknown} value @param {string} [fallback] @returns {string} */
-function stringOr(value, fallback = "") {
-  return typeof value === "string" ? value : fallback;
-}
-
 /** @param {unknown} original */
 function originalImageFallbackExtension(original) {
   const extension = typeof original === "string" ? original.toLowerCase() : "";
-  return IMAGE_FALLBACK_EXTENSIONS.has(extension) ? extension : "";
+  return ["jpg", "jpeg", "png", "gif", "bmp", "webp"].includes(extension) ? extension : "";
 }
 
 /** @param {import('../../../typings/reader-controller-strict').ReaderFormatControllerContext} readerContext */
@@ -28,8 +12,7 @@ export function createReaderFormatController(readerContext) {
     readerContext.pdfPageManifest = null;
     readerContext.pdfOcrManifest = null;
     readerContext.pdfOcrManifestPromise = null;
-    whenPresent(readerContext.pdfV3Repository, value => value.dispose());
-    whenPresent(readerContext.pdfTextLayerRepository, value => value.dispose());
+    readerContext.pdfV3Repository?.dispose(); readerContext.pdfTextLayerRepository?.dispose();
     readerContext.pdfV3Repository = readerContext.pdfTextLayerRepository = null;
     readerContext.pdfV3Manifest = readerContext.pdfV3Map = null;
     readerContext.pdfTextContentCache.clear();
@@ -38,10 +21,10 @@ export function createReaderFormatController(readerContext) {
     readerContext.pdfOcrPageCache.clear();
     readerContext.pdfOcrPageCacheBytes = 0;
     readerContext.clearPdfManifestPrefetches();
-    whenPresent(readerContext.pdfBookSearchClient, value => value.dispose());
+    readerContext.pdfBookSearchClient?.dispose();
     readerContext.pdfBookSearchClient = null;
-    whenPresent(readerContext.pdfShellWindow, value => value.dispose());
-    whenPresent(readerContext.pdfFirstPagePreload, value => value.removeAttribute("src"));
+    readerContext.pdfShellWindow?.dispose();
+    readerContext.pdfFirstPagePreload?.removeAttribute("src");
     readerContext.pdfFirstPagePreload = null;
     for (const canvas of /** @type {NodeListOf<HTMLCanvasElement>} */ (readerContext.content.querySelectorAll(".reader-page canvas"))) {
       canvas.width = 0;
@@ -50,35 +33,28 @@ export function createReaderFormatController(readerContext) {
     for (const image of readerContext.content.querySelectorAll(".reader-page img")) image.removeAttribute("src");
   }
 
-  function disposeMediaResources() {
-    if (!readerContext.mediaElement) return;
-    readerContext.mediaElement.pause();
-    readerContext.mediaElement.removeAttribute("src");
-    readerContext.mediaElement.load();
-    readerContext.mediaElement = null;
-  }
-
   /** @param {string} mode */
   function disposeFormatResources(mode) {
-    /** @type {Record<string, (() => void) | undefined>} */
-    const disposers = {
-      "epub-chapters": () => {
-        whenPresent(readerContext.chapterManifestCleanup, cleanup => cleanup());
-        readerContext.chapterManifestCleanup = null;
-      },
-      swf: () => {
-        whenPresent(readerContext.swfPlayer, player => player.remove());
-        readerContext.swfPlayer = null;
-      },
-      pdf: disposePagedFormat, "pdf-pages": disposePagedFormat, "image-pages": disposePagedFormat,
-      html: () => {
-        whenPresent(readerContext.htmlFrame, frame => frame.remove());
-        readerContext.htmlFrame = null;
-        readerContext.content.classList.remove("reader-content--spreadsheet");
-      },
-      audio: disposeMediaResources, video: disposeMediaResources
-    };
-    whenPresent(disposers[mode], dispose => dispose());
+    if (mode === "epub-chapters") {
+      readerContext.chapterManifestCleanup?.();
+      readerContext.chapterManifestCleanup = null;
+    }
+    if (mode === "swf") {
+      readerContext.swfPlayer?.remove();
+      readerContext.swfPlayer = null;
+    }
+    if (["pdf", "pdf-pages", "image-pages"].includes(mode)) disposePagedFormat();
+    if (mode === "html") {
+      readerContext.htmlFrame?.remove();
+      readerContext.htmlFrame = null;
+      readerContext.content.classList.remove("reader-content--spreadsheet");
+    }
+    if (["audio", "video"].includes(mode) && readerContext.mediaElement) {
+      readerContext.mediaElement.pause();
+      readerContext.mediaElement.removeAttribute("src");
+      readerContext.mediaElement.load();
+      readerContext.mediaElement = null;
+    }
   }
 
   function registerReaderFormatAdapters() {
@@ -117,7 +93,7 @@ export function createReaderFormatController(readerContext) {
   }
 
   async function resolveReaderSource() {
-    if ([!readerContext.readerId, Boolean(readerContext.sourceUrl)].some(Boolean)) return;
+    if (!readerContext.readerId || readerContext.sourceUrl) return;
     readerContext.setReaderStage("resolve");
     let resolved = readerContext.cachedReaderData;
     if (!resolved?.url) {
@@ -136,10 +112,8 @@ export function createReaderFormatController(readerContext) {
 
   /** @param {import('../../../typings/reader-controller-strict').ReaderMetadata} resolved */
   function normalizeLegacyDjvuSource(resolved) {
-    const originalExtension = typeof resolved.original_extension === "string"
-      ? resolved.original_extension.toLowerCase().replace(/^\./, "") : "";
-    const extension = typeof resolved.extension === "string" ? resolved.extension.toLowerCase() : "";
-    if ([originalExtension === "djvu", extension === "pdf-pages"].every(Boolean)) {
+    if (typeof resolved.original_extension === "string" && resolved.original_extension.toLowerCase().replace(/^\./,'') === 'djvu' &&
+        typeof resolved.extension === "string" && resolved.extension.toLowerCase() === 'pdf-pages') {
       // Links saved before the direct reader may still resolve to an old page
       // stream. Use their original download URL, never the legacy page images.
       if (typeof resolved.download !== "string" || !readerContext.validSource(resolved.download) || !/\.djvu$/i.test(new URL(resolved.download).pathname))
@@ -151,15 +125,13 @@ export function createReaderFormatController(readerContext) {
 
   /** @param {import('../../../typings/reader-controller-strict').ReaderMetadata} resolved */
   function applyResolvedSource(resolved) {
-    readerContext.sourceUrl = readerContext.normalizeSourceUrl(stringOr(resolved.url));
+    readerContext.sourceUrl = readerContext.normalizeSourceUrl(typeof resolved.url === "string" ? resolved.url : "");
     readerContext.contentUrl = readerContext.readerContentUrl(readerContext.sourceUrl);
-    readerContext.downloadUrl = stringOr(resolved.download) || readerContext.sourceUrl;
-    readerContext.chapterManifestUrl = stringOr(resolved.chapter_manifest);
-    const extension = stringOr(resolved.extension);
-    if (extension) readerContext.extension = extension.toLowerCase();
+    readerContext.downloadUrl = typeof resolved.download === "string" && resolved.download || readerContext.sourceUrl;
+    readerContext.chapterManifestUrl = typeof resolved.chapter_manifest === "string" ? resolved.chapter_manifest : "";
+    if (typeof resolved.extension === "string" && resolved.extension) readerContext.extension = resolved.extension.toLowerCase();
     readerContext.capability = readerContext.readerRuntime.negotiate(VoiceOfMLReader.capability(readerContext.extension));
-    if ([readerContext.capability.mode !== "pdf", !readerContext.pdfPrimarySource()].every(Boolean))
-      whenPresent(readerContext.releasePdfWorker, release => release());
+    if (readerContext.capability.mode !== "pdf" && !readerContext.pdfPrimarySource()) readerContext.releasePdfWorker?.();
     readerContext.readerRuntime.update("source", {
       url: readerContext.sourceUrl,
       contentUrl: readerContext.contentUrl,
@@ -173,15 +145,17 @@ export function createReaderFormatController(readerContext) {
   async function start() {
     const generation = readerContext.readerRuntime.currentGeneration("navigation");
     // Resolve the original source and import its known engine concurrently.
-    if ([readerContext.extension === "pdf", /\.pdf(?:$|[?#])/i.test(readerContext.sourceUrl)].some(Boolean))
-      readerContext.preloadPdfEngine().catch(() => {});
+    if (readerContext.extension === "pdf" || /\.pdf(?:$|[?#])/i.test(readerContext.sourceUrl)) readerContext.preloadPdfEngine().catch(() => {});
     readerContext.readerSourcePromise = readerContext.measurePdf(readerContext.resolveReaderSource(), "resolve");
     await readerContext.readerSourcePromise;
     readerContext.assertReaderActive();
     readerContext.syncCapabilityControls();
     readerContext.downloadButton.href = readerContext.readerDownloadUrl(readerContext.documentState.title, readerContext.downloadUrl);
-    if ([!hasReaderSource(), readerContext.capability.readerMode === VoiceOfMLReader.ReaderMode.UNSUPPORTED].some(Boolean) ||
-      !readerContext.capability.mode)
+    if (
+      !hasReaderSource() ||
+      readerContext.capability.readerMode === VoiceOfMLReader.ReaderMode.UNSUPPORTED ||
+      !readerContext.capability.mode
+    )
       return readerContext.fail("此文件暂不支持在线阅读，请下载原文件。", "READER_UNSUPPORTED");
     readerContext.formatAdapters.activate(readerContext.capability.mode);
     readerContext.applyReaderMetadata(readerContext.resolvedReaderData);
@@ -213,17 +187,16 @@ export function createReaderFormatController(readerContext) {
   }
 
   function hasReaderSource() {
-    return [readerContext.validSource(readerContext.sourceUrl),
-      readerContext.validSource(readerContext.chapterManifestUrl), Boolean(readerContext.readerId)].some(Boolean);
+    return readerContext.validSource(readerContext.sourceUrl) ||
+      readerContext.validSource(readerContext.chapterManifestUrl) || readerContext.readerId;
   }
 
   /** @param {unknown} error @param {Set<() => void>} prepareResources */
   function activateOriginalImageFallback(error, prepareResources) {
     const originalExtension = originalImageFallbackExtension(readerContext.resolvedReaderData?.original_extension);
     const mode = readerContext.capability.mode;
-    const unsupportedMode = mode === "image-pages" ? false :
-      [mode !== "image", readerContext.sourceUrl === readerContext.downloadUrl].some(Boolean);
-    if ([unsupportedMode, !readerContext.validSource(readerContext.downloadUrl), !originalExtension].some(Boolean)) throw error;
+    if ((mode !== "image-pages" && (mode !== "image" || readerContext.sourceUrl === readerContext.downloadUrl)) ||
+        !readerContext.validSource(readerContext.downloadUrl) || !originalExtension) throw error;
     for (const cleanup of [...readerContext.readerResources]) {
       if (prepareResources.has(cleanup)) continue;
       cleanup();
@@ -293,18 +266,16 @@ export function createReaderFormatController(readerContext) {
     try {
       const id = decodeURIComponent(location.hash.slice(1));
       const article = readerContext.content.querySelector(".reader-markdown");
-      const nodes = article ? article.querySelectorAll("[id], [name]") : [];
-      const target = [...nodes].find(element => element.id === id || element.getAttribute("name") === id);
+      const target = [...(article?.querySelectorAll("[id], [name]") || [])]
+        .find(element => element.id === id || element.getAttribute("name") === id);
       target?.scrollIntoView({ block: "start" });
     } catch (_) {}
   }
 
   /** @param {unknown} error */
   function reportStartupError(error) {
-    const detail = [error !== null, ["object", "function"].includes(typeof error)].every(Boolean)
-      ? /** @type {Record<string, unknown>} */ (error) : null;
-    const isAbort = detail ? ["name" in detail, detail.name === "AbortError"].every(Boolean) : false;
-    if ([readerContext.readerAbortController.signal.aborted, isAbort].some(Boolean)) return;
+    const detail = error !== null && (typeof error === "object" || typeof error === "function") ? error : null;
+    if (readerContext.readerAbortController.signal.aborted || (detail && "name" in detail && detail.name === "AbortError")) return;
     console.error(error);
     const message = startupErrorMessage(detail);
     const fallback = "READER_PARSE";
@@ -320,8 +291,7 @@ export function createReaderFormatController(readerContext) {
 
   function syncCapabilityControls() {
     readerContext.content.dataset.mode = readerContext.capability.mode || "unsupported";
-    readerContext.pageInvertToggle.hidden = ![readerContext.capability.mode === "pdf",
-      readerContext.capability.mode === "pdf-pages"].some(Boolean);
+    readerContext.pageInvertToggle.hidden = readerContext.capability.mode !== "pdf" && readerContext.capability.mode !== "pdf-pages";
     /** @type {HTMLElement} */ (document.querySelector(".page-controls")).hidden = !readerContext.capability.features.pagination;
     /** @type {HTMLElement} */ (document.querySelector(".zoom-controls")).hidden = !readerContext.capability.features.zoom;
     readerContext.mediaTab.hidden = !readerContext.capability.features.media;
@@ -333,26 +303,22 @@ export function createReaderFormatController(readerContext) {
   }
 
   function syncSearchControl() {
-    const noNativeText = [
-      !readerContext.ocrManifestUrl,
-      [Boolean(readerContext.pdfDocument?.readerNoSearchableText), readerContext.capability.mode === "pdf-pages"].some(Boolean)
-    ].every(Boolean);
+    const noNativeText = !readerContext.ocrManifestUrl
+      && (!!readerContext.pdfDocument?.readerNoSearchableText || readerContext.capability.mode === "pdf-pages");
     const searchOpen = readerContext.panelState.selected === "full-search";
-    if ([noNativeText, !searchOpen, document.activeElement === readerContext.fullSearchButton].every(Boolean))
+    if (noNativeText && !searchOpen && document.activeElement === readerContext.fullSearchButton)
       /** @type {HTMLElement} */ (document.querySelector("#history")).focus({ preventScroll: true });
-    readerContext.fullSearchButton.hidden = [
-      !readerContext.capability.features.search, [noNativeText, !searchOpen].every(Boolean)
-    ].some(Boolean);
+    readerContext.fullSearchButton.hidden = !readerContext.capability.features.search || (noNativeText && !searchOpen);
   }
 
   function closeUnavailablePanel() {
-    const selected = readerContext.panelState.selected;
-    const searchUnavailable = [selected === "full-search", readerContext.fullSearchButton.hidden].every(Boolean);
-    if (searchUnavailable) readerContext.closeFullSearchView();
-    const unavailable = [
-      searchUnavailable, [selected === "media", readerContext.mediaTab.hidden].every(Boolean)
-    ].some(Boolean);
-    if (unavailable) readerContext.selectPanel("toc");
+    if (readerContext.panelState.selected === "full-search" && readerContext.fullSearchButton.hidden)
+      readerContext.closeFullSearchView();
+    if (
+      (readerContext.panelState.selected === "media" && readerContext.mediaTab.hidden) ||
+      (readerContext.panelState.selected === "full-search" && readerContext.fullSearchButton.hidden)
+    )
+      readerContext.selectPanel("toc");
   }
 
   return {

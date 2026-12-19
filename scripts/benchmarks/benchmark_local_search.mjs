@@ -58,30 +58,28 @@ const usage = "usage: node scripts/benchmarks/benchmark_local_search.mjs --data-
 const pathPolicy = "Directory components, including --data-dir, may be symlinks; the manifest and corpus files must not be symlinks. O_NONBLOCK and O_NOFOLLOW are required; this is not a parent-directory sandbox.";
 const gzipPolicy = "Benchmark-only gzip subset: exactly one DEFLATE gzip member with FLG=0 (as emitted by gzip.compress), no trailing bytes or padding, valid CRC32 and ISIZE; compressed <= 32 MiB and expanded <= 256 MiB. This conservative subset may reject historical inputs accepted by the production selector; it does not change production. Requires Node zlib inflateRawSync info/bytesWritten and crc32 (Node 22.15+ or 23.6+).";
 
-const PROP = (object, key) => Object(object) === object ? object[key] : undefined;
-const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
-
 function parseOption(args, index, options, names) {
-  const name = args[index], value = args[index + 1];
-  requireThat([names.has(name), !Object.hasOwn(options, name), Boolean(value),
-    !String(value).startsWith("--")].every(Boolean), usage);
-  options[name] = value;
+  const name = args[index];
+  if (!names.has(name) || Object.hasOwn(options, name) || !args[index + 1] || args[index + 1].startsWith("--"))
+    throw new Error(usage);
+  options[name] = args[index + 1];
   return index + 2;
 }
 
 function integerOption(options, name, fallback, min, max) {
   const raw = options[name] ?? String(fallback);
+  if (!/^(0|[1-9][0-9]*)$/.test(raw)) throw new Error(`${name} must be an integer from ${min} to ${max}`);
   const value = Number(raw);
-  requireThat([/^(0|[1-9][0-9]*)$/.test(raw), Number.isSafeInteger(value), value >= min, value <= max]
-    .every(Boolean), `${name} must be an integer from ${min} to ${max}`);
+  if (!Number.isSafeInteger(value) || value < min || value > max)
+    throw new Error(`${name} must be an integer from ${min} to ${max}`);
   return value;
 }
 
 function parseWorkload(options) {
   const workload = options["--workload"] ?? "mixed";
-  requireThat(["mixed", "fuzzy"].includes(workload), usage);
-  requireThat([workload !== "fuzzy", typeof globalThis.gc === "function"].some(Boolean),
-    "fuzzy workload requires node --expose-gc");
+  if (workload !== "mixed" && workload !== "fuzzy") throw new Error(usage);
+  if (workload === "fuzzy" && typeof globalThis.gc !== "function")
+    throw new Error("fuzzy workload requires node --expose-gc");
   return workload;
 }
 
@@ -89,48 +87,47 @@ function parseArgs(args) {
   const options = {};
   const names = new Set(["--data-dir", "--generation", "--iterations", "--warmup", "--workload"]);
   for (let i = 0; i < args.length;) i = parseOption(args, i, options, names);
-  const dataDir = options["--data-dir"];
-  requireThat([Boolean(dataDir), String(dataDir).trim().length > 0,
-    HEX.test(String(options["--generation"]))].every(Boolean), usage);
+  if (!options["--data-dir"]?.trim() || !HEX.test(options["--generation"] || "")) throw new Error(usage);
   const workload = parseWorkload(options);
-  return {dataDir: path.resolve(dataDir), generation: options["--generation"], workload,
+  return {dataDir: path.resolve(options["--data-dir"]), generation: options["--generation"], workload,
     iterations: integerOption(options, "--iterations", 7, 1, 100),
     warmup: integerOption(options, "--warmup", 1, 0, 10)};
 }
 
+// Same identity canonicalization and excluded publication fields as the
+// generation materializer. The caller's pin, not the manifest alone, selects
+// the generation; this does not authenticate a production pointer.
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (![value !== null, typeof value === "object"].every(Boolean)) return JSON.stringify(value);
-  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
 }
 
 function readBounded(file, max) {
   // A blocking open can hang on a FIFO before fstat can reject it. Do not
   // silently fall back to unsafe flags if this platform lacks either one.
-  requireThat([constants.O_NONBLOCK, constants.O_NOFOLLOW].every(Boolean),
-    "safe snapshot open requires O_NONBLOCK and O_NOFOLLOW support");
+  if (!constants.O_NONBLOCK || !constants.O_NOFOLLOW)
+    throw new Error("safe snapshot open requires O_NONBLOCK and O_NOFOLLOW support");
   const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(fd);
-    requireThat([stat.isFile(), stat.size >= 1, stat.size <= max].every(Boolean),
-      `invalid file size or type: ${file}`);
+    if (!stat.isFile() || stat.size < 1 || stat.size > max) throw new Error(`invalid file size or type: ${file}`);
     const bytes = Buffer.allocUnsafe(stat.size + 1);
     let size = 0, count;
     while (size < bytes.length && (count = readSync(fd, bytes, size, bytes.length - size, null)) > 0) size += count;
-    requireThat(size === stat.size, `file changed while reading: ${file}`);
+    if (size !== stat.size) throw new Error(`file changed while reading: ${file}`);
     return bytes.subarray(0, size);
   } finally { closeSync(fd); }
 }
 
 function validMember(item, limit) {
-  if (![item, typeof item === "object", !Array.isArray(item)].every(Boolean)) return false;
-  const digest = PROP(item, "sha256");
-  return [typeof digest === "string", HEX.test(digest), Number.isSafeInteger(PROP(item, "bytes")),
-    PROP(item, "bytes") > 0, PROP(item, "bytes") <= limit].every(Boolean);
+  return item && typeof item === "object" && !Array.isArray(item) && typeof item.sha256 === "string" && HEX.test(item.sha256) &&
+    Number.isSafeInteger(item.bytes) && item.bytes > 0 && item.bytes <= limit;
 }
 
 function inflateOptions() {
-  requireThat(typeof zlib.crc32 === "function", "Node zlib crc32 support is required");
+  if (typeof zlib.crc32 !== "function") throw new Error("Node zlib crc32 support is required");
   const options = {info: true, finishFlush: zlib.constants.Z_FINISH};
   const probe = zlib.inflateRawSync(Buffer.from([0x03, 0x00, 0x1f, 0x8b]), {...options, maxOutputLength: 1});
   let rejectsTruncated = false, enforcesOutputLimit = false;
@@ -139,16 +136,15 @@ function inflateOptions() {
   // Raw DEFLATE for "AA" cannot fit in a one-byte output bound.
   try { zlib.inflateRawSync(Buffer.from([0x73, 0x74, 0x04, 0x00]), {...options, maxOutputLength: 1}); }
   catch (error) { enforcesOutputLimit = error.code === "ERR_BUFFER_TOO_LARGE"; }
-  requireThat([rejectsTruncated, enforcesOutputLimit, PROP(PROP(probe, "buffer"), "length") === 0,
-    PROP(PROP(probe, "engine"), "bytesWritten") === 2].every(Boolean),
-    "Node zlib cannot reliably identify the end of a DEFLATE stream or enforce its output bound");
+  if (!rejectsTruncated || !enforcesOutputLimit || probe.buffer?.length !== 0 || probe.engine?.bytesWritten !== 2)
+    throw new Error("Node zlib cannot reliably identify the end of a DEFLATE stream or enforce its output bound");
   return options;
 }
 
 function checkedGzipHeader(compressed) {
-  requireThat([compressed.length >= 20, compressed[0] === 0x1f, compressed[1] === 0x8b,
-    compressed[2] === 8, compressed[3] === 0].every(Boolean),
-    "unsupported or truncated gzip header (single member, FLG=0 required)");
+  if (compressed.length < 20 || compressed[0] !== 0x1f || compressed[1] !== 0x8b ||
+      compressed[2] !== 8 || compressed[3] !== 0)
+    throw new Error("unsupported or truncated gzip header (single member, FLG=0 required)");
 }
 
 function inflateSingleMember(compressed) {
@@ -158,13 +154,13 @@ function inflateSingleMember(compressed) {
   // Raw inflate stops after one DEFLATE stream even when followed by another
   // gzip member. Its output bound is independent of the untrusted ISIZE.
   const result = zlib.inflateRawSync(compressed.subarray(10), {...options, maxOutputLength: MAX_EXPANDED_BYTES});
-  const consumed = PROP(PROP(result, "engine"), "bytesWritten");
-  requireThat([Number.isSafeInteger(consumed), consumed >= 1, 10 + consumed + 8 === compressed.length]
-    .every(Boolean), "gzip must contain exactly one member with no trailing bytes");
+  const consumed = result.engine?.bytesWritten;
+  if (!Number.isSafeInteger(consumed) || consumed < 1 || 10 + consumed + 8 !== compressed.length)
+    throw new Error("gzip must contain exactly one member with no trailing bytes");
   const raw = result.buffer;
   const trailer = 10 + consumed;
-  requireThat(compressed.readUInt32LE(trailer) === zlib.crc32(raw), "gzip CRC32 mismatch");
-  requireThat(compressed.readUInt32LE(trailer + 4) === raw.length, "gzip ISIZE mismatch");
+  if (compressed.readUInt32LE(trailer) !== zlib.crc32(raw)) throw new Error("gzip CRC32 mismatch");
+  if (compressed.readUInt32LE(trailer + 4) !== raw.length) throw new Error("gzip ISIZE mismatch");
   return raw;
 }
 
@@ -175,40 +171,36 @@ function readGenerationManifest(dataDir) {
 }
 
 function validateGenerationIdentity(manifest, generation) {
-  requireThat([Boolean(manifest), typeof manifest === "object", !Array.isArray(manifest),
-    PROP(manifest, "version") === 1, PROP(manifest, "kind") === "search-snapshot-local",
-    PROP(manifest, "generation") === generation,
-    PROP(manifest, "object_layout") === "objects/sha256/<first-two>/<sha256>"].every(Boolean),
-    "invalid or unexpected generation manifest");
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || manifest.version !== 1 ||
+      manifest.kind !== "search-snapshot-local" || manifest.generation !== generation ||
+      manifest.object_layout !== "objects/sha256/<first-two>/<sha256>")
+    throw new Error("invalid or unexpected generation manifest");
   const {generation: _generation, remote_writes: _writes, publication_ready: _ready,
     object_layout: _layout, objects: _objects, additional_checks: _checks, ...identity} = manifest;
-  requireThat(hash(Buffer.from(canonical(identity) + "\n")) === generation, "generation identity mismatch");
+  if (hash(Buffer.from(canonical(identity) + "\n")) !== generation) throw new Error("generation identity mismatch");
 }
 
 function validateGenerationMemberPair(member, object) {
-  const digest = PROP(member, "sha256");
-  const expected = `objects/sha256/${String(digest).slice(0, 2)}/${digest}`;
-  requireThat([validMember(member, MAX_COMPRESSED_BYTES), validMember(object, MAX_COMPRESSED_BYTES),
-    digest === PROP(object, "sha256"), PROP(member, "bytes") === PROP(object, "bytes"),
-    PROP(object, "object") === expected].every(Boolean), "invalid Pages corpus manifest member");
+  if (!validMember(member, MAX_COMPRESSED_BYTES) || !validMember(object, MAX_COMPRESSED_BYTES) ||
+      member.sha256 !== object.sha256 || member.bytes !== object.bytes ||
+      object.object !== `objects/sha256/${member.sha256.slice(0, 2)}/${member.sha256}`)
+    throw new Error("invalid Pages corpus manifest member");
 }
 
 function generationMember(manifest) {
-  const files = PROP(PROP(manifest, "files"), "pages");
-  const objects = PROP(PROP(manifest, "objects"), "pages");
-  const member = PROP(files, "search_data.json.gz");
-  const object = PROP(objects, "search_data.json.gz");
+  const member = manifest.files?.pages?.["search_data.json.gz"];
+  const object = manifest.objects?.pages?.["search_data.json.gz"];
   validateGenerationMemberPair(member, object);
-  requireThat([validMember(PROP(manifest, "source_payload"), Number.MAX_SAFE_INTEGER),
-    Number.isSafeInteger(PROP(manifest, "record_count")), PROP(manifest, "record_count") >= 1].every(Boolean),
-    "invalid corpus identity or record count");
+  if (!validMember(manifest.source_payload, Number.MAX_SAFE_INTEGER) ||
+      !Number.isSafeInteger(manifest.record_count) || manifest.record_count < 1)
+    throw new Error("invalid corpus identity or record count");
   return member;
 }
 
 function readGenerationCorpus(dataDir, member) {
   const compressed = readBounded(path.join(dataDir, "search_data.json.gz"), MAX_COMPRESSED_BYTES);
-  requireThat([compressed.length === member.bytes, hash(compressed) === member.sha256].every(Boolean),
-    "Pages corpus gzip size or SHA-256 mismatch");
+  if (compressed.length !== member.bytes || hash(compressed) !== member.sha256)
+    throw new Error("Pages corpus gzip size or SHA-256 mismatch");
   return {compressed, raw: inflateSingleMember(compressed)};
 }
 
@@ -217,10 +209,8 @@ function decodeGenerationCorpus(raw, recordCount) {
   const parseStart = performance.now();
   const data = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(raw));
   const parseMs = performance.now() - parseStart;
-  requireThat([Boolean(data), PROP(data, "v") === 2, Array.isArray(PROP(data, "rp")),
-    Array.isArray(PROP(data, "fd")), Array.isArray(PROP(data, "rc")),
-    PROP(PROP(data, "rc"), "length") === recordCount].every(Boolean),
-    "compact-v2 corpus or record count mismatch");
+  if (!data || data.v !== 2 || !Array.isArray(data.rp) || !Array.isArray(data.fd) || !Array.isArray(data.rc) ||
+      data.rc.length !== recordCount) throw new Error("compact-v2 corpus or record count mismatch");
   return {data, parseMs};
 }
 
@@ -275,17 +265,16 @@ function measureUncachedOrder(params, corpusCount, context, controls, indexedBef
   const request = {...params, page: 1, pageSize: PAGE_SIZE};
   const misses = context.__benchmarkSearchCacheMisses, hits = context.__benchmarkSearchCacheHits;
   const uncached = measure(() => context.searchLocal(request));
-  requireThat([context.__benchmarkSearchCacheMisses === misses + 1, context.__benchmarkSearchCacheHits === hits]
-    .every(Boolean), `uncached order path not observed: ${JSON.stringify(params)}`);
+  if (context.__benchmarkSearchCacheMisses !== misses + 1 || context.__benchmarkSearchCacheHits !== hits)
+    throw new Error(`uncached order path not observed: ${JSON.stringify(params)}`);
   const indexedAfter = controls.indexed();
   const order = controls.order(request);
-  requireThat(Array.isArray(order), "missing cached search order");
+  if (!Array.isArray(order)) throw new Error("missing cached search order");
   const orderedIds = Array.from(controls.ids(order));
-  requireThat([orderedIds.length <= corpusCount, orderedIds.every(id => typeof id === "string"),
-    PROP(PROP(uncached, "value"), "total") === orderedIds.length, PROP(PROP(uncached, "value"), "page") === 1,
-    PROP(PROP(uncached, "value"), "pageSize") === PAGE_SIZE,
-    JSON.stringify(PROP(PROP(uncached, "value"), "ids")) === JSON.stringify(orderedIds.slice(0, PAGE_SIZE))].every(Boolean),
-    `uncached order/page mismatch: ${JSON.stringify(params)}`);
+  if (orderedIds.length > corpusCount || orderedIds.some(id => typeof id !== "string") ||
+      uncached.value.total !== orderedIds.length || uncached.value.page !== 1 || uncached.value.pageSize !== PAGE_SIZE ||
+      JSON.stringify(uncached.value.ids) !== JSON.stringify(orderedIds.slice(0, PAGE_SIZE)))
+    throw new Error(`uncached order/page mismatch: ${JSON.stringify(params)}`);
   return {request, order, orderedIds, uncached, uncachedHash: digest(orderedIds), indexedBefore, indexedAfter};
 }
 
@@ -310,15 +299,13 @@ function measureCachedOrder(params, context, controls, request, order, orderedId
       assertCachedOrderHit(context, controls, request, order, misses, pageHits, params);
     }
     const size = Math.min(PAGE_SIZE, orderedIds.length - pagedIds.length);
-    const ids = PROP(result, "ids");
-    const idsValid = Array.isArray(ids) ? [ids.length === size, ids.every(id => typeof id === "string")].every(Boolean) : false;
-    requireThat([PROP(result, "total") === orderedIds.length, PROP(result, "page") === page,
-      PROP(result, "pageSize") === PAGE_SIZE, idsValid].every(Boolean),
-      `cached pagination mismatch: ${JSON.stringify(params)}, page ${page}`);
+    if (result.total !== orderedIds.length || result.page !== page || result.pageSize !== PAGE_SIZE ||
+        !Array.isArray(result.ids) || result.ids.length !== size || result.ids.some(id => typeof id !== "string"))
+      throw new Error(`cached pagination mismatch: ${JSON.stringify(params)}, page ${page}`);
     pagedIds.push(...result.ids);
   }
   const cachedHash = digest(pagedIds);
-  requireThat(cachedHash === uncachedHash, `cached full-order mismatch: ${JSON.stringify(params)}`);
+  if (cachedHash !== uncachedHash) throw new Error(`cached full-order mismatch: ${JSON.stringify(params)}`);
   return {cached, cachedHash};
 }
 
@@ -331,7 +318,7 @@ function benchmark(options, corpus, source) {
     return pageResult(ordered, params);
   }
   let filtered;`;
-  requireThat(source.split(boundary).length === 2, "cannot instrument search order cache miss path");
+  if (source.split(boundary).length !== 2) throw new Error("cannot instrument search order cache miss path");
   const instrumentedBoundary = boundary
     .replace("    return pageResult(ordered, params);",
       "    globalThis.__benchmarkSearchCacheHits++;\n    return pageResult(ordered, params);")
@@ -341,14 +328,13 @@ function benchmark(options, corpus, source) {
     __benchmarkSearchCacheHits: 0, __benchmarkSearchCacheMisses: 0};
   vm.createContext(context);
   context.importScripts = url => {
-    requireThat(["./worker/domain/text.js", "./worker/domain/intersection.js"].includes(url),
-      "Unexpected worker import: " + url);
+    if (!["./worker/domain/text.js", "./worker/domain/intersection.js"].includes(url)) throw new Error("Unexpected worker import: " + url);
     vm.runInContext(readFileSync(path.join(root, "static/search", url.slice(2)), "utf8"), context, {filename: url});
   };
   vm.runInContext(instrumented, context, {filename: "static/search/index-worker.js"});
   context.payload = corpus.data;
   const install = measure(() => vm.runInContext("replaceCorpus(decodeSearchPayload(payload))", context));
-  requireThat(install.value.count === corpus.count, "installed record count mismatch");
+  if (install.value.count !== corpus.count) throw new Error("installed record count mismatch");
   delete context.payload;
   const index = options.workload === "fuzzy" ? measureIndex(context) : null;
   // The order cache contains record indices. Capture it immediately after the
@@ -377,9 +363,8 @@ function benchmark(options, corpus, source) {
       controls.clear();
       const indexedBefore = controls.indexed();
       const uncached = measureUncachedOrder(params, corpus.count, context, controls, indexedBefore);
-      const same = expected ? [expected.total === uncached.orderedIds.length,
-        expected.hash === uncached.uncachedHash].every(Boolean) : true;
-      requireThat(same, `unstable uncached order: ${JSON.stringify(params)}`);
+      if (expected && (expected.total !== uncached.orderedIds.length || expected.hash !== uncached.uncachedHash))
+        throw new Error(`unstable uncached order: ${JSON.stringify(params)}`);
       expected = {total: uncached.orderedIds.length, hash: uncached.uncachedHash};
       const {cached, cachedHash} = measureCachedOrder(params, context, controls, uncached.request,
         uncached.order, uncached.orderedIds, uncached.uncachedHash);
@@ -407,20 +392,16 @@ function benchmark(options, corpus, source) {
       const misses = context.__benchmarkSearchCacheMisses;
       context.searchLocal(result.params);
       const order = controls.order(result.params);
-      const reproduced = Array.isArray(order) ?
-        digest(Array.from(controls.ids(order))) === result.uncached.ordered_ids_sha256 : false;
-      requireThat([context.__benchmarkSearchCacheMisses === misses + 1, reproduced].every(Boolean),
-        `fuzzy check probe did not reproduce uncached order: ${JSON.stringify(result.params)}`);
+      if (context.__benchmarkSearchCacheMisses !== misses + 1 || !Array.isArray(order) ||
+          digest(Array.from(controls.ids(order))) !== result.uncached.ordered_ids_sha256)
+        throw new Error(`fuzzy check probe did not reproduce uncached order: ${JSON.stringify(result.params)}`);
     });
   }
   return {install_ms: install.ms, ...(index ? {index} : {}), queries: results};
 }
 
 function main() {
-  if ([process.argv.length === 3, process.argv[2] === "--help"].every(Boolean)) {
-    console.log(`${usage}\n${pathPolicy}\n${gzipPolicy}`);
-    return;
-  }
+  if (process.argv.length === 3 && process.argv[2] === "--help") { console.log(`${usage}\n${pathPolicy}\n${gzipPolicy}`); return; }
   const options = parseArgs(process.argv.slice(2));
   const corpus = loadGeneration(options.dataDir, options.generation);
   const workerBytes = readFileSync(workerPath);
@@ -430,8 +411,7 @@ function main() {
     ordering_hash: "SHA-256 of UTF-8 JSON.stringify(array of all ordered stable ID strings)",
     validation: "Caller-pinned manifest identity and Pages gzip size and SHA-256, expanded compact-v2 shape and record count; source payload metadata is manifest-declared and source bytes are unavailable. Other generation members, provenance and live production pointer not verified.",
     gzip_compatibility: gzipPolicy,
-    node: process.version, versions: process.versions, platform: process.platform, arch: process.arch,
-    cpu: PROP(os.cpus()[0], "model") || null,
+    node: process.version, versions: process.versions, platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model || null,
     benchmark_source_sha256: hash(readFileSync(fileURLToPath(import.meta.url))), worker_source_sha256: hash(workerBytes),
     data_dir: options.dataDir, generation: options.generation, manifest_sha256: corpus.manifestSha256,
     corpus_gzip_sha256: corpus.gzipSha256, corpus_gzip_bytes: corpus.gzipBytes,

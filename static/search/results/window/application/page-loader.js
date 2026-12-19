@@ -16,7 +16,7 @@
       };
       const abort = () => { cleanup(); reject(new DOMException("Cancelled", "AbortError")); };
       const ready = () => {
-        if ((() => { const v = ((() => { const v = (elapsed); return /** @type {any} */ ([() => v, () => (!document.hidden)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => ((() => { const v = (local); return /** @type {any} */ ([() => (navigator.onLine), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) { cleanup(); resolve(); }
+        if (elapsed && !document.hidden && (local || navigator.onLine)) { cleanup(); resolve(); }
       };
       const timer = setTimeout(() => { elapsed = true; ready(); }, delay);
       signal.addEventListener("abort", abort, { once: true });
@@ -34,7 +34,7 @@
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       try { return await deps.fetchPage(query, page, signal, anchorId); }
       catch (error) {
-        if ((() => { const v = ((() => { const v = ((() => { const v = (signal.aborted); return /** @type {any} */ ([() => (attempt >= 2), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!demanded()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!deps.isRecoverable(error)), () => v][Number(Boolean(v))])(); })()) throw error;
+        if (signal.aborted || attempt >= 2 || !demanded() || !deps.isRecoverable(error)) throw error;
         await deps.wait(signal, (attempt + 1) * 750, deps.isLocal(query));
       }
     }
@@ -44,17 +44,17 @@
    * @param {boolean} prefetch */
   function promotePendingRequest(pending, prefetch) {
     // A preview only reads disk; it has no transport or retry to promote.
-    if ((() => { const v = ((() => { const v = (!prefetch); return /** @type {any} */ ([() => v, () => ("demanded" in pending)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!/** @type {any} */ (pending).demanded)][Number(Boolean(v))])(); })()) {
-      /** @type {any} */ (pending).demanded = true;
-      /** @type {any} */ (pending).diskWait.abort();
+    if (!prefetch && "demanded" in pending && !pending.demanded) {
+      pending.demanded = true;
+      pending.diskWait.abort();
     }
     return pending;
   }
 
   /** @param {VoiceOfMLResultWindow} window @param {number} page @param {boolean} prefetch */
   function pageRequestBlocked(window, page, prefetch) {
-    if ((() => { const v = (prefetch); return /** @type {any} */ ([() => v, () => (window.prefetchFailures?.has(page))][Number(Boolean(v))])(); })()) return true;
-    return (() => { const v = ((() => { const v = (window.pending.size >= MAX_PENDING); return /** @type {any} */ ([() => (window.failures.has(page)), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (window.invalid), () => v][Number(Boolean(v))])(); })();
+    if (prefetch && window.prefetchFailures?.has(page)) return true;
+    return window.pending.size >= MAX_PENDING || window.failures.has(page) || window.invalid;
   }
 
   /** @param {VoiceOfMLWindowRequestDependencies} deps @param {VoiceOfMLResultWindow} window
@@ -69,9 +69,9 @@
     window.controller.signal.addEventListener("abort", releaseDisk, { once: true });
     if (window.controller.signal.aborted) releaseDisk();
     const request = /** @type {VoiceOfMLWindowRequest} */ ((async () => {
-      const cached = await deps.readRecent(window.key, page, window, (() => { const v = (prefetch); return /** @type {any} */ ([() => (25), () => (150)][Number(Boolean(v))])(); })(), diskWait.signal);
+      const cached = await deps.readRecent(window.key, page, window, prefetch ? 150 : 25, diskWait.signal);
       if (!deps.isCurrent(window)) return null;
-      return (() => { const v = (cached); return /** @type {any} */ ([() => (deps.fetchPage(window.query, page, window.controller.signal, undefined, () => request.demanded)), () => v][Number(Boolean(v))])(); })();
+      return cached || deps.fetchPage(window.query, page, window.controller.signal, undefined, () => request.demanded);
     })().then(data => {
       if (!data) return null;
       deps.validate(data, page, window.query.pageSize, window);
@@ -94,9 +94,9 @@
     window.retrying = true;
     try {
       for (const page of [...window.failures.keys()]) {
-        while ((() => { const v = ((() => { const v = (window.pending.size >= MAX_PENDING); return /** @type {any} */ ([() => v, () => (current())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!window.invalid)][Number(Boolean(v))])(); })())
+        while (window.pending.size >= MAX_PENDING && current() && !window.invalid)
           await Promise.race([...window.pending.values()].map(request => request.catch(() => null)));
-        if ((() => { const v = (!current()); return /** @type {any} */ ([() => (window.invalid), () => v][Number(Boolean(v))])(); })()) break;
+        if (!current() || window.invalid) break;
         if (!window.failures.delete(page)) continue;
         await load(page);
       }
@@ -112,7 +112,8 @@
     let current = null;
 
     /** @param {VoiceOfMLResultWindow} owner */
-    const isCurrent = owner => (() => { const v = ((() => { const v = ((() => { const v = (owner === current); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (current).results === host.results())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (owner.key === host.currentKey())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!owner.controller.signal.aborted)][Number(Boolean(v))])(); })();
+    const isCurrent = owner => owner === current && current.results === host.results() &&
+      owner.key === host.currentKey() && !owner.controller.signal.aborted;
     const requestHost = { readRecent: host.readRecent, fetchPage: host.fetchPage, validate: host.validate,
       scheduleRender: host.scheduleRender, isCurrent };
 
@@ -132,12 +133,13 @@
       previous?.controller.abort();
       // Abort listeners may synchronously install another window. A route can
       // also be transitioning, so the key check belongs at page admission.
-      return (() => { const v = (current === next); return /** @type {any} */ ([() => v, () => (next.results === host.results())][Number(Boolean(v))])(); })();
+      return current === next && next.results === host.results();
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page */
     function canRequest(owner, page) {
-      return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (isCurrent(owner)); return /** @type {any} */ ([() => v, () => (!owner.invalid)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!owner.pages.has(page))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (page >= 1)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (page <= Math.ceil(owner.total / owner.query.pageSize))][Number(Boolean(v))])(); })();
+      return isCurrent(owner) && !owner.invalid && !owner.pages.has(page) &&
+        page >= 1 && page <= Math.ceil(owner.total / owner.query.pageSize);
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page
@@ -146,12 +148,12 @@
       const { pageSize } = owner.query;
       const start = (page - 1) * pageSize;
       // Preview pages can fill holes in the displayed prefix, never replace it.
-      if ((() => { const v = (preview); return /** @type {any} */ ([() => v, () => (start + records.length > owner.results.length)][Number(Boolean(v))])(); })()) return;
+      if (preview && start + records.length > owner.results.length) return;
       /** @type {number[]} */
       const indices = [];
       records.forEach((record, offset) => {
         const index = start + offset;
-        if ((() => { const v = (preview); return /** @type {any} */ ([() => v, () => (owner.results[index])][Number(Boolean(v))])(); })()) return;
+        if (preview && owner.results[index]) return;
         owner.results[index] = record;
         indices.push(index);
       });
@@ -160,13 +162,14 @@
         owner.prefetched?.delete(page);
         owner.failures.delete(page);
       }
-      owner.count += (() => { const v = (preview); return /** @type {any} */ ([() => (records.length), () => (indices.length)][Number(Boolean(v))])(); })();
-      host.accepted({ page, indices, pageSize, ...((() => { const v = (preview); return /** @type {any} */ ([() => ({}), () => ({preview})][Number(Boolean(v))])(); })()) });
+      owner.count += preview ? indices.length : records.length;
+      host.accepted({ page, indices, pageSize, ...(preview ? {preview} : {}) });
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page */
     function canPreviewPage(owner, page) {
-      return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (canRequest(owner, page)); return /** @type {any} */ ([() => v, () => (owner.generation)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!owner.pending.has(page))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (owner.pending.size < MAX_PENDING)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!owner.missingPages?.has(page))][Number(Boolean(v))])(); })();
+      return canRequest(owner, page) && owner.generation && !owner.pending.has(page) &&
+        owner.pending.size < MAX_PENDING && !owner.missingPages?.has(page);
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} first @param {number} last */
@@ -181,7 +184,7 @@
       owner.pending.set(page, request);
       try {
         const data = await request;
-        if ((() => { const v = ((() => { const v = (!canRequest(owner, page)); return /** @type {any} */ ([() => (!host.isPreview()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (host.isDragging()), () => v][Number(Boolean(v))])(); })()) return;
+        if (!canRequest(owner, page) || !host.isPreview() || host.isDragging()) return;
         if (!data) { (owner.missingPages ||= new Set()).add(page); return; }
         acceptPage(owner, page, data.results, data);
       } finally {
@@ -193,8 +196,8 @@
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page
      * @param {unknown} error @param {boolean} prefetch */
     function recordLoadFailure(owner, page, error, prefetch) {
-      const changed = (() => { const v = (error != null); return /** @type {any} */ ([() => v, () => (Reflect.get(Object(error), "message") === "RESTORE_PAGE_CHANGED")][Number(Boolean(v))])(); })();
-      if ((() => { const v = (prefetch); return /** @type {any} */ ([() => v, () => (!changed)][Number(Boolean(v))])(); })()) {
+      const changed = error != null && Reflect.get(Object(error), "message") === "RESTORE_PAGE_CHANGED";
+      if (prefetch && !changed) {
         const failures = owner.prefetchFailures ||= new Set();
         failures.add(page);
         for (const oldest of failures) { if (failures.size <= 64) break; failures.delete(oldest); }
@@ -217,32 +220,32 @@
     /** @param {number} page @param {boolean} [prefetch] */
     async function load(page, prefetch = false) {
       const owner = current;
-      if ((() => { const v = ((() => { const v = (!owner); return /** @type {any} */ ([() => (host.isRestoring()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!canRequest(/** @type {any} */ (owner), page)), () => v][Number(Boolean(v))])(); })()) return false;
+      if (!owner || host.isRestoring() || !canRequest(owner, page)) return false;
       /** @type {VoiceOfMLSearchWindowPageData | null | undefined} */
       let data;
       try {
-        data = await requestPage(requestHost, /** @type {any} */ (owner), page, prefetch);
+        data = await requestPage(requestHost, owner, page, prefetch);
       } catch (error) {
-        if (!canRequest(/** @type {any} */ (owner), page)) return false;
-        return recordLoadFailure(/** @type {any} */ (owner), page, error, prefetch);
+        if (!canRequest(owner, page)) return false;
+        return recordLoadFailure(owner, page, error, prefetch);
       }
-      if ((() => { const v = (!data); return /** @type {any} */ ([() => (!canRequest(/** @type {any} */ (owner), page)), () => v][Number(Boolean(v))])(); })()) return false;
-      if ((() => { const v = (prefetch); return /** @type {any} */ ([() => (host.isDragging()), () => v][Number(Boolean(v))])(); })()) {
-        storePrefetchedPage(/** @type {any} */ (owner), page, /** @type {any} */ (data));
+      if (!data || !canRequest(owner, page)) return false;
+      if (prefetch || host.isDragging()) {
+        storePrefetchedPage(owner, page, data);
         return true;
       }
-      acceptPage(/** @type {any} */ (owner), page, /** @type {any} */ (data).results);
+      acceptPage(owner, page, data.results);
       return true;
     }
 
     /** @param {number} start @param {number} end @param {number} visibleStart @param {number} visibleEnd @param {number} direction */
     function demandRange(start, end, visibleStart, visibleEnd, direction) {
       const owner = current;
-      if ((() => { const v = ((() => { const v = (!owner); return /** @type {any} */ ([() => (!isCurrent(/** @type {any} */ (owner))), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (host.isDragging()), () => v][Number(Boolean(v))])(); })()) return;
-      const size = /** @type {any} */ (owner).query.pageSize;
+      if (!owner || !isCurrent(owner) || host.isDragging()) return;
+      const size = owner.query.pageSize;
       const first = Math.floor(start / size) + 1, last = Math.ceil(end / size);
       if (host.isRestoring()) {
-        if (host.isPreview()) loadPreviewRange(/** @type {any} */ (owner), first, last);
+        if (host.isPreview()) loadPreviewRange(owner, first, last);
         return;
       }
       const visibleFirst = Math.floor(visibleStart / size) + 1;
@@ -253,7 +256,7 @@
       for (let distance = 1; distance <= 4; distance++) pages.add(direction >= 0 ? visibleLast + distance : visibleFirst - distance);
       for (let page = first; page <= last; page++) pages.add(page);
       for (const page of pages) {
-        if (!isCurrent(/** @type {any} */ (owner))) break;
+        if (!isCurrent(owner)) break;
         void load(page);
       }
     }
@@ -263,31 +266,31 @@
       const owner = current;
       if (!owner) return;
       const page = Math.floor(index / owner.query.pageSize) + 1;
-      for (let next = page + 1; (() => { const v = ((() => { const v = (next <= page + 2); return /** @type {any} */ ([() => v, () => (isCurrent(owner))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (owner.pending.size < 2)][Number(Boolean(v))])(); })(); next++) void load(next, true);
+      for (let next = page + 1; next <= page + 2 && isCurrent(owner) && owner.pending.size < 2; next++) void load(next, true);
     }
 
     /** @param {number} start @param {number} end */
     function clearRecoverable(start, end) {
       const owner = current;
-      if ((() => { const v = ((() => { const v = (!owner); return /** @type {any} */ ([() => (!isCurrent(/** @type {any} */ (owner))), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (/** @type {any} */ (owner).invalid), () => v][Number(Boolean(v))])(); })()) return false;
-      for (const [page, error] of /** @type {any} */ (owner).failures) {
-        if ((() => { const v = ((() => { const v = (page >= start); return /** @type {any} */ ([() => v, () => (page <= end)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (host.isRecoverable(error))][Number(Boolean(v))])(); })()) /** @type {any} */ (owner).failures.delete(page);
+      if (!owner || !isCurrent(owner) || owner.invalid) return false;
+      for (const [page, error] of owner.failures) {
+        if (page >= start && page <= end && host.isRecoverable(error)) owner.failures.delete(page);
       }
-      /** @type {any} */ (owner).prefetchFailures?.clear();
+      owner.prefetchFailures?.clear();
       return true;
     }
 
     /** @param {() => void} update */
     function retry(update) {
       const owner = current;
-      if ((() => { const v = ((() => { const v = (!owner); return /** @type {any} */ ([() => (!isCurrent(/** @type {any} */ (owner))), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (/** @type {any} */ (owner).invalid), () => v][Number(Boolean(v))])(); })()) return undefined;
-      return retryFailed(/** @type {any} */ (owner), () => isCurrent(/** @type {any} */ (owner)), page => (() => { const v = (isCurrent(/** @type {any} */ (owner))); return /** @type {any} */ ([() => (Promise.resolve(false)), () => (load(page))][Number(Boolean(v))])(); })(), update);
+      if (!owner || !isCurrent(owner) || owner.invalid) return undefined;
+      return retryFailed(owner, () => isCurrent(owner), page => isCurrent(owner) ? load(page) : Promise.resolve(false), update);
     }
 
     /** @param {number} page */
     function retryPage(page) {
-      if ((() => { const v = ((() => { const v = (!current); return /** @type {any} */ ([() => (!isCurrent(/** @type {any} */ (current))), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (/** @type {any} */ (current).invalid), () => v][Number(Boolean(v))])(); })()) return;
-      /** @type {any} */ (current).failures.delete(page);
+      if (!current || !isCurrent(current) || current.invalid) return;
+      current.failures.delete(page);
       void load(page);
     }
 

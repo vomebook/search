@@ -91,15 +91,9 @@
      * @param {SearchPosition} position @param {SearchPositionView} view
      * @param {Pick<SearchPositionGeometry, 'visibleEnd' | 'measurementKey' | 'heightAt'>} geometry @param {string | undefined} generation */
     function canReuseViewport(previous, source, position, view, {visibleEnd, measurementKey, heightAt}, generation) {
-      if (!previous || !source) return false;
-      if ([
-        previous.total !== view.total,
-        previous.generation !== generation,
-        previous.resultBackend !== view.resultBackend,
-        previous.measurementKey !== measurementKey,
-        previous.savedAt > Date.now() + 1000,
-        !(Date.now() - previous.savedAt < 24 * 60 * 60 * 1000)
-      ].some(Boolean)) return false;
+      if (!previous || !source || previous.total !== view.total || previous.generation !== generation ||
+          previous.resultBackend !== view.resultBackend || previous.measurementKey !== measurementKey ||
+          previous.savedAt > Date.now() + 1000 || !(Date.now() - previous.savedAt < 24 * 60 * 60 * 1000)) return false;
       for (let index = position.index; index <= visibleEnd; index++) {
         const saved = source.get(index);
         if (!saved || saved.record !== view.results[index] || saved.height !== heightAt(index)) return false;

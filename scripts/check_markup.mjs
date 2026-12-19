@@ -10,9 +10,6 @@ const root = path.resolve(process.argv[2] || ".");
 const sources = path.join(root, "static");
 let count = 0;
 let errors = 0;
-const PROP = (object, key) => Object(object) === object ? object[key] : undefined;
-const listOf = value => value || [];
-const SCRIPT_TYPES = new Set(["text/javascript", "application/javascript", "module"]);
 
 function report(file, detail) {
   errors++;
@@ -29,12 +26,12 @@ function css(file, text, label = "") {
 }
 
 function textChildren(node) {
-  return listOf(node.childNodes).filter(child => child.nodeName === "#text").map(child => child.value).join("");
+  return (node.childNodes || []).filter(child => child.nodeName === "#text").map(child => child.value).join("");
 }
 
 function checkAttributes(file, ids, node, label) {
-  for (const attribute of listOf(node.attrs)) {
-    if ([attribute.name === "id", Boolean(attribute.value)].every(Boolean)) {
+  for (const attribute of node.attrs || []) {
+    if (attribute.name === "id" && attribute.value) {
       if (ids.has(attribute.value)) report(file, `${label}duplicate id ${JSON.stringify(attribute.value)}`);
       ids.add(attribute.value);
     }
@@ -48,27 +45,26 @@ function checkStyleElement(file, node, label) {
 }
 
 function checkInlineScript(file, node, label) {
-  const attrs = listOf(node.attrs);
-  if ([node.tagName !== "script", attrs.some(attribute => attribute.name === "src")].some(Boolean)) return;
-  const typeAttr = attrs.find(attribute => attribute.name === "type");
-  const type = typeAttr ? typeAttr.value.toLowerCase() : "";
+  const attrs = node.attrs || [];
+  if (node.tagName !== "script" || attrs.some(attribute => attribute.name === "src")) return;
+  const type = attrs.find(attribute => attribute.name === "type")?.value.toLowerCase() || "";
   const text = textChildren(node);
   if (type === "application/ld+json") {
     try { JSON.parse(text); count++; }
     catch (error) { report(file, `${label}invalid JSON-LD: ${error.message}`); }
-  } else if ([!type, SCRIPT_TYPES.has(type)].some(Boolean)) {
+  } else if (!type || ["text/javascript", "application/javascript", "module"].includes(type)) {
     try { espree.parse(text, { ecmaVersion: "latest", sourceType: type === "module" ? "module" : "script" }); count++; }
     catch (error) { report(file, `${label}inline JavaScript ${error.lineNumber}:${error.column}: ${error.message}`); }
   } else report(file, `${label}unrecognized inline script type ${JSON.stringify(type)}`);
 }
 
 function visitMarkupNode(file, ids, node) {
-  const loc = PROP(PROP(node, "sourceCodeLocation"), "startTag");
+  const loc = node.sourceCodeLocation?.startTag;
   const label = loc ? `HTML ${loc.startLine}:${loc.startCol}: ` : "";
   checkAttributes(file, ids, node, label);
   checkStyleElement(file, node, label);
   checkInlineScript(file, node, label);
-  for (const child of listOf(node.childNodes)) visitMarkupNode(file, ids, child);
+  for (const child of node.childNodes || []) visitMarkupNode(file, ids, child);
   if (node.content) visitMarkupNode(file, ids, node.content);
 }
 
@@ -87,8 +83,8 @@ function visitDirectory(directory) {
     if (entry.name === "vendor") continue;
     const file = path.join(directory, entry.name);
     if (entry.isDirectory()) visitDirectory(file);
-    else if ([entry.isFile(), entry.name.endsWith(".html")].every(Boolean)) html(file);
-    else if ([entry.isFile(), entry.name.endsWith(".css")].every(Boolean)) css(file, fs.readFileSync(file, "utf8"));
+    else if (entry.isFile() && entry.name.endsWith(".html")) html(file);
+    else if (entry.isFile() && entry.name.endsWith(".css")) css(file, fs.readFileSync(file, "utf8"));
   }
 }
 

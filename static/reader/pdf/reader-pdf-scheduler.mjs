@@ -1,13 +1,6 @@
 /** @typedef {{ shell: import('../../../typings/reader-pdf-scheduler-strict').PdfShell,
  *   canvas: HTMLCanvasElement | null, image: HTMLImageElement | null }} PdfSurfaceEntry */
 /** @typedef {{ pixels: number, budget: number, canvases: number, canvasLimit: number, images: number }} PdfRetentionState */
-const PDF_PAGE_MODES = ["pdf", "pdf-pages", "image-pages"];
-const PDF_SLOW_CONNECTIONS = ["slow-2g", "2g"];
-const PDF_PREFETCH_MAX_PAGES = new Map([["slow-2g", 8], ["2g", 8], ["3g", 16]]);
-/** @returns {{effectiveType?: string, saveData?: boolean}} */
-function pdfConnection() {
-  return /** @type {Navigator & {connection?: {effectiveType?: string, saveData?: boolean}}} */ (navigator).connection || {};
-}
 /** @param {import('../../../typings/reader-pdf-scheduler-strict').SchedulerContext} readerContext */
 export function createReaderPdfScheduler(readerContext) {
   let pdfVisibleReconcileFrame = 0;
@@ -22,22 +15,26 @@ export function createReaderPdfScheduler(readerContext) {
   const pdfPreviewWaiters = [];
 
   function pdfManifestPrefetchConcurrency() {
-    if (["slow-2g", "2g", "3g"].includes(/** @type {string} */ (pdfConnection().effectiveType))) return 1;
-    return matchMedia("(max-width: 700px)").matches ? 2 : readerContext.PDF_MANIFEST_PREFETCH_CONCURRENCY;
+    const type = navigator.connection?.effectiveType;
+    if (type === "slow-2g" || type === "2g") return 1;
+    if (type === "3g") return 1;
+    if (matchMedia("(max-width: 700px)").matches) return 2;
+    return readerContext.PDF_MANIFEST_PREFETCH_CONCURRENCY;
   }
 
   function pdfManifestPrefetchMaxPages() {
-    const fixed = PDF_PREFETCH_MAX_PAGES.get(/** @type {string} */ (pdfConnection().effectiveType));
-    if (fixed) return fixed;
+    const type = navigator.connection?.effectiveType;
+    if (type === "slow-2g" || type === "2g") return 8;
+    if (type === "3g") return 16;
     return matchMedia("(max-width: 700px)").matches ? 24 : readerContext.PDF_MANIFEST_PREFETCH_MAX_PAGES;
   }
 
   function canPrefetchPdfImages() {
-    const connection = pdfConnection();
+    const connection = navigator.connection || {};
     // Detached <img> prefetches bypass byte verification. AVIF is loaded only
     // through the bounded page renderer (including its nearby-page queue).
-    return [readerContext.pdfPageManifest?.codec !== "avif", !connection.saveData,
-      !PDF_SLOW_CONNECTIONS.includes(/** @type {string} */ (connection.effectiveType))].every(Boolean);
+    return ![readerContext.pdfPageManifest?.codec === "avif", !!connection.saveData,
+      /** @type {(string | undefined)[]} */ (["slow-2g", "2g"]).includes(connection.effectiveType)].includes(true);
   }
 
   /** @param {import('../../../typings/reader-pdf-scheduler-strict').PrefetchRecord | null} record */
@@ -137,17 +134,12 @@ export function createReaderPdfScheduler(readerContext) {
   }
 
   /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell} shell
-   * @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null | undefined} protectedShell */
-  function isProtectedPdfDemand(shell, protectedShell) {
-    return shell === protectedShell || readerContext.isPdfPageVisible(shell) || readerContext.pdfSelectionIntersects(shell);
-  }
-
-  /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell} shell
    * @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null | undefined} protectedShell
    * @param {number} retentionPage */
   function isProtectedPdfSurface(shell, protectedShell, retentionPage) {
-    return isProtectedPdfDemand(shell, protectedShell) || Number(shell.dataset.page) === retentionPage ||
-      Boolean(shell.querySelector('.full-search-highlight, .reader-text-hit-box'));
+    return shell === protectedShell || readerContext.isPdfPageVisible(shell) ||
+      Number(shell.dataset.page) === retentionPage || readerContext.pdfSelectionIntersects(shell) ||
+      shell.querySelector('.full-search-highlight, .reader-text-hit-box');
   }
 
   /** @param {PdfSurfaceEntry} entry @param {PdfRetentionState} state */
@@ -239,11 +231,11 @@ export function createReaderPdfScheduler(readerContext) {
   }
 
   function pdfManifestPrefetchPaused() {
-    return [readerContext.readerAbortController.signal.aborted, document.hidden, !navigator.onLine,
-      readerContext.pdfManifestPrefetchActive.size >= pdfManifestPrefetchConcurrency(),
-      readerContext.pdfManifestPrefetchCount >= pdfManifestPrefetchMaxPages(),
-      (readerContext.pdfActiveRenders + pdfPreviewActive.size > 0) &&
-        Boolean(readerContext.content.querySelector('.reader-page[data-render-visible="1"][data-render-state="rendering"]'))].some(Boolean);
+    return readerContext.readerAbortController.signal.aborted || document.hidden || !navigator.onLine ||
+      readerContext.pdfManifestPrefetchActive.size >= pdfManifestPrefetchConcurrency() ||
+      readerContext.pdfManifestPrefetchCount >= pdfManifestPrefetchMaxPages() ||
+      ((readerContext.pdfActiveRenders || pdfPreviewActive.size) &&
+        readerContext.content.querySelector('.reader-page[data-render-visible="1"][data-render-state="rendering"]'));
   }
 
   /** @param {string} url */
@@ -299,8 +291,7 @@ export function createReaderPdfScheduler(readerContext) {
   }
 
   function queuePdfManifestPrefetch(delay = 250) {
-    if ([readerContext.readerAbortController.signal.aborted, !readerContext.pdfManifestPrefetchOrigin,
-      !canPrefetchPdfImages()].some(Boolean)) return;
+    if (readerContext.readerAbortController.signal.aborted || !readerContext.pdfManifestPrefetchOrigin || !canPrefetchPdfImages()) return;
     clearTimeout(readerContext.pdfManifestPrefetchTimer);
     readerContext.pdfManifestPrefetchTimer = setTimeout(runPdfManifestPrefetch, delay);
   }
@@ -316,10 +307,10 @@ export function createReaderPdfScheduler(readerContext) {
 
   /** @param {number} page */
   function schedulePdfManifestPrefetch(page) {
-    if ([readerContext.capability.mode !== "image-pages", !readerContext.pdfPageManifest].some(Boolean)) return;
+    if (readerContext.capability.mode !== "image-pages" || !readerContext.pdfPageManifest) return;
     const origin = Math.max(1, Math.min(readerContext.documentState.pageCount + 1, page + 1));
-    if ([readerContext.pdfManifestPrefetchOrigin === origin, Boolean(readerContext.pdfManifestPrefetchNext)].every(Boolean)) {
-      if (![readerContext.pdfManifestPrefetchActive.size, readerContext.pdfManifestPrefetchTimer].some(Boolean)) readerContext.queuePdfManifestPrefetch();
+    if (readerContext.pdfManifestPrefetchOrigin === origin && readerContext.pdfManifestPrefetchNext) {
+      if (!readerContext.pdfManifestPrefetchActive.size && !readerContext.pdfManifestPrefetchTimer) readerContext.queuePdfManifestPrefetch();
       return;
     }
     readerContext.stopPdfManifestPrefetch();
@@ -336,8 +327,13 @@ export function createReaderPdfScheduler(readerContext) {
   /** @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null} [protectedShell] */
   function cancelSpeculativePdfRenders(protectedShell) {
     for (const shell of /** @type {NodeListOf<import('../../../typings/reader-pdf-scheduler-strict').PdfShell>} */ (readerContext.content.querySelectorAll('.reader-page'))) {
-      if ([shell.dataset.renderState !== "rendering", !shell._pdfRenderOwnsSlot, !shell._renderStarted].every(Boolean)) continue;
-      if (isProtectedPdfDemand(shell, protectedShell)) continue;
+      if (shell.dataset.renderState !== "rendering") continue;
+      if (!shell._pdfRenderOwnsSlot && !shell._renderStarted) continue;
+      if (
+        shell === protectedShell ||
+        readerContext.isPdfPageVisible(shell) || readerContext.pdfSelectionIntersects(shell)
+      )
+        continue;
       shell._pdfRenderCancelled = true;
       shell._pdfRenderNeedsRequeue = true;
       shell._renderCancel?.();
@@ -361,9 +357,8 @@ export function createReaderPdfScheduler(readerContext) {
   /** @param {import('../../../typings/reader-pdf-scheduler-strict').PreviewWaiter} waiter @param {DOMRect} bounds */
   function pdfWaiterDistance(waiter, bounds) {
     const rect = waiter.shell?.getBoundingClientRect();
-    if (!rect) return Infinity;
-    const gap = Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom, 0);
-    const behind = readerContext.pdfScrollDirection < 0 ? rect.top >= bounds.bottom : rect.bottom <= bounds.top;
+    const gap = rect ? Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom, 0) : Infinity;
+    const behind = rect && (readerContext.pdfScrollDirection < 0 ? rect.top >= bounds.bottom : rect.bottom <= bounds.top);
     return gap * (behind ? 2 : 1);
   }
 
@@ -390,8 +385,7 @@ export function createReaderPdfScheduler(readerContext) {
     if (priority < 2 || pdfPreviewActive.size < PDF_PREVIEW_SLOTS) return false;
     let victim = null, lowest = Infinity;
     for (const [holder, entry] of pdfPreviewActive) {
-      if (!holder || holder === shell) continue;
-      if ([readerContext.isPdfPageVisible(holder), readerContext.pdfSelectionIntersects(holder)].some(Boolean)) continue;
+      if (!holder || holder === shell || readerContext.isPdfPageVisible(holder) || readerContext.pdfSelectionIntersects(holder)) continue;
       const value = readerContext.pdfPagePriority(holder);
       if (value < lowest) { lowest = value; victim = entry; }
     }
@@ -405,7 +399,7 @@ export function createReaderPdfScheduler(readerContext) {
 
   /** @param {boolean | number} [priority] @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null} [shell] @param {AbortSignal | null} [signal] */
   function acquirePdfPreviewSlot(priority = false, shell = null, signal = null) {
-    if ([readerContext.readerAbortController.signal.aborted, signal?.aborted].some(Boolean))
+    if (readerContext.readerAbortController.signal.aborted || signal?.aborted)
       return Promise.reject(readerContext.readerAbortError());
     priority = readerContext.normalizePdfPriority(priority);
     const admit = () => {
@@ -450,8 +444,8 @@ export function createReaderPdfScheduler(readerContext) {
 
   /** @param {boolean | number} [priority] @param {import('../../../typings/reader-pdf-scheduler-strict').PdfShell | null} [shell] @param {AbortSignal | null} [signal] */
   function acquirePdfRenderSlot(priority = false, shell = null, signal = null) {
-    if ([readerContext.readerAbortController.signal.aborted, signal?.aborted].some(Boolean))
-      return Promise.reject(readerContext.readerAbortError());
+    if (readerContext.readerAbortController.signal.aborted) return Promise.reject(readerContext.readerAbortError());
+    if (signal?.aborted) return Promise.reject(readerContext.readerAbortError());
     const limit = matchMedia("(max-width: 700px)").matches ? 1 : 2;
     if (readerContext.pdfActiveRenders < limit) {
       readerContext.pdfActiveRenders++;
@@ -459,19 +453,14 @@ export function createReaderPdfScheduler(readerContext) {
     }
     return /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       let settled = false;
-      const settle = () => {
-        if (settled) return false;
-        settled = true;
-        signal?.removeEventListener("abort", abort);
-        return true;
-      };
       const remove = () => {
         const index = readerContext.pdfRenderWaiters.indexOf(waiter);
         if (index >= 0) readerContext.pdfRenderWaiters.splice(index, 1);
         signal?.removeEventListener("abort", abort);
       };
       const abort = () => {
-        if (!settle()) return;
+        if (settled) return;
+        settled = true;
         remove();
         reject(readerContext.readerAbortError());
       };
@@ -480,12 +469,16 @@ export function createReaderPdfScheduler(readerContext) {
         shell,
         priority,
         resolve: () => {
-          if (!settle()) return;
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", abort);
           readerContext.pdfActiveRenders++;
           resolve();
         },
         reject: (/** @type {unknown} */ error) => {
-          if (!settle()) return;
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", abort);
           reject(error);
         }
       };
@@ -593,7 +586,7 @@ export function createReaderPdfScheduler(readerContext) {
   }
 
   function refreshNearbyPdfPages() {
-    if ([!readerContext.documentState.restorationReady, !PDF_PAGE_MODES.includes(/** @type {string} */ (readerContext.capability.mode))].some(Boolean)) return;
+    if (!readerContext.documentState.restorationReady || !/** @type {(string | null | undefined)[]} */ (["pdf", "pdf-pages", "image-pages"]).includes(readerContext.capability.mode)) return;
     const page = readerContext.documentState.page;
     for (const offset of [0, 1, 2, 3, -1]) {
       const candidate = page + offset * readerContext.pdfScrollDirection;
@@ -639,9 +632,9 @@ export function createReaderPdfScheduler(readerContext) {
   }
 
   function scheduleVisiblePdfRenderReconciliation(force = false) {
-    if ([!PDF_PAGE_MODES.includes(/** @type {string} */ (readerContext.capability?.mode)), pdfVisibleReconcileFrame,
-      readerContext.readerAbortController.signal.aborted,
-      typeof readerContext.content?.getElementsByClassName !== "function"].some(Boolean)) return;
+    if (!/** @type {(string | null | undefined)[]} */ (["pdf", "pdf-pages", "image-pages"]).includes(readerContext.capability?.mode) ||
+        pdfVisibleReconcileFrame || readerContext.readerAbortController.signal.aborted ||
+        typeof readerContext.content?.getElementsByClassName !== "function") return;
     const enqueue = typeof requestAnimationFrame === "function"
       ? requestAnimationFrame
       : (/** @type {FrameRequestCallback} */ callback) => setTimeout(callback, 0);

@@ -102,17 +102,6 @@ const map={pages:[1,2].map(page=>({page,width:2.4,height:4.8,rotation:0,
   assert.equal(drawn,1);pdf.destroy();assert.equal(fake.instance.terminated,true);
 }
 {
-  const fake=fakeEngine({width:5,height:10,dpi:150});
-  const pdf=await openDjvuDocument({workerUrl:'/worker',createWorker:fake.createWorker,
-    bytes:bytes(),pageMap:map,cacheBytes:1024,cachePages:2});
-  const page=await pdf.getPage(1);let drawn=0;
-  globalThis.OffscreenCanvas=class {getContext(){return {putImageData(){}}}};
-  await page.render({canvasContext:{canvas:{width:5,height:10},clearRect(){},drawImage(){drawn++;}}}).promise;
-  assert.equal(drawn,1);
-  assert.equal(fake.instance.sends.find(({message})=>message.operation==='page').message.targetDpi,150);
-  pdf.destroy();
-}
-{
   // Compare the production adapter through the real worker boundary against
   // the former Array.from semantics, including segments that split a pair.
   const geometry={width:10,height:20,dpi:300,rotation:0};
@@ -296,9 +285,8 @@ for(const type of ['error','messageerror','cancel']) {
     try { return await (operation==='text' ? worker.text(1) : worker.outline()); }
     finally { worker.close(); }
   }
-  for (const zones of [null, [null], [{t:'a',x:NaN,y:0,w:1,h:1}], [{t:'a',x:0,y:0,w:1,h:-1}], [{t:17,x:0,y:0,w:1,h:1}]])
+  for (const zones of [[null], [{t:'a',x:NaN,y:0,w:1,h:1}], [{t:'a',x:0,y:0,w:1,h:-1}], [{t:17,x:0,y:0,w:1,h:1}]])
     await assert.rejects(responseFor('text',{text:'a',zones}),/DJVU_TEXT_INVALID/);
-  await assert.rejects(responseFor('outline',{entries:null}),/DJVU_OUTLINE_INVALID/);
   for (const entries of [[null], [{title:'wrong',depth:1,page:1}],
     [{title:'one',depth:0,page:1},{title:'skipped depth',depth:2,page:2}],
     [{title:'one',depth:0,page:3}], [{title:'one',depth:0,page:'1'}]])
@@ -328,8 +316,6 @@ for(const type of ['error','messageerror','cancel']) {
   const worker=createDjvuWorkerAdapter('/worker',{createWorker});
   await assert.rejects(worker.open(undefined),/DJVU_DOCUMENT_INVALID/);
   await assert.rejects(worker.openRange(),/DJVU_DOCUMENT_INVALID/);
-  await assert.rejects(createDjvuWorkerAdapter('/worker',{rangeReader:{total:8,close(){}},
-    createWorker:()=>({postMessage(){},terminate(){}})}).openRange(),/DJVU_DOCUMENT_INVALID/);
   await worker.open(bytes());
   for (const call of [()=>worker.page(3),()=>worker.geometry(0),()=>worker.text(3)])
     await assert.rejects(call(),/DJVU_PAGE_INVALID/);

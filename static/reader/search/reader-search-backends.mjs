@@ -3,11 +3,9 @@
 /** @param {{name?: string, message?: string, code?: string} | null} failure */
 function pdfSearchUnavailable(failure) {
   const { message = "", name, code } = failure ?? {};
-  return [
-    name === "TimeoutError", code === "READER_BODY_INTERRUPTED",
-    /^(?:HTTP (?:40[348]|410|429|5\d\d)\b|本书集中全文尚未生成$|PDF 全文搜索组件加载失败|全文搜索已取消或加载超时)/.test(message),
-    /^(?:Failed to fetch|error loading dynamically imported module|importing a module script failed|NetworkError|Load failed)/i.test(message)
-  ].some(Boolean);
+  return name === "TimeoutError" || code === "READER_BODY_INTERRUPTED" ||
+    /^(?:HTTP (?:40[348]|410|429|5\d\d)\b|本书集中全文尚未生成$|PDF 全文搜索组件加载失败|全文搜索已取消或加载超时)/.test(message) ||
+    /^(?:Failed to fetch|error loading dynamically imported module|importing a module script failed|NetworkError|Load failed)/i.test(message);
 }
 
 /** @param {ReaderSearchBackends.Context} readerContext */
@@ -24,9 +22,7 @@ export function createReaderSearchBackends(readerContext) {
 
   /** @param {HTMLElement} view */
   function clearSearchHighlights(view) {
-    const marks = view.querySelectorAll("mark.search-match");
-    if (!marks.length) return;
-    for (const mark of marks) mark.replaceWith(/** @type {string} */ (mark.textContent));
+    for (const mark of view.querySelectorAll("mark.search-match")) mark.replaceWith(/** @type {string} */ (mark.textContent));
     view.normalize();
   }
 
@@ -80,7 +76,7 @@ export function createReaderSearchBackends(readerContext) {
       // A browser may repair malformed source HTML differently from HTMLParser.
       // Relocate only by a unique full excerpt; never guess between repeated hits.
       const found = mapping.text.indexOf(result.snippet.text);
-      if ([found < 0, mapping.text.indexOf(result.snippet.text, found + 1) >= 0].some(Boolean))
+      if (found < 0 || mapping.text.indexOf(result.snippet.text, found + 1) >= 0)
         throw new Error("已加载章节，但未能准确定位这处文字");
       start = found + result.snippet.matchStart;
     }
@@ -100,11 +96,9 @@ export function createReaderSearchBackends(readerContext) {
 
   /** @param {ReaderSearchBackends.ChapterResult} result */
   function selectChapterNavigation(result) {
-    const tocIndex = readerContext.navigationState.tocEntries.findIndex((entry) => {
-      const item = /** @type {Record<string, unknown>} */ (Object(entry));
-      return [typeof entry === "object", entry !== null, "chapterIndex" in item,
-        item.chapterIndex === result.chapterIndex].every(Boolean);
-    });
+    const tocIndex = readerContext.navigationState.tocEntries.findIndex(
+      (entry) => typeof entry === "object" && entry !== null && "chapterIndex" in entry && entry.chapterIndex === result.chapterIndex
+    );
     if (tocIndex >= 0) {
       readerContext.updateNavigationState({ currentChapterIndex: tocIndex });
       readerContext.updateTocCurrentMark();
@@ -114,20 +108,19 @@ export function createReaderSearchBackends(readerContext) {
   /** @param {ReaderSearchBackends.ChapterResult} result @param {number} generation */
   async function navigateChapterSearchResult(result, generation) {
     const article = await readerContext.chapterManifestLoader?.(result.chapterIndex);
-    if (![Boolean(article), readerContext.isReaderGenerationCurrent("navigation", generation)].every(Boolean)) return false;
-    const chapter = /** @type {ReaderSearchBackends.ChapterArticle} */ (article);
+    if (!article || !readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
     const module = await chapterSearchModule();
     if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return false;
     readerContext.clearFullSearchMarks();
     const textProfile = readerContext.chapterSearchConfiguration?.index.text_profile;
-    const mapping = module.chapterTextMap([chapter._chapterSearchHead ?? null, chapter], textProfile);
+    const mapping = module.chapterTextMap([article._chapterSearchHead ?? null, article], textProfile);
     const start = locateChapterMatch(mapping, result);
-    const parts = mapping.parts(start, start + result.length, chapter);
-    const headText = module.chapterTextMap([chapter._chapterSearchHead ?? null], textProfile).text;
-    prependChapterHeading(chapter, headText, parts, start, result.length);
+    const parts = mapping.parts(start, start + result.length, article);
+    const headText = module.chapterTextMap([article._chapterSearchHead ?? null], textProfile).text;
+    prependChapterHeading(article, headText, parts, start, result.length);
     const [mark] = readerContext.highlightTextParts(parts);
     readerContext.chapterScrollAnchors.invalidate();
-    /** @type {Element} */ ([mark, chapter].find(Boolean)).scrollIntoView({ block: "center" });
+    (mark || article).scrollIntoView({ block: "center" });
     readerContext.chapterScrollAnchors.remember();
     selectChapterNavigation(result);
     readerContext.updateProgressTools();
@@ -143,11 +136,7 @@ export function createReaderSearchBackends(readerContext) {
     readerContext.fullSearchController.resetBackendResults();
     // Only availability failures switch backends. Surface invalid manifests,
     // hashes, or shapes rather than silently treating them as unavailable.
-    const unavailable = [
-      !pdfSearchUnavailable(failure), !pdf, pdf !== readerContext.pdfDocument,
-      pdf ? Boolean(pdf._pdfInfo?.readerPageCountPending) : false
-    ].some(Boolean);
-    if (unavailable) throw error;
+    if (!pdfSearchUnavailable(failure) || !pdf || pdf !== readerContext.pdfDocument || pdf._pdfInfo?.readerPageCountPending) throw error;
     try {
       await readerContext.fullSearchPdfMatches(query, generation);
     } catch (nativeError) {
@@ -173,34 +162,32 @@ export function createReaderSearchBackends(readerContext) {
 
   /** @param {string} query @param {number} generation */
   async function searchPdfText(query, generation) {
-    if ([readerContext.capability.mode === "pdf", !readerContext.ocrManifestUrl].every(Boolean)) {
+    if (readerContext.capability.mode === "pdf" && !readerContext.ocrManifestUrl) {
       await readerContext.fullSearchPdfMatches(query, generation);
       return;
     }
     // Keep the OCR query contract outside the fallback so invalid input is
     // never reinterpreted as a failure of the external index.
-    if ([!query, query.length > 2048].some(Boolean)) throw new Error("请输入 1–2048 个字符");
+    if (!query || query.length > 2048) throw new Error("请输入 1–2048 个字符");
     const pdf = readerContext.capability.mode === "pdf" ? readerContext.pdfDocument : null;
     await searchConcentratedPdf(query, generation, pdf);
   }
 
   /** @param {string} query @param {number} generation */
   async function searchDomText(query, generation) {
-    const html = readerContext.capability.mode === "html";
-    const body = html ? readerContext.htmlFrame?.contentDocument?.body : readerContext.content;
-    const label = /** @type {string} */ (["阅读位置", "HTML 阅读位置"][Number(html)]);
+    const body = readerContext.capability.mode === "html"
+      ? readerContext.htmlFrame?.contentDocument?.body : readerContext.content;
+    const label = readerContext.capability.mode === "html" ? "HTML 阅读位置" : "阅读位置";
     publishSearchResults(generation, body
       ? await readerContext.fullSearchDomMatches(body, label, query, generation) : []);
   }
 
   /** @param {string} query @param {number} generation */
   async function searchReaderText(query, generation) {
-    const handlers = {
-      pdf: searchPdfText, "pdf-pages": searchPdfText, "epub-chapters": searchChapterBook,
-      text: searchDomText, markdown: searchDomText, html: searchDomText
-    };
-    const handler = handlers[/** @type {keyof typeof handlers} */ (readerContext.capability.mode)];
-    if (handler) return handler(query, generation);
+    const mode = readerContext.capability.mode;
+    if (mode === "pdf" || mode === "pdf-pages") return searchPdfText(query, generation);
+    if (mode === "epub-chapters") return searchChapterBook(query, generation);
+    if (["text", "markdown", "html"].includes(/** @type {string} */ (mode))) return searchDomText(query, generation);
     throw new Error("此格式没有可搜索文本");
   }
 

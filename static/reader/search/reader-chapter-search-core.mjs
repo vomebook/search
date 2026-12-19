@@ -36,26 +36,29 @@ function bigramHashes(gram) {
 /** @param {string} query @returns {number[][] | null} */
 export function queryBigramFilters(query) {
   const characters = Array.from(query);
-  const hasCase = characters.some(character => character.toLowerCase() !== character.toUpperCase());
-  if (![characters.length >= 2, !hasCase].every(Boolean)) return null;
+  if (characters.length < 2 || characters.some(character =>
+    character.toLowerCase() !== character.toUpperCase())) return null;
   return characters.slice(1).map((character, index) => bigramHashes(characters[index] + character));
 }
 
 /** @param {unknown} value @param {string} key @returns {unknown} */
 function filterProperty(value, key) { return Reflect.get(Object(value), key); }
 
-/** @param {unknown} bloom @returns {(index: number) => number} */
-function bloomByteReader(bloom) {
-  if (!(bloom instanceof Uint8Array)) return index => Number(filterProperty(bloom, String(index)));
-  return index => bloom[index] ?? 0;
-}
-/** @param {unknown} bloom @param {number[][]} filters */
-function bloomMayContain(bloom, filters) {
-  const mask = Number(filterProperty(bloom, "length")) * 8 - 1;
-  const byteAt = bloomByteReader(bloom);
+/** @param {Uint8Array} bloom @param {number[][]} filters */
+function typedBloomMayContain(bloom, filters) {
+  const mask = bloom.length * 8 - 1;
   for (const hashes of filters) for (const hash of hashes) {
     const bit = hash & mask;
-    if (!(byteAt(bit >> 3) & (1 << (bit & 7)))) return false;
+    if (!((bloom[bit >> 3] ?? 0) & (1 << (bit & 7)))) return false;
+  }
+  return true;
+}
+/** @param {unknown} bloom @param {number[][]} filters */
+function legacyBloomMayContain(bloom, filters) {
+  const mask = Number(filterProperty(bloom, "length")) * 8 - 1;
+  for (const hashes of filters) for (const hash of hashes) {
+    const bit = hash & mask;
+    if (!(Number(filterProperty(bloom, String(bit >> 3))) & (1 << (bit & 7)))) return false;
   }
   return true;
 }
@@ -63,9 +66,8 @@ function bloomMayContain(bloom, filters) {
 /** @param {SearchChapter} chapter @param {number[][] | null} filters */
 function chapterMayContainBigrams(chapter, filters) {
   const bloom = chapter.bigramFilter;
-  if (!filters) return true;
-  if (!bloom) return true;
-  return bloomMayContain(bloom, filters);
+  if (!filters || !bloom) return true;
+  return bloom instanceof Uint8Array ? typedBloomMayContain(bloom, filters) : legacyBloomMayContain(bloom, filters);
 }
 
 /** @param {RegExp} pattern @param {string} part @param {number} start @param {number} next
@@ -85,24 +87,19 @@ function scanChunk(pattern, part, start, next, visit) {
 // Keep counts, rather than one object per hit; all matches remain pageable.
 /** @param {string} text @param {string} query @param {(start: number, length: number) => unknown} visit
  * @param {() => boolean} [current] @param {() => Promise<void>} [yieldWork] @param {number} [startOffset] @param {RegExp | null} [matcher] */
-export async function scanText(text, query, visit, current, yieldWork, startOffset, matcher) {
-  /** @type {Array<(() => boolean) | (() => Promise<void>) | number | RegExp | null>} */
-  const options = [() => true, pause, 0, null];
-  [current, yieldWork, startOffset, matcher].forEach((value, index) => {
-    if (value !== undefined) options[index] = value;
-  });
-  const [runCurrent, yieldTask, offset, patternOption] = /** @type {[() => boolean, () => Promise<void>, number, RegExp | null]} */ (options);
-  const pattern = patternOption || new RegExp(escapePattern(query), "giu");
-  let next = offset;
-  for (let start = offset; start < text.length; start += 65536) {
-    if (!runCurrent()) throw aborted();
+export async function scanText(text, query, visit, current = () => true, yieldWork = pause,
+  startOffset = 0, matcher = null) {
+  const pattern = matcher || new RegExp(escapePattern(query), "giu");
+  let next = startOffset;
+  for (let start = startOffset; start < text.length; start += 65536) {
+    if (!current()) throw aborted();
     const part = text.slice(start, start + 65536 + query.length + 1);
     const scanned = scanChunk(pattern, part, start, next, visit);
     next = scanned.next;
     if (scanned.stopped) return;
-    await yieldTask();
+    await yieldWork();
   }
-  if (!runCurrent()) throw aborted();
+  if (!current()) throw aborted();
 }
 
 /** @param {SearchChapter[]} chapters @param {string} query @param {() => boolean} current
@@ -130,20 +127,11 @@ export async function countMatches(chapters, query, current, progress = null) {
     }
     counts.push(count);
     total += count;
-    if (progress && shouldReportProgress(counts.length, count, total, chapters.length))
+    if (progress && (counts.length === 1 || (count && total <= PAGE_SIZE) ||
+        counts.length % 8 === 0 || counts.length === chapters.length))
       await progress({ total, scanned: counts.length, firstPage });
   }
   return { counts, checkpoints, total, firstPage };
-}
-
-/** @param {number} scanned @param {number} count @param {number} total @param {number} chapters */
-function shouldReportProgress(scanned, count, total, chapters) {
-  return [
-    scanned === 1,
-    count > 0 && total <= PAGE_SIZE,
-    scanned % 8 === 0,
-    scanned === chapters
-  ].some(Boolean);
 }
 
 /** @param {SearchChapter} chapter @param {number} start @param {number} length @returns {SearchResult} */
@@ -172,13 +160,11 @@ function checkpointAt(checkpoints, offset) {
 }
 /** @param {SearchCheckpoint | null} checkpoint @param {number} offset */
 function pageOrigin(checkpoint, offset) {
-  if (!checkpoint) return {skip: offset, first: 0};
-  return {skip: offset - checkpoint.ordinal, first: checkpoint.chapterIndex};
+  return {skip: offset - (checkpoint?.ordinal || 0), first: checkpoint?.chapterIndex || 0};
 }
 /** @param {SearchCheckpoint | null} checkpoint @param {number} first @param {number} current */
 function pageStart(checkpoint, first, current) {
-  if (!checkpoint) return 0;
-  return current === first ? checkpoint.start : 0;
+  return checkpoint && current === first ? checkpoint.start : 0;
 }
 /** @param {SearchChapter[]} chapters @param {string} query @param {number[]} counts @param {number} offset
  * @param {() => boolean} current @param {SearchCheckpoint[]} [checkpoints] @returns {Promise<SearchResult[]>} */
@@ -198,14 +184,12 @@ export async function resultPage(chapters, query, counts, offset, current, check
     const start = pageStart(checkpoint, firstChapter, i);
     const count = counts[i], chapter = chapters[i];
     // A progress snapshot may not have counted the remaining chapters yet.
-    if ([!chapter, count === undefined].some(Boolean)) break;
-    const activeCount = /** @type {number} */ (count);
-    if ([!start, skip >= activeCount].every(Boolean)) { skip -= activeCount; continue; }
-    const activeChapter = /** @type {SearchChapter} */ (chapter);
-    if (!chapterMayContainBigrams(activeChapter, filters)) continue;
-    await scanText(activeChapter.text, query, (matchStart, length) => {
+    if (!chapter || count === undefined) break;
+    if (!start && skip >= count) { skip -= count; continue; }
+    if (!chapterMayContainBigrams(chapter, filters)) continue;
+    await scanText(chapter.text, query, (matchStart, length) => {
       if (skip) { skip--; return; }
-      results.push(searchResult(activeChapter, matchStart, length));
+      results.push(searchResult(chapter, matchStart, length));
       return results.length < PAGE_SIZE;
     }, current, yieldWork, start, pattern);
   }

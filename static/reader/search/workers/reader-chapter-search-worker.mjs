@@ -4,11 +4,6 @@ import {countMatches, resultPage, aborted, PAGE_SIZE} from "../reader-chapter-se
 import {isSearchIndexProxyURL} from "../reader-chapter-search-proxy-url.mjs";
 import {validateIndex} from "../reader-chapter-search-index.mjs";
 
-/** @param {AbortSignal} signal */
-function assertSignalActive(signal) {
-  if (signal.aborted) throw aborted();
-}
-
 /** @param {ReadableStream<Uint8Array<ArrayBuffer>> | null} stream @param {number} limit @param {AbortSignal} signal */
 async function readBounded(stream, limit, signal) {
   if (!stream) throw new Error("全文搜索索引无效");
@@ -18,9 +13,9 @@ async function readBounded(stream, limit, signal) {
   signal.addEventListener("abort", cancel, { once: true });
   try {
     while (true) {
-      assertSignalActive(signal);
+      if (signal.aborted) throw aborted();
       const { value, done } = await reader.read();
-      assertSignalActive(signal);
+      if (signal.aborted) throw aborted();
       if (done) break;
       size += value.byteLength;
       if (size > limit) throw new Error("全文搜索数据超过大小限制");
@@ -48,47 +43,21 @@ async function readBounded(stream, limit, signal) {
  * {type: 'search', id: number, query: unknown} | {type: 'page', id: number, session: number, offset: number}} ChapterMessage */
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) { return value !== null && typeof value === 'object'; }
-/** @param {unknown} value @param {Record<string, (field: unknown) => boolean>} checks */
-function matchesRecord(value, checks) {
-  if (!isRecord(value)) return false;
-  return Object.entries(checks).every(([key, check]) => check(value[key]));
-}
-/** @type {Record<string, (value: unknown) => boolean>} */
-const CHAPTER_SHAPE = {
-  index: value => typeof value === 'number',
-  path: value => typeof value === 'string'
-};
-/** @type {Record<string, (value: unknown) => boolean>} */
-const INDEX_SHAPE = {
-  url: value => typeof value === 'string',
-  bytes: value => typeof value === 'number',
-  sha256: value => typeof value === 'string',
-  text_profile: value => value === undefined || typeof value === 'string'
-};
-/** @type {Record<string, (value: unknown) => boolean>} */
-const CONFIGURATION_SHAPE = {
-  index: value => matchesRecord(value, INDEX_SHAPE),
-  chapters: value => Array.isArray(value) && value.every(chapter => matchesRecord(chapter, CHAPTER_SHAPE))
-};
 /** @param {unknown} value @returns {value is Configuration} */
 function isConfiguration(value) {
-  return matchesRecord(value, CONFIGURATION_SHAPE);
+  return isRecord(value) && isRecord(value.index) && typeof value.index.url === 'string' &&
+    typeof value.index.bytes === 'number' && typeof value.index.sha256 === 'string' &&
+    (value.index.text_profile === undefined || typeof value.index.text_profile === 'string') &&
+    Array.isArray(value.chapters) && value.chapters.every(chapter => isRecord(chapter) &&
+      typeof chapter.index === 'number' && typeof chapter.path === 'string');
 }
-/**
- * @typedef {{postMessage(message: unknown): void}} WorkerScope
- * @typedef {{
- *   valid: (value: Record<string, unknown>) => boolean,
- *   handle: (value: Record<string, unknown>, scope: WorkerScope) => unknown
- * }} MessageType
- */
-/** @param {unknown} data @param {WorkerScope} scope */
-function dispatchMessage(data, scope) {
-  if (!isRecord(data)) return;
-  const entry = MESSAGE_TYPES.get(/** @type {string} */ (data.type));
-  if (entry && entry.valid(data)) return entry.handle(data, scope);
-  if (data.type === 'init') configuration = undefined;
-  if (typeof data.id === 'number') scope.postMessage({id:data.id,error:'全文搜索索引无效'});
-  return undefined;
+/** @param {unknown} value @returns {value is ChapterMessage} */
+function isMessage(value) {
+  if (!isRecord(value)) return false;
+  if (value.type === 'init') return isConfiguration(value.configuration);
+  if (value.type === 'cancel') return true;
+  if (value.type === 'search') return typeof value.id === 'number';
+  return value.type === 'page' && typeof value.id === 'number' && typeof value.session === 'number' && typeof value.offset === 'number';
 }
 /** @type {Configuration | undefined} */
 let configuration;
@@ -103,14 +72,9 @@ let loadController = null;
 let active = 0;
 /** @param {IndexReference} index @param {URL} url */
 function validateIndexReference(index,url) {
-  const valid = [
-    isSearchIndexProxyURL(url, "https://voiceofml-search.hf.space"),
-    Number.isSafeInteger(index.bytes),
-    index.bytes > 0,
-    index.bytes <= PACKED_LIMIT,
-    /^[0-9a-f]{64}$/.test(index.sha256)
-  ].every(Boolean);
-  if (!valid) throw new Error("全文搜索索引无效");
+  if (!isSearchIndexProxyURL(url, "https://voiceofml-search.hf.space") ||
+      !Number.isSafeInteger(index.bytes) || index.bytes <= 0 || index.bytes > PACKED_LIMIT ||
+      !/^[0-9a-f]{64}$/.test(index.sha256)) throw new Error("全文搜索索引无效");
 }
 /** @param {AbortController} controller @returns {Promise<import('../reader-chapter-search-core.mjs').SearchChapter[]>} */
 async function fetchIndex(controller) {
@@ -123,7 +87,7 @@ async function fetchIndex(controller) {
   const bytes = await readBounded(response.body, PACKED_LIMIT, controller.signal);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const sha = [...digest].map(value => value.toString(16).padStart(2, "0")).join("");
-  if (![bytes.length === index.bytes, sha === index.sha256].every(Boolean)) throw new Error("全文搜索索引校验失败，请重试");
+  if (bytes.length !== index.bytes || sha !== index.sha256) throw new Error("全文搜索索引校验失败，请重试");
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   const text = await readBounded(stream, TEXT_LIMIT, controller.signal);
   /** @type {unknown} */
@@ -150,7 +114,7 @@ async function loadIndex() {
 async function beginSearch(query,id,current,scope) {
   session = null;
   query = String(query || "").trim().replace(/\s+/gu, " ");
-  if (![query.length > 0, query.length <= 2048].every(Boolean)) throw new Error("请输入 1–2048 个字符");
+  if (!query || query.length > 2048) throw new Error("请输入 1–2048 个字符");
   if (loadController?.signal.aborted) await indexPromise?.catch(() => {});
   const book=await loadIndex();
   if (!current()) return;
@@ -181,33 +145,26 @@ async function handleRequest(data,scope) {
       await beginSearch(String(data.query || ""),data.id,current,scope);
       if (!current()) return;
     } else offset=pageOffset(data.offset,data.session);
-    const activeSession = session, activeChapters = chapters;
-    if ([!activeSession, !activeChapters].some(Boolean)) throw aborted();
-    const loadedSession = /** @type {SearchSession} */ (activeSession);
-    const loadedChapters = /** @type {import('../reader-chapter-search-core.mjs').SearchChapter[]} */ (activeChapters);
-    const result=offset ? await resultPage(loadedChapters,loadedSession.query,loadedSession.counts,offset,current,loadedSession.checkpoints) : loadedSession.firstPage.slice();
-    if (current()) scope.postMessage({id:data.id,session:loadedSession.id,total:loadedSession.total,
+    if (!session || !chapters) throw aborted();
+    const result=offset ? await resultPage(chapters,session.query,session.counts,offset,current,session.checkpoints) : session.firstPage.slice();
+    if (current()) scope.postMessage({id:data.id,session:session.id,total:session.total,
       offset,pageSize:PAGE_SIZE,results:result});
   } catch (error) {
     if (current()) scope.postMessage({id:data.id,error:requestError(error)});
   }
 }
-/** @type {ReadonlyArray<[string, MessageType]>} */
-const MESSAGE_ENTRIES = [
-  ["init", { valid: value => isConfiguration(value.configuration),
-    handle: value => { configuration = /** @type {Configuration} */ (value.configuration); } }],
-  ["cancel", { valid: () => true, handle: () => { active++; session = null; loadController?.abort(); } }],
-  ["search", { valid: value => typeof value.id === 'number',
-    handle: (value, scope) => handleRequest(/** @type {Extract<ChapterMessage,{type:'search'|'page'}>} */ (value), scope) }],
-  ["page", { valid: value => [typeof value.id === 'number', typeof value.session === 'number', typeof value.offset === 'number'].every(Boolean),
-    handle: (value, scope) => handleRequest(/** @type {Extract<ChapterMessage,{type:'search'|'page'}>} */ (value), scope) }]
-];
-const MESSAGE_TYPES = new Map(MESSAGE_ENTRIES);
 if (typeof self !== "undefined" && typeof self.postMessage === "function") {
   const scope = self;
   scope.onmessage = event => {
     /** @type {unknown} */
     const data=event.data;
-    return dispatchMessage(data, scope);
+    if (!isMessage(data)) {
+      if (isRecord(data) && data.type === 'init') configuration=undefined;
+      if (isRecord(data) && typeof data.id === 'number') scope.postMessage({id:data.id,error:'全文搜索索引无效'});
+      return;
+    }
+    if (data.type === "init") { configuration = data.configuration; return; }
+    if (data.type === "cancel") { active++; session = null; loadController?.abort(); return; }
+    return handleRequest(data,scope);
   };
 }

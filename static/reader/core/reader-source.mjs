@@ -51,43 +51,6 @@ export function createReaderSource(readerContext) {
       return undefined;
     }
   }
-  const pdfPagesBucket = "vomebook/pdf-pages-v2";
-  const readerAssetsBucket = "vomebook/reader-assets-v2";
-  /** @type {Readonly<Record<string, string>>} */
-  const directBucketMap = Object.freeze({
-    "/buckets/vomebook/pdf-pages-v2/resolve/": pdfPagesBucket,
-    "/buckets/vomebook/reader-assets-v2/resolve/": readerAssetsBucket
-  });
-  const chapterXhtmlPattern = /\/chapters\/chapter-[0-9]{4}\.xhtml$/i;
-  const chapterDocumentPattern = /(?:\/chapters\/chapter-[0-9]{4}\.xhtml|\/epub-search-index\.json\.gz)$/i;
-  const chapterManifestPattern = /\/chapter-manifest\.json$/i;
-  const anyPathPattern = /^/;
-
-  /** @param {string} path */
-  function bucketProxyPath(path) {
-    return `/api/reader-bucket-resource?path=${encodeURIComponent(path)}`;
-  }
-
-  /** @param {string} raw @param {string} basePath @param {{prefix: string, pattern: RegExp, allowFragment: boolean}} options */
-  function resolveTrustedBucketUrl(raw, basePath, options) {
-    try {
-      const url = new URL(String(raw || ""), `https://bucket.invalid/${basePath}`);
-      const path = decodeURIComponent(url.pathname.slice(1));
-      const invalid = [
-        url.origin !== "https://bucket.invalid",
-        Boolean(url.search),
-        !options.allowFragment && Boolean(url.hash),
-        !path.startsWith(options.prefix),
-        !options.pattern.test(path),
-        !VoiceOfMLReader.isBucketPath(path, true, readerAssetsBucket)
-      ];
-      if (invalid.includes(true)) return null;
-      return { path, fragment: url.hash };
-    } catch (_) {
-      return null;
-    }
-  }
-
   /** @param {string} url */
   function readerContentUrl(url) {
     try {
@@ -95,12 +58,11 @@ export function createReaderSource(readerContext) {
       if (parsed.origin === "https://voiceofml-search.hf.space" &&
           parsed.pathname === "/api/reader-bucket-resource")
         return parsed.href;
-      if (parsed.origin === "https://huggingface.co" &&
-          ![parsed.username, parsed.password, parsed.search, parsed.hash].some(Boolean)) {
+      if (parsed.origin === "https://huggingface.co" && !parsed.username && !parsed.password && !parsed.search && !parsed.hash) {
         const prefix = /^\/buckets\/(vomebook\/(?:pdf-pages-v2|reader-assets-v2))\/resolve\//.exec(parsed.pathname);
         const path = prefix && decodeURIComponent(parsed.pathname.slice(prefix[0].length));
         if (path && VoiceOfMLReader.isBucketPath(path, true, prefix[1]))
-          return `https://voiceofml-search.hf.space${bucketProxyPath(path)}`;
+          return `https://voiceofml-search.hf.space/api/reader-bucket-resource?path=${encodeURIComponent(path)}`;
       }
     } catch (_) {}
     return `https://voiceofml-search.hf.space/api/reader-content?url=${encodeURIComponent(url)}`;
@@ -127,10 +89,8 @@ export function createReaderSource(readerContext) {
 
   /** @param {Response} response @param {unknown} result */
   function assertDownloadApproved(response, result) {
-    const record = isRecord(result);
-    const message = record && typeof result.error === "string" && result.error;
-    const invalid = [!response.ok, record ? result.ok !== true : true];
-    if (invalid.includes(true)) throw new Error(message || "下载检查失败，请重试");
+    if (!response.ok || !isRecord(result) || result.ok !== true)
+      throw new Error(isRecord(result) && typeof result.error === "string" && result.error || "下载检查失败，请重试");
   }
 
   let readerDownloadAttempt = 0;
@@ -250,8 +210,8 @@ export function createReaderSource(readerContext) {
     // Reapplying committed metadata refreshes presentation without replacing the record.
     if (data && data !== readerContext.resolvedReaderData)
       readerContext.resolvedReaderData = { ...readerContext.resolvedReaderData, ...data };
-    const ocrManifest = data?.ReaderOcrManifest || data?.ocr_manifest;
-    if (ocrManifest) readerContext.ocrManifestUrl = /** @type {string} */ (ocrManifest);
+    if (data?.ReaderOcrManifest || data?.ocr_manifest)
+      readerContext.ocrManifestUrl = /** @type {string} */ (data.ReaderOcrManifest || data.ocr_manifest);
     readerContext.readerRuntime.update("source", { metadata: readerContext.resolvedReaderData });
     const value = readerDocumentTitle();
     readerContext.updateDocumentState({ title: value });
@@ -274,8 +234,9 @@ export function createReaderSource(readerContext) {
   function normalizeReaderReturnUrl(rawUrl) {
     try {
       const target = new URL(rawUrl || "/search/", location.origin);
-      const root = [target.origin === location.origin, target.pathname === "/"].every(Boolean);
-      return root ? new URL("/search/", location.origin).href : target.href;
+      if (target.origin === location.origin && target.pathname === "/")
+        return new URL("/search/", location.origin).href;
+      return target.href;
     } catch (_) {
       return new URL("/search/", location.origin).href;
     }
@@ -283,12 +244,7 @@ export function createReaderSource(readerContext) {
 
   /** @param {URL} target */
   function normalizeFolderTarget(target) {
-    const valid = [
-      target.origin === location.origin,
-      target.pathname === "/search/",
-      target.hash.startsWith("#/")
-    ];
-    if (valid.includes(false)) return false;
+    if (target.origin !== location.origin || target.pathname !== "/search/" || !target.hash.startsWith("#/")) return false;
     const split = target.hash.indexOf("?");
     const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
     query.delete("path");
@@ -324,9 +280,8 @@ export function createReaderSource(readerContext) {
     if (panelPath) {
       const folderLabel = value || "不可用";
       /** @type {Element} */ (panelPath.querySelector(".reader-panel-folder")).textContent = `所在目录：${folderLabel}`;
-      const disabled = [!value, !readerContext.folderNavigationTarget].some(Boolean);
-      panelPath.disabled = disabled;
-      panelPath.setAttribute("aria-label", `${disabled ? "所在目录" : "打开所在目录"}：${folderLabel}`);
+      panelPath.disabled = !value || !readerContext.folderNavigationTarget;
+      panelPath.setAttribute("aria-label", `${panelPath.disabled ? "所在目录" : "打开所在目录"}：${folderLabel}`);
       panelPath.title = value;
     }
   }
@@ -334,11 +289,9 @@ export function createReaderSource(readerContext) {
   /** @param {unknown} input */
   function applyReaderPathMetadata(input) {
     const data = input == null ? null : parseMetadata(input);
-    const folderValue = data?.folder;
-    const folder = Array.isArray(folderValue) ? folderValue.join("/") : String(folderValue || "");
-    const joined = [data?.repo, folder].filter(Boolean).join("/");
+    const folder = Array.isArray(data?.folder) ? data.folder.join("/") : String(data?.folder || "");
     const value = String(
-      [data?.path, joined, readerContext.readerPathLabel].find(Boolean) ?? ""
+      data?.path || [data?.repo, folder].filter(Boolean).join("/") || readerContext.readerPathLabel
     ).replace(/^\/+|\/+$/g, "");
     updateFolderNavigationTarget(data);
     readerContext.readerPath.textContent = value;
@@ -351,46 +304,39 @@ export function createReaderSource(readerContext) {
   /** @param {URL} url */
   function isBucketProxySource(url) {
     const bucketPath = url.searchParams.get("path") || "";
-    const shape = [
-      url.origin === "https://voiceofml-search.hf.space",
-      url.pathname === "/api/reader-bucket-resource",
-      url.searchParams.size === 1,
-      url.searchParams.has("path")
-    ].every(Boolean);
-    return shape && (VoiceOfMLReader.isBucketPath(bucketPath, true, pdfPagesBucket) ||
-      VoiceOfMLReader.isBucketPath(bucketPath, true, readerAssetsBucket));
+    return url.origin === "https://voiceofml-search.hf.space" &&
+      url.pathname === "/api/reader-bucket-resource" &&
+      url.searchParams.getAll("path").length === 1 &&
+      [...url.searchParams.keys()].every((key) => key === "path") &&
+      (VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/pdf-pages-v2") ||
+       VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/reader-assets-v2"));
   }
 
   /** @param {URL} url */
   function directBucketPrefix(url) {
-    const prefixes = Object.keys(directBucketMap);
-    const match = prefixes.find((prefix) => url.pathname.startsWith(prefix));
-    const valid = [
-      url.protocol === "https:",
-      url.hostname === "huggingface.co",
-      !url.search,
-      Boolean(match)
-    ];
-    return valid.includes(false) ? null : /** @type {string} */ (match);
+    const pdfPrefix = "/buckets/vomebook/pdf-pages-v2/resolve/";
+    const assetPrefix = "/buckets/vomebook/reader-assets-v2/resolve/";
+    if (url.protocol === "https:" && url.hostname === "huggingface.co" &&
+        (url.pathname.startsWith(pdfPrefix) || url.pathname.startsWith(assetPrefix)) && !url.search)
+      return url.pathname.startsWith(pdfPrefix) ? pdfPrefix : assetPrefix;
+    return null;
   }
 
   /** @param {string} raw */
   function validSource(raw) {
     try {
       const url = new URL(raw);
-      if ([url.username, url.password, url.hash].some(Boolean)) return false;
+      if (url.username || url.password || url.hash) return false;
       if (isBucketProxySource(url)) return true;
       const prefix = directBucketPrefix(url);
       if (prefix) {
         const path = decodeURIComponent(url.pathname.slice(prefix.length));
-        return VoiceOfMLReader.isBucketPath(path, true, /** @type {string} */ (directBucketMap[prefix]));
+        const bucket = prefix.includes("pdf-pages-v2") ? "vomebook/pdf-pages-v2" : "vomebook/reader-assets-v2";
+        return VoiceOfMLReader.isBucketPath(path, true, bucket);
       }
-      const valid = [
-        url.protocol === "https:",
-        ["huggingface.co", "hf-mirror.com"].includes(url.hostname),
-        /^\/datasets\/VoiceOfML\/[^/]+\/(resolve|raw)\//.test(url.pathname)
-      ];
-      return !valid.includes(false);
+      if (url.protocol !== "https:" || !["huggingface.co", "hf-mirror.com"].includes(url.hostname))
+        return false;
+      return /^\/datasets\/VoiceOfML\/[^/]+\/(resolve|raw)\//.test(url.pathname);
     } catch (_) {
       return false;
     }
@@ -400,45 +346,43 @@ export function createReaderSource(readerContext) {
   function readerAssetObjectFamily(raw) {
     try {
       const url = new URL(raw, location.href);
+      if (url.origin !== "https://voiceofml-search.hf.space" || url.pathname !== "/api/reader-bucket-resource")
+        return null;
       const bucketPath = url.searchParams.get("path") || "";
       const match = bucketPath.match(/^(chapters\/ebook\/(?:epub|mobi|azw3|fb2|chm)\/[0-9a-f]{64}\/[0-9a-f]{16}\/)/);
-      const invalid = [
-        url.origin !== "https://voiceofml-search.hf.space",
-        url.pathname !== "/api/reader-bucket-resource",
-        Boolean(url.hash),
-        url.searchParams.size !== 1,
-        !url.searchParams.has("path"),
-        !match,
-        !VoiceOfMLReader.isBucketPath(bucketPath, true, readerAssetsBucket)
-      ];
-      if (invalid.includes(true)) return null;
-      const prefix = /** @type {string} */ (/** @type {RegExpMatchArray} */ (match)[1]);
-      return { url, prefix, bucketPath };
+      if (url.hash || url.searchParams.getAll("path").length !== 1 ||
+          [...url.searchParams.keys()].some((key) => key !== "path") || !match?.[1] ||
+          !VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/reader-assets-v2")) return null;
+      return { url, prefix: match[1], bucketPath };
     } catch (_) {
       return null;
     }
   }
 
-  /** @type {Array<{raw: string, family: AssetFamily} | null | undefined>} */
-  const familyCache = [null, null];
+  /** @type {{raw: string, family: AssetFamily} | null} */
+  let manifestFamily = null;
+  /** @type {{raw: string, family: AssetFamily} | null} */
+  let chapterFamily = null;
 
   // The rewrite pass resolves many attributes against the same two bases.
   // Keep just the latest validated manifest and chapter bases. Only reuse
   // exact absolute URLs: relative inputs still depend on location.href.
   /** @param {string} raw @param {boolean} isManifest */
   function chapterAssetFamily(raw, isManifest) {
-    const slot = Number(isManifest);
-    const cached = familyCache[slot];
+    const cached = isManifest ? manifestFamily : chapterFamily;
     if (cached && raw === cached.raw) return cached.family;
     const family = readerAssetObjectFamily(raw);
-    if (family && raw === family.url.href) familyCache[slot] = { raw, family };
+    if (family && raw === family.url.href) {
+      if (isManifest) manifestFamily = { raw, family };
+      else chapterFamily = { raw, family };
+    }
     return family;
   }
 
   /** @param {string} raw */
   function trustedReaderAssetManifestUrl(raw) {
     const family = chapterAssetFamily(raw, true);
-    return family && chapterManifestPattern.test(family.bucketPath)
+    return family && /\/chapter-manifest\.json$/i.test(family.bucketPath || "")
       ? family.url.href
       : null;
   }
@@ -446,15 +390,19 @@ export function createReaderSource(readerContext) {
   /** @param {string} raw @param {string} base */
   function trustedChapterUrl(raw, base) {
     const manifest = chapterAssetFamily(base, true);
-    if (!manifest || !chapterManifestPattern.test(manifest.bucketPath)) return null;
-    const resolved = resolveTrustedBucketUrl(raw, manifest.bucketPath, {
-      prefix: manifest.prefix,
-      pattern: chapterDocumentPattern,
-      allowFragment: false
-    });
-    return resolved
-      ? `${manifest.url.origin}${bucketProxyPath(resolved.path)}`
-      : null;
+    if (!manifest || !/\/chapter-manifest\.json$/i.test(manifest.bucketPath || ""))
+      return null;
+    try {
+      const url = new URL(String(raw || ""), `https://bucket.invalid/${manifest.bucketPath}`);
+      const path = decodeURIComponent(url.pathname.slice(1));
+      if (url.origin !== "https://bucket.invalid" || url.search || url.hash ||
+          !path.startsWith(manifest.prefix) ||
+          !/(?:\/chapters\/chapter-[0-9]{4}\.xhtml|\/epub-search-index\.json\.gz)$/i.test(path) ||
+          !VoiceOfMLReader.isBucketPath(path, true, "vomebook/reader-assets-v2")) return null;
+      return `${manifest.url.origin}/api/reader-bucket-resource?path=${encodeURIComponent(path)}`;
+    } catch (_) {
+      return null;
+    }
   }
 
   /** @param {string} raw @param {string} base @param {string} manifestBase */
@@ -462,33 +410,36 @@ export function createReaderSource(readerContext) {
     const family = chapterAssetFamily(manifestBase, true);
     const current = chapterAssetFamily(base, false);
     if (!family || !current) return null;
-    const resolved = resolveTrustedBucketUrl(raw, current.bucketPath, {
-      prefix: family.prefix,
-      pattern: chapterXhtmlPattern,
-      allowFragment: true
-    });
-    if (!resolved) return null;
-    return {
-      url: `${family.url.origin}${bucketProxyPath(resolved.path)}`,
-      fragment: resolved.fragment
-    };
+    try {
+      const url = new URL(String(raw || ""), `https://bucket.invalid/${current.bucketPath}`);
+      const path = decodeURIComponent(url.pathname.slice(1));
+      if (url.origin !== "https://bucket.invalid" || url.search ||
+          !path.startsWith(family.prefix) || !/\/chapters\/chapter-[0-9]{4}\.xhtml$/i.test(path) ||
+          !VoiceOfMLReader.isBucketPath(path, true, "vomebook/reader-assets-v2")) return null;
+      return { url: `${family.url.origin}/api/reader-bucket-resource?path=${encodeURIComponent(path)}`,
+               fragment: url.hash };
+    } catch (_) {
+      return null;
+    }
   }
 
   /** @param {string} raw @param {string} base @param {string} manifestBase */
   function trustedChapterResourceUrl(raw, base, manifestBase) {
     const value = String(raw || "").trim();
-    if ([!value, /^(?:data:|mailto:|tel:|javascript:)/i.test(value)].includes(true)) return null;
+    if (!value || /^(?:data:|mailto:|tel:|javascript:)/i.test(value)) return null;
     // Chapters and resources can be siblings within the manifest's asset directory.
     const family = chapterAssetFamily(manifestBase, true);
     const current = chapterAssetFamily(base, false);
     if (!family || !current) return null;
-    const resolved = resolveTrustedBucketUrl(value, current.bucketPath, {
-      prefix: family.prefix,
-      pattern: anyPathPattern,
-      allowFragment: false
-    });
-    if (!resolved) return null;
-    return `${family.url.origin}${bucketProxyPath(resolved.path)}`;
+    try {
+      const url = new URL(value, `https://bucket.invalid/${current.bucketPath}`);
+      const path = decodeURIComponent(url.pathname.slice(1));
+      if (url.origin !== "https://bucket.invalid" || url.search || url.hash ||
+          !path.startsWith(family.prefix) || !VoiceOfMLReader.isBucketPath(path, true, "vomebook/reader-assets-v2")) return null;
+      return `${family.url.origin}/api/reader-bucket-resource?path=${encodeURIComponent(path)}`;
+    } catch (_) {
+      return null;
+    }
   }
 
   return {

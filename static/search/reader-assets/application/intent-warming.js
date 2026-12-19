@@ -15,8 +15,8 @@ function loadReaderSessionEntries() {
     const match = /^reader-(?:source|resolve):(.+)$/.exec(key);
     if (match) {
       const id = /** @type {string} */ (match[1]);
-      readerSessionEntries.set(id, ((() => { const v = (readerSessionEntries.get(id)); return /** @type {any} */ ([() => (0), () => v][Number(Boolean(v))])(); })()) +
-        2 * (key.length + ((() => { const v = (sessionStorage.getItem(key)); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })()).length));
+      readerSessionEntries.set(id, (readerSessionEntries.get(id) || 0) +
+        2 * (key.length + (sessionStorage.getItem(key) || "").length));
     }
   }
   readerSessionInitialized = true;
@@ -31,7 +31,7 @@ function removeReaderSessionEntry(bookId) {
 
 function trimReaderSessionEntries() {
   let total = [...readerSessionEntries.values()].reduce((sum, size) => sum + size, 0);
-  while ((() => { const v = (readerSessionEntries.size > 128); return /** @type {any} */ ([() => (total > 512 * 1024), () => v][Number(Boolean(v))])(); })()) {
+  while (readerSessionEntries.size > 128 || total > 512 * 1024) {
     // Either limit can only be exceeded while an entry remains.
     const oldest = /** @type {string} */ (readerSessionEntries.keys().next().value);
     total -= /** @type {number} */ (readerSessionEntries.get(oldest));
@@ -41,7 +41,7 @@ function trimReaderSessionEntries() {
 
 /** @param {string} key @param {string | null} value */
 function readerSessionItemBytes(key, value) {
-  return (() => { const v = (value); return /** @type {any} */ ([() => (0), () => (2 * (key.length + /** @type {any} */ (value).length))][Number(Boolean(v))])(); })();
+  return value ? 2 * (key.length + value.length) : 0;
 }
 
 /** @param {string} id @param {unknown} data @param {boolean} [source] */
@@ -51,7 +51,7 @@ function cacheReaderMetadata(id, data, source = false) {
   try {
     loadReaderSessionEntries();
     const encoded = JSON.stringify(data);
-    const sourceValue = (() => { const v = (source); return /** @type {any} */ ([() => (sessionStorage.getItem(sourceKey)), () => (encoded)][Number(Boolean(v))])(); })();
+    const sourceValue = source ? encoded : sessionStorage.getItem(sourceKey);
     const bytes = readerSessionItemBytes(sourceKey, sourceValue) + readerSessionItemBytes(resolveKey, encoded);
     readerSessionEntries.delete(id);
     readerSessionEntries.set(id, bytes);
@@ -94,7 +94,7 @@ function warmReaderEngineBytes(href, mode) {
   (async () => {
     try {
       const response = await fetch(href, { mode, credentials: "same-origin", priority: "low", signal: controller.signal });
-      if ((() => { const v = (!response.ok); return /** @type {any} */ ([() => (Number(response.headers.get("content-length")) > 1024 * 1024), () => v][Number(Boolean(v))])(); })()) {
+      if (!response.ok || Number(response.headers.get("content-length")) > 1024 * 1024) {
         await response.body?.cancel();
         throw new Error("Reader engine warmup response");
       }
@@ -106,7 +106,7 @@ function warmReaderEngineBytes(href, mode) {
           const { done, value } = await reader.read();
           if (done) break;
           size += value.byteLength;
-          if ((() => { const v = (size > 1024 * 1024); return /** @type {any} */ ([() => (controller.signal.aborted), () => v][Number(Boolean(v))])(); })()) {
+          if (size > 1024 * 1024 || controller.signal.aborted) {
             await reader.cancel();
             throw new Error("Reader engine warmup limit");
           }
@@ -139,7 +139,7 @@ function claimReaderWarmupSlot(key, urgent) {
   if (!readerWarmupPending) return true;
   // A pointer press or keyboard focus on a different book supersedes the
   // single speculative slot. Hover-only transitions keep the existing bound.
-  if ((() => { const v = (!urgent); return /** @type {any} */ ([() => (/** @type {any} */ (readerWarmupPending).key === key), () => v][Number(Boolean(v))])(); })()) return false;
+  if (!urgent || readerWarmupPending.key === key) return false;
   readerWarmupPending.cancel(true);
   // Aborting can synchronously notify listeners. Never displace their task.
   return readerWarmupPending === null;
@@ -191,7 +191,7 @@ function delayReaderWarmupRetry(key) {
 
 /** @param {{url?: unknown} | null} data */
 function hasReaderWarmupMetadata(data) {
-  return (() => { const v = ((() => { const v = (!!data); return /** @type {any} */ ([() => v, () => (typeof /** @type {any} */ (data).url === "string")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!!/** @type {any} */ (data).url)][Number(Boolean(v))])(); })();
+  return !!data && typeof data.url === "string" && !!data.url;
 }
 
 /** @param {string} base @param {string} readerId @param {string} sourceUrl @param {boolean} [urgent] */
@@ -208,7 +208,9 @@ function startReaderSourceWarmup(base, readerId, sourceUrl, urgent = false) {
     if (readerWarmupPending !== task) return;
     clearTimeout(timer);
     readerWarmupPending = null;
-    if (success) { rememberReaderWarmup(key, readerId); } else {
+    if (success) {
+      rememberReaderWarmup(key, readerId);
+    } else {
       controller.abort();
       if (!superseded) delayReaderWarmupRetry(key);
     }
@@ -225,23 +227,24 @@ function startReaderSourceWarmup(base, readerId, sourceUrl, urgent = false) {
       const data = readerId ? await response.json() : null;
       if (readerId && !hasReaderWarmupMetadata(data)) throw new Error("Invalid reader metadata");
       if (readerWarmupPending !== task || controller.signal.aborted) return;
-      if (readerId) cacheReaderMetadata(readerId, data); finish(true);
+      if (readerId) cacheReaderMetadata(readerId, data);
+      finish(true);
     } catch (_) { finish(false); }
   })();
 }
 /** @param {string} rawUrl @param {boolean} [urgent] */
 function warmReaderIntent(rawUrl, urgent = false) {
-  if ((() => { const v = ((() => { const v = (!rawUrl); return /** @type {any} */ ([() => (document.hidden), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!navigator.onLine), () => v][Number(Boolean(v))])(); })()) return;
+  if (!rawUrl || document.hidden || !navigator.onLine) return;
   var extension = "", sourceUrl = "", readerId = "";
   try {
     var readerUrl = new URL(rawUrl, location.origin);
-    extension = ((() => { const v = (readerUrl.searchParams.get("ext")); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })()).toLowerCase();
-    sourceUrl = (() => { const v = (readerUrl.searchParams.get("url")); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })();
-    readerId = (() => { const v = (readerUrl.searchParams.get("id")); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })();
+    extension = (readerUrl.searchParams.get("ext") || "").toLowerCase();
+    sourceUrl = readerUrl.searchParams.get("url") || "";
+    readerId = readerUrl.searchParams.get("id") || "";
   } catch (_) { return; }
   const shellAssets = VoiceOfMLReaderResources.shellAssets("/search/static/");
   const engineAssets = VoiceOfMLReaderResources.engineAssets(extension, "/search/static/");
-  const controlled = !!((() => { const v = (navigator.serviceWorker); return /** @type {any} */ ([() => v, () => (navigator.serviceWorker.controller)][Number(Boolean(v))])(); })());
+  const controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   for (const href of shellAssets.concat(engineAssets)) warmReaderAsset(href, engineAssets, controlled);
   startReaderSourceWarmup(deps.apiBase, readerId, sourceUrl, urgent);
   deps.warmConnection();
@@ -253,16 +256,16 @@ function warmReaderAsset(href, engineAssets, controlled) {
   warmedReaderAssets.add(href);
   // ICC XHR and the PDF worker entry omit Origin; DjVu's WASM uses
   // ordinary fetch. Preserve both identities, including HF Vary: Origin.
-  if ((() => { const v = (href.endsWith(".wasm")); return /** @type {any} */ ([() => (/\/pdf-worker-wrapper(?:\.[a-f0-9]+)?\.mjs$/.test(href)), () => v][Number(Boolean(v))])(); })()) {
-    if ((() => { const v = (href.endsWith(".wasm")); return /** @type {any} */ ([() => v, () => (navigator.connection?.saveData)][Number(Boolean(v))])(); })()) { warmedReaderAssets.delete(href); return; }
-    warmReaderEngineBytes(href, (() => { const v = (href.includes("/djvu-rs-reader/")); return /** @type {any} */ ([() => ("same-origin"), () => ("cors")][Number(Boolean(v))])(); })());
+  if (href.endsWith(".wasm") || /\/pdf-worker-wrapper(?:\.[a-f0-9]+)?\.mjs$/.test(href)) {
+    if (href.endsWith(".wasm") && navigator.connection?.saveData) { warmedReaderAssets.delete(href); return; }
+    warmReaderEngineBytes(href, href.includes("/djvu-rs-reader/") ? "cors" : "same-origin");
     return;
   }
   const preload = () => {
     const link = document.createElement("link");
-    const module = (() => { const v = (href.endsWith(".mjs")); return /** @type {any} */ ([() => ((() => { const v = (href.endsWith(".js")); return /** @type {any} */ ([() => v, () => (!engineAssets.includes(href))][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })();
-    link.rel = (() => { const v = (module); return /** @type {any} */ ([() => ("preload"), () => ("modulepreload")][Number(Boolean(v))])(); })();
-    if (!module) link.as = (() => { const v = (href.endsWith(".css")); return /** @type {any} */ ([() => ("script"), () => ("style")][Number(Boolean(v))])(); })();
+    const module = href.endsWith(".mjs") || (href.endsWith(".js") && !engineAssets.includes(href));
+    link.rel = module ? "modulepreload" : "preload";
+    if (!module) link.as = href.endsWith(".css") ? "style" : "script";
     link.fetchPriority = "low";
     link.href = href;
     link.addEventListener("error", () => { warmedReaderAssets.delete(href); link.remove(); }, { once: true });
@@ -273,7 +276,7 @@ function warmReaderAsset(href, engineAssets, controlled) {
   // preload is deduplicated after a pre-control warm, leaving classic shell
   // scripts uncached and on the Reader's critical path. The link then reads
   // the cached copy without a second download.
-  if ((() => { const v = (shellFile); return /** @type {any} */ ([() => ((() => { const v = (controlled); return /** @type {any} */ ([() => v, () => (!engineAssets.includes(href))][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })()) {
+  if (shellFile || (controlled && !engineAssets.includes(href))) {
     fetch(href, { priority: "low", signal: AbortSignal.timeout(8000) })
       .then(response => {
         if (!response.ok) throw new Error("Reader shell HTTP " + response.status);
@@ -292,8 +295,8 @@ function setupReaderIntentWarming() {
     if (!(event.target instanceof Element)) return;
     if (event.target.closest('[data-action="download"], [data-download]')) return;
     var target = event.target.closest("[data-reader-url], [data-read-url]");
-    if (target instanceof HTMLElement) warmReaderIntent((() => { const v = ((() => { const v = (target.dataset.readerUrl); return /** @type {any} */ ([() => (/** @type {any} */ (target).dataset.readUrl), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })(),
-      (() => { const v = (event.type === "pointerdown"); return /** @type {any} */ ([() => (event.type === "focusin"), () => v][Number(Boolean(v))])(); })());
+    if (target instanceof HTMLElement) warmReaderIntent(target.dataset.readerUrl || target.dataset.readUrl || "",
+      event.type === "pointerdown" || event.type === "focusin");
   };
   ["pointerover", "pointerdown", "focusin"].forEach(function(type) { document.addEventListener(type, warm, { passive: true }); });
   var warmShell = () => warmReaderIntent("/search/static/reader.html");

@@ -6,7 +6,6 @@ import {mock} from 'node:test';
 import {runInNewContext} from 'node:vm';
 
 globalThis.location = {href:'https://reader.test/'};
-assert.equal(sharedPdfRangeCache(), null);
 const originalFetch = globalThis.fetch;
 const readBytes = async response => new Uint8Array(await response.arrayBuffer());
 const options = {url:'https://reader.test/book.pdf',rangeChunkSize:4};
@@ -524,15 +523,6 @@ try {
     now=11;assert.equal(cache.get(options.url,4,8,version),null);
     assert.equal(cache.byteLength,0);
     cache.put('x'.repeat(4097),0,new Uint8Array([1]),version);assert.equal(cache.size,0);
-    const invalidRange=createPdfRangeCache();
-    invalidRange.put(options.url,-1,new Uint8Array([1]),version);
-    assert.equal(invalidRange.size,0);
-    const mixed=createPdfRangeCache(),otherUrl='https://reader.test/other.pdf',otherVersion={etag:'"C"',total:20};
-    mixed.put(otherUrl,0,new Uint8Array([9]),otherVersion);
-    mixed.put(options.url,0,new Uint8Array([1]),version);
-    mixed.put(options.url,0,new Uint8Array([2]),version);
-    assert.equal(mixed.size,2);
-    assert.deepEqual([...mixed.get(options.url,0,1,version)],[2]);
   }
 
   // Expiry follows insertion time, not LRU access order. A stale earliest

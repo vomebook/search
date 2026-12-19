@@ -18,7 +18,8 @@ function yieldConvertedReaderBuild() {
 
 /** @param {AbortSignal} signal @param {string | null} targetKey @returns {Promise<void>} */
 function waitForReaderAssetFirstPaint(signal, targetKey) {
-  if ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (!state.delayUntilPaint); return /** @type {any} */ ([() => (!targetKey), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!deps.canWaitForPaint()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (typeof MutationObserver !== "function"), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!deps.resultsList()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (deps.getSearchViewKey() !== targetKey), () => v][Number(Boolean(v))])(); })())
+  if (!state.delayUntilPaint || !targetKey || !deps.canWaitForPaint() ||
+      typeof MutationObserver !== "function" || !deps.resultsList() || deps.getSearchViewKey() !== targetKey)
     return Promise.resolve();
   return new Promise((resolve, reject) => {
     let settled = false, firstFrame = 0, secondFrame = 0;
@@ -39,9 +40,9 @@ function waitForReaderAssetFirstPaint(signal, targetKey) {
     };
     const resume = () => finish(null);
     const abort = () => finish(new DOMException("Reader assets timed out", "AbortError"));
-    const ready = () => deps.isFirstViewReady(/** @type {any} */ (targetKey));
+    const ready = () => deps.isFirstViewReady(targetKey);
     const afterPaint = () => {
-      if ((() => { const v = ((() => { const v = (firstFrame); return /** @type {any} */ ([() => (secondFrame), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (settled), () => v][Number(Boolean(v))])(); })()) return;
+      if (firstFrame || secondFrame || settled) return;
       if (typeof requestAnimationFrame === "function") {
         firstFrame = requestAnimationFrame(() => {
           firstFrame = 0;
@@ -49,7 +50,7 @@ function waitForReaderAssetFirstPaint(signal, targetKey) {
             secondFrame = 0;
             // The state may change between ready() and paint: don't decode an
             // old frame while the same view starts a fresh request.
-            if ((() => { const v = (deps.getSearchViewKey() !== targetKey); return /** @type {any} */ ([() => (ready()), () => v][Number(Boolean(v))])(); })()) resume();
+            if (deps.getSearchViewKey() !== targetKey || ready()) resume();
           });
         });
       }

@@ -3,14 +3,14 @@
 (function () {
   /** @param {VoiceOfMLWindowStatusOptions["window"]} window */
   function needsStatus(window) {
-    return (() => { const v = (window); return /** @type {any} */ ([() => v, () => ((() => { const v = (/** @type {any} */ (window).invalid); return /** @type {any} */ ([() => (/** @type {any} */ (window).failures.size), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })();
+    return window && (window.invalid || window.failures.size);
   }
 
   /** @param {VoiceOfMLWindowStatusOptions} options */
   function update(options) {
     const window = options.window;
     let status = document.getElementById("search-window-status");
-    if ((() => { const v = (!status); return /** @type {any} */ ([() => v, () => (needsStatus(window))][Number(Boolean(v))])(); })()) {
+    if (!status && needsStatus(window)) {
       status = document.createElement("div");
       status.id = "search-window-status";
       status.setAttribute("role", "status");
@@ -21,9 +21,9 @@
       host.appendChild(status);
     }
     if (status) {
-      status.hidden = (() => { const v = (!window); return /** @type {any} */ ([() => ((() => { const v = (!/** @type {any} */ (window).invalid); return /** @type {any} */ ([() => v, () => (!/** @type {any} */ (window).failures.size)][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })();
-      /** @type {HTMLSpanElement} */ (status.querySelector("span")).textContent = (() => { const v = (window?.invalid); return /** @type {any} */ ([() => ("部分结果暂时无法加载"), () => ("搜索数据已更新")][Number(Boolean(v))])(); })();
-      /** @type {HTMLButtonElement} */ (status.querySelector("button")).textContent = (() => { const v = (window?.invalid); return /** @type {any} */ ([() => ("重试加载"), () => ("重新定位")][Number(Boolean(v))])(); })();
+      status.hidden = !window || (!window.invalid && !window.failures.size);
+      /** @type {HTMLSpanElement} */ (status.querySelector("span")).textContent = window?.invalid ? "搜索数据已更新" : "部分结果暂时无法加载";
+      /** @type {HTMLButtonElement} */ (status.querySelector("button")).textContent = window?.invalid ? "重新定位" : "重试加载";
     }
   }
 
@@ -35,10 +35,10 @@
     row.dataset.index = String(index);
     row.dataset.contentVersion = String(contentVersion);
     row.style.height = height + "px";
-    if ((() => { const v = (invalid); return /** @type {any} */ ([() => (failed), () => v][Number(Boolean(v))])(); })()) {
+    if (invalid || failed) {
       const button = document.createElement("button");
       button.className = "text-btn-sm"; button.dataset.windowPage = String(page);
-      button.textContent = (() => { const v = (invalid); return /** @type {any} */ ([() => ("加载失败，点击重试"), () => ("数据已更新，点击重新定位")][Number(Boolean(v))])(); })();
+      button.textContent = invalid ? "数据已更新，点击重新定位" : "加载失败，点击重试";
       row.appendChild(button);
     } else {
       row.setAttribute("aria-label", "正在加载结果");

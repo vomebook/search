@@ -16,30 +16,26 @@ SCRIPT = Path(__file__).resolve().with_name('benchmark_djvu.py')
 def summary(pairs):
     values = {'first_canvas_ms': lambda row: row['first']['marks']['firstCanvas'],
               'jump_canvas_ms': lambda row: row['jump']['ms']}
-
-    def summarize(item):
-        name, extract = item
-        base = list(map(lambda pair: extract(pair['baseline']), pairs))
-        candidate = list(map(lambda pair: extract(pair['candidate']), pairs))
-        delta = list(map(lambda pair: pair[1] - pair[0], zip(base, candidate)))
-        return name, {'baseline_median': statistics.median(base),
-                      'candidate_median': statistics.median(candidate),
-                      'paired_delta_ms': delta, 'paired_delta_median': statistics.median(delta)}
-
-    return dict(map(summarize, values.items()))
+    result = {}
+    for name, extract in values.items():
+        base = [extract(pair['baseline']) for pair in pairs]
+        candidate = [extract(pair['candidate']) for pair in pairs]
+        delta = [after - before for before, after in zip(base, candidate)]
+        result[name] = {'baseline_median': statistics.median(base),
+                        'candidate_median': statistics.median(candidate),
+                        'paired_delta_ms': delta, 'paired_delta_median': statistics.median(delta)}
+    return result
 
 
 def assert_same_output(pair):
     before, after = pair['baseline'], pair['candidate']
-    checks = tuple(map(lambda key: (before[key] != after[key], f'baseline/candidate {key} differs'),
-                       ('target_canvas_sha256', 'target_text_sha256', 'target_text_characters'))) + (
-        ((before['jump']['width'], before['jump']['height']) != (after['jump']['width'], after['jump']['height']),
-         'baseline/candidate canvas geometry differs'),
-        (before['live_source_validator_sha256'] != after['live_source_validator_sha256'],
-         'baseline/candidate source validators differ'))
-    failure = next(filter(lambda item: item[0], checks), None)
-    if failure is not None:
-        raise ValueError(failure[1])
+    for key in ('target_canvas_sha256', 'target_text_sha256', 'target_text_characters'):
+        if before[key] != after[key]:
+            raise ValueError(f'baseline/candidate {key} differs')
+    if (before['jump']['width'], before['jump']['height']) != (after['jump']['width'], after['jump']['height']):
+        raise ValueError('baseline/candidate canvas geometry differs')
+    if before['live_source_validator_sha256'] != after['live_source_validator_sha256']:
+        raise ValueError('baseline/candidate source validators differ')
 
 
 def parse_args():
@@ -58,23 +54,22 @@ def parse_args():
     parser.add_argument('--timeout-ms', type=int, default=90000)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    if any((args.pairs < 1, args.target < 2, args.stall_ms < 0, args.timeout_ms < 1000)):
+    if args.pairs < 1 or args.target < 2 or args.stall_ms < 0 or args.timeout_ms < 1000:
         parser.error('invalid pairs, target, stall or timeout')
     validate_source_options(parser, args)
-    invalid_root = next(filter(lambda root: not (root / 'static/reader.html').is_file(),
-                               (args.baseline_root, args.candidate_root)), None)
-    if invalid_root is not None:
-        parser.error(f'invalid Reader root: {invalid_root}')
+    for root in (args.baseline_root, args.candidate_root):
+        if not (root / 'static/reader.html').is_file():
+            parser.error(f'invalid Reader root: {root}')
     return args
 
 
 def validate_source_options(parser, args):
-    if not re.fullmatch(r'(?:[0-9a-f]{40}|None)?', str(args.source_revision)):
+    if args.source_revision and not re.fullmatch(r'[0-9a-f]{40}', args.source_revision):
         parser.error('source revision must be 40 lowercase hex digits')
-    if bool(args.live_id) * any((args.mode != 'normal', not args.source_revision,
-                                 not re.fullmatch(r'"[^"\r\n]{1,250}"', str(args.expected_etag)))):
+    if args.live_id and (args.mode != 'normal' or not args.source_revision or
+                         not re.fullmatch(r'"[^"\r\n]{1,250}"', args.expected_etag or '')):
         parser.error('live comparison requires normal mode, pinned revision and strong --expected-etag')
-    if bool(args.expected_etag) * (not args.live_id):
+    if args.expected_etag and not args.live_id:
         parser.error('--expected-etag requires --live-id')
 
 
@@ -101,7 +96,7 @@ def measure_variant(args, root, name, index, directory):
 
 
 def measure_pair(args, roots, index, directory):
-    order = (['candidate', 'baseline'], ['baseline', 'candidate'])[index % 2 == 0]
+    order = ['baseline', 'candidate'] if index % 2 == 0 else ['candidate', 'baseline']
     pair = {'pair': index + 1, 'order': order}
     for name in order:
         pair[name] = measure_variant(args, roots[name], name, index, directory)
@@ -114,9 +109,9 @@ def main():
     report = {'started_at': datetime.now(timezone.utc).isoformat(), 'mode': args.mode,
               'browser': args.browser, 'pairs_requested': args.pairs, 'pairs': [],
               'benchmark_sha256': hashlib.sha256(SCRIPT.read_bytes()).hexdigest(),
-              'scope': ('synthetic local original', 'local Reader with live original relay')[bool(args.live_id)],
-              'fixture': (args.fixture, None)[bool(args.live_id)],
-              'pinned_revision': bool(args.source_revision), 'stall_ms': (None, args.stall_ms)[args.mode == 'stall'],
+              'scope': 'local Reader with live original relay' if args.live_id else 'synthetic local original',
+              'fixture': None if args.live_id else args.fixture,
+              'pinned_revision': bool(args.source_revision), 'stall_ms': args.stall_ms if args.mode == 'stall' else None,
               'target': args.target, 'complete': False}
     roots = {'baseline': args.baseline_root.resolve(), 'candidate': args.candidate_root.resolve()}
 

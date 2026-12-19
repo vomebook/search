@@ -36,8 +36,8 @@
     const blockedFiles = batch.blockedFailures.map(describeItem).join("、");
     const skippedFiles = batch.skippedUncertain.map(describeItem).join("、");
     const status = /** @type {HTMLElement} */ (panel.querySelector('[role="status"]'));
-    const cancellation = (() => { const v = (!batch.cancelled); return /** @type {any} */ ([() => ((() => { const v = (batch.done); return /** @type {any} */ ([() => ("已取消待下载 · 正在确认共享下载结果 · "), () => ("已取消待下载 · ")][Number(Boolean(v))])(); })()), () => ("")][Number(Boolean(v))])(); })();
-    status.textContent = `${cancellation}已发起 ${batch.started}/${batch.items.length} · 失败 ${batch.failed.length} · 本次失败但此前状态不确定（不自动重试） ${batch.blockedFailures.length}${(() => { const v = (blockedFiles); return /** @type {any} */ ([() => (""), () => (`：${blockedFiles}`)][Number(Boolean(v))])(); })()} · 因状态不确定跳过重试 ${batch.skippedUncertain.length}${(() => { const v = (skippedFiles); return /** @type {any} */ ([() => (""), () => (`：${skippedFiles}`)][Number(Boolean(v))])(); })()} · 状态不确定 ${batch.uncertain.length}${(() => { const v = (uncertainFiles); return /** @type {any} */ ([() => (""), () => (`：${uncertainFiles}`)][Number(Boolean(v))])(); })()}。请在浏览器下载列表查看文件进度，不确定项请检查后再手动重试。`;
+    const cancellation = !batch.cancelled ? "" : batch.done ? "已取消待下载 · " : "已取消待下载 · 正在确认共享下载结果 · ";
+    status.textContent = `${cancellation}已发起 ${batch.started}/${batch.items.length} · 失败 ${batch.failed.length} · 本次失败但此前状态不确定（不自动重试） ${batch.blockedFailures.length}${blockedFiles ? `：${blockedFiles}` : ""} · 因状态不确定跳过重试 ${batch.skippedUncertain.length}${skippedFiles ? `：${skippedFiles}` : ""} · 状态不确定 ${batch.uncertain.length}${uncertainFiles ? `：${uncertainFiles}` : ""}。请在浏览器下载列表查看文件进度，不确定项请检查后再手动重试。`;
   }
   /** @param {HTMLElement} panel @param {QueueBatch} batch */
   function renderUncertainList(panel, batch) {
@@ -58,19 +58,19 @@
   }
   /** @param {HTMLElement} panel @param {QueueBatch} batch @param {SearchDownloadBatch | null} downloadBatch */
   function renderQueueActions(panel, batch, downloadBatch) {
-    /** @type {HTMLElement} */ (panel.querySelector('[data-queue="cancel"]')).hidden = (() => { const v = (batch.done); return /** @type {any} */ ([() => (batch.cancelled), () => v][Number(Boolean(v))])(); })();
-    /** @type {HTMLElement} */ (panel.querySelector('[data-queue="retry"]')).hidden = (() => { const v = (!batch.done); return /** @type {any} */ ([() => (!batch.failed.length), () => v][Number(Boolean(v))])(); })();
-    /** @type {HTMLElement} */ (panel.querySelector('[data-queue="close"]')).hidden = (() => { const v = (!batch.done); return /** @type {any} */ ([() => (!downloadBatch), () => v][Number(Boolean(v))])(); })();
+    /** @type {HTMLElement} */ (panel.querySelector('[data-queue="cancel"]')).hidden = batch.done || batch.cancelled;
+    /** @type {HTMLElement} */ (panel.querySelector('[data-queue="retry"]')).hidden = !batch.done || !batch.failed.length;
+    /** @type {HTMLElement} */ (panel.querySelector('[data-queue="close"]')).hidden = !batch.done || !downloadBatch;
   }
   /** @param {SearchDownloadBatch | null} downloadBatch @param {SearchDownloadItem[]} uncertainDownloads @param {SearchDownloadQueueActions} actions @param {boolean} reset */
   function render(downloadBatch, uncertainDownloads, actions, reset = false) {
     let panel = document.getElementById("download-queue");
     if (reset) { panel?.remove(); panel = null; }
-    if ((() => { const v = (!downloadBatch); return /** @type {any} */ ([() => v, () => (!uncertainDownloads.length)][Number(Boolean(v))])(); })()) { panel?.remove(); return; }
-    const batch = (() => { const v = (downloadBatch); return /** @type {any} */ ([() => ({
+    if (!downloadBatch && !uncertainDownloads.length) { panel?.remove(); return; }
+    const batch = downloadBatch || {
       items: [], started: 0, failed: [], blockedFailures: [], skippedUncertain: [],
       uncertain: uncertainDownloads, cancelled: false, done: true,
-    }), () => v][Number(Boolean(v))])(); })();
+    };
     if (!panel) panel = createPanel(actions);
     renderStatus(panel, batch);
     renderUncertainList(panel, batch);

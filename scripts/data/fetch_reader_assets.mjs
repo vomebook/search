@@ -15,76 +15,63 @@ const sha = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const digest = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const MAX_V3_BYTES = 8 * 1024 * 1024;
 const catalogPath = generation => `reader-index/v3/generations/${generation}/catalog.json`;
-const PROP = (object, key) => Object(object) === object ? object[key] : undefined;
-const requireThat = (condition, message) => { if (!condition) throw Error(message); };
 
 function hasValidPointerHeader(pointer, generation) {
-  return [PROP(pointer, "version") === 1, PROP(pointer, "kind") === "reader-reading-pointer",
-    sha(generation)].every(Boolean);
+  return pointer?.version === 1 && pointer?.kind === "reader-reading-pointer" && sha(generation);
 }
 
 function hasValidCatalogRef(ref, generation) {
-  return [PROP(ref, "bucket") === "vomebook/reader-assets-v2", PROP(ref, "role") === "runtime",
-    PROP(ref, "path") === catalogPath(generation), Number.isSafeInteger(PROP(ref, "bytes")),
-    PROP(ref, "bytes") >= 1, PROP(ref, "bytes") <= MAX_V3_BYTES, sha(PROP(ref, "sha256"))].every(Boolean);
+  return ref?.bucket === "vomebook/reader-assets-v2" && ref.role === "runtime" &&
+    ref.path === catalogPath(generation) && Number.isSafeInteger(ref.bytes) &&
+    ref.bytes >= 1 && ref.bytes <= MAX_V3_BYTES && sha(ref.sha256);
 }
 
 function validatePointer(pointer) {
-  const ref = PROP(pointer, "catalog"), generation = PROP(pointer, "generation");
-  requireThat([hasValidPointerHeader(pointer, generation), hasValidCatalogRef(ref, generation)].every(Boolean),
-    "invalid v3 pointer/catalog reference");
+  const ref = pointer?.catalog, generation = pointer?.generation;
+  if (!hasValidPointerHeader(pointer, generation) || !hasValidCatalogRef(ref, generation))
+    throw Error("invalid v3 pointer/catalog reference");
   return ref;
 }
 
 function validateCatalog(pointer, bytes) {
   const ref = validatePointer(pointer);
-  requireThat([ref.bytes === bytes.length, digest(bytes) === ref.sha256].every(Boolean),
-    "invalid v3 pointer/catalog digest");
+  if (ref.bytes !== bytes.length || digest(bytes) !== ref.sha256) throw Error("invalid v3 pointer/catalog digest");
   const catalog = JSON.parse(bytes.toString("utf8"));
-  const files = PROP(catalog, "files");
-  requireThat([PROP(catalog, "version") === 3, PROP(catalog, "kind") === "reader-reading-catalog",
-    PROP(catalog, "generation") === PROP(pointer, "generation"), Boolean(files), typeof files === "object",
-    !Array.isArray(files)].every(Boolean), "invalid v3 catalog");
+  if (catalog?.version !== 3 || catalog.kind !== "reader-reading-catalog" || catalog.generation !== pointer.generation ||
+      !catalog.files || typeof catalog.files !== "object" || Array.isArray(catalog.files)) throw Error("invalid v3 catalog");
   return catalog;
 }
 
 function hasInvalidReadingEntry(key, entry, resource, source) {
-  const text = String(source);
-  const valid = [Boolean(key), sha(source), sha(PROP(entry, "reading_generation")),
-    PROP(resource, "bucket") === "vomebook/pdf-pages-v2", PROP(resource, "role") === "runtime",
-    sha(PROP(resource, "sha256")), Number.isSafeInteger(PROP(resource, "bytes")), PROP(resource, "bytes") >= 1,
-    new RegExp(`^objects/${text.slice(0, 2)}/${text}/[0-9a-f]{16}/reading-manifest\\.json$`)
-      .test(String(PROP(resource, "path")))].every(Boolean);
-  return !valid;
+  return !key || !sha(source) || !sha(entry.reading_generation) || resource?.bucket !== "vomebook/pdf-pages-v2" ||
+    resource.role !== "runtime" || !sha(resource.sha256) || !Number.isSafeInteger(resource.bytes) || resource.bytes < 1 ||
+    !new RegExp(`^objects/${source.slice(0, 2)}/${source}/[0-9a-f]{16}/reading-manifest\\.json$`).test(resource.path);
 }
 
 export function projectV3(base, pointer, bytes, packedBase) {
   const catalog = validateCatalog(pointer, bytes);
   const { generation, catalog: ref } = pointer;
-  const baseSidecar = PROP(catalog, "base_sidecar");
-  if (baseSidecar) {
-    const snapshot = validateBaseRef(baseSidecar);
-    requireThat(Boolean(packedBase), "unified sidecar checksum mismatch");
-    requireThat([packedBase.length === snapshot.bytes, digest(packedBase) === snapshot.sha256].every(Boolean),
-      "unified sidecar checksum mismatch");
+  if (catalog.base_sidecar) {
+    const snapshot = validateBaseRef(catalog.base_sidecar);
+    if (!packedBase || packedBase.length !== snapshot.bytes || digest(packedBase) !== snapshot.sha256)
+      throw Error("unified sidecar checksum mismatch");
     base = validateReaderAssets(packedBase);
   }
-  requireThat(base, "pinned v3 catalog requires an immutable base_sidecar");
+  if (!base) throw Error("pinned v3 catalog requires an immutable base_sidecar");
   const files = { ...base.f };
   for (const [key, entry] of Object.entries(catalog.files)) {
-    const resource = PROP(entry, "resource"), source = PROP(entry, "source_sha256");
-    requireThat(!hasInvalidReadingEntry(key, entry, resource, source), "invalid v3 reading entry");
+    const resource = entry?.resource, source = entry?.source_sha256;
+    if (hasInvalidReadingEntry(key, entry, resource, source)) throw Error("invalid v3 reading entry");
     files[key] = { s: 2, m: "p", p: resource.path, b: resource.bucket };
   }
   return { ...base, f: files, v3: { generation, catalog_sha256: ref.sha256, files: Object.keys(catalog.files).length } };
 }
 
 function validateBaseRef(ref) {
-  const sha256 = PROP(ref, "sha256");
-  requireThat([PROP(ref, "bucket") === "vomebook/reader-assets-v2", PROP(ref, "role") === "runtime", sha(sha256),
-    PROP(ref, "path") === `reader-index/snapshots/${sha256}/reader_assets.json.gz`,
-    Number.isSafeInteger(PROP(ref, "bytes")), PROP(ref, "bytes") >= 1, PROP(ref, "bytes") <= MAX_V3_BYTES].every(Boolean),
-    "invalid unified sidecar reference");
+  if (ref?.bucket !== "vomebook/reader-assets-v2" || ref.role !== "runtime" || !sha(ref.sha256) ||
+      ref.path !== `reader-index/snapshots/${ref.sha256}/reader_assets.json.gz` ||
+      !Number.isSafeInteger(ref.bytes) || ref.bytes < 1 || ref.bytes > MAX_V3_BYTES)
+    throw Error("invalid unified sidecar reference");
   return ref;
 }
 
@@ -96,7 +83,7 @@ async function readV3Body(body, limit) {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      requireThat(size <= limit, "v3 metadata too large");
+      if (size > limit) throw Error("v3 metadata too large");
       chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks, size);
@@ -106,20 +93,19 @@ async function readV3Body(body, limit) {
 
 async function readV3(relativePath, signal, { limit = MAX_V3_BYTES, missing = false } = {}) {
   const response = await fetch(V3_BASE + relativePath, { signal, cache: "no-store" });
-  if ([Boolean(missing), response.status === 404].every(Boolean)) { await response.body?.cancel(); return null; }
-  requireThat([response.ok, Boolean(response.body)].every(Boolean), `v3 metadata HTTP ${response.status}`);
+  if (missing && response.status === 404) { await response.body?.cancel(); return null; }
+  if (!response.ok || !response.body) throw Error(`v3 metadata HTTP ${response.status}`);
   return readV3Body(response.body, limit);
 }
 
 function validateExpected({ generation, catalog_sha256 }) {
-  requireThat([sha(generation), sha(catalog_sha256), !/^0+$/.test(generation || ""), !/^0+$/.test(catalog_sha256 || "")]
-    .every(Boolean), "expected both Reader generation and catalog SHA-256");
+  if (!sha(generation) || !sha(catalog_sha256) || /^0+$/.test(generation) || /^0+$/.test(catalog_sha256))
+    throw Error("expected both Reader generation and catalog SHA-256");
 }
 
 function requireCurrent(pointer, expected) {
-  requireThat([PROP(pointer, "generation") === expected.generation,
-    PROP(PROP(pointer, "catalog"), "sha256") === expected.catalog_sha256].every(Boolean),
-    "current HF Reader generation/catalog differs from the candidate");
+  if (pointer?.generation !== expected.generation || pointer.catalog.sha256 !== expected.catalog_sha256)
+    throw Error("current HF Reader generation/catalog differs from the candidate");
 }
 
 async function readCurrent(signal, fresh) {
@@ -133,7 +119,7 @@ async function readCurrent(signal, fresh) {
 
 async function loadV3(signal, { expected, fresh = false, pinned = false } = {}) {
   let pointer, bytes;
-  if ([Boolean(expected), !fresh].every(Boolean)) {
+  if (expected && !fresh) {
     // The pure Reader build never consults current.json or the legacy alias.
     const { generation, catalog_sha256 } = expected;
     const path = catalogPath(generation);
@@ -147,27 +133,23 @@ async function loadV3(signal, { expected, fresh = false, pinned = false } = {}) 
     bytes = await readV3(pointer.catalog.path, signal, { limit: pointer.catalog.bytes });
   }
   const catalog = validateCatalog(pointer, bytes);
-  const baseSidecar = PROP(catalog, "base_sidecar");
-  requireThat([!pinned, Boolean(baseSidecar)].some(Boolean), "pinned v3 catalog requires an immutable base_sidecar");
-  let packedBase = null;
-  if (baseSidecar) {
-    const snapshot = validateBaseRef(baseSidecar);
-    packedBase = await readV3(snapshot.path, signal, { limit: snapshot.bytes });
-  }
+  if (pinned && !catalog.base_sidecar) throw Error("pinned v3 catalog requires an immutable base_sidecar");
+  const snapshot = catalog.base_sidecar ? validateBaseRef(catalog.base_sidecar) : null;
+  const packedBase = snapshot ? await readV3(snapshot.path, signal, { limit: snapshot.bytes }) : null;
   return { pointer, bytes, packedBase };
 }
 
 export function validateReaderAssets(bytes) {
   const data = JSON.parse(gunzipSync(bytes).toString("utf8"));
-  requireThat(data, "invalid Reader Assets sidecar");
-  requireThat([data.v === 1, Boolean(data.f), typeof data.f === "object", !Array.isArray(data.f)].every(Boolean),
-    "invalid Reader Assets sidecar");
+  if (!data || data.v !== 1 || !data.f || typeof data.f !== "object" || Array.isArray(data.f)) {
+    throw new Error("invalid Reader Assets sidecar");
+  }
   return data;
 }
 
 async function legacySidecar(url, signal) {
   const response = await fetch(url, { signal, cache: "no-store" });
-  requireThat(response.ok, `Reader Assets request failed: HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`Reader Assets request failed: HTTP ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
 
@@ -180,43 +162,39 @@ async function materialize(url, signal, { expected, fresh = false, pinned = fals
   // Preserve the ordinary fetch's legacy behavior. A pinned refresh uses only
   // the validated catalog and its digest-addressed base sidecar.
   const legacyUrl = fresh ? `${url}?pages_check=${crypto.randomUUID()}` : url;
-  let bytes = null;
-  if (!pinned) bytes = await legacySidecar(legacyUrl, signal);
+  let bytes = pinned ? null : await legacySidecar(legacyUrl, signal);
   const base = bytes && validateReaderAssets(bytes);
   let active = null;
   if (url === DEFAULT_READER_ASSETS_URL) {
     const catalog = await loadV3(signal, { expected, fresh, pinned });
-    requireThat([Boolean(catalog), !PROP(base, "v3")].some(Boolean), "previous v3 pointer disappeared");
     if (catalog) {
       const projected = projectV3(base, catalog.pointer, catalog.bytes, catalog.packedBase);
       active = projected.v3;
       bytes = gzipSync(Buffer.from(JSON.stringify(projected)));
-    }
+    } else if (base?.v3) throw Error("previous v3 pointer disappeared");
   }
   return { bytes, receipt: receiptFor(bytes, active) };
 }
 
 export async function assertLiveReader(receipt, pinned) {
-  const active = PROP(receipt, "active");
-  if (active === true) validateExpected(receipt);
-  else requireThat([!pinned, active === false].every(Boolean), "missing candidate Reader identity");
+  if (receipt?.active === true) validateExpected(receipt);
+  else if (pinned || receipt?.active !== false) throw Error("missing candidate Reader identity");
   const signal = AbortSignal.timeout(30000);
-  const expected = active ? receipt : undefined;
+  const expected = receipt.active ? receipt : undefined;
   const live = await materialize(DEFAULT_READER_ASSETS_URL, signal, { expected, fresh: true, pinned });
-  requireThat(Object.keys(live.receipt).length === Object.keys(receipt).length,
-    "current Reader data differs from the candidate; rebuild before deploying");
-  requireThat(Object.entries(live.receipt).every(([key, value]) => receipt[key] === value),
-    "current Reader data differs from the candidate; rebuild before deploying");
+  if (Object.keys(live.receipt).length !== Object.keys(receipt).length ||
+      Object.entries(live.receipt).some(([key, value]) => receipt[key] !== value))
+    throw Error("current Reader data differs from the candidate; rebuild before deploying");
   // Check the mutable pointer again after verifying the immutable objects.
   const current = await readCurrent(signal, true);
   if (expected) requireCurrent(current, expected);
-  requireThat([Boolean(expected), !current].some(Boolean), "HF Reader pointer appeared after the candidate was built");
+  else if (current) throw Error("HF Reader pointer appeared after the candidate was built");
 }
 
 export async function fetchReaderAssets(output, url = DEFAULT_READER_ASSETS_URL, attempts = 3, expected) {
   if (expected) {
     validateExpected(expected);
-    requireThat(url === DEFAULT_READER_ASSETS_URL, "pinned Reader requires the official immutable bucket");
+    if (url !== DEFAULT_READER_ASSETS_URL) throw Error("pinned Reader requires the official immutable bucket");
   }
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -245,19 +223,15 @@ export async function fetchReaderAssets(output, url = DEFAULT_READER_ASSETS_URL,
 
 async function main() {
   const [output, option, generation, catalog_sha256, ...extra] = process.argv.slice(2);
-  if ([output === "--check-live", !option].every(Boolean)) {
+  if (output === "--check-live" && !option) {
     await assertLiveReader(JSON.parse(process.env.BUILT_READER_RECEIPT), process.env.READER_REFRESH === "true");
-    return;
-  }
-  if ([Boolean(output), option === "--expected", !extra.length].every(Boolean)) {
+  } else if (output && option === "--expected" && !extra.length) {
     await fetchReaderAssets(output, DEFAULT_READER_ASSETS_URL, 3, { generation, catalog_sha256 });
-    return;
-  }
-  if ([Boolean(output), !String(output).startsWith("--"), !generation, !String(option).startsWith("--")].every(Boolean)) {
+  } else if (output && !output.startsWith("--") && !generation && !option?.startsWith("--")) {
     await fetchReaderAssets(output, option || DEFAULT_READER_ASSETS_URL);
-    return;
+  } else {
+    throw new Error("usage: node scripts/data/fetch_reader_assets.mjs OUTPUT [URL | --expected GENERATION CATALOG_SHA256] | --check-live");
   }
-  throw new Error("usage: node scripts/data/fetch_reader_assets.mjs OUTPUT [URL | --expected GENERATION CATALOG_SHA256] | --check-live");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
