@@ -67,6 +67,19 @@ function renderFilterFolderTree() {
   renderFilterTreeNodes(deps.container, deps.readView().tree, 0);
 }
 
+/** @param {VoiceOfMLFilterFolder} node */
+function updateFolderNode(node) {
+  if (!deps.container) return;
+  const rows = deps.container.querySelectorAll(".filter-folder-item");
+  for (const row of rows) {
+    const candidate = /** @type {VoiceOfMLFolderElement} */ (row);
+    if (candidate._folderNode !== node) continue;
+    const selfToggle = candidate.querySelector(".folder-self-toggle");
+    if (selfToggle) /** @type {HTMLButtonElement} */ (selfToggle).hidden = !node.showSelfToggle;
+    return;
+  }
+}
+
 function refreshFilterFolderSelectionState() {
   if (!deps.container || !deps.readView().tree || deps.readView().tree.length === 0) return;
   const subtreeSet = getFolderSubtreeSet();
@@ -596,7 +609,7 @@ function invertSelection() {
 /** @param {number} routeId */
 function retain(routeId) { for (const task of folderTreeRenderQueue) task.route = routeId; }
 
-    return { render: renderFilterFolderTree, refresh: refreshFilterFolderSelectionState, updateControls: updateFolderTreeControls, initialize: initializeFolderTreeCollapsed, setAllCollapsed: setAllFoldersCollapsed, persistSelection: persistFolderSelection, selectAll, invertSelection, retain, cancel: cancelFolderTreeRendering, animate: toggleFolderChildrenAnimated, pending: () => folderTreeRenderQueue.length };
+    return { render: renderFilterFolderTree, refresh: refreshFilterFolderSelectionState, updateNode: updateFolderNode, updateControls: updateFolderTreeControls, initialize: initializeFolderTreeCollapsed, setAllCollapsed: setAllFoldersCollapsed, persistSelection: persistFolderSelection, selectAll, invertSelection, retain, cancel: cancelFolderTreeRendering, animate: toggleFolderChildrenAnimated, pending: () => folderTreeRenderQueue.length };
   }
   globalThis.VoiceOfMLSidebarFolderTree = { create };
 })();

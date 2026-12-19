@@ -3,15 +3,16 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const test = require('node:test');
 
-function fixture() {
+function fixture(initial = async () => ({repos: [{name: 'VoiceOfML/B', count: 4}, {name: 'VoiceOfML/A', count: 1}]})) {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync('static/search/sidebar/application/filters.js', 'utf8'), context);
   const view = {routeId: 1, repos: [], selectedExtensions: [], apiAvailable: true, dataLoaded: true};
   const elements = {extList: {}};
   const pendingRepos = [], pendingExtensions = [], revoked = [];
   let publishedTree = null, renderedExtensions = null, publishedExtensions = [];
-  const tree = {initialized: 0, rendered: 0, refreshed: 0, retained: 0,
+  const tree = {initialized: 0, rendered: 0, refreshed: 0, retained: 0, updated: [],
     initialize() { this.initialized++; }, render() { this.rendered++; }, refresh() { this.refreshed++; },
+    updateNode(node) { this.updated.push(node); },
     retain() { this.retained++; }};
   const controller = context.VoiceOfMLSidebarFilters.create({
     readView: () => view,
@@ -21,7 +22,7 @@ function fixture() {
       renderExtensionTree(container, items, rest, selected) { renderedExtensions = {container, items, rest, selected}; },
     },
     orderedExtensions: ['txt', 'pdf'],
-    initial: async () => ({repos: [{name: 'VoiceOfML/B', count: 4}, {name: 'VoiceOfML/A', count: 1}]}),
+    initial,
     fetchRepos: () => new Promise(resolve => pendingRepos.push(resolve)),
     fetchExtensions: repo => new Promise(resolve => pendingExtensions.push({repo, resolve})),
     hasExtensionCounts: () => false,
@@ -131,4 +132,22 @@ test('repository count changes rebuild the path tree', async () => {
   f.view.repos = [{name: 'VoiceOfML/A', count: 2}];
   await f.controller.render(1);
   assert.equal(f.tree.rendered, 2);
+});
+
+test('prefetches repository root metadata and reveals direct-file toggles before expansion', async () => {
+  const initial = async repo => repo === 'A'
+    ? {tree: [{hasDirectFiles: true, children: [{path: 'docs'}]}]}
+    : {tree: [{hasDirectFiles: false, children: [{path: 'other'}]}]};
+  const f = fixture(initial);
+  f.view.repos = [{name: 'VoiceOfML/A', count: 3}, {name: 'VoiceOfML/B', count: 2}];
+  f.view.apiAvailable = false;
+  await f.controller.renderRepos(1);
+  await turn();
+  await turn();
+  const byRepo = Object.fromEntries(Array.from(f.rendered().publishedTree).map(node => [node.repoShort, node]));
+  assert.equal(byRepo.A.hasDirectFiles, true);
+  assert.equal(byRepo.A.showSelfToggle, true);
+  assert.equal(byRepo.B.hasDirectFiles, false);
+  assert.equal(byRepo.B.showSelfToggle, false);
+  assert.deepEqual(Array.from(f.tree.updated), [byRepo.A]);
 });
