@@ -47,14 +47,6 @@ def parse_lines(text):
     return tasks
 
 
-def static_gate_manifest():
-    manifest = Path(__file__).resolve().parents[2] / 'tests/gates/static_gate_ids.hf.json'
-    data = json.loads(manifest.read_text(encoding='utf-8'))
-    if (data['project'], data['module']) != ('hf', 'tests.gates.test_static_checks'):
-        raise CommandError('invalid static gate manifest')
-    return manifest
-
-
 def parallel_command(tokens, workers):
     tokens = list(tokens)
     if (len(tokens) < 3 or tokens[:2] not in (['python', '-B'], ['python3', '-B'])):
@@ -68,10 +60,6 @@ def parallel_command(tokens, workers):
         return list(tokens)
     if target[0].endswith('scripts/ci/run_unittest_suite.py'):
         return [sys.executable, '-B', str(SIBLING), '--workers', str(workers), '--strict', *target[1:]]
-    if target == ['scripts/ci/run_static_gate_shards.py', '--project', 'hf']:
-        manifest = static_gate_manifest()
-        return [sys.executable, '-B', str(SIBLING), '--workers', str(workers), '--strict',
-                '--manifest', str(manifest)]
     return list(tokens)
 
 

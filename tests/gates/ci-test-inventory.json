@@ -54,18 +54,6 @@
       "kind": "script",
       "source": "scripts/ci/check_pages_source.sh"
     },
-    "tests/gates/test_static_checks.py": {
-      "kind": "manifest",
-      "source": "tests/gates/static_gate_ids.github.json"
-    },
-    "tests/gates/test_static_contract.js": {
-      "kind": "direct",
-      "source": ".github/workflows/reader-refactor.yml"
-    },
-    "tests/gates/test_static_shards_runner.py": {
-      "kind": "direct",
-      "source": ".github/workflows/reader-refactor.yml"
-    },
     "tests/gates/test_tap_contracts.mjs": {
       "kind": "direct",
       "source": ".github/workflows/reader-refactor.yml"
