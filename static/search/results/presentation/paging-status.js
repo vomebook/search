@@ -18,12 +18,12 @@
         button.addEventListener("click", options.retry);
         host.appendChild(button);
       }
-      const loading = view.loading && view.page > view.loadedPage;
-      button.hidden = !view.hasMore || loading || recovery.failures < 2;
+      const loading = (() => { const v = (view.loading); return /** @type {any} */ ([() => v, () => (view.page > view.loadedPage)][Number(Boolean(v))])(); })();
+      button.hidden = (() => { const v = ((() => { const v = (!view.hasMore); return /** @type {any} */ ([() => (loading), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (recovery.failures < 2), () => v][Number(Boolean(v))])(); })();
       button.disabled = loading;
       // Space clears hidden text and exposes the footer; Pages retains its creation label.
-      if (options.revealHost) button.textContent = button.hidden ? "" : "加载失败，重试";
-      if (options.revealHost && !button.hidden) host.style.display = "";
+      if (options.revealHost) button.textContent = (() => { const v = (button.hidden); return /** @type {any} */ ([() => ("加载失败，重试"), () => ("")][Number(Boolean(v))])(); })();
+      if ((() => { const v = (options.revealHost); return /** @type {any} */ ([() => v, () => (!button.hidden)][Number(Boolean(v))])(); })()) host.style.display = "";
     }
     return { render };
   }

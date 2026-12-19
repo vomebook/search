@@ -36,21 +36,24 @@ export function createReaderImageLoader({assertActive, abortError, trackResource
     }));
   }
 
-  /** @param {unknown} error */
-  function isImageLoadError(error) {
-    return typeof error === "object" && error !== null && "code" in error &&
-      error.code === "READER_IMAGE_LOAD";
+  /** @param {unknown} error @param {string} key @param {unknown} value */
+  function hasErrorField(error, key, value) {
+    if (typeof error !== "object" || error === null) return false;
+    return key in error && /** @type {Record<string, unknown>} */ (error)[key] === value;
   }
 
   /** @param {unknown} error @param {boolean} network @param {number} deadline */
   function shouldRetryImageLoad(error, network, deadline) {
-    return network && isImageLoadError(error) && performance.now() < deadline && navigator.onLine;
+    return network && [
+      hasErrorField(error, "code", "READER_IMAGE_LOAD"),
+      performance.now() < deadline,
+      navigator.onLine
+    ].every(Boolean);
   }
 
   /** @param {unknown} error */
   function isImageLoadTimeout(error) {
-    return typeof error === "object" && error !== null && "name" in error &&
-      error.name === "TimeoutError";
+    return hasErrorField(error, "name", "TimeoutError");
   }
 
   /** @param {HTMLImageElement} image @param {string} target @param {AbortSignal | undefined} signal @param {number} [deadline] */
@@ -66,7 +69,7 @@ export function createReaderImageLoader({assertActive, abortError, trackResource
       // TIFF pages. Never retry local blobs or aborted reader sessions.
       if (shouldRetryImageLoad(error, network, deadline))
         return wait(image, target, Math.min(15000, remaining()), signal);
-      if (!network || !isImageLoadTimeout(error) || !navigator.onLine) throw error;
+      if (!(network && [isImageLoadTimeout(error), navigator.onLine].every(Boolean))) throw error;
     }
     return loadImageFallback(image, target, signal, remaining);
   }

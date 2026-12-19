@@ -23,6 +23,14 @@ import { validatePdfSearchPartition } from "../reader-pdf-partition-shape.mjs";
 const aborted = () => new DOMException("Search cancelled", "AbortError");
 const limit = (/** @type {typeof self & {VoiceOfMLReaderSecurity: {LIMITS: {chapterTotalBytes: number}}}} */ (self)).VoiceOfMLReaderSecurity.LIMITS.chapterTotalBytes;
 const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+/** @param {() => boolean} current */
+function assertCurrent(current) { if (!current()) throw aborted(); }
+/** @param {AbortSignal} signal */
+function assertActive(signal) { if (signal.aborted) throw aborted(); }
+/** @param {import('../../../../typings/reader-pdf-worker-strict').Message} message @returns {message is SearchRequest} */
+function isSearchRequest(message) {
+  return ["search", "page", "prefetch"].includes(message.type);
+}
 /** @type {Configuration} */ let configuration;
 /** @type {import('../../../../typings/reader-pdf-worker-strict').CompactBook | null} */ let book = null;
 /** @type {Promise<import('../../../../typings/reader-pdf-worker-strict').CompactBook> | null} */ let pendingBook = null;
@@ -40,11 +48,11 @@ async function fetchSearchBytes(source, signal) {
 }
 
 async function loadBook() {
-  if (book) return book;
-  if (pendingBook) return pendingBook;
-  if (!validPdfBookUrl(configuration.url, self.location.href) ||
-      !Number.isSafeInteger(configuration.bytes) || configuration.bytes < 1 || configuration.bytes > limit ||
-      !/^[0-9a-f]{64}$/.test(configuration.sha256)) throw new Error("PDF_OCR_SOURCE_INVALID");
+  const ready = [book, pendingBook].find(Boolean);
+  if (ready) return ready;
+  if ([!validPdfBookUrl(configuration.url, self.location.href),
+      !Number.isSafeInteger(configuration.bytes), configuration.bytes < 1, configuration.bytes > limit,
+      !/^[0-9a-f]{64}$/.test(configuration.sha256)].some(Boolean)) throw new Error("PDF_OCR_SOURCE_INVALID");
   const request = new AbortController();
   controller = request;
   const timer = setTimeout(() => request.abort(), 120000);
@@ -54,7 +62,7 @@ async function loadBook() {
     const decoding = readVerifiedPdfSearchText(packed, configuration.sha256, request.signal, limit);
     packed = null;
     const decoded = JSON.parse(await decoding);
-    if (request.signal.aborted) throw aborted();
+    assertActive(request.signal);
     const validated = validatePdfBookText(decoded, configuration.pageCount, configuration.sourceSha);
     // Search needs offsets and hit boxes, not the duplicate full page layout.
     // The validated array is deliberately updated in place during compaction.
@@ -62,9 +70,9 @@ async function loadBook() {
     const compact = { pages: validated.pages };
     let deadline = performance.now() + 8;
     for (const [index, page] of compact.pages.entries()) {
-      if (request.signal.aborted) throw aborted();
+      assertActive(request.signal);
       compact.pages[index] = compactPdfBookPage(page);
-      if (index % 16 === 15 && performance.now() >= deadline) {
+      if ([index % 16 === 15, performance.now() >= deadline].every(Boolean)) {
         await pause();
         deadline = performance.now() + 8;
       }
@@ -76,21 +84,22 @@ async function loadBook() {
   })().finally(() => {
     clearTimeout(timer);
     pendingBook = null;
-    if (controller === request) controller = null;
+    controller = /** @type {AbortController | null} */ ([controller, null][Number(controller === request)]);
   });
   return pendingBook;
 }
 
 /** @param {PartitionReference} part @param {() => boolean} current
  * @param {Set<AbortController> | null} [owners] @param {Uint8Array<ArrayBuffer> | null} [prefetched] */
-async function loadSearchPartition(part, current, owners = null, prefetched = null) {
+async function loadSearchPartition(part, current, owners = null, prefetched) {
   return partitionRequests.run(current, owners, async signal => {
     /** @type {Uint8Array<ArrayBuffer> | null} */
     let packed = prefetched || await fetchSearchBytes(part, signal);
     const decoding = readVerifiedPdfSearchText(packed, part.sha256, signal, limit);
     packed = null;
     const value = JSON.parse(await decoding);
-    if (!current() || signal.aborted) throw aborted();
+    assertCurrent(current);
+    assertActive(signal);
     return validatePdfSearchPartition(value, part, /** @type {Configuration & {sourceSha: string, generation: string}} */ (configuration));
   });
 }
@@ -115,9 +124,9 @@ async function searchPartitions(query, current, progress) {
   };
   /** @param {FirstHits} results @param {SearchPartition} part @param {SearchIndex} local @param {number} relativeOffset */
   function appendPartitionHits(results, part, local, relativeOffset) {
-    if (!current()) throw aborted();
+    assertCurrent(current);
     let position = Math.max(0, relativeOffset);
-    while (position < local.total && results.length < 50) {
+    while ([position < local.total, results.length < 50].every(Boolean)) {
       const page = local.page(position);
       const hits = page.results.slice(position - page.offset, position - page.offset + 50 - results.length);
       results.push(...decoratePdfPartitionHits(hits, part.pages));
@@ -131,7 +140,7 @@ async function searchPartitions(query, current, progress) {
     let skipped = 0;
     for (const [i, count] of counts.entries()) {
       if (results.length >= 50) break;
-      if (!current()) throw aborted();
+      assertCurrent(current);
       if (skipped + count <= offset) {skipped += count; continue;}
       let part, local;
       if (retained?.number === i) ({part, local} = retained);
@@ -141,7 +150,7 @@ async function searchPartitions(query, current, progress) {
         if (!reference) throw new Error("PDF_V3_GENERATION_CHANGED");
         part = await loadSearchPartition(reference, current);
         local = await searchBookText(part, query, {current, yieldTask: pause});
-        if (!current()) throw aborted();
+        assertCurrent(current);
         if (local.total !== count) throw new Error("PDF_V3_GENERATION_CHANGED");
         remember(i, part, local);
       }
@@ -163,7 +172,7 @@ async function searchPartitions(query, current, progress) {
   /** @type {Promise<import('../../../../typings/reader-pdf-worker-strict').PrefetchOutcome> | null} */ let pending = null;
   try {
     for (const [position, part] of partitions.entries()) {
-      if (!current()) throw aborted();
+      assertCurrent(current);
       const ahead = pending;
       pending = null;
       const valuePromise = ahead ? ahead.then(outcome => {
@@ -176,11 +185,11 @@ async function searchPartitions(query, current, progress) {
       const outcome = await valueOutcome;
       if ("error" in outcome) throw outcome.error;
       const value = outcome.value;
-      if (!current()) throw aborted();
+      assertCurrent(current);
       // Commit counts and progress strictly in manifest order; never publish a
       // later successful partition past a failed or unverified predecessor.
       const local = await searchBookText(value, query, {current, yieldTask: pause});
-      if (!current()) throw aborted();
+      assertCurrent(current);
       counts.push(local.total);
       total += local.total;
       if (first.length < 50) first.push(...decoratePdfPartitionHits(local.page(0).results.slice(0, 50 - first.length), value.pages));
@@ -199,11 +208,11 @@ async function searchPartitions(query, current, progress) {
 
 /** @param {SearchRequest} data @param {() => boolean} current @param {unknown} error */
 function reportRequestFailure(data, current, error) {
-  if (current() && data.type === "search") session = null;
+  if ([current(), data.type === "search"].every(Boolean)) session = null;
   // Preserve property access for thrown values, including non-Error rejections.
   const detail = /** @type {{name?: string, message?: string}} */ (error);
-  if (current()) self.postMessage({ id: data.id, error: detail.name === "AbortError"
-    ? "全文搜索已取消或加载超时，请重试" : detail.message });
+  if (current()) self.postMessage({ id: data.id, error:
+    /** @type {() => string | undefined} */ ([() => detail.message, () => "全文搜索已取消或加载超时，请重试"][Number(detail.name === "AbortError")])() });
 }
 
 /** @param {Extract<SearchRequest, {type: 'search'}>} data @param {() => boolean} current */
@@ -215,9 +224,11 @@ async function handleSearchRequest(data, current) {
     // starting another load, including a switch to the legacy book path.
     await partitionRequests.wait();
     if (!current()) return;
-    const query = String(data.query || "").trim();
-    if (!query || query.length > 2048) throw new Error("请输入 1–2048 个字符");
-    if (controller?.signal.aborted && pendingBook) await pendingBook.catch(() => {});
+    const queryValue = data.query;
+    const query = String(["", queryValue][Number(!!queryValue)]).trim();
+    if ([!query, query.length > 2048].some(Boolean)) throw new Error("请输入 1–2048 个字符");
+    const pending = [pendingBook, null][Number(!!pendingBook)];
+    if ([controller?.signal.aborted, !!pending].every(Boolean)) await /** @type {Promise<unknown>} */ (pending).catch(() => {});
     /** @param {Index} partial @param {number} scanned @param {number} pages */
     const progress = async (partial, scanned, pages) => {
       const page = await partial.page(0);
@@ -245,11 +256,11 @@ async function handleSessionRequest(data, current) {
       else await loadBook();
       // Keep the search index (and its methods) inside the Worker. Only its
       // cloneable identity is needed to preserve pagination after prefetch.
-      if (current()) self.postMessage({ id: data.id, session: session?.id ?? null, ready: true });
+      if (current()) self.postMessage({ id: data.id, session: session ? session.id : null, ready: true });
     } else {
       if (!session || data.session !== session.id) throw aborted();
       const owner = session, page = await owner.index.page(data.offset);
-      if (current() && session === owner) self.postMessage({ id: data.id, session: owner.id, ...page });
+      if ([current(), session === owner].every(Boolean)) self.postMessage({ id: data.id, session: owner.id, ...page });
     }
   } catch (error) {
     reportRequestFailure(data, current, error);
@@ -268,8 +279,9 @@ self.onmessage = async event => {
     partitionRequests.abort();
     return;
   }
-  if (data.type !== "search" && data.type !== "page" && data.type !== "prefetch") return;
-  const token = data.type === "search" ? ++active : active;
+  if (!isSearchRequest(data)) return;
+  const isSearch = data.type === "search";
+  const token = /** @type {() => number} */ ([() => active, () => ++active][Number(isSearch)])();
   const current = () => token === active;
   if (data.type === "search") await handleSearchRequest(data, current);
   else await handleSessionRequest(data, current);

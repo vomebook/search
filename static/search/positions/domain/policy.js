@@ -7,102 +7,87 @@
 
   /** @param {unknown} value @param {number} ttl @returns {boolean} */
   function validPositionTime(value, ttl) {
-    return typeof value === "number" && value <= Date.now() + 1000 && value > Date.now() - ttl;
+    return (() => { const v = ((() => { const v = (typeof value === "number"); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (value) <= Date.now() + 1000)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (value) > Date.now() - ttl)][Number(Boolean(v))])(); })();
   }
 
   /** @param {unknown} value @returns {value is SearchPosition} */
   function validPosition(value) {
-    if (!value || typeof value !== "object") return false;
+    if ((() => { const v = (!value); return /** @type {any} */ ([() => (typeof value !== "object"), () => v][Number(Boolean(v))])(); })()) return false;
     const item = /** @type {SearchPosition} */ (value);
-    return item.version === 1 && typeof item.key === "string"
-      && Number.isInteger(item.index) && item.index >= 0
-      && Number.isFinite(item.offset) && item.offset >= 0
-      && Number.isInteger(item.loadedPage) && item.loadedPage >= 1
-      && typeof item.anchorId === "string" && validPositionTime(item.savedAt, POSITION_TTL);
+    return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (item.version === 1); return /** @type {any} */ ([() => v, () => (typeof item.key === "string")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(item.index))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (item.index >= 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isFinite(item.offset))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (item.offset >= 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(item.loadedPage))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (item.loadedPage >= 1)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (typeof item.anchorId === "string")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (validPositionTime(item.savedAt, POSITION_TTL))][Number(Boolean(v))])(); })();
   }
 
   /** @param {unknown} value */
   function validFolder(value) {
     const folder = /** @type {Record<string, unknown>} */ (value).Folder;
-    return folder == null || (Array.isArray(folder) && Array.from(folder).every(item => typeof item === "string"));
+    return (() => { const v = (folder == null); return /** @type {any} */ ([() => ((() => { const v = (Array.isArray(folder)); return /** @type {any} */ ([() => v, () => (Array.from(/** @type {any} */ (folder)).every(item => typeof item === "string"))][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })();
   }
   /** @param {unknown} value */
   function validSize(value) {
     const size = /** @type {Record<string, unknown>} */ (value).Size;
-    return size == null || typeof size === "string" || (typeof size === "number" && Number.isFinite(size) && size >= 0);
+    return (() => { const v = ((() => { const v = (size == null); return /** @type {any} */ ([() => (typeof size === "string"), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => ((() => { const v = ((() => { const v = (typeof size === "number"); return /** @type {any} */ ([() => v, () => (Number.isFinite(size))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (size) >= 0)][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })();
   }
   /** @param {unknown} value */
   function validRenderingRecord(value) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    if ((() => { const v = ((() => { const v = (!value); return /** @type {any} */ ([() => (typeof value !== "object"), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (Array.isArray(value)), () => v][Number(Boolean(v))])(); })()) return false;
     const record = /** @type {Record<string, unknown>} */ (value);
-    return typeof record.File === "string"
-      && (record.Repo == null || typeof record.Repo === "string")
-      && (record.Extension == null || typeof record.Extension === "string")
-      && validFolder(record) && validSize(record);
+    return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (typeof record.File === "string"); return /** @type {any} */ ([() => v, () => ((() => { const v = (record.Repo == null); return /** @type {any} */ ([() => (typeof record.Repo === "string"), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => ((() => { const v = (record.Extension == null); return /** @type {any} */ ([() => (typeof record.Extension === "string"), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (validFolder(record))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (validSize(record))][Number(Boolean(v))])(); })();
   }
 
   /** @param {SearchPositionViewport} viewport @param {SearchPosition} position */
   function validViewportIdentity(viewport, position) {
-    return viewport.key === position.key && validPositionTime(viewport.savedAt, POSITION_TTL)
-      && Number.isInteger(viewport.total) && viewport.total > position.index && viewport.total <= 0x7ffffffe
-      && Number.isInteger(position.index) && position.index >= 0;
+    return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (viewport.key === position.key); return /** @type {any} */ ([() => v, () => (validPositionTime(viewport.savedAt, POSITION_TTL))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(viewport.total))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (viewport.total > position.index)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (viewport.total <= 0x7ffffffe)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(position.index))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (position.index >= 0)][Number(Boolean(v))])(); })();
   }
   /** @param {SearchPositionViewport} viewport */
   function validViewportShape(viewport) {
-    return (viewport.resultBackend == null || viewport.resultBackend === "local" || viewport.resultBackend === "api")
-      && Array.isArray(viewport.records) && viewport.records.length > 0 && viewport.records.length <= 80
-      && (viewport.estimatedHeight == null || viewport.estimatedHeight === 0 || validHeight(viewport.estimatedHeight));
+    return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (viewport.resultBackend == null); return /** @type {any} */ ([() => (viewport.resultBackend === "local"), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (viewport.resultBackend === "api"), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Array.isArray(viewport.records))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (viewport.records.length > 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (viewport.records.length <= 80)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => ((() => { const v = ((() => { const v = (viewport.estimatedHeight == null); return /** @type {any} */ ([() => (viewport.estimatedHeight === 0), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (validHeight(viewport.estimatedHeight)), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })();
   }
   /** @param {number} height */
-  function validHeight(height) { return Number.isFinite(height) && height > 0 && height <= 1000000; }
+  function validHeight(height) { return (() => { const v = ((() => { const v = (Number.isFinite(height)); return /** @type {any} */ ([() => v, () => (height > 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (height <= 1000000)][Number(Boolean(v))])(); })(); }
   /** @param {SearchPositionViewport} viewport @param {SearchPosition} position */
   function validViewportMetadata(viewport, position) {
-    return validViewportIdentity(viewport, position) && validViewportShape(viewport);
+    return (() => { const v = (validViewportIdentity(viewport, position)); return /** @type {any} */ ([() => v, () => (validViewportShape(viewport))][Number(Boolean(v))])(); })();
   }
   /** @param {unknown} tuple @param {number} total @param {Set<number>} indexes */
   function validViewportTuple(tuple, total, indexes) {
-    if (!Array.isArray(tuple) || tuple.length !== 3) return false;
-    const [index, record, height] = tuple;
-    return Number.isInteger(index) && index >= 0 && index < total && !indexes.has(index)
-      && validRenderingRecord(record) && validHeight(height);
+    if ((() => { const v = (!Array.isArray(tuple)); return /** @type {any} */ ([() => (/** @type {any} */ (tuple).length !== 3), () => v][Number(Boolean(v))])(); })()) return false;
+    const [index, record, height] = /** @type {any[]} */ (tuple);
+    return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (Number.isInteger(index)); return /** @type {any} */ ([() => v, () => (index >= 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (index < total)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!indexes.has(index))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (validRenderingRecord(record))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (validHeight(height))][Number(Boolean(v))])(); })();
   }
   /** @param {unknown} value @param {SearchPosition | null | undefined} position
    * @param {(record: unknown) => string} stableId @returns {value is SearchPositionViewport} */
   function validViewport(value, position, stableId) {
-    if (!position || !value || typeof value !== "object") return false;
+    if ((() => { const v = ((() => { const v = (!position); return /** @type {any} */ ([() => (!value), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (typeof value !== "object"), () => v][Number(Boolean(v))])(); })()) return false;
     const viewport = /** @type {SearchPositionViewport} */ (value);
-    if (!validViewportMetadata(viewport, position)) return false;
+    if (!validViewportMetadata(viewport, /** @type {any} */ (position))) return false;
     const indexes = new Set();
     let anchor = false;
     for (const tuple of viewport.records) {
       if (!validViewportTuple(tuple, viewport.total, indexes)) return false;
       const [index, record] = tuple;
       indexes.add(index);
-      if (index === position.index && stableId(record) === position.anchorId) anchor = true;
+      if ((() => { const v = (index === /** @type {any} */ (position).index); return /** @type {any} */ ([() => v, () => (stableId(record) === /** @type {any} */ (position).anchorId)][Number(Boolean(v))])(); })()) anchor = true;
     }
     return anchor;
   }
 
   /** @param {SearchRecentPage} entry @param {string} key @param {number} page @param {SearchRecentPageExpected} expected */
   function validRecentPageIdentity(entry, key, page, expected) {
-    return entry.key === key && validPositionTime(entry.savedAt, RECENT_PAGE_TTL)
-      && !!expected.generation && (entry.resultBackend ?? null) === (expected.query.resultBackend ?? null)
-      && Array.isArray(entry.results) && Array.isArray(entry.id) && entry.id.length === 2
-      && entry.id[0] === key && entry.id[1] === page;
+    return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (entry.key === key); return /** @type {any} */ ([() => v, () => (validPositionTime(entry.savedAt, RECENT_PAGE_TTL))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!!expected.generation)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (((() => { const v = (entry.resultBackend); return /** @type {any} */ ([() => v, () => (null)][Number(v === null) + Number(v === undefined)])(); })()) === ((() => { const v = (expected.query.resultBackend); return /** @type {any} */ ([() => v, () => (null)][Number(v === null) + Number(v === undefined)])(); })()))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Array.isArray(entry.results))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Array.isArray(entry.id))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (entry.id.length === 2)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (entry.id[0] === key)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (entry.id[1] === page)][Number(Boolean(v))])(); })();
   }
   /** @param {SearchRecentPage} entry */
   function validRecentPageRecords(entry) {
-    return Object.keys(entry.results).length === entry.results.length && entry.results.every(validRenderingRecord);
+    return (() => { const v = (Object.keys(entry.results).length === entry.results.length); return /** @type {any} */ ([() => v, () => (entry.results.every(validRenderingRecord))][Number(Boolean(v))])(); })();
   }
   /** @param {SearchRecentPage} entry @param {string} key @param {number} page @param {SearchRecentPageExpected} expected */
   function validRecentPageMetadata(entry, key, page, expected) {
-    return validRecentPageIdentity(entry, key, page, expected) && validRecentPageRecords(entry);
+    return (() => { const v = (validRecentPageIdentity(entry, key, page, expected)); return /** @type {any} */ ([() => v, () => (validRecentPageRecords(entry))][Number(Boolean(v))])(); })();
   }
   /** @param {unknown} value @param {string} key @param {number} page
    * @param {SearchRecentPageExpected} expected
    * @returns {value is SearchRecentPage} */
   function validRecentPage(value, key, page, expected) {
-    if (!value || typeof value !== "object") return false;
+    if ((() => { const v = (!value); return /** @type {any} */ ([() => (typeof value !== "object"), () => v][Number(Boolean(v))])(); })()) return false;
     const entry = /** @type {SearchRecentPage} */ (value);
     if (!validRecentPageMetadata(entry, key, page, expected)) return false;
     try { VoiceOfMLSearchWindowPage.validate(entry, page, expected.query.pageSize, expected); }

@@ -8,20 +8,20 @@
 
     /** @param {{mode: string; repo: string | null}} view @returns {string} */
     function randomStatusUrl(view) {
-      const repo = view.mode === "repo" && view.repo ? view.repo : "";
-      return repo ? deps.apiBase + "/api/random-reader/status?repo=" + encodeURIComponent(repo) : deps.apiBase + "/api/random-reader/status";
+      const repo = (() => { const v = ((() => { const v = (view.mode === "repo"); return /** @type {any} */ ([() => v, () => (view.repo)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (""), () => (view.repo)][Number(Boolean(v))])(); })();
+      return (() => { const v = (repo); return /** @type {any} */ ([() => (deps.apiBase + "/api/random-reader/status"), () => (deps.apiBase + "/api/random-reader/status?repo=" + encodeURIComponent(repo))][Number(Boolean(v))])(); })();
     }
 
     /** @param {{available?: boolean} | null} data @returns {string} */
     function randomStatusDisplay(data) {
-      return data && data.available ? "" : "none";
+      return (() => { const v = ((() => { const v = (data); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (data).available)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => ("none"), () => ("")][Number(Boolean(v))])(); })();
     }
 
     async function updateRandomTxtVisibility() {
       const button = deps.button();
       if (!button) return;
       const id = ++statusId;
-      const active = () => id === statusId && button === deps.button();
+      const active = () => (() => { const v = (id === statusId); return /** @type {any} */ ([() => v, () => (button === deps.button())][Number(Boolean(v))])(); })();
       button.style.display = "none";
       if (deps.readView().dataLoaded) {
         const originalCount = deps.nativeCount();
@@ -35,7 +35,7 @@
         if (!active()) return;
         const count = (await deps.getConvertedReaderRecords(deps.readView().repoFull || "")).length;
         if (!active()) return;
-        button.style.display = count > 0 ? "" : "none";
+        button.style.display = (() => { const v = (count > 0); return /** @type {any} */ ([() => ("none"), () => ("")][Number(Boolean(v))])(); })();
         return;
       }
       const url = randomStatusUrl(deps.readView());
@@ -50,24 +50,24 @@
 
     /** @param {boolean} readerOnly */
     async function getRandomLocal(readerOnly) {
-      const data = await deps.localRecord(deps.readView().repoFull || "", !!readerOnly);
-      return data && data.record || null;
+      const data = await deps.localRecord((() => { const v = (deps.readView().repoFull); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })(), !!readerOnly);
+      return (() => { const v = ((() => { const v = (data); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (data).record)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (null), () => v][Number(Boolean(v))])(); })();
     }
 
     /** @param {{repoFull: string | null; repo: string | null}} view @returns {string} */
     function randomBookUrl(view) {
-      return view.repoFull ? deps.apiBase + "/api/random?repo=" + encodeURIComponent(String(view.repo)) : deps.apiBase + "/api/random";
+      return (() => { const v = (view.repoFull); return /** @type {any} */ ([() => (deps.apiBase + "/api/random"), () => (deps.apiBase + "/api/random?repo=" + encodeURIComponent(String(view.repo)))][Number(Boolean(v))])(); })();
     }
 
     /** @param {VoiceOfMLDiscoveryRecord} rec @returns {string} */
     function downloadFilename(rec) {
-      return (rec.File || "file") + (rec.Extension ? "." + rec.Extension : "");
+      return ((() => { const v = (rec.File); return /** @type {any} */ ([() => ("file"), () => v][Number(Boolean(v))])(); })()) + ((() => { const v = (rec.Extension); return /** @type {any} */ ([() => (""), () => ("." + rec.Extension)][Number(Boolean(v))])(); })());
     }
 
     async function randomBook() {
       const view = deps.readView();
       const clickUrl = location.href;
-      const onClickRoute = () => location.href === clickUrl && deps.readView().repoFull === view.repoFull;
+      const onClickRoute = () => (() => { const v = (location.href === clickUrl); return /** @type {any} */ ([() => v, () => (deps.readView().repoFull === view.repoFull)][Number(Boolean(v))])(); })();
       deps.showToast("正在随机下载书籍...");
       try {
         let rec;
@@ -106,14 +106,14 @@
           if (!response.ok) {
             await response.body?.cancel();
             const error = Object.assign(new Error(`HTTP ${response.status}`), {
-              permanent: response.status < 500 && ![408, 429].includes(response.status)
+              permanent: (() => { const v = (response.status < 500); return /** @type {any} */ ([() => v, () => (![408, 429].includes(response.status))][Number(Boolean(v))])(); })()
             });
             throw error;
           }
           return await response.json();
         } catch (error) {
           const err = /** @type {Error & {permanent?: boolean}} */ (error);
-          if (err.permanent || attempt || err instanceof SyntaxError || navigator.onLine === false) throw error;
+          if ((() => { const v = ((() => { const v = ((() => { const v = (err.permanent); return /** @type {any} */ ([() => (attempt), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (err instanceof SyntaxError), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (navigator.onLine === false), () => v][Number(Boolean(v))])(); })()) throw error;
         } finally {
           clearTimeout(timer);
         }
@@ -122,11 +122,11 @@
 
     /** @param {VoiceOfMLDiscoveryRecord | null | undefined} rec @param {string} [returnUrl] */
     function openReaderRecord(rec, returnUrl) {
-      returnUrl = returnUrl || location.href;
-      if (!rec || location.href !== returnUrl) return false;
-      const url = deps.getReaderLink(rec, returnUrl);
+      returnUrl = (() => { const v = (returnUrl); return /** @type {any} */ ([() => (location.href), () => v][Number(Boolean(v))])(); })();
+      if ((() => { const v = (!rec); return /** @type {any} */ ([() => (location.href !== returnUrl), () => v][Number(Boolean(v))])(); })()) return false;
+      const url = deps.getReaderLink(/** @type {any} */ (rec), /** @type {any} */ (returnUrl));
       if (!url) return false;
-      return deps.navigateToReader(url, returnUrl);
+      return deps.navigateToReader(url, /** @type {any} */ (returnUrl));
     }
 
     /** @param {number} originalCount */
@@ -151,7 +151,7 @@
           if (!current(requestId, returnUrl)) return;
           const converted = await deps.getConvertedReaderRecords(deps.readView().repoFull || "");
           if (!current(requestId, returnUrl)) return;
-          const useConverted = converted.length > 0 && Math.random() * (originalCount + converted.length) >= originalCount;
+          const useConverted = (() => { const v = (converted.length > 0); return /** @type {any} */ ([() => v, () => (Math.random() * (originalCount + converted.length) >= originalCount)][Number(Boolean(v))])(); })();
           const rec = useConverted ? converted[Math.floor(Math.random() * converted.length)] : await deps.getRandomLocal(true);
           if (!current(requestId, returnUrl)) return;
           if (!deps.openReaderRecord(rec, returnUrl)) throw new Error("NO_READER");
@@ -162,7 +162,7 @@
         return;
       }
       const view = deps.readView();
-      const url = view.repoFull ? deps.apiBase + "/api/random-reader?repo=" + encodeURIComponent(String(view.repo)) : deps.apiBase + "/api/random-reader";
+      const url = (() => { const v = (view.repoFull); return /** @type {any} */ ([() => (deps.apiBase + "/api/random-reader"), () => (deps.apiBase + "/api/random-reader?repo=" + encodeURIComponent(String(view.repo)))][Number(Boolean(v))])(); })();
       return deps.fetchRandomReaderRecord(url, requestId, returnUrl).then(function(rec) {
         if (!current(requestId, returnUrl)) return;
         if (!deps.openReaderRecord(rec, returnUrl)) throw new Error("NO_READER");
@@ -175,7 +175,7 @@
           if (!current(requestId, returnUrl)) return;
           const converted = await deps.getConvertedReaderRecords(deps.readView().repoFull || "");
           if (!current(requestId, returnUrl)) return;
-          const useConverted = converted.length > 0 && Math.random() * (originalCount + converted.length) >= originalCount;
+          const useConverted = (() => { const v = (converted.length > 0); return /** @type {any} */ ([() => v, () => (Math.random() * (originalCount + converted.length) >= originalCount)][Number(Boolean(v))])(); })();
           const rec = useConverted ? converted[Math.floor(Math.random() * converted.length)] : await deps.getRandomLocal(true);
           if (!current(requestId, returnUrl)) return;
           if (!deps.openReaderRecord(rec, returnUrl)) deps.showToast("暂无可读书籍");

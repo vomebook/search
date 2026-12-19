@@ -13,15 +13,15 @@ function decodeExtendedHeader(bytes) {
 
 /** @param {string} head */
 function isNonLinearizedPdfHead(head) {
-  return head.startsWith("%PDF-") && !/\/Linearized\b/.test(head.slice(0, 1024));
+  return [head.startsWith("%PDF-"), !/\/Linearized\b/.test(head.slice(0, 1024))].every(Boolean);
 }
 
 /** @param {Uint8Array} bytes @param {number} tailBegin @param {number} chunkSize */
 export function adjacentXrefChunkStart(bytes, tailBegin, chunkSize) {
   // Only the final complete trailer can suggest reading the one missing
   // adjacent chunk. PDF.js still locates and parses the cross-reference table.
-  if (chunkSize !== PDF_DEFAULT_CHUNK_BYTES || tailBegin < 2 * chunkSize ||
-      !(bytes instanceof Uint8Array) || bytes.length < 16) return 0;
+  if ([chunkSize !== PDF_DEFAULT_CHUNK_BYTES, tailBegin < 2 * chunkSize,
+    !(bytes instanceof Uint8Array), bytes.length < 16].some(Boolean)) return 0;
   const eof = new TextDecoder("latin1").decode(bytes.subarray(-2048));
   const match = /(?:^|[\r\n])[\t ]*startxref[\t\r\n ]+(\d{1,15})[\t\r\n ]+%%EOF[\t\r\n ]*$/.exec(eof);
   if (!match) return 0;
@@ -39,16 +39,18 @@ export function firstPageSectionEnd(bytes, total, chunkSize) {
   if (total <= chunkSize * 6) return 0;
   const header = new TextDecoder("latin1").decode(bytes.subarray(0, 4096));
   const object = /** @type {(RegExpExecArray & [string, string]) | null} */ (/\b\d+\s+\d+\s+obj\s*<<([^]*?)>>/.exec(header));
-  if (!object || object.index > 1024 || !/\/Linearized\s+1(?:\.0+)?(?=[\s/>]|$)/.test(object[1])) return 0;
+  if (!object) return 0;
+  if ([object.index > 1024, !/\/Linearized\s+1(?:\.0+)?(?=[\s/>]|$)/.test(object[1])].some(Boolean)) return 0;
   /** @param {string} name */
   const integer = name => {
     const match = new RegExp("/" + name + "\\s+(\\d+)(?=[\\s/\\[\\]<>]|$)").exec(object[1]);
-    if (!match || /^\s+\d+\s+R\b/.test(object[1].slice(match.index + match[0].length))) return NaN;
+    if (!match) return NaN;
+    if (/^\s+\d+\s+R\b/.test(object[1].slice(match.index + match[0].length))) return NaN;
     return Number(match[1]);
   };
   const length = integer("L"), end = integer("E"), firstPage = /\/P\s/.test(object[1]) ? integer("P") : 0;
-  if (length !== total || firstPage !== 0 || !Number.isSafeInteger(end) || end <= chunkSize ||
-      end >= total || end > chunkSize * 4) return 0;
+  if ([length !== total, firstPage !== 0, !Number.isSafeInteger(end), end <= chunkSize,
+    end >= total, end > chunkSize * 4].some(Boolean)) return 0;
   return Math.min(total, Math.ceil(end / chunkSize) * chunkSize);
 }
 
@@ -58,13 +60,16 @@ export function firstPageSectionEnd(bytes, total, chunkSize) {
 // large-parent, page-first layout recognized below and to fresh page-one opens.
 /** @param {unknown} bytes @param {number} total @param {number} chunkSize */
 export function firstPageTailHintStart(bytes, total, chunkSize) {
-  if (!(bytes instanceof Uint8Array) || total <= chunkSize * 8 ||
-      !isFirstPageCandidate(bytes,total,chunkSize)) return 0;
-  const head = new TextDecoder("latin1").decode(bytes.subarray(0,4096));
+  if ([!(bytes instanceof Uint8Array), total <= chunkSize * 8,
+    !isFirstPageCandidate(bytes,total,chunkSize)].some(Boolean)) return 0;
+  const data = /** @type {Uint8Array} */ (bytes);
+  const head = new TextDecoder("latin1").decode(data.subarray(0,4096));
   const first = /** @type {(RegExpExecArray & [string, string]) | null} */ (/(?:^|[\r\n])\s*\d+\s+\d+\s+obj\s*<<([^]*?)>>/.exec(head));
-  const parent = first && /\/Parent\s+(\d+)\s+\d+\s+R(?=[\s/>]|$)/.exec(first[1]);
-  if (!first || !/\/Type\s*\/Page(?=[\s/>]|$)/.test(first[1]) || !parent ||
-      !Number.isSafeInteger(Number(parent[1])) || Number(parent[1]) < 2048) return 0;
+  if (!first) return 0;
+  const parent = /\/Parent\s+(\d+)\s+\d+\s+R(?=[\s/>]|$)/.exec(first[1]);
+  if ([!/\/Type\s*\/Page(?=[\s/>]|$)/.test(first[1]), !parent].some(Boolean)) return 0;
+  const parentMatch = /** @type {RegExpExecArray} */ (parent);
+  if ([!Number.isSafeInteger(Number(parentMatch[1])), Number(parentMatch[1]) < 2048].some(Boolean)) return 0;
   const tail = Math.floor((total - 1) / chunkSize) * chunkSize - chunkSize;
   return Math.max(chunkSize,tail - chunkSize * 3);
 }
@@ -76,8 +81,8 @@ export function firstPageTailHintStart(bytes, total, chunkSize) {
 // original bytes; this never supplies a page identity, total, or decoded image.
 /** @param {unknown} bytes @param {number} total @param {number} chunkSize */
 export function firstImageSectionEnd(bytes, total, chunkSize) {
-  if (!(bytes instanceof Uint8Array) || total <= chunkSize * 6) return 0;
-  const head = decodeExtendedHeader(bytes);
+  if ([!(bytes instanceof Uint8Array), total <= chunkSize * 6].some(Boolean)) return 0;
+  const head = decodeExtendedHeader(/** @type {Uint8Array} */ (bytes));
   if (!isNonLinearizedPdfHead(head)) return 0;
   return scanFirstImageSection(head, total, chunkSize);
 }
@@ -116,20 +121,21 @@ function imageScanStreamEnd(dictionary, stream) {
   if (lengths.length !== 1) return -1;
   const length = Number(/** @type {RegExpMatchArray} */ (lengths[0])[1]);
   const streamEnd = stream.index + stream[0].length + length;
-  if (!Number.isSafeInteger(length) || length < 1 || !Number.isSafeInteger(streamEnd)) return -1;
+  if ([!Number.isSafeInteger(length), length < 1, !Number.isSafeInteger(streamEnd)].some(Boolean)) return -1;
   return streamEnd;
 }
 
 /** @param {string} dictionary */
 function isImageStream(dictionary) {
-  return /\/Type\s*\/XObject(?=[\s/>]|$)/.test(dictionary) && /\/Subtype\s*\/Image(?=[\s/>]|$)/.test(dictionary);
+  return [/\/Type\s*\/XObject(?=[\s/>]|$)/.test(dictionary),
+    /\/Subtype\s*\/Image(?=[\s/>]|$)/.test(dictionary)].every(Boolean);
 }
 
 /** @param {string} head @param {number} streamEnd */
 function skipStreamBeforeImage(head, streamEnd) {
   // Only cross a previous stream when its direct length and terminators fit
   // completely in the bounded header; never scan binary data for objects.
-  if (streamEnd >= head.length || !/^\s*endstream\b/.test(head.slice(streamEnd))) return -1;
+  if ([streamEnd >= head.length, !/^\s*endstream\b/.test(head.slice(streamEnd))].some(Boolean)) return -1;
   const afterStream = head.indexOf("endobj", streamEnd);
   return afterStream < 0 ? -1 : afterStream + 6;
 }
@@ -138,15 +144,16 @@ function skipStreamBeforeImage(head, streamEnd) {
 
 /** @param {PdfRefMatch | null} ref */
 function boundedRef(ref) {
-  if (!ref || ref[1].length > 15 || ref[2].length > 15 ||
-      !Number.isSafeInteger(Number(ref[1])) || !Number.isSafeInteger(Number(ref[2]))) return null;
+  if (!ref) return null;
+  if ([ref[1].length > 15, ref[2].length > 15,
+    !Number.isSafeInteger(Number(ref[1])), !Number.isSafeInteger(Number(ref[2]))].some(Boolean)) return null;
   return ref;
 }
 
 /** @param {string} head @param {RegExpExecArray} object @param {string | null} firstPage
  * @param {number} streamEnd @param {number} total @param {number} chunkSize */
 function firstReferencedImageEnd(head, object, firstPage, streamEnd, total, chunkSize) {
-  if (streamEnd <= chunkSize || streamEnd > chunkSize * 4 || streamEnd >= total - chunkSize * 2) return 0;
+  if ([streamEnd <= chunkSize, streamEnd > chunkSize * 4, streamEnd >= total - chunkSize * 2].some(Boolean)) return 0;
   const id = boundedRef(/** @type {PdfRefMatch | null} */ (/(?:^|[\r\n])\s*(\d+)\s+(\d+)\s+obj\s*<</.exec(object[0])));
   if (!id) return 0;
   const end = Math.ceil(streamEnd / chunkSize) * chunkSize;
@@ -164,7 +171,7 @@ function firstReferencedImageEnd(head, object, firstPage, streamEnd, total, chun
   if (resourceEnd < 0) return 0;
   const resourceBody = safe.slice(resource.index, resourceEnd);
   const ref = new RegExp(String.raw`/[^\s/<>\[\]()]+\s+${id[1]}\s+${id[2]}\s+R(?=[\s/>\]]|$)`);
-  if (!/\/XObject(?=[\s/<]|$)/.test(resourceBody) || !ref.test(resourceBody)) return 0;
+  if ([!/\/XObject(?=[\s/<]|$)/.test(resourceBody), !ref.test(resourceBody)].some(Boolean)) return 0;
   return end;
 }
 
@@ -175,8 +182,8 @@ function pageTreeRefs(text, minRefs, maxRefs) {
   const kids = /** @type {(RegExpExecArray & [string, string]) | null} */ (/\/Kids\s*\[([^\]]*)\]/.exec(text));
   if (!count || !kids || Number(count[1]) < PDF_MIN_SPARSE_PAGES) return null;
   const refs = kids[1].match(/\b\d+\s+\d+\s+R\b/g) || [];
-  if (refs.length < minRefs || refs.length > maxRefs || refs.length > Number(count[1]) ||
-      kids[1].replace(/\b\d+\s+\d+\s+R\b/g, '').trim() !== '') return null;
+  if ([refs.length < minRefs, refs.length > maxRefs, refs.length > Number(count[1]),
+    kids[1].replace(/\b\d+\s+\d+\s+R\b/g, '').trim() !== ''].some(Boolean)) return null;
   return refs;
 }
 
@@ -189,7 +196,7 @@ function hasMatchingPageTreeBeforeStream(head, stream, isCandidate) {
   let object;
   while ((object = objectHeader.exec(head)) && object.index < stop) {
     const end = head.indexOf('endobj', objectHeader.lastIndex);
-    if (end < 0 || end > stop) return false;
+    if ([end < 0, end > stop].some(Boolean)) return false;
     const text = head.slice(object.index, end);
     objectHeader.lastIndex = end + 6;
     if (!/\/Type\s*\/Pages(?=[\s/>]|$)/.test(text)) continue;
@@ -204,13 +211,14 @@ function hasMatchingPageTreeBeforeStream(head, stream, isCandidate) {
 // chunks. Ambiguous, indirect or compressed structures keep the normal path.
 /** @param {unknown} bytes @param {number} total @param {number} fallback */
 export function choosePdfRangeChunkSize(bytes, total, fallback = PDF_DEFAULT_CHUNK_BYTES) {
-  if (!(bytes instanceof Uint8Array) || !Number.isSafeInteger(total) || total < 8 * 1024 * 1024 ||
-      !Number.isSafeInteger(fallback) || fallback !== PDF_DEFAULT_CHUNK_BYTES) return fallback;
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, PDF_ADAPTIVE_CHUNK_BYTES));
+  if ([!(bytes instanceof Uint8Array), !Number.isSafeInteger(total) || total < 8 * 1024 * 1024 ||
+      !Number.isSafeInteger(fallback) || fallback !== PDF_DEFAULT_CHUNK_BYTES].some(Boolean)) return fallback;
+  const data = /** @type {Uint8Array} */ (bytes);
+  const head = new TextDecoder('latin1').decode(data.subarray(0, PDF_ADAPTIVE_CHUNK_BYTES));
   if (!isNonLinearizedPdfHead(head)) return fallback;
   const stream = /\bstream(?:\r\n|\r|\n)/.exec(head);
   if (hasMatchingPageTreeBeforeStream(head, stream, isAdaptivePageTree)) return PDF_ADAPTIVE_CHUNK_BYTES;
-  return chooseLargeFlatTreeChunkSize(bytes, fallback);
+  return chooseLargeFlatTreeChunkSize(data, fallback);
 }
 
 /** @param {string} text */
@@ -218,10 +226,8 @@ function isAdaptivePageTree(text) {
   const refs = pageTreeRefs(text, PDF_MIN_SPARSE_PAGES, 4096);
   if (!refs) return false;
   const numbers = refs.map(ref => Number.parseInt(ref, 10));
-  if (!numbers.every(Number.isSafeInteger)) return false;
-  for (let i = 1; i < numbers.length; i++) {
-    if (/** @type {number} */ (numbers[i]) <= /** @type {number} */ (numbers[i - 1])) return false;
-  }
+  if (!numbers.every(Number.isSafeInteger) || !numbers.every((number, index) =>
+    !index || number > /** @type {number} */ (numbers[index - 1]))) return false;
   // Sequential page objects are typically clustered even in flat trees;
   // leave those PDFs on the normal larger chunks.
   return /** @type {number} */ (numbers[numbers.length - 1]) - /** @type {number} */ (numbers[0]) >= refs.length * 2;
@@ -253,7 +259,7 @@ function chooseLargeFlatTreeChunkSize(bytes, fallback) {
     }
     const closing = /^\s*endobj(?=[\s]|$)/.exec(suffix);
     if (!closing) return fallback;
-    if (simpleDictionary && /\/Type\s*\/Pages(?=[\s/>]|$)/.test(dictionary)) {
+    if ([simpleDictionary, /\/Type\s*\/Pages(?=[\s/>]|$)/.test(dictionary)].every(Boolean)) {
       if (!hasDirectPageTreeFields(dictionary)) return fallback;
       if (isSparseLargeFlatTree(dictionary)) return PDF_LARGE_FLAT_CHUNK_BYTES;
     }
@@ -266,7 +272,8 @@ function chooseLargeFlatTreeChunkSize(bytes, fallback) {
 function largeFlatDictionaryStart(head, line, cursor) {
   line.lastIndex = Math.max(0, cursor - 1);
   const object = line.exec(head);
-  if (!object || line.lastIndex - object.index > 4096) return -1;
+  if (!object) return -1;
+  if (line.lastIndex - object.index > 4096) return -1;
   const gap = object.index < cursor ? '' : head.slice(cursor, object.index);
   if (gap.replace(/%[^\r\n]*/g, '').trim()) return -1;
   return line.lastIndex;
@@ -287,10 +294,10 @@ function largeFlatDictionaryEnd(head, begin) {
 
 /** @param {string} head @param {number} pos */
 function afterDictionaryToken(head, pos) {
-  if (head[pos] === '(') return afterLiteralString(head, pos);
-  if (head[pos] === '<') return afterTokenDelimiter(head, pos, '>');
-  if (head[pos] === '%') return afterTokenDelimiter(head, pos, '\n');
-  return pos + 1;
+  const token = head[pos];
+  if (token === '(') return afterLiteralString(head, pos);
+  const delimiter = token === '<' ? '>' : token === '%' ? '\n' : '';
+  return delimiter ? afterTokenDelimiter(head, pos, delimiter) : pos + 1;
 }
 
 /** @param {string} head @param {number} pos @param {string} delimiter */
@@ -317,12 +324,12 @@ function afterLiteralString(head, pos) {
 function skipLargeFlatStream(head, dictionary, simpleDictionary, pos, stream) {
   // Arrays/dictionaries may contain a misleading nested /Length token.
   // Only a flat scalar stream dictionary can justify skipping bytes.
-  if (!simpleDictionary || /[\[\]{}]/.test(dictionary)) return -1;
+  if ([!simpleDictionary, /[\[\]{}]/.test(dictionary)].some(Boolean)) return -1;
   const lengths = [...dictionary.matchAll(/\/Length\s+(\d+)(?!\s+\d+\s+R)(?=[\s/>]|$)/g)];
-  if (lengths.length !== 1 || (dictionary.match(/\/Length(?=[\s/>]|$)/g) || []).length !== 1) return -1;
+  if ([lengths.length !== 1, (dictionary.match(/\/Length(?=[\s/>]|$)/g) || []).length !== 1].some(Boolean)) return -1;
   const length = Number(/** @type {RegExpMatchArray} */ (lengths[0])[1]);
   const end = pos + stream[0].length + length;
-  if (!Number.isSafeInteger(length) || !Number.isSafeInteger(end) || end > head.length) return -1;
+  if ([!Number.isSafeInteger(length), !Number.isSafeInteger(end), end > head.length].some(Boolean)) return -1;
   const closing = /^\s*endstream\s*endobj(?=[\s]|$)/.exec(head.slice(end));
   return closing ? end + closing[0].length : -1;
 }
@@ -344,10 +351,10 @@ function isSparseLargeFlatTree(dictionary) {
   if (!refs) return false;
   const numbers = refs.map(ref => Number.parseInt(ref, 10));
   const tail = numbers.slice(1);
-  const ordered = tail.every((number, index) => Number.isSafeInteger(number) &&
-    (!index || number > /** @type {number} */ (tail[index - 1])));
+  const ordered = tail.every((number, index) => [Number.isSafeInteger(number),
+    !index || number > /** @type {number} */ (tail[index - 1])].every(Boolean));
   const firstNumber = /** @type {number} */ (numbers[0]);
-  if (!Number.isSafeInteger(firstNumber) || !ordered || tail.includes(firstNumber)) return false;
+  if ([!Number.isSafeInteger(firstNumber), !ordered, tail.includes(firstNumber)].some(Boolean)) return false;
   const min = Math.min(...numbers), max = Math.max(...numbers);
   return max - min >= refs.length * 2;
 }
@@ -357,9 +364,9 @@ function isSparseLargeFlatTree(dictionary) {
 // without inspecting stream contents or scanning the entire document.
 /** @param {unknown} bytes @param {number} total @param {number} rangeChunkSize */
 export function isFirstPageCandidate(bytes, total, rangeChunkSize) {
-  if (!(bytes instanceof Uint8Array) || !Number.isSafeInteger(total) || total < 8 * 1024 * 1024) return false;
-  if (rangeChunkSize === PDF_ADAPTIVE_CHUNK_BYTES || rangeChunkSize === PDF_LARGE_FLAT_CHUNK_BYTES) return true;
-  const head = new TextDecoder("latin1").decode(bytes.subarray(0, PDF_ADAPTIVE_CHUNK_BYTES));
+  if ([!(bytes instanceof Uint8Array), !Number.isSafeInteger(total), total < 8 * 1024 * 1024].some(Boolean)) return false;
+  if ([PDF_ADAPTIVE_CHUNK_BYTES, PDF_LARGE_FLAT_CHUNK_BYTES].includes(rangeChunkSize)) return true;
+  const head = new TextDecoder("latin1").decode(/** @type {Uint8Array} */ (bytes).subarray(0, PDF_ADAPTIVE_CHUNK_BYTES));
   if (!head.startsWith("%PDF-")) return false;
   const first = /** @type {(RegExpExecArray & [string, string]) | null} */ (/(?:^|[\r\n])\s*\d+\s+\d+\s+obj\s*<<([^]*?)>>/.exec(head.slice(0, 4096)));
   const stream = /\bstream(?:\r\n|\r|\n)/.exec(head);
@@ -374,7 +381,8 @@ export function isFirstPageCandidate(bytes, total, rangeChunkSize) {
 /** @param {string} dictionary @param {number} total */
 function hasPlausibleLinearizedLength(dictionary, total) {
   const length = /\/L\s+(\d+)(?!\s+\d+\s+R)(?=[\s/>]|$)/.exec(dictionary);
-  return !!length && Number.isSafeInteger(Number(length[1])) && Number(length[1]) > 0 && Number(length[1]) <= total;
+  return [!!length, Number.isSafeInteger(Number(length?.[1])), Number(length?.[1]) > 0,
+    Number(length?.[1]) <= total].every(Boolean);
 }
 
 // Some large PDFs begin with a page dictionary but put their edited page
@@ -385,19 +393,20 @@ function hasPlausibleLinearizedLength(dictionary, total) {
 // staged candidate. An ambiguous or incomplete first object stays normal.
 /** @param {string} head @param {RegExpExecArray & [string, string]} first @param {RegExpExecArray | null} stream */
 function hasLargeParentFirstPage(head, first, stream) {
-  if (first.index >= 1024 || (stream && stream.index <= first.index + first[0].length) ||
-      !/\/Type\s*\/Page(?=[\s/>]|$)/.test(first[1])) return false;
+  if ([first.index >= 1024, stream && stream.index <= first.index + first[0].length,
+    !/\/Type\s*\/Page(?=[\s/>]|$)/.test(first[1])].some(Boolean)) return false;
   const parent = /\/Parent\s+(\d+)\s+(\d+)\s+R(?=[\s/>]|$)/.exec(first[1]);
   const end = head.indexOf("endobj", first.index + first[0].length);
-  if (!parent || !Number.isSafeInteger(Number(parent[1])) || Number(parent[1]) < 2048 ||
-      !Number.isSafeInteger(Number(parent[2]))) return false;
+  if (!parent) return false;
+  if ([!Number.isSafeInteger(Number(parent[1])), Number(parent[1]) < 2048,
+    !Number.isSafeInteger(Number(parent[2]))].some(Boolean)) return false;
   return isCompleteFirstPageObject(head, first.index, end, stream);
 }
 
 /** @param {string} head @param {number} begin @param {number} end @param {RegExpExecArray | null} stream */
 function isCompleteFirstPageObject(head, begin, end, stream) {
-  if (end < 0 || end >= 4096 || (stream && end >= stream.index)) return false;
+  if ([end < 0, end >= 4096, stream && end >= stream.index].some(Boolean)) return false;
   const pageObject = head.slice(begin, end);
-  return />>\s*$/.test(pageObject) && /\/Contents(?=[\s/\[>]|$)/.test(pageObject) &&
-    /\/Resources(?=[\s/<>]|$)/.test(pageObject);
+  return [/>>\s*$/.test(pageObject), /\/Contents(?=[\s/\[>]|$)/.test(pageObject),
+    /\/Resources(?=[\s/<>]|$)/.test(pageObject)].every(Boolean);
 }

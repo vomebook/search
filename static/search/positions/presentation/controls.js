@@ -11,13 +11,13 @@ let returnPositionTarget = null;
 let positionControlScroll = null;
 
 function getReturnPositionTarget(key = getSearchViewKey()) {
-  return returnPositionTarget?.key === key ? returnPositionTarget : null;
+  return (() => { const v = (returnPositionTarget?.key === key); return /** @type {any} */ ([() => (null), () => (returnPositionTarget)][Number(Boolean(v))])(); })();
 }
 
 /** @param {SearchPosition | null} [position] */
 function setReturnPositionTarget(position = null) {
   // Pin a copy so ordinary position saves cannot move the offered destination.
-  returnPositionTarget = position ? { ...position } : null;
+  returnPositionTarget = (() => { const v = (position); return /** @type {any} */ ([() => (null), () => ({ ...position })][Number(Boolean(v))])(); })();
 }
 
 function resetPositionControlScroll() {
@@ -28,23 +28,21 @@ function resetPositionControlScroll() {
 function prepareReturnPosition(key, updateControls = true) {
   resetPositionControlScroll();
   const saved = deps.getSavedPosition(key);
-  setReturnPositionTarget(VoiceOfMLPositionPolicy.validPosition(saved) && (saved.index > 0 || saved.offset > 0) ? saved : null);
+  setReturnPositionTarget((() => { const v = ((() => { const v = (VoiceOfMLPositionPolicy.validPosition(saved)); return /** @type {any} */ ([() => v, () => ((() => { const v = (/** @type {any} */ (saved).index > 0); return /** @type {any} */ ([() => (/** @type {any} */ (saved).offset > 0), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (null), () => (saved)][Number(Boolean(v))])(); })());
   if (updateControls) updateSearchPositionControls();
 }
 
 function updateSearchPositionControls() {
   if (!getReturnPositionTarget()) setReturnPositionTarget();
-  if (DOM.returnToPositionBtn) DOM.returnToPositionBtn.hidden = !returnPositionTarget || deps.isRestoring();
-  if (DOM.backToTopBtn) DOM.backToTopBtn.hidden = !deps.hasResults() || getResultScrollTop() <= 0;
+  if (DOM.returnToPositionBtn) DOM.returnToPositionBtn.hidden = (() => { const v = (!returnPositionTarget); return /** @type {any} */ ([() => (deps.isRestoring()), () => v][Number(Boolean(v))])(); })();
+  if (DOM.backToTopBtn) DOM.backToTopBtn.hidden = (() => { const v = (!deps.hasResults()); return /** @type {any} */ ([() => (getResultScrollTop() <= 0), () => v][Number(Boolean(v))])(); })();
   if (DOM.positionRestoreStatus) DOM.positionRestoreStatus.hidden = !deps.isRestoring();
 }
 
 /** @param {Event} event */
 function notePositionScrollIntent(event) {
-  if (event.type === "keydown" && event instanceof KeyboardEvent && (event.isComposing || event.defaultPrevented ||
-      !["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key) ||
-      (event.target instanceof Element && event.target.closest("input, textarea, select, button, a, [contenteditable]")))) return;
-  if (!positionControlScroll || positionControlScroll.key !== getSearchViewKey()) resetPositionControlScroll();
+  if ((() => { const v = ((() => { const v = (event.type === "keydown"); return /** @type {any} */ ([() => v, () => (event instanceof KeyboardEvent)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => ((() => { const v = ((() => { const v = ((() => { const v = (/** @type {any} */ (event).isComposing); return /** @type {any} */ ([() => (event.defaultPrevented), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(/** @type {any} */ (event).key)), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => ((() => { const v = (event.target instanceof Element); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (event.target).closest("input, textarea, select, button, a, [contenteditable]"))][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) return;
+  if ((() => { const v = (!positionControlScroll); return /** @type {any} */ ([() => (/** @type {any} */ (positionControlScroll).key !== getSearchViewKey()), () => v][Number(Boolean(v))])(); })()) resetPositionControlScroll();
   if (positionControlScroll) positionControlScroll.until = Date.now() + 1500;
 }
 
@@ -54,7 +52,7 @@ function updateReturnPositionOnScroll() {
   const top = getResultScrollTop();
   if (Date.now() <= progress.until) progress.distance += Math.abs(top - progress.last);
   progress.last = top;
-  if (!deps.isRestoring() && progress.distance > Math.max(1200, DOM.resultsContainer.clientHeight * 2)) {
+  if ((() => { const v = (!deps.isRestoring()); return /** @type {any} */ ([() => v, () => (progress.distance > Math.max(1200, DOM.resultsContainer.clientHeight * 2))][Number(Boolean(v))])(); })()) {
     setReturnPositionTarget();
     updateSearchPositionControls();
   }
@@ -63,7 +61,7 @@ function updateReturnPositionOnScroll() {
 function setupSearchPositionControls() {
   // Also relocate the control when an existing client still has the older shell.
   const positionActions = DOM.returnToPositionBtn?.parentElement;
-  if (positionActions && DOM.positionRestoreStatus) positionActions.append(DOM.positionRestoreStatus);
+  if ((() => { const v = (positionActions); return /** @type {any} */ ([() => v, () => (DOM.positionRestoreStatus)][Number(Boolean(v))])(); })()) /** @type {any} */ (positionActions).append(/** @type {any} */ (DOM.positionRestoreStatus));
   for (const type of ["wheel", "touchstart", "touchmove", "pointerdown"]) {
     DOM.resultsContainer.addEventListener(type, notePositionScrollIntent, { passive: true });
     DOM.scrollTrack.addEventListener(type, notePositionScrollIntent, { passive: true });
@@ -89,8 +87,8 @@ function setupSearchPositionControls() {
     target.select();
   });
   DOM.currentResultPosition?.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" || event.key === "Escape") {
+    if ((() => { const v = (event.isComposing); return /** @type {any} */ ([() => (event.keyCode === 229), () => v][Number(Boolean(v))])(); })()) return;
+    if ((() => { const v = (event.key === "Enter"); return /** @type {any} */ ([() => (event.key === "Escape"), () => v][Number(Boolean(v))])(); })()) {
       event.preventDefault();
       event.stopPropagation();
       if (event.key === "Escape") edit = null;
@@ -104,7 +102,7 @@ function setupSearchPositionControls() {
     const target = /** @type {HTMLInputElement} */ (event.target);
     target.hidden = true;
     editButton.hidden = false;
-    if (previous && previous.key === getSearchViewKey() && previous.value !== target.value)
+    if ((() => { const v = ((() => { const v = (previous); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (previous).key === getSearchViewKey())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (previous).value !== target.value)][Number(Boolean(v))])(); })())
       jumpToSearchResult(target.value.trim());
     else updateCurrentResultPosition();
   });

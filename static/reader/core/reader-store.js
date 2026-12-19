@@ -23,6 +23,25 @@
   let databasePromise = null;
   /** @type {Set<(change: StoreMessage) => void>} */
   const subscribers = new Set();
+  /** @param {unknown} value @param {string} fallback */
+  function textValue(value, fallback) {
+    return String(value || fallback);
+  }
+  /** @param {unknown} value */
+  function finiteTimestamp(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : Date.now();
+  }
+  /** @param {unknown} value @returns {boolean} */
+  function isInterpretableRecord(value) {
+    const record = /** @type {{schemaVersion?: unknown} | null | undefined} */ (value);
+    if (!record) return false;
+    return record.schemaVersion == null || record.schemaVersion === SCHEMA_VERSION;
+  }
+  /** @param {IDBRequest} request @param {number} fallback */
+  function deletionTime(request, fallback) {
+    return /** @type {{deletedAt?: number} | null | undefined} */ (request.result)?.deletedAt ?? fallback;
+  }
   const storeChannel =
     typeof root.BroadcastChannel === "function"
       ? new root.BroadcastChannel("voiceofml-reader-store-v1")
@@ -64,20 +83,23 @@
 
   /** @param {IDBDatabase} database */
   function validateLayout(database) {
-    if (!database.objectStoreNames.contains(STORE_NAME) || !database.objectStoreNames.contains(BOOKMARK_STORE_NAME))
-      throw new Error("Unsupported Reader database layout");
+    const missingStores = [
+      !database.objectStoreNames.contains(STORE_NAME),
+      !database.objectStoreNames.contains(BOOKMARK_STORE_NAME)
+    ];
+    if (missingStores.includes(true)) throw new Error("Unsupported Reader database layout");
     const tx = database.transaction([STORE_NAME, BOOKMARK_STORE_NAME], "readonly");
     const store = tx.objectStore(STORE_NAME), bookmarks = tx.objectStore(BOOKMARK_STORE_NAME);
-    if (store.keyPath !== "url" || bookmarks.keyPath !== "id")
-      throw new Error("Unsupported Reader database key layout");
+    const invalidKeys = [store.keyPath !== "url", bookmarks.keyPath !== "id"];
+    if (invalidKeys.includes(true)) throw new Error("Unsupported Reader database key layout");
     const requiredIndexes = /** @type {[IDBObjectStore, string][]} */ (
       [[store, "lastReadAt"], [bookmarks, "url"], [bookmarks, "createdAt"]]
     );
     for (const [objectStore, name] of requiredIndexes) {
       if (!objectStore.indexNames.contains(name)) throw new Error("Unsupported Reader database indexes");
       const index = objectStore.index(name);
-      if (index.keyPath !== name || index.unique || index.multiEntry)
-        throw new Error("Unsupported Reader database indexes");
+      const invalidIndex = [index.keyPath !== name, Boolean(index.unique), Boolean(index.multiEntry)];
+      if (invalidIndex.includes(true)) throw new Error("Unsupported Reader database indexes");
     }
   }
 
@@ -97,7 +119,8 @@
           : database.createObjectStore(BOOKMARK_STORE_NAME, { keyPath: "id" });
         // Unknown historical layouts are not safely migratable here. Abort the
         // upgrade instead of deleting a store or silently creating new keys.
-        if (store.keyPath !== "url" || bookmarks.keyPath !== "id") {
+        const invalidKeys = [store.keyPath !== "url", bookmarks.keyPath !== "id"];
+        if (invalidKeys.includes(true)) {
           upgrade.abort();
           return;
         }
@@ -107,7 +130,8 @@
         for (const [objectStore, name] of requiredIndexes) {
           if (objectStore.indexNames.contains(name)) {
             const index = objectStore.index(name);
-            if (index.keyPath !== name || index.unique || index.multiEntry) {
+            const invalidIndex = [index.keyPath !== name, Boolean(index.unique), Boolean(index.multiEntry)];
+            if (invalidIndex.includes(true)) {
               upgrade.abort();
               return;
             }
@@ -149,31 +173,30 @@
 
   /** @param {StoreHistoryInput | null} entry @returns {HistoryEntry | null} */
   function normalizeHistoryEntry(entry) {
-    if (!entry || typeof entry.url !== "string" || !entry.url)
-      return null;
+    const url = /** @type {{url?: unknown} | null | undefined} */ (entry)?.url;
+    const invalid = [typeof url === "string", Boolean(url)];
+    if (invalid.includes(false)) return null;
+    const value = /** @type {StoreHistoryInput} */ (entry);
     return {
-      ...entry,
+      ...value,
       schemaVersion: SCHEMA_VERSION,
-      title: String(entry.title || ""),
-      extension: String(entry.extension || ""),
-      lastReadAt: Number.isFinite(Number(entry.lastReadAt)) ? Number(entry.lastReadAt) : Date.now()
+      title: textValue(value.title, ""),
+      extension: textValue(value.extension, ""),
+      lastReadAt: finiteTimestamp(value.lastReadAt)
     };
   }
   /** @param {BookmarkInput | null} entry @returns {BookmarkEntry | null} */
   function normalizeBookmarkEntry(entry) {
-    if (
-      !entry ||
-      typeof entry.id !== "string" ||
-      !entry.id ||
-      typeof entry.url !== "string" ||
-      !entry.url
-    )
-      return null;
+    const id = /** @type {{id?: unknown} | null | undefined} */ (entry)?.id;
+    const url = /** @type {{url?: unknown} | null | undefined} */ (entry)?.url;
+    const invalid = [typeof id === "string", Boolean(id), typeof url === "string", Boolean(url)];
+    if (invalid.includes(false)) return null;
+    const value = /** @type {BookmarkInput} */ (entry);
     return {
-      ...entry,
+      ...value,
       schemaVersion: SCHEMA_VERSION,
-      label: String(entry.label || "未命名书签"),
-      createdAt: Number.isFinite(Number(entry.createdAt)) ? Number(entry.createdAt) : Date.now()
+      label: textValue(value.label, "未命名书签"),
+      createdAt: finiteTimestamp(value.createdAt)
     };
   }
   /** @param {string} url @returns {Promise<HistoryEntry | null>} */
@@ -184,11 +207,10 @@
         store = tx.objectStore(STORE_NAME);
       const request = store.get(url);
       request.onsuccess = () => {
-        const raw = request.result || null;
+        const raw = request.result;
         // Pre-schema records are readable without rewriting the original bytes.
         // Unknown future versions stay untouched and must not be interpreted.
-        resolve(raw && (raw.schemaVersion == null || raw.schemaVersion === SCHEMA_VERSION)
-          ? normalizeHistoryEntry(raw) : null);
+        resolve(isInterpretableRecord(raw) ? normalizeHistoryEntry(raw) : null);
       };
       request.onerror = () => reject(request.error);
     });
@@ -204,7 +226,7 @@
     const id = historyOrderKey(url), previous = order.get(id);
     const deletedAt = Date.now();
     previous.onsuccess = () => {
-      const cutoff = Math.max(deletedAt, previous.result?.deletedAt ?? 0);
+      const cutoff = Math.max(deletedAt, deletionTime(previous, 0));
       order.put({ id, deletedAt: cutoff });
       if (url !== undefined) return;
       // Clear supersedes older per-book markers. Keep any newer ones if the
@@ -213,9 +235,14 @@
       books.onsuccess = () => {
         const cursor = books.result;
         if (!cursor) return;
-        const key = cursor.primaryKey;
-        if (Array.isArray(key) && key.length === 2 && typeof key[1] === "string" &&
-            cursor.value?.deletedAt <= cutoff) cursor.delete();
+        const key = /** @type {unknown[]} */ (cursor.primaryKey);
+        const shouldDelete = [
+          Array.isArray(key),
+          key.length === 2,
+          typeof key[1] === "string",
+          cursor.value?.deletedAt <= cutoff
+        ].every(Boolean);
+        if (shouldDelete) cursor.delete();
         cursor.continue();
       };
     };
@@ -225,7 +252,7 @@
   async function put(supplied) {
     const entry = normalizeHistoryEntry(supplied);
     if (!entry) throw new TypeError("Invalid reader history entry");
-    const hasCaptureTime = supplied.lastReadAt != null && Number.isFinite(Number(supplied.lastReadAt));
+    const hasCaptureTime = [supplied.lastReadAt != null, Number.isFinite(Number(supplied.lastReadAt))].every(Boolean);
     const database = await openDatabase();
     await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       /** @type {Error | null} */
@@ -237,7 +264,7 @@
       const existing = store.get(entry.url);
       const updateExistingHistoryEntry = () => {
         const value = existing.result;
-        if (value.schemaVersion != null && value.schemaVersion !== SCHEMA_VERSION) {
+        if (!isInterpretableRecord(value)) {
           tx.abort();
           return;
         }
@@ -258,8 +285,11 @@
       existing.onsuccess = () => {
         // Delayed snapshots carry an explicit capture time and lose ties to
         // deletion. An undated put is fresh and follows transaction order.
-        if (hasCaptureTime && (entry.lastReadAt <= (cleared.result?.deletedAt ?? -Infinity) ||
-            entry.lastReadAt <= (removed.result?.deletedAt ?? -Infinity))) return;
+        const stale = hasCaptureTime && [
+          deletionTime(cleared, -Infinity),
+          deletionTime(removed, -Infinity)
+        ].some((deletedAt) => entry.lastReadAt <= deletedAt);
+        if (stale) return;
         if (existing.result) {
           updateExistingHistoryEntry();
           return;
@@ -283,7 +313,7 @@
         resolve();
       };
       tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(abortReason || tx.error || new Error("Reader history transaction aborted"));
+      tx.onabort = () => reject([abortReason, tx.error, new Error("Reader history transaction aborted")].find(Boolean));
     }));
   }
 
@@ -292,14 +322,14 @@
    * @param {string} storeName
    * @param {string} indexName
    * @param {(value: U) => T | null} normalize
-   * @param {{query?: IDBValidKey | IDBKeyRange | null, direction?: IDBCursorDirection, limit?: number}} [options]
+   * @param {{query: IDBValidKey | IDBKeyRange | null, direction: IDBCursorDirection, limit: number}} options
    * @returns {Promise<T[]>}
    */
   async function listEntries(
     storeName,
     indexName,
     normalize,
-    { query = null, direction = "next", limit = Infinity } = {}
+    { query, direction, limit }
   ) {
     const database = await openDatabase();
     return new Promise((resolve, reject) => {
@@ -310,14 +340,15 @@
       const request = store.index(indexName).openCursor(query, direction);
       request.onsuccess = () => {
         const cursor = request.result;
-        if (!cursor || entries.length >= limit) return resolve(entries);
-        const value = cursor.value;
-        const entry = value && (value.schemaVersion == null || value.schemaVersion === SCHEMA_VERSION)
-          ? normalize(/** @type {U} */ (value)) : null;
+        const exhausted = [!cursor, entries.length >= limit];
+        if (exhausted.includes(true)) return resolve(entries);
+        const current = /** @type {IDBCursorWithValue} */ (cursor);
+        const value = current.value;
+        const entry = isInterpretableRecord(value) ? normalize(/** @type {U} */ (value)) : null;
         if (entry) {
           entries.push(entry);
         }
-        cursor.continue();
+        current.continue();
       };
       request.onerror = () => reject(request.error);
     });
@@ -325,8 +356,7 @@
 
   function list(limit = MAX_ENTRIES) {
     return listEntries(STORE_NAME, "lastReadAt", normalizeHistoryEntry, {
-      direction: "prev",
-      limit
+      query: null, direction: "prev", limit
     });
   }
   async function isHistoryFull() {
@@ -346,14 +376,13 @@
       const request = store.get(url);
       request.onsuccess = () => {
         const value = request.result;
-        if (value && ((value.schemaVersion != null && value.schemaVersion !== SCHEMA_VERSION)
-            || !normalizeHistoryEntry(value))) return tx.abort();
+        if (value && (!isInterpretableRecord(value) || !normalizeHistoryEntry(value))) return tx.abort();
         store.delete(url);
         recordHistoryDeletion(tx.objectStore(BOOKMARK_STORE_NAME), url);
       };
       tx.oncomplete = () => { notify({ type: "history-remove", url }); resolve(); };
       tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("Reader history cannot be removed safely"));
+      tx.onabort = () => reject([tx.error, new Error("Reader history cannot be removed safely")].find(Boolean));
     }));
   }
   async function clearHistory() {
@@ -367,13 +396,13 @@
           return;
         }
         const value = cursor.value;
-        if (value && (value.schemaVersion == null || value.schemaVersion === SCHEMA_VERSION)
-            && normalizeHistoryEntry(value) && value.lastReadAt != null) cursor.delete();
+        const entry = isInterpretableRecord(value) ? normalizeHistoryEntry(value) : null;
+        if (entry && value.lastReadAt != null) cursor.delete();
         cursor.continue();
       };
       tx.oncomplete = () => { notify({ type: "history-clear" }); resolve(); };
       tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("Reader history clear aborted"));
+      tx.onabort = () => reject([tx.error, new Error("Reader history clear aborted")].find(Boolean));
     }));
   }
   /** @param {BookmarkInput} supplied */
@@ -386,18 +415,23 @@
       const store = tx.objectStore(BOOKMARK_STORE_NAME);
       const existing = store.get(entry.id);
       existing.onsuccess = () => {
-        if (existing.result?.schemaVersion != null && existing.result.schemaVersion !== SCHEMA_VERSION) {
-          tx.abort();
-          return;
-        }
-        const previous = existing.result ? normalizeBookmarkEntry(existing.result) : null;
-        if (existing.result && (!previous || previous.url !== entry.url)) {
+        const existingValue = existing.result;
+        const interpretable = isInterpretableRecord(existingValue);
+        const previous = interpretable ? normalizeBookmarkEntry(existingValue) : null;
+        const validExisting = !existingValue || [
+          interpretable,
+          Boolean(previous),
+          previous && previous.url === entry.url
+        ].every(Boolean);
+        if (!validExisting) {
           tx.abort();
           return;
         }
         const merged = { ...previous, ...entry };
-        if (previous && !Object.prototype.hasOwnProperty.call(supplied, "label")) merged.label = previous.label;
-        if (previous && !Object.prototype.hasOwnProperty.call(supplied, "createdAt")) merged.createdAt = previous.createdAt;
+        const preserveLabel = [Boolean(previous), !Object.prototype.hasOwnProperty.call(supplied, "label")];
+        if (preserveLabel.every(Boolean)) merged.label = /** @type {BookmarkEntry} */ (previous).label;
+        const preserveCreatedAt = [Boolean(previous), !Object.prototype.hasOwnProperty.call(supplied, "createdAt")];
+        if (preserveCreatedAt.every(Boolean)) merged.createdAt = /** @type {BookmarkEntry} */ (previous).createdAt;
         store.put(merged);
       };
       tx.oncomplete = () => {
@@ -411,13 +445,13 @@
   /** @param {string} url */
   async function listBookmarks(url) {
     const entries = await listEntries(BOOKMARK_STORE_NAME, "url", normalizeBookmarkEntry, {
-      query: IDBKeyRange.only(url)
+      query: IDBKeyRange.only(url), direction: "next", limit: Infinity
     });
     return entries.sort((a, b) => b.createdAt - a.createdAt);
   }
   function listAllBookmarks() {
     return listEntries(BOOKMARK_STORE_NAME, "createdAt", normalizeBookmarkEntry, {
-      direction: "prev"
+      query: null, direction: "prev", limit: Infinity
     });
   }
   /** @param {string} id */
@@ -428,8 +462,7 @@
       const store = tx.objectStore(BOOKMARK_STORE_NAME), request = store.get(id);
       request.onsuccess = () => {
         const value = request.result;
-        if (value && ((value.schemaVersion != null && value.schemaVersion !== SCHEMA_VERSION)
-            || !normalizeBookmarkEntry(value))) return tx.abort();
+        if (value && (!isInterpretableRecord(value) || !normalizeBookmarkEntry(value))) return tx.abort();
         store.delete(id);
       };
       tx.oncomplete = () => {
@@ -437,7 +470,7 @@
         resolve();
       };
       tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("Reader bookmark cannot be removed safely"));
+      tx.onabort = () => reject([tx.error, new Error("Reader bookmark cannot be removed safely")].find(Boolean));
     }));
   }
   /** @satisfies {import('../../../typings/reader-store-strict').ReaderStoreStrictApi} */

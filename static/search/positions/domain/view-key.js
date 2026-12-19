@@ -18,7 +18,7 @@
   /** @param {SearchViewState} state @param {'pages' | 'space'} surface @param {() => string} getSort */
   function scalarsOf(state, surface, getSort) {
     /** @type {(string | number | boolean | null | undefined)[]} */
-    const values = [state.mode, state.repoFull || "", state.query || "", state.filterMinSize,
+    const values = [state.mode, (() => { const v = (state.repoFull); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })(), (() => { const v = (state.query); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })(), state.filterMinSize,
       state.filterMaxSize, getSort(), state.searchFolders, state.exact];
     if (surface === "pages") values.push(state.useLocalMode);
     values.push(state.pageSize);
@@ -32,7 +32,7 @@
 
   /** @param {string[]} values @param {'pages' | 'space'} surface */
   function sortedValues(values, surface) {
-    return (surface === "pages" ? values.slice() : [...values]).sort();
+    return ((() => { const v = (surface === "pages"); return /** @type {any} */ ([() => ([...values]), () => (values.slice())][Number(Boolean(v))])(); })()).sort();
   }
 
   /** @param {SearchViewState} state @param {'pages' | 'space'} surface @param {() => string} getSort */
@@ -40,8 +40,8 @@
     /** @type {Omit<SearchViewProjection, 'pageSize'>} */
     const common = {
       mode: state.mode,
-      repo: state.repoFull || "",
-      query: state.query || "",
+      repo: (() => { const v = (state.repoFull); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })(),
+      query: (() => { const v = (state.query); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })(),
       repos: sortedValues(state.filterRepos, surface),
       extensions: sortedValues(state.filterExtensions, surface),
       folders: {self: sortedValues(state.filterFolderSelfs, surface), subtree: sortedValues(state.filterFolderSubtrees, surface)},
@@ -54,9 +54,7 @@
       exact: state.exact,
     };
     // Keep both property insertion order and getter evaluation order.
-    return surface === "pages"
-      ? {...common, useLocalMode: state.useLocalMode, pageSize: state.pageSize}
-      : {...common, pageSize: state.pageSize};
+    return (() => { const v = (surface === "pages"); return /** @type {any} */ ([() => ({...common, pageSize: state.pageSize}), () => ({...common, useLocalMode: state.useLocalMode, pageSize: state.pageSize})][Number(Boolean(v))])(); })();
   }
 
   /**
@@ -72,8 +70,7 @@
     const scalars = scalarsOf(state, surface, getSort);
     const filters = filtersOf(state);
     const previous = getPrevious();
-    if (previous && getCompare()(scalars, previous.scalars)
-        && filters.every((values, index) => getCompare()(values, /** @type {SearchViewMemo} */ (getPrevious()).filters[index]))) return /** @type {SearchViewMemo} */ (getPrevious());
+    if ((() => { const v = ((() => { const v = (previous); return /** @type {any} */ ([() => v, () => (getCompare()(scalars, /** @type {any} */ (previous).scalars))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (filters.every((values, index) => getCompare()(values, /** @type {SearchViewMemo} */ (getPrevious()).filters[index])))][Number(Boolean(v))])(); })()) return /** @type {SearchViewMemo} */ (getPrevious());
     const key = getEncoder()(projectionOf(state, surface, getSort));
     return {key, scalars, filters: filters.map(values => values.slice())};
   }

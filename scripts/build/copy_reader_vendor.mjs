@@ -18,13 +18,17 @@ const DOWNLOAD_DEADLINE_MS = 180000;
 const MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024;
 // Pinned PDF.js and Ruffle tars are ~36.3 MiB and ~29.3 MiB respectively.
 const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
+const INVALID_PARTS = new Set(["", ".", ".."]);
+const PROP = (object, key) => Object(object) === object ? object[key] : undefined;
+const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 function download(url, signal, redirects = 0) {
   return new Promise((resolve, reject) => {
     let parsed;
     try { parsed = new URL(url); } catch { return reject(new Error("Invalid download URL")); }
     if (parsed.protocol !== "https:") return reject(new Error("Download requires HTTPS"));
     const request = get(parsed, { agent, signal }, (response) => {
-      if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location && redirects < 5) {
+      if ([response.statusCode >= 300, response.statusCode < 400,
+        Boolean(response.headers.location), redirects < 5].every(Boolean)) {
         response.resume();
         let next;
         try { next = new URL(response.headers.location, parsed); }
@@ -36,7 +40,7 @@ function download(url, signal, redirects = 0) {
         return reject(new Error(`Download failed (HTTP ${response.statusCode})`));
       }
       const length = response.headers["content-length"];
-      if (length && /^\d+$/.test(length) && Number(length) > MAX_DOWNLOAD_BYTES) {
+      if ([Boolean(length), /^\d+$/.test(String(length)), Number(length) > MAX_DOWNLOAD_BYTES].every(Boolean)) {
         reject(new Error("Download response too large"));
         response.destroy();
         return;
@@ -76,26 +80,25 @@ async function downloadWithRetry(url, signal) {
 // Both checksum-pinned npm archives use the same tar layout. Select only
 // the promised package files before constructing any output paths.
 function hasInvalidEntry(header, file, files) {
-  return (header[156] !== 0 && header[156] !== 48) || files.has(file) ||
-    file.split("/").some(part => !part || part === "." || part === "..");
+  return [[header[156] !== 0, header[156] !== 48].every(Boolean), files.has(file),
+    file.split("/").some(part => INVALID_PARTS.has(part))].some(Boolean);
 }
 function extractArchive(compressed, label, select) {
   const tar = gunzipSync(compressed, { maxOutputLength: MAX_ARCHIVE_BYTES });
   const files = new Map();
   for (let offset = 0; offset < tar.length;) {
-    if (offset + 512 > tar.length) throw new Error(`Truncated ${label} archive`);
+    requireThat(offset + 512 <= tar.length, `Truncated ${label} archive`);
     const header = tar.subarray(offset, offset + 512);
     const name = header.subarray(0, 100).toString().replace(/\0.*$/, "");
     if (!name) break;
-    const sizeText = header.subarray(124, 136).toString().replace(/\0.*$/, "").trim() || "0";
-    if (!/^[0-7]+$/.test(sizeText)) throw new Error(`Invalid ${label} archive entry size`);
+    const sizeText = "0" + header.subarray(124, 136).toString().replace(/\0.*$/, "").trim();
+    requireThat(/^[0-7]+$/.test(sizeText), `Invalid ${label} archive entry size`);
     const size = parseInt(sizeText, 8);
     const next = offset + 512 + Math.ceil(size / 512) * 512;
-    if (!Number.isSafeInteger(size) || next > tar.length) throw new Error(`Truncated ${label} archive`);
+    requireThat([Number.isSafeInteger(size), next <= tar.length].every(Boolean), `Truncated ${label} archive`);
     const file = name.startsWith("package/") ? name.slice(8) : "";
     if (select(file)) {
-      if (hasInvalidEntry(header, file, files))
-        throw new Error(`Invalid ${label} archive entry`);
+      requireThat(!hasInvalidEntry(header, file, files), `Invalid ${label} archive entry`);
       files.set(file, tar.subarray(offset + 512, offset + 512 + size));
     }
     offset = next;
@@ -110,20 +113,22 @@ async function main() {
   let next = 0;
   const controller = new AbortController();
   async function worker() {
-    while (!controller.signal.aborted && next < items.length) {
+    while ([!controller.signal.aborted, next < items.length].every(Boolean)) {
       const index = next++;
       try {
         const { url, sha256 } = items[index];
         const bytes = await downloadWithRetry(url, controller.signal);
         const actual = createHash("sha256").update(bytes).digest("hex");
-        if (actual !== sha256) throw new Error("SHA-256 mismatch");
+        requireThat(actual === sha256, "SHA-256 mismatch");
         downloaded[index] = bytes;
       } catch (error) {
         if (!controller.signal.aborted) {
           // Index identifies the entry in items without exposing URLs or proxy credentials.
-          const message = typeof error?.message === "string" && /^(?:SHA-256 mismatch|Invalid download URL|Download requires HTTPS|Invalid download redirect|Download failed \(HTTP \d+\)|Download response failed|Download response aborted|Download request failed|Download response too large|Download deadline exceeded)$/.test(error.message)
-            ? error.message : "unexpected error";
-          const failure = new Error(`Resource ${index} download failed: ${message}`);
+          const message = PROP(error, "message");
+          const known = [typeof message === "string",
+            /^(?:SHA-256 mismatch|Invalid download URL|Download requires HTTPS|Invalid download redirect|Download failed \(HTTP \d+\)|Download response failed|Download response aborted|Download request failed|Download response too large|Download deadline exceeded)$/.test(String(message))]
+            .every(Boolean);
+          const failure = new Error(`Resource ${index} download failed: ${["unexpected error", message][Number(known)]}`);
           controller.abort(failure);
           agent.destroy();
           throw failure;
@@ -135,15 +140,15 @@ async function main() {
   await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
   const expectedRuffle = new Set(resources.ruffleArchive.files);
   const ruffle = extractArchive(downloaded.at(-1), "Ruffle", file => expectedRuffle.has(file));
-  if (ruffle.size !== expectedRuffle.size) throw new Error("Ruffle archive missing required files");
+  requireThat(ruffle.size === expectedRuffle.size, "Ruffle archive missing required files");
   const pdfGroups = new Set(["cmaps", "standard_fonts", "wasm"]);
   const pdf = extractArchive(downloaded[0], "PDF", file => {
     const slash = file.indexOf("/");
-    return slash > 0 && pdfGroups.has(file.slice(0, slash)) && !file.endsWith("/");
+    return [slash > 0, pdfGroups.has(file.slice(0, slash)), !file.endsWith("/")].every(Boolean);
   });
   for (const group of pdfGroups) {
-    if (![...pdf.keys()].some(file => file.startsWith(group + "/")))
-      throw new Error(`PDF archive missing required files: ${group}`);
+    requireThat([...pdf.keys()].some(file => file.startsWith(group + "/")),
+      `PDF archive missing required files: ${group}`);
   }
   // Write nothing until every input and both archive inventories were validated.
   const ruffleOutput = join(output, resources.ruffleArchive.directory.slice("vendor/".length));

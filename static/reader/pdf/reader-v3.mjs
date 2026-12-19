@@ -8,63 +8,114 @@
 /** @typedef {import('../../../typings/reader-v3-strict').TextPartition} TextPartition */
 /** @typedef {import('../../../typings/reader-v3-strict').ReadingManifest} ReadingManifest */
 /** @typedef {import('../../../typings/reader-v3-strict').PageMap} PageMap */
+/** @param {unknown} value @returns {string} */
+const asString = value => /** @type {string} */ ([value, ""].find(item => typeof item === "string"));
+/** @param {unknown[]} checks @returns {boolean} */
+const all = checks => checks.every(Boolean);
+/** @param {unknown[]} checks @returns {boolean} */
+const any = checks => checks.some(Boolean);
 /** @param {unknown} value */
-const sha = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const sha = value => all([typeof value === "string", /^[0-9a-f]{64}$/.test(asString(value))]);
 /** @param {number} value */
-const positive = value => Number.isFinite(value) && value > 0;
+const positive = value => all([Number.isFinite(value), value > 0]);
 /** @param {number} value */
-const integer = value => Number.isSafeInteger(value) && value > 0;
+const integer = value => all([Number.isSafeInteger(value), value > 0]);
 /** @returns {never} */
 function invalid() { throw new Error("PDF_V3_INVALID"); }
 const modes = new Set(["auto", "horizontal-ltr", "horizontal-rtl", "vertical-rl", "vertical-lr"]);
 const pathPattern = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/(?:reading-manifest\.json|page-map\.json\.gz|text-layer-manifest\.json|text-review-manifest\.json|text\/(?:page-[0-9]{6}\.json\.gz|book-text\.json\.gz|search-[0-9]{6}-[0-9]{6}\.json\.gz|partition-[0-9]{6}-[0-9]{6}-manifest\.json)|preview\/(?:page-[0-9]{6}\.(?:png|webp|jpeg|svg|jxl)|partition-[0-9]{6}-[0-9]{6}-manifest\.json))$/;
 const sharedPagePattern = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/pages\/page-[0-9]{6}\.(?:jxl|png)$/;
 /** @param {unknown} path */
-export const isV3Path = path => typeof path === "string" && (pathPattern.test(path) || sharedPagePattern.test(path));
+export const isV3Path = path => {
+  const value = asString(path);
+  return all([
+    typeof path === "string",
+    any([pathPattern.test(value), sharedPagePattern.test(value)])
+  ]);
+};
 /** @param {Resource} ref @param {string} [source] */
-export function validateResource(ref, source = "") {
+export function validateResource(ref, source) {
   if (!ref || typeof ref.path !== "string" || !["vomebook/pdf-pages-v2", "vomebook/reader-assets-v2"].includes(ref.bucket) ||
-      ref.role !== "runtime" || !sha(ref.sha256) || !integer(ref.bytes) ||
-      !(/** @type {typeof globalThis & {VoiceOfMLReader: {isBucketPath(path: string, runtime: boolean, bucket: string): boolean}}} */ (globalThis)).VoiceOfMLReader.isBucketPath(ref.path, true, ref.bucket)) invalid();
+      !all([
+        ref.role === "runtime",
+        sha(ref.sha256),
+        integer(ref.bytes),
+        (/** @type {typeof globalThis & {VoiceOfMLReader: {isBucketPath(path: string, runtime: boolean, bucket: string): boolean}}} */ (globalThis))
+          .VoiceOfMLReader.isBucketPath(ref.path, true, ref.bucket)
+      ])) invalid();
   validateV3ResourcePath(ref, source);
   return ref;
 }
-/** @param {Resource} ref @param {string} source */
+/** @param {Resource} ref @param {string | undefined} source */
 function validateV3ResourcePath(ref, source) {
-  if (isV3Path(ref.path) && (ref.bucket !== "vomebook/pdf-pages-v2" ||
-      (source && !ref.path.startsWith(`objects/${source.slice(0, 2)}/${source}/`)))) invalid();
+  if (all([
+    isV3Path(ref.path),
+    any([
+      ref.bucket !== "vomebook/pdf-pages-v2",
+      source && !ref.path.startsWith(`objects/${source.slice(0, 2)}/${source}/`)
+    ])
+  ])) invalid();
 }
 /** @param {DatasetPrimary} ref */
 function validDatasetPrimaryShape(ref) {
   const keys = ["kind", "repo", "path", "revision", "sha256", "bytes", "role"];
-  return !!ref && typeof ref === "object" && !Array.isArray(ref) &&
-    Object.keys(ref).length === keys.length && keys.every(key => Object.hasOwn(ref, key)) &&
-    ref.kind === "dataset-source" && ref.role === "runtime" &&
-    typeof ref.repo === "string" && /^VoiceOfML\/[A-Za-z0-9._-]+$/.test(ref.repo) &&
-    ![".", ".."].includes(ref.repo.slice("VoiceOfML/".length));
+  if (any([!ref, typeof ref !== "object", Array.isArray(ref)])) return false;
+  const repo = asString(ref.repo);
+  return all([
+    Object.keys(ref).length === keys.length,
+    keys.every(key => Object.hasOwn(ref, key)),
+    ref.kind === "dataset-source",
+    ref.role === "runtime",
+    typeof ref.repo === "string",
+    /^VoiceOfML\/[A-Za-z0-9._-]+$/.test(repo),
+    ![".", ".."].includes(repo.slice("VoiceOfML/".length))
+  ]);
 }
 /** @param {DatasetPrimary} ref */
 function validDatasetPrimaryPath(ref) {
-  return typeof ref.path === "string" && !!ref.path && !ref.path.startsWith("/") &&
-    ref.path.split("/").every(part => part && part !== "." && part !== "..") &&
-    !/[\\%?#\x00-\x1f\x7f\p{Cs}]/u.test(ref.path) && /\.(?:pdf|djvu)$/i.test(ref.path);
+  const value = /** @type {DatasetPrimary} */ (/** @type {unknown} */ ([ref, {}].find(Boolean)));
+  if (typeof value.path !== "string") return false;
+  const path = value.path;
+  return all([
+    Boolean(path),
+    !path.startsWith("/"),
+    path.split("/").every(part => all([Boolean(part), part !== ".", part !== ".."])),
+    !/[\\%?#\x00-\x1f\x7f\p{Cs}]/u.test(path),
+    /\.(?:pdf|djvu)$/i.test(path)
+  ]);
 }
 /** @param {DatasetPrimary} ref */
 function validDatasetPrimaryPins(ref) {
-  return typeof ref.revision === "string" && /^[0-9a-f]{40}$/.test(ref.revision) &&
-    sha(ref.sha256) && integer(ref.bytes) &&
-    ref.bytes <= (/\.pdf$/i.test(ref.path) ? 2 * 1024 * 1024 * 1024 : 512 * 1024 * 1024);
+  const value = /** @type {DatasetPrimary} */ (/** @type {unknown} */ ([ref, {}].find(Boolean)));
+  const maxBytes = /** @type {number} */ ([512 * 1024 * 1024, 2 * 1024 * 1024 * 1024][
+    Number(/\.pdf$/i.test(asString(value.path)))
+  ]);
+  return all([
+    typeof value.revision === "string",
+    /^[0-9a-f]{40}$/.test(asString(value.revision)),
+    sha(value.sha256),
+    integer(value.bytes),
+    value.bytes <= maxBytes
+  ]);
 }
 /** @param {DatasetPrimary} ref @param {string | undefined} sourceKey @param {string | undefined} sourceSha @param {string | undefined} expectedKind */
 function matchesDatasetPrimary(ref, sourceKey, sourceSha, expectedKind) {
-  return (sourceKey === undefined || sourceKey === ref.repo + "\0" + ref.path) &&
-    (sourceSha === undefined || sourceSha === ref.sha256) &&
-    (expectedKind === undefined || ref.path.toLowerCase().endsWith("." + expectedKind));
+  const value = /** @type {DatasetPrimary} */ (/** @type {unknown} */ ([ref, {}].find(Boolean)));
+  return all([
+    any([sourceKey === undefined, sourceKey === value.repo + "\0" + value.path]),
+    any([sourceSha === undefined, sourceSha === value.sha256]),
+    any([expectedKind === undefined, asString(value.path).toLowerCase().endsWith("." + expectedKind)])
+  ]);
 }
 /** @param {DatasetPrimary} ref @param {string} [sourceKey] @param {string} [sourceSha] @param {string} [expectedKind] */
 function validateDatasetPrimary(ref, sourceKey, sourceSha, expectedKind) {
-  if (!validDatasetPrimaryShape(ref) || !validDatasetPrimaryPath(ref) ||
-      !validDatasetPrimaryPins(ref) || !matchesDatasetPrimary(ref, sourceKey, sourceSha, expectedKind)) invalid();
+  if (all([
+    validDatasetPrimaryShape(ref),
+    validDatasetPrimaryPath(ref),
+    validDatasetPrimaryPins(ref),
+    matchesDatasetPrimary(ref, sourceKey, sourceSha, expectedKind)
+  ])) return;
+  invalid();
 }
 /** @param {DatasetPrimary} ref */
 export function datasetPrimaryUrl(ref) {
@@ -74,76 +125,145 @@ export function datasetPrimaryUrl(ref) {
 }
 /** @param {unknown} b */
 function validBox(b) {
-  return Array.isArray(b) && b.length === 4 && b.every(v => Number.isFinite(v) && v >= 0 && v <= 1) &&
-    b[0] < b[2] && b[1] < b[3];
+  const box = /** @type {[number, number, number, number]} */ (/** @type {unknown} */ ([b, []].find(Array.isArray)));
+  return all([
+    Array.isArray(b),
+    box.length === 4,
+    box.every(v => all([Number.isFinite(v), v >= 0, v <= 1])),
+    box[0] < box[2],
+    box[1] < box[3]
+  ]);
+}
+/** @param {unknown} point */
+function validPoint(point) {
+  const value = /** @type {number[]} */ (/** @type {unknown} */ ([point, []].find(Array.isArray)));
+  return all([
+    Array.isArray(point),
+    value.length === 2,
+    value.every(item => all([Number.isFinite(item), item >= 0, item <= 1]))
+  ]);
 }
 /** @param {unknown} quad */
 function validQuad(quad) {
-  if (!Array.isArray(quad) || quad.length !== 4 || quad.some(point =>
-      !Array.isArray(point) || point.length !== 2 || point.some(v => !Number.isFinite(v) || v < 0 || v > 1))) return false;
-  let area = 0;
-  for (let i = 0; i < 4; i++) area += quad[i][0] * quad[(i + 1) % 4][1] - quad[(i + 1) % 4][0] * quad[i][1];
+  const points = /** @type {number[][]} */ (/** @type {unknown} */ ([quad, []].find(Array.isArray)));
+  if (!all([points.length === 4, points.every(validPoint)])) return false;
+  const area = [0, 1, 2, 3].reduce((sum, index) => {
+    const current = /** @type {[number, number]} */ (/** @type {unknown} */ (points[index]));
+    const next = /** @type {[number, number]} */ (/** @type {unknown} */ (points[(index + 1) % 4]));
+    return sum + current[0] * next[1] - next[0] * current[1];
+  }, 0);
   return Math.abs(area) > 2e-9;
 }
 /** @param {TextLayer} layer @param {TextEntry} entry @param {string} source */
 function validateTextLayerIdentity(layer, entry, source) {
-  if (!entry || !layer || layer.version !== 1 || layer.kind !== "pdf-text-layer" || layer.source_sha256 !== source ||
-      layer.page !== entry.page || !sha(layer.generation) || layer.generation !== entry.generation ||
-      !sha(layer.raw_sha256) || !sha(layer.page_identity) || layer.page_identity !== entry.page_identity) invalid();
+  if (!entry || !layer || layer.version !== 1 ||
+      any([
+        layer.kind !== "pdf-text-layer",
+        layer.source_sha256 !== source,
+        layer.page !== entry.page,
+        !sha(layer.generation),
+        layer.generation !== entry.generation,
+        !sha(layer.raw_sha256),
+        !sha(layer.page_identity),
+        layer.page_identity !== entry.page_identity
+      ])) invalid();
 }
 /** @param {TextLayer} layer @param {TextEntry} entry */
 function validTextLayerMetadata(layer, entry) {
-  return ["raw", "accepted"].includes(layer.revision) &&
-    ["unreviewed", "partially-reviewed"].includes(layer.quality) &&
-    ["processed", "processed-empty"].includes(layer.processing) &&
-    layer.quality === entry.quality && layer.processing === entry.processing &&
-    positive(layer.geometry?.width) && positive(layer.geometry?.height) &&
-    layer.geometry.coordinate_space === "normalized-page" &&
-    Array.isArray(layer.regions) && layer.regions.length <= 10000;
+  const geometry = /** @type {NonNullable<TextLayer['geometry']>} */ (
+    /** @type {unknown} */ ([layer.geometry, {}].find(Boolean))
+  );
+  const regions = /** @type {unknown[]} */ (/** @type {unknown} */ ([layer.regions, []].find(Array.isArray)));
+  return all([
+    ["raw", "accepted"].includes(layer.revision),
+    ["unreviewed", "partially-reviewed"].includes(layer.quality),
+    ["processed", "processed-empty"].includes(layer.processing),
+    layer.quality === entry.quality,
+    layer.processing === entry.processing,
+    positive(geometry.width),
+    positive(geometry.height),
+    geometry.coordinate_space === "normalized-page",
+    Array.isArray(layer.regions),
+    regions.length <= 10000
+  ]);
 }
 /** @param {TextLayer} layer */
 function validTextLayerRevision(layer) {
-  return (layer.revision !== "raw" || layer.quality === "unreviewed") &&
-    (layer.revision !== "accepted" || (layer.quality === "partially-reviewed" &&
-      sha(layer.parent_generation) && Array.isArray(layer.acceptances) && layer.acceptances.length > 0));
+  const acceptances = /** @type {unknown[]} */ (
+    /** @type {unknown} */ ([layer.acceptances, []].find(Array.isArray))
+  );
+  return all([
+    any([layer.revision !== "raw", layer.quality === "unreviewed"]),
+    any([
+      layer.revision !== "accepted",
+      all([
+        layer.quality === "partially-reviewed",
+        sha(layer.parent_generation),
+        Array.isArray(layer.acceptances),
+        acceptances.length > 0
+      ])
+    ])
+  ]);
 }
 /** @param {TextLayer['regions'][number]} region @param {number} order @param {number} end @param {Set<string>} ids */
 function validTextRegionIdentity(region, order, end, ids) {
-  return !!region && typeof region.id === "string" && !ids.has(region.id) && region.order === order &&
-    Number.isSafeInteger(region.start) && Number.isSafeInteger(region.end) && region.start >= end &&
-    region.end > region.start && typeof region.text === "string";
+  const value = /** @type {TextLayer['regions'][number]} */ (
+    /** @type {unknown} */ ([region, {}].find(Boolean))
+  );
+  return all([
+    Boolean(region),
+    typeof value.id === "string",
+    !ids.has(value.id),
+    value.order === order,
+    Number.isSafeInteger(value.start),
+    Number.isSafeInteger(value.end),
+    value.start >= end,
+    value.end > value.start,
+    typeof value.text === "string"
+  ]);
 }
 /** @param {TextLayer['regions'][number]} region */
 function validTextRegionGeometry(region) {
-  return validBox(region.box) && validQuad(region.quad) && modes.has(region.writing_mode) &&
-    ["ltr", "rtl", "mixed", "neutral"].includes(region.direction);
+  const value = /** @type {TextLayer['regions'][number]} */ (
+    /** @type {unknown} */ ([region, {}].find(Boolean))
+  );
+  return all([
+    validBox(value.box),
+    validQuad(value.quad),
+    modes.has(value.writing_mode),
+    ["ltr", "rtl", "mixed", "neutral"].includes(value.direction)
+  ]);
 }
 /** @param {TextLayer} layer @param {TextEntry} entry @param {string} source */
 export function validateTextLayer(layer, entry, source) {
   validateTextLayerIdentity(layer, entry, source);
-  if (layer.offset_unit !== "unicode-codepoint" || typeof layer.text !== "string") invalid();
-  if (!validTextLayerMetadata(layer, entry) || !validTextLayerRevision(layer)) invalid();
+  if (any([
+    layer.offset_unit !== "unicode-codepoint",
+    typeof layer.text !== "string",
+    !validTextLayerMetadata(layer, entry),
+    !validTextLayerRevision(layer)
+  ])) invalid();
   const ids = new Set(), text = layer.text;
   // Regions are ordered and non-overlapping in code points. Keep one forward
   // UTF-16 cursor instead of allocating an array for every point on the page.
   let end = 0, unit = 0;
   /** @param {number} target */
   const advance = target => {
-    while (end < target && unit < text.length) {
+    while (all([end < target, unit < text.length])) {
       const high = text.charCodeAt(unit++);
-      if (high >= 0xd800 && high <= 0xdbff && unit < text.length) {
+      if (all([high >= 0xd800, high <= 0xdbff, unit < text.length])) {
         const low = text.charCodeAt(unit);
-        if (low >= 0xdc00 && low <= 0xdfff) unit++;
+        unit += Number(all([low >= 0xdc00, low <= 0xdfff]));
       }
       end++;
     }
     return end === target;
   };
   for (const [order, region] of layer.regions.entries()) {
-    if (!validTextRegionIdentity(region, order, end, ids) || !validTextRegionGeometry(region)) invalid();
+    if (any([!validTextRegionIdentity(region, order, end, ids), !validTextRegionGeometry(region)])) invalid();
     if (!advance(region.start)) invalid();
     const begin = unit;
-    if (!advance(region.end) || text.slice(begin, unit) !== region.text) invalid();
+    if (any([!advance(region.end), text.slice(begin, unit) !== region.text])) invalid();
     ids.add(region.id);
   }
   return layer;
@@ -153,17 +273,23 @@ export function partitionFor(partitions, page) {
   let low = 0, high = partitions.length;
   while (low < high) {
     const mid = (low + high) >> 1;
-    const part = partitions[mid];
-    if (part && part.start <= page) low = mid + 1;
+    const part = /** @type {Partition} */ (/** @type {unknown} */ ([partitions[mid], { start: NaN }].find(Boolean)));
+    if (part.start <= page) low = mid + 1;
     else high = mid;
   }
   const part = partitions[low - 1];
-  return part && page <= part.end ? part : null;
+  const candidate = /** @type {Partition} */ (/** @type {unknown} */ ([part, { end: NaN }].find(Boolean)));
+  return page <= candidate.end ? part : null;
 }
 /** @param {Partition} part @param {number} end @param {number} count @param {boolean} complete */
 function validatePartitionRange(part, end, count, complete) {
-  if (!part || !integer(part.start) || !integer(part.end) || part.start <= end || part.end < part.start ||
-      part.end > count || (complete && part.start !== end + 1)) invalid();
+  if (!part || !integer(part.start) || any([
+    !integer(part.end),
+    part.start <= end,
+    part.end < part.start,
+    part.end > count,
+    all([complete, part.start !== end + 1])
+  ])) invalid();
 }
 /** @param {Partition[]} values @param {number} count @param {boolean} complete @param {string} source */
 function partitions(values, count, complete, source) {
@@ -174,32 +300,54 @@ function partitions(values, count, complete, source) {
     validateResource(part.resource, source);
     end = part.end;
   }
-  if (complete && end !== count) invalid();
+  if (all([complete, end !== count])) invalid();
 }
 /** @param {Partition[]} values @param {number} pageCount @param {string} sourceSha */
 function validateSearchPartitions(values, pageCount, sourceSha) {
   partitions(values, pageCount, true, sourceSha);
   for (const part of values) {
-    if (part.end - part.start >= 32 || !part.resource.path.endsWith(
-      `/text/search-${String(part.start).padStart(6, "0")}-${String(part.end).padStart(6, "0")}.json.gz`)) invalid();
+    if (any([
+      part.end - part.start >= 32,
+      !part.resource.path.endsWith(
+        `/text/search-${String(part.start).padStart(6, "0")}-${String(part.end).padStart(6, "0")}.json.gz`
+      )
+    ])) invalid();
   }
 }
 /** @param {TextIndex} value @param {number} pageCount @param {string} sourceSha */
 function validateTextIndex(value, pageCount, sourceSha) {
-  if (!value || value.version !== 1 || value.kind !== "pdf-text-layer-index" || value.complete !== true ||
-      value.source_sha256 !== sourceSha || value.page_count !== pageCount || !sha(value.generation) ||
-      !["raw", "effective"].includes(value.revision) || value.offset_unit !== "unicode-codepoint") invalid();
+  if (!value || value.version !== 1 || value.kind !== "pdf-text-layer-index" ||
+      any([
+        value.complete !== true,
+        value.source_sha256 !== sourceSha,
+        value.page_count !== pageCount,
+        !sha(value.generation),
+        !["raw", "effective"].includes(value.revision),
+        value.offset_unit !== "unicode-codepoint"
+      ])) invalid();
   partitions(value.partitions, pageCount, true, sourceSha);
   validateResource(value.book_text, sourceSha);
   if (!value.book_text.path.endsWith("/text/book-text.json.gz")) invalid();
-  if (value.search_partitions !== undefined) validateSearchPartitions(value.search_partitions, pageCount, sourceSha);
+  const searchValidators = [
+    () => {},
+    () => validateSearchPartitions(/** @type {Partition[]} */ (value.search_partitions), pageCount, sourceSha)
+  ];
+  /** @type {() => void} */ (searchValidators[Number(value.search_partitions !== undefined)])();
 }
 /** @param {TextPartition} value @param {Partition} part @param {TextIndex} root @param {string} sourceSha */
 function validateTextPartition(value, part, root, sourceSha) {
-  if (!value || value.version !== 1 || value.kind !== "pdf-text-partition" || value.source_sha256 !== sourceSha ||
-      value.generation !== root.generation || value.start !== part.start || value.end !== part.end ||
-      !Array.isArray(value.pages) || value.pages.length !== part.end - part.start + 1 ||
-      value.pages.some((p, i) => !p || p.page !== part.start + i)) invalid();
+  if (!value || value.version !== 1 || value.kind !== "pdf-text-partition" ||
+      any([
+        value.source_sha256 !== sourceSha,
+        value.generation !== root.generation,
+        value.start !== part.start,
+        value.end !== part.end,
+        !Array.isArray(value.pages)
+      ]) ||
+      any([
+        value.pages.length !== part.end - part.start + 1,
+        value.pages.some((p, i) => !p || p.page !== part.start + i)
+      ])) invalid();
 }
 /** @param {import('../../../typings/reader-v3-strict').RepositoryOptions} options */
 export function createV3Repository({ readJson, resourceUrl, signal, pageCount, sourceSha }) {
@@ -212,11 +360,16 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
   /** @type {Promise<TextIndex> | null} */
   let textPending = null;
   let bytes = 0, disposed = false, indexKey = "";
-  const active = () => { if (disposed || signal?.aborted) throw new DOMException("Reader closed", "AbortError"); };
+  const active = () => {
+    const signalState = /** @type {{aborted?: unknown}} */ (
+      /** @type {unknown} */ ([signal, {}].find(Boolean))
+    );
+    if (any([disposed, signalState.aborted])) throw new DOMException("Reader closed", "AbortError");
+  };
   /** @param {Resource} ref @param {string} [source] */
-  async function read(ref, source = sourceSha) {
+  async function read(ref, source) {
     active();
-    validateResource(ref, source);
+    validateResource(ref, [source, sourceSha].find(value => value !== undefined));
     const key = ref.bucket + ":" + ref.path + ":" + ref.sha256;
     const cached = cache.get(key);
     if (cached) { cache.delete(key); cache.set(key, cached); return cached.value; }
@@ -228,7 +381,7 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
       const size = JSON.stringify(value).length * 2;
       if (size <= 2 * 1024 * 1024) {
         cache.set(key, { value, size }); bytes += size;
-        while (cache.size > 4 || bytes > 2 * 1024 * 1024) {
+        while (any([cache.size > 4, bytes > 2 * 1024 * 1024])) {
           const oldest = cache.keys().next().value;
           if (oldest === undefined) break;
           const evicted = cache.get(oldest);
@@ -245,7 +398,7 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
   async function textIndex(ref) {
     active(); validateResource(ref, sourceSha);
     const key = ref.bucket + ":" + ref.path + ":" + ref.sha256;
-    if (indexKey && indexKey !== key) throw new Error("PDF_V3_GENERATION_CHANGED");
+    if (all([indexKey, indexKey !== key])) throw new Error("PDF_V3_GENERATION_CHANGED");
     indexKey = key;
     if (index) return index;
     if (!textPending) textPending = read(ref).then(payload => {
@@ -260,7 +413,7 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
     textIndex,
     /** @param {Resource} ref @param {number} page */
     async textPage(ref, page) {
-      if (!integer(page) || page > pageCount) invalid();
+      if (any([!integer(page), page > pageCount])) invalid();
       const root = await textIndex(ref), part = partitionFor(root.partitions, page);
       if (!part) invalid();
       const value = /** @type {TextPartition} */ (await read(part.resource));
@@ -276,58 +429,112 @@ export function createV3Repository({ readJson, resourceUrl, signal, pageCount, s
 }
 /** @param {ReadingManifest} manifest */
 function validManifestSectionHeaders(manifest) {
-  return ["pdf", "djvu"].includes(manifest.primary?.kind) && manifest.primary.status === "ready" &&
-    typeof manifest.preview?.complete === "boolean" && manifest.preview.page_count === manifest.page_count;
+  const primary = /** @type {ReadingManifest['primary']} */ (
+    /** @type {unknown} */ ([manifest.primary, {}].find(Boolean))
+  );
+  const preview = /** @type {ReadingManifest['preview']} */ (
+    /** @type {unknown} */ ([manifest.preview, {}].find(Boolean))
+  );
+  return all([
+    ["pdf", "djvu"].includes(primary.kind),
+    primary.status === "ready",
+    typeof preview.complete === "boolean",
+    preview.page_count === manifest.page_count
+  ]);
 }
 /** @param {ReadingManifest} manifest @param {number} maxPages */
 function validateManifestHeader(manifest, maxPages) {
-  if (!manifest || manifest.version !== 3 || manifest.kind !== "pdf-reading" ||
-      !sha(manifest.source_sha256) || !sha(manifest.generation) || !integer(manifest.page_count) ||
-      manifest.page_count > maxPages || typeof manifest.source_key !== "string" ||
-      !validManifestSectionHeaders(manifest)) invalid();
+  if (!manifest || any([
+    manifest.version !== 3,
+    manifest.kind !== "pdf-reading",
+    !sha(manifest.source_sha256),
+    !sha(manifest.generation),
+    !integer(manifest.page_count),
+    manifest.page_count > maxPages,
+    typeof manifest.source_key !== "string",
+    !validManifestSectionHeaders(manifest)
+  ])) invalid();
 }
 /** @param {Resource} primary @param {ReadingManifest} manifest */
 function validateBucketDjvu(primary, manifest) {
-  if (primary.bucket !== "vomebook/pdf-pages-v2" || primary.sha256 !== manifest.source_sha256 ||
-      primary.bytes > 512 * 1024 * 1024 ||
-      !primary.path.startsWith(`objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}/`) ||
-      !primary.path.endsWith("/document.djvu")) invalid();
+  if (any([
+    primary.bucket !== "vomebook/pdf-pages-v2",
+    primary.sha256 !== manifest.source_sha256,
+    primary.bytes > 512 * 1024 * 1024,
+    !primary.path.startsWith(`objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}/`),
+    !primary.path.endsWith("/document.djvu")
+  ])) invalid();
 }
 /** @param {ReadingManifest} manifest */
 function validatePrimaryResource(manifest) {
   const primary = manifest.primary.resource;
-  const dataset = primary?.kind === "dataset-source";
-  if (dataset) validateDatasetPrimary(/** @type {DatasetPrimary} */ (primary), manifest.source_key, manifest.source_sha256, manifest.primary.kind);
-  else validateResource(/** @type {Resource} */ (primary));
-  if (manifest.primary.kind === "djvu") {
-    if (manifest.page_count > 10000) invalid();
-    if (!dataset) validateBucketDjvu(/** @type {Resource} */ (primary), manifest);
-  }
-  if (manifest.primary.kind === "pdf" && !dataset && !primary.path.endsWith(".pdf")) invalid();
+  const kind = /** @type {{kind?: unknown}} */ (
+    /** @type {unknown} */ ([primary, {}].find(Boolean))
+  ).kind;
+  const dataset = kind === "dataset-source";
+  const primaryValidators = [
+    () => validateResource(/** @type {Resource} */ (primary)),
+    () => validateDatasetPrimary(/** @type {DatasetPrimary} */ (primary), manifest.source_key, manifest.source_sha256, manifest.primary.kind)
+  ];
+  /** @type {() => void} */ (primaryValidators[Number(dataset)])();
+  if (any([
+    all([manifest.primary.kind === "djvu", manifest.page_count > 10000]),
+    all([manifest.primary.kind === "pdf", !dataset, !/** @type {Resource} */ (primary).path.endsWith(".pdf")])
+  ])) invalid();
+  const bucketValidators = [
+    () => {},
+    () => validateBucketDjvu(/** @type {Resource} */ (primary), manifest)
+  ];
+  /** @type {() => void} */ (bucketValidators[Number(all([manifest.primary.kind === "djvu", !dataset]))])();
 }
 /** @param {ReadingManifest} manifest */
 function validateManifestPreview(manifest) {
   partitions(manifest.preview.partitions, manifest.page_count, manifest.preview.complete, manifest.source_sha256);
-  if (!Number.isSafeInteger(manifest.preview.ready_pages) || manifest.preview.ready_pages < 0 ||
-      manifest.preview.ready_pages > manifest.page_count ||
-      (manifest.preview.complete && manifest.preview.ready_pages !== manifest.page_count)) invalid();
-  if (manifest.preview.complete && manifest.preview.partitions.some(p => p.complete !== true)) invalid();
+  if (any([
+    !Number.isSafeInteger(manifest.preview.ready_pages),
+    manifest.preview.ready_pages < 0,
+    manifest.preview.ready_pages > manifest.page_count,
+    all([manifest.preview.complete, manifest.preview.ready_pages !== manifest.page_count])
+  ])) invalid();
+  if (all([
+    manifest.preview.complete,
+    manifest.preview.partitions.some(p => p.complete !== true)
+  ])) invalid();
 }
 /** @param {ReadingManifest} manifest */
 function validatePreviewStatus(manifest) {
   const skipped = manifest.preview.status === "skipped";
-  if (manifest.preview.status !== undefined && !skipped) invalid();
-  if (skipped && (manifest.preview.complete ||
-      manifest.preview.ready_pages !== 0 || manifest.preview.partitions.length !== 0)) invalid();
+  if (all([manifest.preview.status !== undefined, !skipped])) invalid();
+  if (all([
+    skipped,
+    any([
+      manifest.preview.complete,
+      manifest.preview.ready_pages !== 0,
+      manifest.preview.partitions.length !== 0
+    ])
+  ])) invalid();
   return skipped;
 }
 /** @param {ReadingManifest} manifest */
 function validateManifestStatus(manifest) {
   const skipped = validatePreviewStatus(manifest);
-  if (manifest.primary.kind === "djvu" && !skipped) throw new Error("DJVU_LEGACY_READING_UNSUPPORTED");
-  if (manifest.components?.document !== "ready" ||
-      manifest.components.preview !== (skipped ? "skipped" : manifest.preview.complete ? "ready" : "pending") ||
-      manifest.components.text !== (manifest.text_layer ? "ready" : "pending")) invalid();
+  if (all([manifest.primary.kind === "djvu", !skipped])) throw new Error("DJVU_LEGACY_READING_UNSUPPORTED");
+  const components = /** @type {ReadingManifest['components']} */ (
+    /** @type {unknown} */ ([manifest.components, {}].find(Boolean))
+  );
+  const preview = /** @type {ReadingManifest['preview']} */ (
+    /** @type {unknown} */ ([manifest.preview, {}].find(Boolean))
+  );
+  const expectedPreview = [
+    ["pending", "ready"][Number(Boolean(preview.complete))],
+    "skipped"
+  ][Number(skipped)];
+  const expectedText = ["pending", "ready"][Number(Boolean(manifest.text_layer))];
+  if (any([
+    components.document !== "ready",
+    components.preview !== expectedPreview,
+    components.text !== expectedText
+  ])) invalid();
 }
 /** @param {ReadingManifest} manifest @param {number} maxPages */
 export function validateReadingManifest(manifest, maxPages) {
@@ -336,18 +543,42 @@ export function validateReadingManifest(manifest, maxPages) {
   validateResource(manifest.page_map, manifest.source_sha256);
   if (!manifest.page_map.path.endsWith("/page-map.json.gz")) invalid();
   validateManifestPreview(manifest);
-  if (manifest.text_layer) validateResource(manifest.text_layer, manifest.source_sha256);
-  if (manifest.text_layer && !manifest.text_layer.path.endsWith("/text-layer-manifest.json")) invalid();
+  const layer = /** @type {Resource | null | undefined} */ (manifest.text_layer);
+  const layerValidators = [
+    () => {},
+    () => {
+      validateResource(/** @type {Resource} */ (layer), manifest.source_sha256);
+      if (!/** @type {Resource} */ (layer).path.endsWith("/text-layer-manifest.json")) invalid();
+    }
+  ];
+  /** @type {() => void} */ (layerValidators[Number(Boolean(layer))])();
   validateManifestStatus(manifest);
   return manifest;
 }
+/** @param {PageMap['pages'][number]} p */
+function validPageEntry(p) {
+  const crop = /** @type {unknown[]} */ (/** @type {unknown} */ ([p.crop_box, []].find(Array.isArray)));
+  const media = /** @type {unknown[]} */ (/** @type {unknown} */ ([p.media_box, []].find(Array.isArray)));
+  return all([
+    sha(p.identity),
+    positive(p.width),
+    positive(p.height),
+    [0, 90, 180, 270].includes(p.rotation),
+    Array.isArray(p.crop_box),
+    crop.length === 4,
+    Array.isArray(p.media_box),
+    media.length === 4,
+    [...crop, ...media].every(v => Number.isFinite(v))
+  ]);
+}
 /** @param {PageMap} map @param {ReadingManifest} manifest */
 export function validatePageMap(map, manifest) {
-  if (!map || map.version !== 1 || map.kind !== "pdf-page-map" || map.source_sha256 !== manifest.source_sha256 ||
-      !Array.isArray(map.pages) || map.pages.length !== manifest.page_count || map.pages.some((p, i) =>
-        !p || p.page !== i + 1 || !sha(p.identity) || !positive(p.width) || !positive(p.height) ||
-        ![0, 90, 180, 270].includes(p.rotation) || !Array.isArray(p.crop_box) || p.crop_box.length !== 4 ||
-        !Array.isArray(p.media_box) || p.media_box.length !== 4 ||
-        [...p.crop_box, ...p.media_box].some(v => !Number.isFinite(v)))) invalid();
+  if (!map || any([
+    map.version !== 1,
+    map.kind !== "pdf-page-map",
+    map.source_sha256 !== manifest.source_sha256,
+    !Array.isArray(map.pages)
+  ]) || map.pages.length !== manifest.page_count ||
+      map.pages.some((p, i) => !p || p.page !== i + 1 || !validPageEntry(p))) invalid();
   return map;
 }

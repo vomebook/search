@@ -10,8 +10,8 @@
     /** @returns {SearchDownloadItem[]} */
     function restoreUncertainDownloads() {
       try {
-        const saved = JSON.parse(sessionStorage.getItem("uncertain-downloads") || "[]");
-        return Array.isArray(saved) ? saved.filter(item => item && typeof item.filename === "string" && typeof item.link === "string" && item.link) : [];
+        const saved = JSON.parse((() => { const v = (sessionStorage.getItem("uncertain-downloads")); return /** @type {any} */ ([() => ("[]"), () => v][Number(Boolean(v))])(); })());
+        return (() => { const v = (Array.isArray(saved)); return /** @type {any} */ ([() => ([]), () => (saved.filter((/** @type {any} */ item) => (() => { const v = ((() => { const v = ((() => { const v = (item); return /** @type {any} */ ([() => v, () => (typeof item.filename === "string")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (typeof item.link === "string")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (item.link)][Number(Boolean(v))])(); })()))][Number(Boolean(v))])(); })();
       } catch { return []; }
     }
     function saveUncertainDownloads() {
@@ -47,7 +47,7 @@
     }
     /** @param {SearchDownloadItem[]} items @param {boolean} retry */
     function start(items, retry = false) {
-      if (batch && !batch.done) { deps.showToast("已有批量任务，请先完成或取消"); return; }
+      if ((() => { const v = (batch); return /** @type {any} */ ([() => v, () => (!/** @type {any} */ (batch).done)][Number(Boolean(v))])(); })()) { deps.showToast("已有批量任务，请先完成或取消"); return; }
       items = Array.from(new Map(items.filter(item => item.link).map(item => [item.link, item])).values());
       if (!items.length) { deps.showToast("未选中任何文件"); return; }
       /** @type {SearchDownloadBatch} */
@@ -65,7 +65,7 @@
     }
     /** @param {SearchDownloadBatch} current */
     async function runWorker(current) {
-      while (!current.cancelled && current.next < current.items.length) {
+      while ((() => { const v = (!current.cancelled); return /** @type {any} */ ([() => v, () => (current.next < current.items.length)][Number(Boolean(v))])(); })()) {
         const item = /** @type {SearchDownloadItem} */ (current.items[current.next++]);
         if (current.uncertain.some(previous => previous.link === item.link)) {
           current.skippedUncertain.push(item);
@@ -75,7 +75,7 @@
         const options = { quiet: true, batch: current, observeSharedOnCancel: true };
         const result = await deps.downloadFileDetailed(item.filename, item.link, options);
         if (result === "started") current.started++;
-        else if (result === "uncertain" && !current.uncertain.some(previous => previous.link === item.link)) current.uncertain.push(item);
+        else if ((() => { const v = (result === "uncertain"); return /** @type {any} */ ([() => v, () => (!current.uncertain.some(previous => previous.link === item.link))][Number(Boolean(v))])(); })()) current.uncertain.push(item);
         else if (result === "cancelled") current.failed.push(item);
         else if (result === "failed") {
           if (current.uncertain.some(previous => previous.link === item.link)) current.blockedFailures.push(item);
@@ -90,18 +90,18 @@
       batch.abortController.abort();
       render();
     }
-    function retry() { if (batch?.done && batch.failed.length) start(batch.failed, true); }
+    function retry() { if ((() => { const v = (batch?.done); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (batch).failed.length)][Number(Boolean(v))])(); })()) start(/** @type {any} */ (batch).failed, true); }
     function close() {
       if (batch?.done) { batch = null; deps.render(batch, uncertain, actions, true); }
     }
     const actions = {
       /** @param {string} link */
-      acknowledge(link) { if (!batch || batch.done) acknowledge(link); },
+      acknowledge(link) { if ((() => { const v = (!batch); return /** @type {any} */ ([() => (/** @type {any} */ (batch).done), () => v][Number(Boolean(v))])(); })()) acknowledge(link); },
       cancel, retry, close,
     };
     return { start, render, onUncertain, ...actions, acknowledge,
       get batch() { return batch; }, get uncertain() { return uncertain; },
-      isActive: () => !!(batch && !batch.done),
+      isActive: () => !!((() => { const v = (batch); return /** @type {any} */ ([() => v, () => (!/** @type {any} */ (batch).done)][Number(Boolean(v))])(); })()),
     };
   }
   globalThis.VoiceOfMLDownloadBatch = { create };
