@@ -1,6 +1,17 @@
 (/** @param {import('../../../typings/reader-contract-strict').ContractRoot} root */ function (root) {
   "use strict";
   const spaceOrigin = "https://voiceofml-search.hf.space";
+  /** @returns {string} */
+  function apiOrigin() {
+    const resources = root.VoiceOfMLReaderResources;
+    if (resources && typeof resources.apiOrigin === "function") {
+      try {
+        const parsed = new URL(resources.apiOrigin());
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+      } catch (_) {}
+    }
+    return spaceOrigin;
+  }
   const bucketResourceEndpoint = "/api/reader-bucket-resource";
   const pdfPagesBucket = "vomebook/pdf-pages-v2";
   const readerAssetsBucket = "vomebook/reader-assets-v2";
@@ -24,10 +35,14 @@
     return "";
   }
 
-  // Pages serves the reader shell locally but routes relative API sources to Space.
   /** @param {string} source @param {string} base */
   function openingResourceUrl(source, base) {
-    return new URL(source.startsWith("/api/") ? spaceOrigin + source : source, base);
+    const origin = apiOrigin();
+    if (source.startsWith("/api/")) return new URL(origin + source, base);
+    const parsed = new URL(source, base);
+    if (parsed.origin === spaceOrigin && parsed.pathname.startsWith("/api/") && origin !== spaceOrigin)
+      return new URL(origin + parsed.pathname + parsed.search + parsed.hash, base);
+    return parsed;
   }
 
   /**
@@ -69,7 +84,7 @@
       const source = openingSource("pdf");
       if (!source) return;
       const url = openingResourceUrl(source, location.origin);
-      if (!pdfPageSource(url.href, location.origin, spaceOrigin)) return;
+      if (!pdfPageSource(url.href, location.origin, apiOrigin())) return;
       const security = root.VoiceOfMLReaderSecurity;
       if (!security) return;
       const { preload, onPageHide } = startOpeningManifest(url, security, "pdf");
@@ -300,7 +315,7 @@
 
   /** @param {URL} url @param {string} bucketOrigin */
   function isBucketResourceUrl(url, bucketOrigin) {
-    return [bucketOrigin, spaceOrigin].includes(url.origin) && url.pathname === bucketResourceEndpoint;
+    return [bucketOrigin, spaceOrigin, apiOrigin()].includes(url.origin) && url.pathname === bucketResourceEndpoint;
   }
 
   /** @param {URL} url */
@@ -346,8 +361,11 @@
             throw new Error("PDF_ASSET_INVALID");
           // Image streams always fetch through the proxy, even with a raw
           // bucket manifest URL.
-          const target = rawBucketPrefix && imagePages
+          let target = rawBucketPrefix && imagePages
             ? new URL(bucketResourceEndpoint, bucketOrigin) : new URL(url.href);
+          const configuredOrigin = apiOrigin();
+          if (!rawBucketPrefix && url.origin === spaceOrigin && configuredOrigin !== spaceOrigin)
+            target = new URL(url.pathname + url.search, configuredOrigin);
           if (rawBucketPrefix && !imagePages) target.pathname = `${rawBucketPrefix}${relativePath}`;
           else target.searchParams.set("path", relativePath);
           return target.href;

@@ -4,6 +4,40 @@ import {countMatches, resultPage, aborted, PAGE_SIZE} from "../reader-chapter-se
 import {isSearchIndexProxyURL} from "../reader-chapter-search-proxy-url.mjs";
 import {validateIndex} from "../reader-chapter-search-index.mjs";
 
+const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
+/** @returns {string} */
+function apiOrigin() {
+  const worker = /** @type {typeof self & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self);
+  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
+  const resources = worker.VoiceOfMLReaderResources || host.VoiceOfMLReaderResources;
+  if (resources && typeof resources.apiOrigin === "function") {
+    try {
+      const parsed = new URL(resources.apiOrigin());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+    } catch (_) {}
+  }
+  try {
+    const location = worker.location;
+    if (location) {
+      const origin = typeof location.origin === "string" ? location.origin : "";
+      if (origin) {
+        let protocol = typeof location.protocol === "string" ? location.protocol : "";
+        let hostname = typeof location.hostname === "string" ? location.hostname : "";
+        try {
+          const parsed = new URL(origin);
+          if (!protocol) protocol = parsed.protocol;
+          if (!hostname) hostname = parsed.hostname;
+        } catch (_) {}
+        if ((protocol === "http:" || protocol === "https:") &&
+            hostname !== "localhost" && hostname !== "127.0.0.1" && !hostname.endsWith(".github.io"))
+          return origin;
+      }
+    }
+  } catch (_) {}
+  return LEGACY_API_ORIGIN;
+}
+
+
 /** @param {ReadableStream<Uint8Array<ArrayBuffer>> | null} stream @param {number} limit @param {AbortSignal} signal */
 async function readBounded(stream, limit, signal) {
   if (!stream) throw new Error("全文搜索索引无效");
@@ -72,7 +106,8 @@ let loadController = null;
 let active = 0;
 /** @param {IndexReference} index @param {URL} url */
 function validateIndexReference(index,url) {
-  if (!isSearchIndexProxyURL(url, "https://voiceofml-search.hf.space") ||
+  const configuredOrigin = apiOrigin();
+  if ((!isSearchIndexProxyURL(url, configuredOrigin) && !isSearchIndexProxyURL(url, LEGACY_API_ORIGIN)) ||
       !Number.isSafeInteger(index.bytes) || index.bytes <= 0 || index.bytes > PACKED_LIMIT ||
       !/^[0-9a-f]{64}$/.test(index.sha256)) throw new Error("全文搜索索引无效");
 }

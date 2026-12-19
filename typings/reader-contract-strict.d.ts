@@ -8,6 +8,7 @@ export interface OpeningPreload {
 export interface ContractRoot {
   __VOICE_PDF_PRELOAD__?: OpeningPreload;
   __VOICE_READER_CHAPTER_PRELOAD__?: OpeningPreload;
+  VoiceOfMLReaderResources?: { apiOrigin?: () => string };
   VoiceOfMLReaderSecurity?: {
     LIMITS: { manifestBytes: number };
     readBytes(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer>>;

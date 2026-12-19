@@ -27,8 +27,24 @@
  * @property {URL | null} folderNavigationTarget
  * @property {string} folderReturnUrl
  * @property {HTMLButtonElement} readerPath
- * @param {ReaderSourceContext} readerContext
  */
+const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
+/** @returns {string} */
+function apiOrigin() {
+  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
+  const worker = typeof self !== "undefined"
+    ? /** @type {{VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self) : null;
+  const resources = host.VoiceOfMLReaderResources || worker?.VoiceOfMLReaderResources;
+  if (resources && typeof resources.apiOrigin === "function") {
+    try {
+      const parsed = new URL(resources.apiOrigin());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+    } catch (_) {}
+  }
+  return LEGACY_API_ORIGIN;
+}
+
+/** @param {ReaderSourceContext} readerContext */
 export function createReaderSource(readerContext) {
   /** @param {unknown} value @returns {value is Record<string, unknown>} */
   function isRecord(value) {
@@ -53,24 +69,27 @@ export function createReaderSource(readerContext) {
   }
   /** @param {string} url */
   function readerContentUrl(url) {
+    const origin = apiOrigin();
     try {
-      const parsed = new URL(url, "https://voiceofml-search.hf.space");
-      if (parsed.origin === "https://voiceofml-search.hf.space" &&
-          parsed.pathname === "/api/reader-bucket-resource")
+      const parsed = new URL(url, origin);
+      if (parsed.origin === origin && parsed.pathname === "/api/reader-bucket-resource")
         return parsed.href;
+      if (origin !== LEGACY_API_ORIGIN && parsed.origin === LEGACY_API_ORIGIN &&
+          parsed.pathname.startsWith("/api/") && !parsed.username && !parsed.password && !parsed.hash)
+        return `${origin}${parsed.pathname}${parsed.search}`;
       if (parsed.origin === "https://huggingface.co" && !parsed.username && !parsed.password && !parsed.search && !parsed.hash) {
         const prefix = /^\/buckets\/(vomebook\/(?:pdf-pages-v2|reader-assets-v2))\/resolve\//.exec(parsed.pathname);
         const path = prefix && decodeURIComponent(parsed.pathname.slice(prefix[0].length));
         if (path && VoiceOfMLReader.isBucketPath(path, true, prefix[1]))
-          return `https://voiceofml-search.hf.space/api/reader-bucket-resource?path=${encodeURIComponent(path)}`;
+          return `${origin}/api/reader-bucket-resource?path=${encodeURIComponent(path)}`;
       }
     } catch (_) {}
-    return `https://voiceofml-search.hf.space/api/reader-content?url=${encodeURIComponent(url)}`;
+    return `${origin}/api/reader-content?url=${encodeURIComponent(url)}`;
   }
 
   /** @param {string} path */
   function readerDownloadApiUrl(path) {
-    return `https://voiceofml-search.hf.space${path}`;
+    return `${apiOrigin()}${path}`;
   }
 
   /** @param {string} fallback */
@@ -146,9 +165,10 @@ export function createReaderSource(readerContext) {
 
   /** @param {string} url */
   function normalizeSourceUrl(url) {
-    return url.startsWith("/api/reader-bucket-resource?")
-      ? new URL(url, "https://voiceofml-search.hf.space").href
-      : url;
+    const origin = apiOrigin();
+    if (url.startsWith("/api/")) return new URL(url, origin).href;
+    if (url.startsWith(`${LEGACY_API_ORIGIN}/api/`)) return origin + url.slice(LEGACY_API_ORIGIN.length);
+    return url;
   }
 
   /** @param {unknown} error */
@@ -159,7 +179,7 @@ export function createReaderSource(readerContext) {
 
   /** @param {string} id */
   async function resolveReaderId(id) {
-    const endpoint = `https://voiceofml-search.hf.space/api/reader-resolve?id=${encodeURIComponent(id)}`;
+    const endpoint = `${apiOrigin()}/api/reader-resolve?id=${encodeURIComponent(id)}`;
     for (let attempt = 0; attempt < 2; attempt++) {
       let status;
       const early = /** @type {{id: string, promise: Promise<{ok: boolean, status: number, data: unknown}>, dispose: () => void} | null | undefined} */ (window.__VOICE_READER_RESOLVE__);
@@ -304,7 +324,8 @@ export function createReaderSource(readerContext) {
   /** @param {URL} url */
   function isBucketProxySource(url) {
     const bucketPath = url.searchParams.get("path") || "";
-    return url.origin === "https://voiceofml-search.hf.space" &&
+    const origin = apiOrigin();
+    return (url.origin === origin || url.origin === LEGACY_API_ORIGIN) &&
       url.pathname === "/api/reader-bucket-resource" &&
       url.searchParams.getAll("path").length === 1 &&
       [...url.searchParams.keys()].every((key) => key === "path") &&
@@ -345,14 +366,18 @@ export function createReaderSource(readerContext) {
   /** @param {string} raw */
   function readerAssetObjectFamily(raw) {
     try {
-      const url = new URL(raw, location.href);
-      if (url.origin !== "https://voiceofml-search.hf.space" || url.pathname !== "/api/reader-bucket-resource")
+      const rawUrl = new URL(raw, location.href);
+      const configuredOrigin = apiOrigin();
+      if ((rawUrl.origin !== configuredOrigin && rawUrl.origin !== LEGACY_API_ORIGIN) ||
+          rawUrl.pathname !== "/api/reader-bucket-resource")
         return null;
-      const bucketPath = url.searchParams.get("path") || "";
+      const bucketPath = rawUrl.searchParams.get("path") || "";
       const match = bucketPath.match(/^(chapters\/ebook\/(?:epub|mobi|azw3|fb2|chm)\/[0-9a-f]{64}\/[0-9a-f]{16}\/)/);
-      if (url.hash || url.searchParams.getAll("path").length !== 1 ||
-          [...url.searchParams.keys()].some((key) => key !== "path") || !match?.[1] ||
+      if (rawUrl.username || rawUrl.password || rawUrl.hash || rawUrl.searchParams.getAll("path").length !== 1 ||
+          [...rawUrl.searchParams.keys()].some((key) => key !== "path") || !match?.[1] ||
           !VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/reader-assets-v2")) return null;
+      const url = rawUrl.origin === configuredOrigin
+        ? rawUrl : new URL(rawUrl.pathname + rawUrl.search, configuredOrigin);
       return { url, prefix: match[1], bucketPath };
     } catch (_) {
       return null;

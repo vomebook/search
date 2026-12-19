@@ -430,6 +430,46 @@ assert.match(reader, /reader-zoom/)
 assert.match(reader, /readerRuntime\.track\(readerRequestManager\)/)
 assert.match(reader, /readerPath[\s\S]*voice-reader-navigate/)
 assert.match(reader, /title: historyTitle|title,\s*extension/)
+const readerResourcesSource = fs.readFileSync(path.join(root, "static/reader-resources.js"), "utf8")
+function loadReaderResources(options = {}) {
+  const context = { URL }
+  if (options.override !== undefined) context.__VOICEOFML_API_ORIGIN__ = options.override
+  if (options.meta !== undefined) {
+    context.document = { querySelector: selector => selector === 'meta[name="voiceofml-api-origin"]'
+      ? { content: options.meta, getAttribute: () => options.meta } : null }
+  }
+  if (options.location !== undefined) context.location = options.location
+  if (options.module) context.module = { exports: {} }
+  vm.runInNewContext(readerResourcesSource, context)
+  return { resources: options.module ? context.module.exports : context.VoiceOfMLReaderResources, context }
+}
+{
+  const { resources, context } = loadReaderResources()
+  assert.strictEqual(resources.apiOrigin(), "https://voiceofml-search.hf.space")
+  assert.strictEqual(resources.apiUrl("/api/ping"), "https://voiceofml-search.hf.space/api/ping")
+  assert.strictEqual(resources.apiUrl("https://example.test/a"), "https://example.test/a")
+  context.__VOICEOFML_API_ORIGIN__ = "https://proxy.example/"
+  assert.strictEqual(resources.apiOrigin(), "https://proxy.example")
+  assert.strictEqual(resources.apiUrl("/api/ping"), "https://proxy.example/api/ping")
+  context.__VOICEOFML_API_ORIGIN__ = "javascript:alert(1)"
+  assert.strictEqual(resources.apiOrigin(), "https://voiceofml-search.hf.space")
+  assert.strictEqual(loadReaderResources({ module: true }).resources.apiOrigin(), "https://voiceofml-search.hf.space")
+}
+assert.strictEqual(loadReaderResources({ override: "https://global.example/root/", meta: "https://meta.example/",
+  location: new URL("https://custom.example/x") }).resources.apiOrigin(), "https://global.example")
+assert.strictEqual(loadReaderResources({ override: "ftp://global.example", meta: "https://meta.example/ignored",
+  location: new URL("https://custom.example/x") }).resources.apiOrigin(), "https://meta.example")
+assert.strictEqual(loadReaderResources({ override: "/relative", meta: "not-a-url",
+  location: { protocol: "https:", hostname: "proxy.example", origin: "https://proxy.example", href: "https://proxy.example/reader" } }).resources.apiOrigin(),
+  "https://proxy.example")
+assert.strictEqual(loadReaderResources({ meta: "not-a-url", location: new URL("https://localhost:8080/x") })
+  .resources.apiOrigin(), "https://voiceofml-search.hf.space")
+assert.strictEqual(loadReaderResources({ location: new URL("https://reader.github.io/search/") })
+  .resources.apiOrigin(), "https://voiceofml-search.hf.space")
+assert.strictEqual(loadReaderResources({ location: new URL("https://127.0.0.1:8000/") })
+  .resources.apiOrigin(), "https://voiceofml-search.hf.space")
+assert.strictEqual(loadReaderResources({ location: { protocol: "file:", href: "file:///tmp/reader.html" } })
+  .resources.apiOrigin(), "https://voiceofml-search.hf.space")
 console.log('reader regression contracts passed')
 
 require('node:test')('Markdown restores saved positions without overriding explicit links', async (t) => {

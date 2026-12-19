@@ -139,7 +139,7 @@ const v2 = await buildConfiguration({version:2, kind:"epub-search-index", text_p
   {index:1,path:"one",text:needleText + "手机 ".repeat(65),bf:"CP0BAEAAAAAgAgIAEAAAAIRAAAAAAACAIAgAAAABAAA="},
   {index:2,path:"two",text:"桌面电脑",bf:"AAAAYgAAAAACAAQQQAghAAAEAAAAgAAAhACIAAIIAAE="}
 ]}, [{index:1,path:"one",title:42}, {index:2,path:"two",title:"Desktop"}]);
-const rejectedUrl = isSpace ? "https://voiceofml-search.hf.space" + bucketPath : bucketPath;
+const rejectedUrl = "https://evil.example" + bucketPath;
 const acceptedUrl = isSpace ? bucketPath : proxyOrigin + bucketPath;
 const requestsBeforeV2 = requests.length;
 await send({type:"init", configuration:{...v2,index:{...v2.index,url:rejectedUrl,text_profile:profile}}});

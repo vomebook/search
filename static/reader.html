@@ -6,7 +6,7 @@
     <meta name="robots" content="noindex, nofollow, noarchive" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; base-uri 'self' blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob:; img-src 'self' data: blob: https:; media-src 'self' https://voiceofml-search.hf.space https://hf-mirror.com https://huggingface.co https://*.hf.co https://*.huggingface.co https://vomebook-hitokoto.hf.space blob:; connect-src 'self' blob: https://huggingface.co https://*.hf.co https://*.huggingface.co https://voiceofml-search.hf.space https://hf-mirror.com https://vomebook-hitokoto.hf.space; frame-src 'self' blob: https://voiceofml-search.hf.space;"
+      content="default-src 'self'; base-uri 'self' blob:; object-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; font-src 'self' blob:; img-src 'self' data: blob: https:; media-src 'self' https: https://voiceofml-search.hf.space https://hf-mirror.com https://huggingface.co https://*.hf.co https://*.huggingface.co https://vomebook-hitokoto.hf.space blob:; connect-src 'self' blob: https: https://huggingface.co https://*.hf.co https://*.huggingface.co https://voiceofml-search.hf.space https://hf-mirror.com https://vomebook-hitokoto.hf.space; frame-src 'self' blob: https: https://voiceofml-search.hf.space;"
     />
     <title>马列之声 Reader</title>
     <meta name="theme-color" content="#111315" />
@@ -46,7 +46,22 @@
         const onPageHide = (event) => { if (!event.persisted) dispose(); };
         addEventListener("pagehide", onPageHide);
         addEventListener("voice-reader-dispose", dispose);
-        const promise = fetch(`https://voiceofml-search.hf.space/api/reader-resolve?id=${encodeURIComponent(id)}`, {
+        const parseOrigin = (value) => {
+          try {
+            const url = new URL(value);
+            return url.protocol === "http:" || url.protocol === "https:" ? url.origin : "";
+          } catch (_) {
+            return "";
+          }
+        };
+        const meta = document.querySelector('meta[name="voiceofml-api-origin"]');
+        const metaValue = meta ? (typeof meta.content === "string" ? meta.content : meta.getAttribute("content")) : "";
+        const apiOrigin = parseOrigin(globalThis.__VOICEOFML_API_ORIGIN__) || parseOrigin(metaValue) ||
+          (location.protocol === "http:" || location.protocol === "https:" ?
+            (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname.endsWith(".github.io") ?
+              "https://voiceofml-search.hf.space" : location.origin) :
+            "https://voiceofml-search.hf.space");
+        const promise = fetch(`${apiOrigin}/api/reader-resolve?id=${encodeURIComponent(id)}`, {
           signal: controller.signal
         }).then(async (response) => {
           const data = response.ok ? await response.json() : null;

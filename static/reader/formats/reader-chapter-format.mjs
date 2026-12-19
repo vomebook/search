@@ -1,6 +1,23 @@
 import { EBOOK_LAYOUT_STYLE, wrapEbookTables } from "../ui/reader-document-styles.mjs";
 import { chapterIndexInRange, matchesChapterManifest } from "../ui/reader-progress.mjs";
 
+const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
+/** @returns {string} */
+function apiOrigin() {
+  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
+  const worker = typeof self !== "undefined"
+    ? /** @type {{VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self) : null;
+  const resources = host.VoiceOfMLReaderResources || worker?.VoiceOfMLReaderResources;
+  if (resources && typeof resources.apiOrigin === "function") {
+    try {
+      const parsed = new URL(resources.apiOrigin());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+    } catch (_) {}
+  }
+  return LEGACY_API_ORIGIN;
+}
+
+
 /** @param {unknown} value @returns {value is {path: string, bytes: number, sha256: string, [key: string]: unknown}} */
 export function isChapterSearchIndex(value) {
   if (!value || typeof value !== "object") return false;
@@ -107,7 +124,8 @@ export function createReaderChapterFormat(readerContext) {
     const resolved = readerContext.trustedChapterUrl(path, manifestBase);
     if (!resolved) return "";
     const target = new URL(resolved, location.href);
-    const bucketUrl = target.origin === "https://voiceofml-search.hf.space" &&
+    const configuredOrigin = apiOrigin();
+    const bucketUrl = (target.origin === configuredOrigin || target.origin === LEGACY_API_ORIGIN) &&
       target.pathname === "/api/reader-bucket-resource"
       ? target.pathname + target.search : resolved;
     return readerContext.readerContentUrl(bucketUrl);
