@@ -8,6 +8,7 @@ import './shell_contracts.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {APP_DEPENDENCIES} from '../../../scripts/build/compose_app.mjs';
 
@@ -46,7 +47,7 @@ test('directory modules are composed before app and retain explicit site effects
   for (const module of ['infrastructure/scroll', 'presentation/directory', 'application/directory']) {
     assert.ok(APP_DEPENDENCIES.includes(`search/sidebar/${module}.js`));
   }
-  const app = fs.readFileSync('static/app.js', 'utf8');
+  const app = readSearchAppSource(process.cwd());
   assert.match(app, /refreshAssets: refreshSidebarReaderAssets/);
   assert.match(app, /fetchContents: \(repo, path\) => /);
   assert.doesNotMatch(fs.readFileSync('static/search/sidebar/application/directory.js', 'utf8'), /\bSTATE\b|loadReaderAssets|\bfetch\(/);

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import { APP_DEPENDENCIES, stripBundledScripts } from '../../../scripts/build/compose_app.mjs';
 import {installSourcePrecachePaths} from '../../support/shell_assets.mjs';
 
-const current = fs.readFileSync('static/app.js', 'utf8');
+const current = readSearchAppSource(process.cwd());
 const pages = current.includes('appliedRouteHash');
 const modules = ['search/routing/domain/route.js', 'search/routing/application/router.js'];
 const plain = value => JSON.parse(JSON.stringify(value));

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {APP_DEPENDENCIES} from '../../../scripts/build/compose_app.mjs';
 
 const space = fs.existsSync('pyrightconfig.json');
-const app = fs.readFileSync('static/app.js', 'utf8');
+const app = readSearchAppSource(process.cwd());
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const plain = value => JSON.parse(JSON.stringify(value));
 const slice = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end));
@@ -56,7 +57,7 @@ function fixture(baseline = false) {
         'const API = {\n' + slice(app, '  getRepos()', 'function loadSidebarInitial(') +
         app.match(/^function loadSidebarInitial\([^\n]+$/m)[0] + '\nglobalThis.owner = API; globalThis.catalog = catalog;', c);
     } else {
-      vm.runInContext(slice(app, 'const catalog = VoiceOfMLCatalogClient.create(', 'let sidebarScroll;') +
+      vm.runInContext(slice(app, 'const catalog = VoiceOfMLCatalogClient.create(', 'function warmConnection(force)') +
         '\nglobalThis.catalog = catalog;', c);
       c.fetchFolderTree = (...args) => c.catalog.fetchFolderTree(...args);
     }

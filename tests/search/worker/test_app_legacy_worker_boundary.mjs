@@ -2,9 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import {createHash} from 'node:crypto';
 
-const app = await readFile('static/app.js', 'utf8');
+const app = readSearchAppSource(process.cwd());
 const workerSource = await readFile('static/search/index-worker.js', 'utf8');
 const legacy = await readFile(new URL('./fixtures/pages-app-4b0e1e4c-boundary.txt', import.meta.url), 'utf8');
 const scriptFiles = await Promise.all(['text', 'intersection'].map(name => readFile(`static/search/worker/domain/${name}.js`, 'utf8')));

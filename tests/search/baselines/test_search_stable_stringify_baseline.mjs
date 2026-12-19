@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 
 const root = process.cwd();
-const app = fs.readFileSync(path.join(root, 'static/app.js'), 'utf8');
+const app = readSearchAppSource(root);
 const match = app.match(/^function stableSearchStringify\([^]*?^}/m);
 assert.ok(match, 'original stableSearchStringify must remain available');
 const context = vm.createContext({});

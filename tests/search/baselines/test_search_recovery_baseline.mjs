@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 
 const root = process.cwd();
 const fixturePath = path.join(root, 'tests/search/baselines/search-recovery-original.js.fixture');
 const fixture = fs.readFileSync(fixturePath, 'utf8');
 assert.equal(createHash('sha256').update(fixture).digest('hex'),
   '034fd96fd46e12bf0e2f5b94025255f32255feef7ae3afdcd3ed598d3c7a4a4f', 'reviewed original classifier changed');
-const host = fs.readFileSync(path.join(root, 'static/app.js'), 'utf8');
+const host = readSearchAppSource(root);
 const match = host.match(/^function isRecoverableSearchError\(error\) \{\n[^]*?^\}/m);
 assert.ok(match, 'host recovery classifier missing');
 const context = vm.createContext({});

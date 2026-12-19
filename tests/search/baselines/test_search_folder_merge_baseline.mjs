@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 
-const app = fs.readFileSync(path.join(process.cwd(), 'static/app.js'), 'utf8');
+const app = readSearchAppSource(process.cwd());
 const match = app.match(/^function mergeFolderFilters\([^]*?^}/m);
 assert.ok(match, 'the original inline folder merge must be available');
 const fragment = process.env.FOLDER_MERGE_FRAGMENT;

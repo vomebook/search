@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 
 const root = process.cwd();
-const source = fs.readFileSync(path.join(root, 'static/app.js'), 'utf8');
+const source = readSearchAppSource(root);
 const match = source.match(/^function isValidSearchResponse\([^]*?^}/m);
 assert.ok(match, 'host validator binding must remain inline');
 const context = vm.createContext({});

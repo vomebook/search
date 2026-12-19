@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 
 const root = process.cwd();
 const context = vm.createContext({});
@@ -11,7 +12,7 @@ const dependency = path.join(root, 'static/search/catalog/domain/record-path.js'
 vm.runInContext(fs.readFileSync(dependency, 'utf8'), context, {filename: dependency});
 const identity = path.join(root, 'static/search/results/domain/result-identity.js');
 vm.runInContext(fs.readFileSync(identity, 'utf8'), context, {filename: identity});
-const source = fs.readFileSync(path.join(root, 'static/app.js'), 'utf8');
+const source = readSearchAppSource(root);
 const match = source.match(/^function getResultStableId\([^]*?^}/m);
 assert.ok(match, 'host getResultStableId binding must remain inline');
 vm.runInContext(match[0], context);

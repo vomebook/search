@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { readSearchAppSource } = require('../../support/search_app_source');
 const assert = require('assert');
 const {test, run} = require('../../support/test_harness');
 const {searchTestProjects} = require('../../support/search_test_projects');
@@ -48,7 +49,7 @@ function fixture(source, root) {
 }
 
 for(const {name:project,root} of searchTestProjects()) {
-  const source=fs.readFileSync(path.join(root,'static/app.js'),'utf8');
+  const source=readSearchAppSource(root);
   test(project+' cached prefix heights keep the same row and offset with one batch compensation',()=>{
     const {c,task,cache,oracleOffset}=fixture(source, root);
     c.ensureHeightTree();const tree=c.VSCROLL.heightTree;

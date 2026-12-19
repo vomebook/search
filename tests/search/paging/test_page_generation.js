@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const { readSearchAppSource } = require('../../support/search_app_source');
 const assert = require("assert");
 const {test, run} = require("../../support/test_harness");
 const {searchTestProjects} = require("../../support/search_test_projects");
@@ -62,7 +63,7 @@ for (const {name: project, root} of searchTestProjects()) {
     assert(!f.effects.includes('toast'));assert(!f.effects.some(e=>Array.isArray(e)&&e[0]==='finish'));
   });
   test(project + ' focus recovery cannot discard cold first-page retry state', () => {
-    const context=vm.createContext({}), source=fs.readFileSync(path.join(root,'static/app.js'),'utf8');
+    const context=vm.createContext({}), source=readSearchAppSource(root);
     for (const file of ['domain/paging-policy.js','application/paging-controller.js'])
       vm.runInContext(fs.readFileSync(path.join(root,'static/search/results',file),'utf8'), context);
     const view={generation:1,loadedPage:0,hasMore:true,resultCount:0,viewportHeight:600,
@@ -254,7 +255,7 @@ for (const {name: project, root} of searchTestProjects()) {
     f.view.loading=true;f.view.page=3;status.render(f.view,{failures:2,retryAt:0});assert.strictEqual(button.disabled,true);
   });
   test(project + " deep append touches only the new page and leaves retained snapshots independent", () => {
-    const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
+    const source = readSearchAppSource(root);
     const initial = Array.from({length:100000},(_,i)=>({File:String(i)}));
     const snapshot = initial.slice();
     const results = new Proxy(initial,{get(target,key,receiver){
@@ -280,7 +281,7 @@ for (const {name: project, root} of searchTestProjects()) {
     assert.strictEqual(context.STATE.hasMore,false);
   });
   test(project + " old cached rows cannot page while the new view's saved viewport is pending", async () => {
-    const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
+    const source = readSearchAppSource(root);
     const old = [{File: "A1"}], next = [{File: "A2"}];
     const state = {results: old, page: 2, _loadedPage: 1, _pageCache: {2: next}, total: 2, hasMore: true};
     let release, activeKey = "B", calls = 0;
@@ -313,7 +314,7 @@ for (const {name: project, root} of searchTestProjects()) {
     assert.equal(calls, 1, 'unchanged views still consume prefetched pages');
   });
   test(project + " settled scrollbar release demands visible sparse pages", () => {
-    const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
+    const source = readSearchAppSource(root);
     const thumb = pages
       ? source.match(/^const searchScrollbar = VoiceOfMLSearchScrollbar\.create\(VSCROLL, \{[^]*?^\}\);\nconst \{[^\n]+\} = searchScrollbar;$/m)[0]
       : source.match(/^let cancelQuickScroll = \(\) => \{\};\nfunction setupQuickScroll\(\) \{[^]*?^}/m)[0];
@@ -345,7 +346,7 @@ for (const {name: project, root} of searchTestProjects()) {
     assert.ok(demand > 0, 'release must load gaps even when no scroll frame remains');
   });
   test(project + " raw first page keeps legacy result array and record identities", () => {
-    const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
+    const source = readSearchAppSource(root);
     const records = [{File: 7, Extension: ["pdf"], Folder: [42]}, null];
     const state = {results: [], _pageCache: {}, total: 0};
     const context = {STATE: state, ownsAppliedSearchRoute: () => true, rememberSearchPageMetadata() {}};
@@ -360,7 +361,7 @@ for (const {name: project, root} of searchTestProjects()) {
   });
   for (const cached of [false, true]) {
     test(project + (cached ? " deferred cache" : " foreground") + " append rejects updated generation before changing visible content", () => {
-      const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
+      const source = readSearchAppSource(root);
       const old = [{File:"old"}], next = [{File:"new"}];
       const metadata = new WeakMap([[old[0],{generation:"A",total:2}], [next[0],{generation:"B",total:2}]]);
       const context = {STATE:{results:old,total:2,_loadedPage:1,_pageCache:{2:next},_resultBackend:"api"},

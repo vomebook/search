@@ -8,7 +8,7 @@ const root = new URL('../../../', import.meta.url);
 test('app DOM declarations match the search shell and cached selectors', async () => {
   const [html, source, types] = await Promise.all([
     readFile(new URL('static/index.html', root), 'utf8'),
-    readFile(new URL('static/app.js', root), 'utf8'),
+    readFile(new URL('static/search/app/state.js', root), 'utf8'),
     readFile(new URL('typings/search-app.d.ts', root), 'utf8'),
   ]);
   const nodes = new Map();

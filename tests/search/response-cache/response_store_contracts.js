@@ -6,6 +6,7 @@ const os = require("node:os");
 const {spawnSync} = require("node:child_process");
 const {test} = require("../../support/test_harness");
 const {responseCacheTestProjects} = require("../../support/search_test_projects");
+const {readSearchAppSource} = require("../../support/search_app_source");
 
 for (const {name, root} of responseCacheTestProjects()) {
 function responseFixture() {
@@ -26,9 +27,9 @@ function responseFixture() {
     globalThis.searchResponseStore = VoiceOfMLSearchResponseStore.create({
       limit:3, ttl:100, getSearchViewKey:()=>view, rememberSearchPageMetadata:remember
     });`, context);
-  const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
+  const source = readSearchAppSource(root);
   for (const name of ["cloneSearchData", "getCachedSearchResponse", "setCachedSearchResponse", "cancelPendingSearchCacheWrites"]) {
-    const match = source.match(new RegExp("^function " + name + "\\([^]*?^\\}", "m"));
+    const match = source.match(new RegExp("^function " + name + "\\([^\\n]*\\}\\s*$|^function " + name + "\\([^]*?^\\}", "m"));
     assert(match, name + " remains a host wrapper");
     vm.runInContext(match[0], context);
   }

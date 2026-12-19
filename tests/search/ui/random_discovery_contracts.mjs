@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {createRequire} from 'node:module';
 import {APP_DEPENDENCIES, stripBundledScripts} from '../../../scripts/build/compose_app.mjs';
 import {installSourcePrecachePaths} from '../../support/shell_assets.mjs';
 const space = fs.existsSync('pyrightconfig.json');
 const name = 'search/discovery/application/random.js';
-const app = fs.readFileSync('static/app.js', 'utf8');
+const app = readSearchAppSource(process.cwd());
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return {promise, resolve, reject}; };
 const record = {File: 'book', Extension: 'txt', Link: 'https://example.test/book.txt'};

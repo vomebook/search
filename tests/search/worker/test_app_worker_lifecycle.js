@@ -4,10 +4,18 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { readSearchAppSource } = require('../../support/search_app_source');
 const {installClassicSearchModules} = require('../../support/classic_search_modules');
-const source = fs.readFileSync('static/app.js', 'utf8');
+const source = readSearchAppSource(process.cwd());
 function section(from, to) {
   return source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+}
+function extractFunction(name) {
+  const single = source.match(new RegExp('^function ' + name + '\\([^\\n]*\\}\\s*$', 'm'));
+  if (single) return single[0];
+  const block = source.match(new RegExp('^(?:async )?function ' + name + '\\([^]*?^}', 'm'));
+  assert.ok(block, name);
+  return block[0];
 }
 function harness() {
   const workers = [], timers = new Map();
@@ -115,7 +123,7 @@ function callerHarness() {
     clearUnavailableSearchResults = () => {};
     renderSearchBackendUnavailable = waiting => { backendStates.push(waiting); STATE.isLoading = waiting; };
     ${section('function cancelActiveSearch()', 'function prefetchSearchPages(')}
-    ${section('function classifySearchPage(', 'function renderSearchPage(')}
+    ${section('function classifySearchPage(', 'void { searchTimer')}
     ${section('  DOM.localModeToggle.addEventListener("change",', '  DOM.sortSelect.addEventListener(')}
     const startSearch = doSearch;
     doSearch = () => { searches++; };

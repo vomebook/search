@@ -3,11 +3,12 @@ const assert = require("assert");
 const vm = require("vm");
 const path = require("node:path");
 const { test, run } = require("../../support/test_harness");
+const { readSearchAppSource } = require('../../support/search_app_source');
 // Run application lifecycle races through the existing CI Worker entrypoint.
 require(path.resolve("tests/search/worker/test_app_worker_lifecycle.js"));
 
 const source = fs.readFileSync("static/search/index-worker.js", "utf8");
-const app = fs.readFileSync("static/app.js", "utf8");
+const app = readSearchAppSource(process.cwd());
 const PROTOCOL = 1;
 const records = [
   { Repo: "Repo/A", File: "alpha guide", Extension: "txt", Folder: ["docs", "root"], Size: 100, HasTxt: true },

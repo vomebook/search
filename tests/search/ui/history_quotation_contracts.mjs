@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {createRequire} from 'node:module';
 import {APP_DEPENDENCIES, stripBundledScripts} from '../../../scripts/build/compose_app.mjs';
 import {installSourcePrecachePaths} from '../../support/shell_assets.mjs';
 const names = ['search/history/infrastructure/store.js', 'search/history/application/controller.js', 'search/ambient/application/quotation.js'];
-const app = fs.readFileSync('static/app.js', 'utf8');
+const app = readSearchAppSource(process.cwd());
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const plain = value => JSON.parse(JSON.stringify(value));
 function environment() {

@@ -1,6 +1,7 @@
 const fs=require('fs');
 const path=require('path');
 const vm=require('vm');
+const { readSearchAppSource } = require('../../support/search_app_source');
 const assert=require('assert');
 const {test,run}=require('../../support/test_harness');
 const {searchTestProjects}=require('../../support/search_test_projects');
@@ -27,7 +28,7 @@ function install(source,c,names) {
 }
 
 for(const {name:project,root} of searchTestProjects()) {
-  const source=fs.readFileSync(path.join(root,'static/app.js'),'utf8');
+  const source=readSearchAppSource(root);
   projectRoots.set(source,root);
   folderSelectionSources.set(source,fs.readFileSync(path.join(root,'static/search/sidebar/domain/folder-selection.js'),'utf8'));
   function keysFixture() {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {APP_DEPENDENCIES, stripBundledScripts} from '../../../scripts/build/compose_app.mjs';
 import {installSourcePrecachePaths} from '../../support/shell_assets.mjs';
 
 const modules = ['domain/heights.js', 'presentation/rows.js', 'application/controller.js'];
-const current = fs.readFileSync('static/app.js', 'utf8');
+const current = readSearchAppSource(process.cwd());
 const source = process.env.VIRTUAL_BASELINE_SOURCE ? fs.readFileSync(process.env.VIRTUAL_BASELINE_SOURCE, 'utf8') : current;
 const pages = current.includes('appliedRouteHash');
 const names = ['getResultScrollTop', 'setResultScrollTop', 'layoutResultScrollSegment', 'reconcileVirtualRows',
