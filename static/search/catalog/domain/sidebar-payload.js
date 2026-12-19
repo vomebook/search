@@ -19,6 +19,7 @@
           size: item.s === undefined ? "" : item.s, link: "",
         };
       }),
+      ...(Array.isArray(data.tree) ? { tree: data.tree } : {}),
     };
   }
   globalThis.VoiceOfMLCatalogSidebarPayload = { normalize };

@@ -240,7 +240,13 @@ async function loadLocalFilterTree(repoFull) {
 async function loadFilterRepoTree(node) {
   const repoShort = /** @type {string} */ (node.repoShort);
   let data = null;
-  try { data = await catalog.fetchFolderTree(repoShort, /** @type {string} */ (node.repoFull)); } catch (e) {}
+  try {
+    const initial = await loadSidebarInitial(repoShort);
+    if (initial && Array.isArray(initial.tree) && initial.tree.length) data = initial.tree;
+  } catch (e) {}
+  if (!data?.length) {
+    try { data = await catalog.fetchFolderTree(repoShort, /** @type {string} */ (node.repoFull)); } catch (e) {}
+  }
   if (!data?.length) {
     await ensureLocalDataLoaded(false, true);
     if (STATE.dataLoaded) data = await loadLocalFilterTree(node.repoFull || "VoiceOfML/" + repoShort);
