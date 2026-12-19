@@ -22,6 +22,29 @@
       });
     }
 
+    /**
+     * Repository rows are lazy placeholders until expanded, so their root
+     * direct-file flag is not in the global payload. Warm the per-repository
+     * sidebar payloads in the background and reveal the direct-file toggle as
+     * soon as the root metadata arrives; missing payloads leave the row as-is.
+     * @param {VoiceOfMLFilterFolder[]} tree
+     */
+    function prefetchRepoRootToggles(tree) {
+      const initial = deps.initial;
+      if (!initial) return;
+      for (const node of tree) {
+        if (!node.isRepoNode || !node.repoShort || node.hasDirectFiles) continue;
+        const repoShort = node.repoShort;
+        Promise.resolve().then(() => initial(repoShort)).then(data => {
+          const root = Array.isArray(data?.tree) ? data.tree[0] : null;
+          if (!root?.hasDirectFiles || node.hasDirectFiles) return;
+          node.hasDirectFiles = true;
+          node.showSelfToggle = Array.isArray(root.children) && root.children.length > 0;
+          deps.tree?.updateNode?.(node);
+        }).catch(() => {});
+      }
+    }
+
     /** @param {VoiceOfMLFilterCount[]} repos */
     function ensureFolderTree(repos) {
       const key = repos.map(repo => repo.name + ":" + repo.count).join("|");
@@ -33,6 +56,7 @@
       const tree = buildFolderTree(repos);
       deps.publishTree?.(tree);
       if (deps.tree) { deps.tree.initialize(tree); deps.tree.render(); }
+      prefetchRepoRootToggles(tree);
     }
 
     /** @param {number} [routeId] */

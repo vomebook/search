@@ -23,7 +23,7 @@ interface VoiceOfMLFolderTreeDependencies {
   selection: typeof VoiceOfMLSearchFolderSelection;
 }
 interface VoiceOfMLFolderTree {
-  render(): void; refresh(): void; updateControls(loading?: boolean): void;
+  render(): void; refresh(): void; updateNode(node: VoiceOfMLFilterFolder): void; updateControls(loading?: boolean): void;
   initialize(nodes: VoiceOfMLFilterFolder[] | null | undefined, collapseAll?: boolean): void;
   setAllCollapsed(collapsed: boolean): void; persistSelection(subtrees: Set<string>, selfs: Set<string>): void;
   selectAll(): void; invertSelection(): void; retain(routeId: number): void; cancel(root?: HTMLElement | null): void;

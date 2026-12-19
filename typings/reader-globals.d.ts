@@ -130,6 +130,7 @@ interface VoiceOfMLFolderSelectionNode {
   displayPath?: string;
   repoShort?: string;
   repoFull?: string;
+  isRepoNode?: boolean;
   reposKey?: string;
 }
 interface VoiceOfMLFolderSelectionState {full: boolean; partial: boolean}
