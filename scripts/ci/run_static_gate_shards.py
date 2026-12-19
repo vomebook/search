@@ -317,10 +317,10 @@ def main():
         raise ValueError(f'run from checkout root: {ROOT}')
     groups = load_project(args.project)
     validate(TARGET, groups)
-    allowed = ({}, {
+    allowed = {} if args.project == 'hf' else {
         TARGET + '.StaticGateTests.test_backend_security_rule_is_enabled': 'HF backend security gate',
         TARGET + '.StaticGateTests.test_pyright_checks_selected_backend_modules': 'HF backend-only type gate',
-    })[args.project == 'hf']
+    }
     return run_groups(groups, allowed_skips=allowed)
 
 
