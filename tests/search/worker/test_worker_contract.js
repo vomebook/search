@@ -309,24 +309,24 @@ test("exact AND lookahead bounds probes and keeps no-benefit dispatch paths unch
     indexedExactCandidates = (term, ...args) => {probes.push(term); return originalCandidates(term, ...args)};
     getRecordSearchFields = record => {scans++; return originalFields(record)};`,worker.context);
   for (const [q, exact, total, terms, scans] of [
-    ["book 手机",true,1,["book","手机"],2],
-    ["book 手机.txt",false,1,["book","手机.txt"],2],
-    ["book 宽广 手机",true,1,["book","宽广","手机"],3],
-    ["book 宽广 宽广 手机",true,1,["book","宽广","手机"],4],
-    ["手机 book",true,1,["手机"],2],
-    ["宽广 手机",true,1,["宽广"],8600],
-    ["book 手机 资料",true,0,["book","手机"],3],
+    ["book 手机",true,1,["book","手机"],1],
+    ["book 手机.txt",false,1,["book","手机.txt"],1],
+    ["book 宽广 手机",true,1,["book","宽广","手机"],1],
+    ["book 宽广 宽广 手机",true,1,["book","宽广","手机"],1],
+    ["手机 book",true,1,["手机"],1],
+    ["宽广 手机",true,1,["宽广"],4300],
+    ["book 手机 资料",true,0,["book","手机"],1],
     ["book 资料",true,0,["book","资料"],0],
-    ["book 宽广",true,4300,["book","宽广"],count * 2],
+    ["book 宽广",true,4300,["book","宽广"],count],
     ["absent notes",true,0,["absent"],0],
     ["absent " + "宽广 ".repeat(80) + "手机",true,0,["absent"],0],
     ["absent " + "资料".repeat(124),true,0,["absent"],0],
     ["资料".repeat(124) + " book",true,0,["资料".repeat(124)],0],
-    ["book 手机*",true,1,["book"],count * 2],
+    ["book 手机*",true,1,["book"],count],
     ["book 手机*" + "*".repeat(32),true,1,[],count],
     ["手",false,1,[],count],
   ]) {
-    vm.runInContext('searchOrderCache.clear(); probes = []; scans = 0;',worker.context);
+    vm.runInContext('searchOrderCache.clear(); probes = []; scans = 0; recordSearchFieldsByIndex = [];',worker.context);
     assert.strictEqual((await worker.request("local-search",{q,exact,sort:"name"})).total,total,q);
     assert.deepStrictEqual(JSON.parse(vm.runInContext('JSON.stringify(probes)',worker.context)),terms,q);
     assert.strictEqual(vm.runInContext('scans',worker.context),scans,q);
@@ -1877,7 +1877,8 @@ test("missing tokens visit only eligible length buckets, once per normalized ter
     const single = await check("guied", "guied", eligible, matches);
     const repeated = Array.from({length:30}, (_, i) => i % 2 ? "GUIED" : "guied").join("\t ");
     assert.deepStrictEqual(await check(repeated, "guied", eligible, matches), single);
-    await check("手机", "手机", ["ab", "手册"], [input[2]]);
+    // Two-unit distance-one matching compares code units directly without the generic prefilter.
+    await check("手机", "手机", [], [input[2]]);
     await check("囧 囧", "囧", [], []); // Zero edit budget even on the indexed path.
     await check("guide", "guide", [], matches); // Exact posting.
     await check("guid", "guid", [], matches); // Single-term literal hit.

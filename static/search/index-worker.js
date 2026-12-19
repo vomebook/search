@@ -36,6 +36,8 @@ let records = [];
 let recordIds = [];
 /** @type {WeakMap<Partial<SearchRecord>, {file: string, repo: string, folder: string}>} */
 let recordSearchFields = new WeakMap();
+/** @type {(ReturnType<typeof getRecordSearchFields> | undefined)[]} */
+let recordSearchFieldsByIndex = [];
 /** @type {string[]} */
 let nameSortKeys = [];
 /** @type {number[]} */
@@ -165,6 +167,15 @@ function getRecordSearchFields(record) {
   return fields;
 }
 
+/** @param {number} index @returns {ReturnType<typeof getRecordSearchFields>} */
+function getIndexedRecordSearchFields(index) {
+  const cached = recordSearchFieldsByIndex[index];
+  if (cached) return cached;
+  const fields = getRecordSearchFields(/** @type {SearchRecord} */ (records[index] || {}));
+  recordSearchFieldsByIndex[index] = fields;
+  return fields;
+}
+
 /** @param {FulltextBuild} build @param {string} text */
 function folderTokenParts(build, text) {
   const cached = build.folderTokens.get(text);
@@ -187,15 +198,15 @@ function folderTokenParts(build, text) {
   return parts;
 }
 
-const EDIT_DISTANCE_ONE_RESULTS = /** @type {const} */ ([0, 1, 999]);
-
 /** @param {string} s1 @param {string} s2 @returns {number} */
 function editDistanceOne(s1, s2) {
   const lengthDelta = s1.length - s2.length;
   if (lengthDelta === 0) {
     let differences = 0;
-    for (let i = 0; i < s1.length; i++) differences += +(s1.charCodeAt(i) !== s2.charCodeAt(i));
-    return /** @type {number} */ (EDIT_DISTANCE_ONE_RESULTS[Math.min(differences, 2)]);
+    for (let i = 0; i < s1.length; i++) {
+      if (s1.charCodeAt(i) !== s2.charCodeAt(i) && ++differences > 1) return 999;
+    }
+    return differences;
   }
   const pair = /** @type {[string, string]} */ ([s1, s2]);
   const flip = Number(lengthDelta > 0);
@@ -770,6 +781,7 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
   searchAnchorOwners = new WeakMap();
   searchAnchorCache.clear();
   recordSearchFields = new WeakMap();
+  recordSearchFieldsByIndex = new Array(nextRecords.length);
   folderSearchLowerCache = new Map(EMPTY_FOLDER_CACHE);
   records = nextRecords;
   nameSortKeys = new Array(records.length);
@@ -1367,7 +1379,7 @@ function searchOrderKey(params) {
 
 /** @param {number} index @param {string[]} tokens @param {boolean} searchFolders */
 function relevanceScore(index, tokens, searchFolders) {
-  const fields = getRecordSearchFields(records[index] || {});
+  const fields = getIndexedRecordSearchFields(index);
   let score = 0;
   for (const token of tokens) {
     if (fields.file.includes(token)) score += 3;
@@ -1432,10 +1444,16 @@ function exactSearchMatches(query, params, searchFolders) {
     // Avoid proving universal terms against all repos when nothing can match.
     if (!matched.length) break;
     if (isUniversalRepoWildcard(matched, term, pattern)) continue;
-    matched = matched.filter(index => {
-      const fields = getRecordSearchFields(records[index] || {});
-      return pattern ? matchesWildcardFields(fields, pattern, searchFolders) : matchesLiteralFields(fields, lower, searchFolders);
-    });
+    if (pattern && pattern.literal === undefined) {
+      matched = matched.filter(index => matchesWildcardFields(getIndexedRecordSearchFields(index), pattern, searchFolders));
+    } else {
+      const literal = pattern ? /** @type {string} */ (pattern.literal) : lower;
+      matched = matched.filter(index => {
+        const fields = getIndexedRecordSearchFields(index);
+        return fields.file.includes(literal) || fields.repo.includes(literal)
+          || (searchFolders && fields.folder.includes(literal));
+      });
+    }
     if (!matched.length) break;
   }
   return matched;
@@ -1463,10 +1481,16 @@ function seedExactSearch(term, terms, query, params, scope) {
 function collectLiteralHits(scope, term, searchFolders, inScope) {
   const seen = new Set();
   for (const index of scope) {
-    const fields = getRecordSearchFields(/** @type {SearchRecord} */ (records[index]));
+    const fields = getIndexedRecordSearchFields(index);
     if (matchesLiteralFields(fields, term, searchFolders) && (!inScope || inScope(index))) seen.add(index);
   }
   return seen;
+}
+
+/** @param {Set<number>} fuzzy @param {PostingIndex} index @param {string} word */
+function addFuzzyPosting(fuzzy, index, word) {
+  const posting = index[word];
+  if (posting) for (const id of posting) fuzzy.add(id);
 }
 
 /** @param {string} token @param {PostingIndex} index @param {VocabularyByLength} vocab */
@@ -1477,13 +1501,33 @@ function fuzzyTokenCandidates(token, index, vocab) {
   // compare with equal-length words; single units have no budget.
   const radius = isChineseToken(token) ? 0 : maxDist;
   const fuzzy = new Set();
+  // Distance 1 with a short token needs no multiset prefilter. Specialize
+  // the two-unit equal-length case (Chinese bigrams), where distance <= 1
+  // is exactly one shared UTF-16 code unit.
+  if (maxDist === 1 && radius === 0 && token.length === 2) {
+    const first = token.charCodeAt(0), second = token.charCodeAt(1);
+    for (const word of vocab.get(2) || []) {
+      if (word.charCodeAt(0) === first || word.charCodeAt(1) === second)
+        addFuzzyPosting(fuzzy, index, word);
+    }
+    return Array.from(fuzzy);
+  }
+  if (maxDist === 1) {
+    for (let length = token.length - radius; length <= token.length + radius; length++) {
+      const words = vocab.get(length);
+      if (!words) continue;
+      for (const word of words) {
+        if (editDistanceOne(token, word) <= 1) addFuzzyPosting(fuzzy, index, word);
+      }
+    }
+    return Array.from(fuzzy);
+  }
   for (let length = token.length - radius; length <= token.length + radius; length++) {
     const words = vocab.get(length);
     if (!words) continue;
     for (const word of words) {
-      if (couldBeFuzzy(token, word, maxDist) && editDistance(token, word, maxDist) <= maxDist) {
-        for (const id of index[word] || []) fuzzy.add(id);
-      }
+      if (couldBeFuzzy(token, word, maxDist) && editDistance(token, word, maxDist) <= maxDist)
+        addFuzzyPosting(fuzzy, index, word);
     }
   }
   return Array.from(fuzzy);
