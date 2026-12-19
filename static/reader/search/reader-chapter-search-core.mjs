@@ -1,3 +1,4 @@
+import { aborted } from "./reader-search-abort.mjs";
 /** @typedef {{index: number, title?: unknown, path: string, text: string, bigramFilter?: unknown}} SearchChapter */
 /** @typedef {{ordinal: number, chapterIndex: number, start: number}} SearchCheckpoint */
 /** @typedef {{text: string, matchStart: number, matchLength: number, prefix: string, suffix: string}} SearchSnippet */
@@ -17,7 +18,6 @@ function cooperativeYield() {
 }
 /** @param {string} value */
 const escapePattern = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-export const aborted = () => new DOMException("Search cancelled", "AbortError");
 
 /** @param {string} gram */
 function bigramHashes(gram) {

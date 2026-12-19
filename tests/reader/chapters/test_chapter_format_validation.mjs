@@ -2,40 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createReaderSource } from '../../../static/reader/core/reader-source.mjs';
-import { createChapterProgress, createReaderChapterFormat, chapterPrefetchSize, isChapterSearchIndex } from '../../../static/reader/formats/reader-chapter-format.mjs';
+import { createReaderChapterFormat } from '../../../static/reader/formats/reader-chapter-format.mjs';
 
 const sandbox = {};
 sandbox.self = sandbox;
 vm.runInNewContext(readFileSync(new URL('../../../static/reader/core/reader-security.js', import.meta.url), 'utf8'), sandbox);
-const validate = sandbox.VoiceOfMLReaderSecurity.validateChapterManifest;
-for (const [extra, expected] of [[{bytes:'12'}, 12], [{size:'13'}, 13], [{}, 0], [{bytes:null,size:14}, 14], [{bytes:0,size:14}, 0]]) {
-  const manifest = validate({version:1, kind:'epub-chapters', chapters:[{index:1,path:'1.html',...extra}]});
-  assert.equal(chapterPrefetchSize(manifest.chapters[0]), expected);
-}
-const progressFor = (...metadata) => createChapterProgress(validate({ version: 1, kind: 'epub-chapters',
-  chapters: metadata.map((extra, i) => ({ index: i + 1, path: `${i + 1}.html`, ...extra }))
-}).chapters);
-const progress = progressFor({ bytes: 10, size: 90 }, { bytes: null, size: '80' }, { bytes: 10 });
-assert.deepEqual(progress.locate(0), { chapterIndex: 1, fraction: 0 });
-assert.deepEqual(progress.locate(0.1), { chapterIndex: 2, fraction: 0 });
-assert.deepEqual(progress.locate(0.5), { chapterIndex: 2, fraction: 0.5 });
-assert.deepEqual(progress.locate(1), { chapterIndex: 3, fraction: 1 });
-for (const fraction of [0, 0.05, 0.1, 0.5, 0.9, 0.98, 1]) {
-  const target = progress.locate(fraction);
-  assert.ok(Math.abs(progress.at(target.chapterIndex, target.fraction) - fraction) < 1e-12);
-}
-for (const incomplete of [{}, { bytes: 0, size: 90 }, { bytes: 1.5 }, {bytes: true}, {size: [12]}]) {
-  const equal = progressFor({ bytes: 10 }, { bytes: 80 }, incomplete);
-  assert.deepEqual(equal.locate(0.5), { chapterIndex: 2, fraction: 0.5 });
-  assert.equal(equal.at(3, 0), 2 / 3);
-}
-const good = {path:'epub-search-index.json.gz', bytes:1, sha256:'a'.repeat(64)};
-assert.equal(isChapterSearchIndex(good), true);
-for (const sha256 of [null, 123, ['a'.repeat(64)], {toString:()=> 'a'.repeat(64)}, 'A'.repeat(64), 'a'.repeat(63)])
-  assert.equal(isChapterSearchIndex({...good, sha256}), false);
-assert.equal(chapterPrefetchSize({index:1,path:'1',bytes:Symbol()}), 0);
-
-// Exercise the actual TOC fallback with unvalidated chapter metadata.
 globalThis.VoiceOfMLReaderSecurity = sandbox.VoiceOfMLReaderSecurity;
 globalThis.location = {href:'https://example.test/'};
 globalThis.document = {createElement:()=>({style:{}, appendChild(){}, addEventListener(){}}), addEventListener(){}};
@@ -49,11 +20,50 @@ const context = {
   readerRuntime:{currentGeneration:()=>0}, trustedReaderAssetManifestUrl:()=> 'https://example.test/',
   viewport:{addEventListener(){}}, navigationState:{tocEntries:[]},
   assertReaderActive(){}, setToc(entries){toc=entries;}, trackReaderResource(){},
+  trustedChapterUrl(path, base){return new URL(path, base).href;}, readerContentUrl(url){return url;},
   getInitialReaderRestoration(){throw new Error('stop');}
 };
-const chapters = [{index:1,path:'1.html',title:{html:'<img onerror=alert(1)>'},source_path:{toString(){throw Error('coercion');}}}, {index:2,path:'2.html',title:'正常'}];
-await assert.rejects(createReaderChapterFormat(context).renderChapterManifest(new Response(JSON.stringify({version:1,kind:'epub-chapters',chapters}))), /stop/);
+const manifest = (chapters, extra = {}) => ({version: 1, kind: 'epub-chapters', chapters, ...extra});
+const chapterList = (...metadata) => metadata.map((extra, i) => ({index: i + 1, path: `${i + 1}.html`, ...extra}));
+async function renderProbe(value) {
+  const probe = {...context};
+  await assert.rejects(createReaderChapterFormat(probe).renderChapterManifest(
+    new Response(JSON.stringify(value))), /stop/);
+  return probe;
+}
+
+// Exercise the actual TOC fallback with unvalidated chapter metadata.
+await renderProbe(manifest([
+  {index:1,path:'1.html',title:{html:'<img onerror=alert(1)>'},source_path:{toString(){throw Error('coercion');}}},
+  {index:2,path:'2.html',title:'正常'}
+]));
 assert.deepEqual(toc.map(item=>item.label), ['章节 1','正常']);
+// Progress weights follow validated byte/size precedence and fall back to equal
+// weights when any chapter metadata is incomplete.
+const progress = (await renderProbe(manifest(chapterList(
+  {bytes:10,size:90}, {bytes:null,size:'80'}, {bytes:10}
+)))).chapterManifestLoader.progressTarget;
+assert.deepEqual(progress(0), {chapterIndex:1,fraction:0});
+assert.deepEqual(progress(0.1), {chapterIndex:2,fraction:0});
+assert.deepEqual(progress(0.5), {chapterIndex:2,fraction:0.5});
+assert.deepEqual(progress(1), {chapterIndex:3,fraction:1});
+for (const incomplete of [{}, {bytes:0,size:90}, {bytes:1.5}, {bytes:true}, {size:[12]}]) {
+  const equal = (await renderProbe(manifest(chapterList(
+    {bytes:10}, {bytes:80}, incomplete
+  )))).chapterManifestLoader.progressTarget;
+  assert.deepEqual(equal(0.5), {chapterIndex:2,fraction:0.5});
+}
+// Search index metadata is accepted only with the exact path, numeric size and hash.
+const good = {path:'epub-search-index.json.gz', bytes:1, sha256:'a'.repeat(64), text_profile:'dom-text-v1'};
+const accepted = await renderProbe(manifest(chapterList({}), {search_index: good}));
+assert.equal(accepted.chapterSearchConfiguration?.index?.path, good.path);
+assert.equal(accepted.chapterSearchConfiguration?.chapters.length, 1);
+for (const bad of [null, [], 'index', {}, {...good,path:'other'}, {...good,bytes:'42'},
+  {...good,bytes:0}, {...good,bytes:1.5}, {...good,sha256:'A'.repeat(64)}, {...good,sha256:123},
+  {...good,sha256:null}, {...good,sha256:'a'.repeat(63)}]) {
+  const probe = await renderProbe(manifest(chapterList({}), {search_index: bad}));
+  assert.equal(probe.chapterSearchConfiguration, null, JSON.stringify(bad));
+}
 // Drive the actual click handler and trusted URL resolvers. Stub layout and
 // speculative loading so the resolution counts don't depend on timing.
 vm.runInNewContext(readFileSync(new URL('../../../static/reader/core/reader-contract.js', import.meta.url), 'utf8'), sandbox);

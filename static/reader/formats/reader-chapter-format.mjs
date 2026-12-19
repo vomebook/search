@@ -19,7 +19,7 @@ function apiOrigin() {
 
 
 /** @param {unknown} value @returns {value is {path: string, bytes: number, sha256: string, [key: string]: unknown}} */
-export function isChapterSearchIndex(value) {
+function isChapterSearchIndex(value) {
   if (!value || typeof value !== "object") return false;
   return "path" in value && value.path === "epub-search-index.json.gz" &&
     "bytes" in value && typeof value.bytes === "number" && Number.isSafeInteger(value.bytes) && value.bytes > 0 &&
@@ -33,7 +33,7 @@ function chapterOptionalText(value) {
 
 /** Match the validator's bytes/size precedence without poisoning the prefetch sum.
  * @param {unknown} chapter */
-export function chapterPrefetchSize(chapter) {
+function chapterPrefetchSize(chapter) {
   try {
     const raw = chapter && typeof chapter === "object"
       ? (("bytes" in chapter ? chapter.bytes : undefined) ?? ("size" in chapter ? chapter.size : undefined) ?? 0)
@@ -46,7 +46,7 @@ export function chapterPrefetchSize(chapter) {
 /** Build one scale for the whole manifest. Sanitized HTML bytes only approximate
  * reading length; do not mix byte weights with equal weights or measure fetched text.
  * @param {import("../../../typings/reader-chapter-format-strict").Chapter[]} chapters */
-export function createChapterProgress(chapters) {
+function createChapterProgress(chapters) {
   const count = chapters.length, prefix = [0];
   let total = 0;
   for (const chapter of chapters) {

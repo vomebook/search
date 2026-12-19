@@ -20,7 +20,7 @@ const modes = new Set(["auto", "horizontal-ltr", "horizontal-rtl", "vertical-rl"
 const pathPattern = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/(?:reading-manifest\.json|page-map\.json\.gz|text-layer-manifest\.json|text-review-manifest\.json|text\/(?:page-[0-9]{6}\.json\.gz|book-text\.json\.gz|search-[0-9]{6}-[0-9]{6}\.json\.gz|partition-[0-9]{6}-[0-9]{6}-manifest\.json)|preview\/(?:page-[0-9]{6}\.(?:png|webp|jpeg|svg|jxl)|partition-[0-9]{6}-[0-9]{6}-manifest\.json))$/;
 const sharedPagePattern = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/pages\/page-[0-9]{6}\.(?:jxl|png)$/;
 /** @param {unknown} path */
-export const isV3Path = path => typeof path === "string" && (pathPattern.test(path) || sharedPagePattern.test(path));
+const isV3Path = path => typeof path === "string" && (pathPattern.test(path) || sharedPagePattern.test(path));
 /** @param {Resource} ref @param {string} [source] */
 export function validateResource(ref, source = "") {
   if (!ref || typeof ref.path !== "string" || !["vomebook/pdf-pages-v2", "vomebook/reader-assets-v2"].includes(ref.bucket) ||
@@ -119,7 +119,7 @@ function validTextRegionGeometry(region) {
     ["ltr", "rtl", "mixed", "neutral"].includes(region.direction);
 }
 /** @param {TextLayer} layer @param {TextEntry} entry @param {string} source */
-export function validateTextLayer(layer, entry, source) {
+function validateTextLayer(layer, entry, source) {
   validateTextLayerIdentity(layer, entry, source);
   if (layer.offset_unit !== "unicode-codepoint" || typeof layer.text !== "string") invalid();
   if (!validTextLayerMetadata(layer, entry) || !validTextLayerRevision(layer)) invalid();
@@ -149,7 +149,7 @@ export function validateTextLayer(layer, entry, source) {
   return layer;
 }
 /** @param {Partition[]} partitions @param {number} page */
-export function partitionFor(partitions, page) {
+function partitionFor(partitions, page) {
   let low = 0, high = partitions.length;
   while (low < high) {
     const mid = (low + high) >> 1;

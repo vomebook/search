@@ -74,7 +74,7 @@ function buildReviewedTiebaView(root) {
 }
 
 /** @param {string | null | undefined} markdown */
-export function stripMarkdownFrontMatter(markdown) {
+function stripMarkdownFrontMatter(markdown) {
   // Marxists-Library Markdown carries YAML metadata for EPUB generation and
   // source provenance. It is not article text; remove only a leading, keyed
   // block so a body that starts with a horizontal rule is left untouched.

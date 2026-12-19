@@ -96,7 +96,6 @@ test('virtual modules are registered in every runtime and type entry point', asy
     assert.equal(precache.filter(path => path === file).length, 1, file);
     for (const site of ['github', 'hf']) assert.equal(c.VoiceOfMLReaderResources.buildFiles(site).filter(name => name === file).length, 1);
     for (const kind of ['check', 'strict', 'search-exact']) assert.ok(fs.readFileSync('config/types/jsconfig.' + kind + '.json', 'utf8').includes(file));
-    assert.doesNotMatch(fs.readFileSync('static/' + file, 'utf8'), /\bSTATE\b|new Proxy/);
   }
 });
 

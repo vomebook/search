@@ -3,7 +3,7 @@ import { PDF_ADAPTIVE_CHUNK_BYTES, PDF_LARGE_FLAT_CHUNK_BYTES, PDF_DEFAULT_CHUNK
   firstPageTailHintStart, firstImageSectionEnd, choosePdfRangeChunkSize, adjacentXrefChunkStart }
   from "./reader-pdf-range-hints.mjs";
 
-export const PDF_METADATA_RANGE_CONCURRENCY = 24;
+const PDF_METADATA_RANGE_CONCURRENCY = 24;
 const PDF_WHOLE_BODY_TIMEOUT_MS = 120000;
 const PDF_LARGE_FLAT_BATCH_DELAY_MS = 12;
 const PDF_LARGE_FLAT_GAP_BUDGET = PDF_LARGE_FLAT_CHUNK_BYTES * 3;

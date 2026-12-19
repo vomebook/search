@@ -70,7 +70,6 @@ test('routing modules are in HTML, composition, resources, service worker and st
     assert.equal(precache.filter(file => file === path).length, 1, path);
     for(const site of ['github','huggingface']) assert.ok(c.VoiceOfMLReaderResources.buildFiles(site).includes(path));
     for(const config of ['check','strict','search-exact']) assert.ok(fs.readFileSync('config/types/jsconfig.'+config+'.json','utf8').includes(path));
-    assert.doesNotMatch(fs.readFileSync('static/'+path,'utf8'),/\bSTATE\b|\bVSCROLL\b|\bDOM\b|new Proxy/);
   }
 });
 

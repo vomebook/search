@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import {openPdfRangeTask, preparePdfInitialRange, PDF_METADATA_RANGE_CONCURRENCY}
+import {openPdfRangeTask, preparePdfInitialRange}
   from '../../../static/reader/pdf/reader-pdf-network.mjs';
+const PDF_METADATA_RANGE_CONCURRENCY = 24 // deterministic foreground/background range slot contract
 import {choosePdfRangeChunkSize, isFirstPageCandidate} from '../../../static/reader/pdf/reader-pdf-range-hints.mjs';
 import '../../../static/reader/core/reader-security.js';
 

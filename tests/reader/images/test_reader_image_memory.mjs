@@ -6,7 +6,8 @@ const root = path.resolve(process.argv[2] || path.join(path.dirname(fileURLToPat
 const load = name => import(pathToFileURL(path.join(root, 'static/reader', name)).href);
 const {createReaderLifecycle} = await load('core/reader-lifecycle.mjs');
 const {createReaderPdfScheduler} = await load('pdf/reader-pdf-scheduler.mjs');
-const {createReaderPdfRenderer, pdfOutputScale} = await load('pdf/reader-pdf-renderer.mjs');
+const {createReaderPdfRenderer} = await load('pdf/reader-pdf-renderer.mjs');
+const {pdfOutputScale} = createReaderPdfRenderer({});
 
 globalThis.window = {devicePixelRatio: 1};
 Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {connection: {saveData: true}}});

@@ -48,7 +48,7 @@ function hasInvalidReadingEntry(key, entry, resource, source) {
     !new RegExp(`^objects/${source.slice(0, 2)}/${source}/[0-9a-f]{16}/reading-manifest\\.json$`).test(resource.path);
 }
 
-export function projectV3(base, pointer, bytes, packedBase) {
+function projectV3(base, pointer, bytes, packedBase) {
   const catalog = validateCatalog(pointer, bytes);
   const { generation, catalog: ref } = pointer;
   if (catalog.base_sidecar) {

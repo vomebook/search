@@ -15,7 +15,7 @@ globalThis.VoiceOfMLReader = sandbox.VoiceOfMLReader;
 globalThis.location = {href: 'https://vomebook.github.io/search/static/reader.html'};
 Object.defineProperty(globalThis, 'crypto', {configurable: true, value: webcrypto});
 
-const {isV3Path, validateResource} = await load('pdf/reader-v3.mjs');
+const {validateResource} = await load('pdf/reader-v3.mjs');
 const {createReaderUi} = await load('ui/reader-ui.mjs');
 const source = 'a'.repeat(64), base = `objects/aa/${source}/` + 'b'.repeat(16);
 const body = new TextEncoder().encode('exact lossless DjVu reading PNG');
@@ -35,7 +35,7 @@ for (const codecs of [['png', 'png'], ['png', 'jxl'], ['png', 'webp'], ['webp', 
   if (manifest.codec === 'mixed') assert.throws(() => security.validatePdfPageManifest({...manifest,
     images: [{...manifest.images[0], codec: '../png'}, manifest.images[1]]}), /PDF_MANIFEST_INVALID/);
 }
-assert.equal(isV3Path(ref('pages/page-000001.png').path), true);
+assert.equal(validateResource(ref('pages/page-000001.png'), source).path, `${base}/pages/page-000001.png`);
 assert.throws(() => validateResource({...ref('pages/page-000001.png'), bucket: 'vomebook/reader-assets-v2'}, source), /PDF_V3_INVALID/);
 for (const mode of ['pdf', 'pdf-pages', 'image-pages']) {
   const anchor = {isConnected: true, getBoundingClientRect: () => ({top: 238, height: 577})};

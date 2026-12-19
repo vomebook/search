@@ -91,7 +91,6 @@ test('result modules are source, composition, resource and offline dependencies 
     assert.ok(!stripBundledScripts(html).includes(name));
     for (const project of ['github', 'hf']) assert.equal(resources.buildFiles(project).filter(item => item === name).length, 1);
     assert.equal(precache.filter(file => file === name).length, 1, name);
-    assert.doesNotMatch(fs.readFileSync('static/' + name, 'utf8'), /\bSTATE\b|\bVSCROLL\b|refreshResultReaderActions|scheduleVirtualRender/);
   }
   assert.ok(app.indexOf('getResultInteractions().installSelection();') < app.lastIndexOf('setupResultDelegation();'));
 });

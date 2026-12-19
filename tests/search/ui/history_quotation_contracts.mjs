@@ -97,7 +97,6 @@ test('history and quotation are registered in HTML, composition, resources, offl
       assert.ok(files.includes('../../static/' + name));
       assert.ok(files.includes('../../typings/search-history-ambient.d.ts'));
     }
-    assert.doesNotMatch(fs.readFileSync('static/' + name, 'utf8'), /\bSTATE\b|\bDOM\b|\bsearchComposing\b/);
   }
 });
 

@@ -1,8 +1,6 @@
+import { aborted } from "./reader-search-abort.mjs";
 // Request ownership is scoped to one PDF Worker, not shared across books.
 /** @typedef {{add(request: AbortController): unknown, delete(request: AbortController): unknown}} RequestOwners */
-/** @returns {DOMException} */
-const aborted = () => new DOMException("Search cancelled", "AbortError");
-
 export function createPdfPartitionRequests() {
   /** @type {Set<AbortController>} */
   const requests = new Set();

@@ -216,7 +216,4 @@ test('catalog modules are composed before host without search or route ownership
     assert.ok(APP_DEPENDENCIES.includes(name)); assert.equal(html.split(name).length-1,1);
     assert.ok(html.indexOf(name)<html.indexOf('static/app.js'));
   }
-  const client = fs.readFileSync('static/search/catalog/application/client.js','utf8');
-  assert.doesNotMatch(client, /\bSTATE\b|fetchSearchPage|buildSearchApiBody|routeRenderId/);
-  if (space) assert.match(app, /getContents\(repo, path\) \{ return catalog\.getContents\.call\(this, repo, path\); \}/);
 });

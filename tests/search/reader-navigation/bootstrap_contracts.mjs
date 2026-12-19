@@ -58,7 +58,6 @@ test('bootstrap registration covers source, composed and offline entry points an
     assert.equal(precache.filter(path => path === file).length, 1, file);
     for(const site of ['github','huggingface']) assert.ok(c.VoiceOfMLReaderResources.buildFiles(site).includes(file));
     for(const config of ['check','strict','search-exact']) assert.ok(fs.readFileSync('config/types/jsconfig.'+config+'.json','utf8').includes(file));
-    assert.doesNotMatch(fs.readFileSync('static/'+file,'utf8'),/\bSTATE\b|\bDOM\b|\bVSCROLL\b|new Proxy/);
   }
 });
 

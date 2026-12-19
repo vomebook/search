@@ -2,6 +2,7 @@
 // One complete, validated text file per PDF. Offsets in generated mappings are
 // Unicode code points; JavaScript RegExp returns UTF-16 offsets.
 import {codePointLength, hitBoxesAtOffsets} from "./reader-pdf-hit-projection.mjs";
+import {aborted} from "./reader-search-abort.mjs";
 
 /** @param {string} query */
 function pattern(query) {
@@ -162,7 +163,7 @@ export async function searchBookText(book, query, options = {}) {
     return page;
   } };
   function assertSearchCurrent() {
-    if (!current()) throw new DOMException("Search cancelled", "AbortError");
+    if (!current()) throw aborted();
   }
   /** @param {number} index @param {number} count */
   function shouldReportProgress(index, count) {

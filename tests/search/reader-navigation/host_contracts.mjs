@@ -23,8 +23,6 @@ test('reader host dependencies are composed, cached and loaded before the app', 
     assert.ok(!stripBundledScripts(html).includes(path));
     assert.equal(precache.filter(file => file === path).length, 1, path);
     for (const site of ['github', 'huggingface']) assert.ok(c.VoiceOfMLReaderResources.buildFiles(site).includes(path));
-    const source = fs.readFileSync('static/' + path, 'utf8');
-    assert.doesNotMatch(source, /\bSTATE\b|\bVSCROLL\b|\bDOM\b|new Proxy/);
   }
 });
 

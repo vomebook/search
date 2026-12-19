@@ -1,3 +1,4 @@
+import { aborted } from "./reader-search-abort.mjs";
 /**
  * @typedef {{start: number, end: number, url: string, bytes: number, sha256: string}} PdfSearchPartition
  * @typedef {{url: string, bytes: number, sha256: string, pageCount: number, sourceSha?: string,
@@ -22,7 +23,7 @@ export function createPdfBookSearch(configuration) {
     disposed = false, /** @type {unknown} */ session = null,
     /** @type {Error | null} */ failure = null;
   function cancelPending() {
-    pending?.reject(new DOMException("Search cancelled", "AbortError"));
+    pending?.reject(aborted());
     pending = null;
   }
   function startWorker() {

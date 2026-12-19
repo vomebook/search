@@ -1,4 +1,5 @@
 // @ts-check
+import { aborted } from "../reader-search-abort.mjs";
 import "../../core/reader-security.js";
 import { searchBookText } from "../reader-book-text.js";
 import { validatePdfBookText } from "../reader-pdf-book-validate.mjs";
@@ -20,7 +21,6 @@ import { validatePdfSearchPartition } from "../reader-pdf-partition-shape.mjs";
 /** @typedef {import('../reader-pdf-partition-shape.mjs').SearchPartition} SearchPartition */
 /** @typedef {import('../../../../typings/reader-book-text-strict').SearchIndex} SearchIndex */
 /** @typedef {import('../../../../typings/reader-pdf-worker-strict').FirstHits} FirstHits */
-const aborted = () => new DOMException("Search cancelled", "AbortError");
 const limit = (/** @type {typeof self & {VoiceOfMLReaderSecurity: {LIMITS: {chapterTotalBytes: number}}}} */ (self)).VoiceOfMLReaderSecurity.LIMITS.chapterTotalBytes;
 const pause = () => new Promise(resolve => setTimeout(resolve, 0));
 /** @type {Configuration} */ let configuration;

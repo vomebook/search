@@ -124,6 +124,7 @@
     "reader-resources.js",
     "reader/pdf/pdf-first-page-worker-adapter.mjs",
     "reader/pdf/pdf-worker-wrapper.mjs",
+    "reader/search/reader-search-abort.mjs",
     "reader/search/reader-chapter-search-core.mjs",
     "reader/search/reader-chapter-search-proxy-url.mjs",
     "reader/search/reader-chapter-search-index.mjs",

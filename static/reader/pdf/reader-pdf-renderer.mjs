@@ -5,7 +5,7 @@
 // A narrow high-DPR viewport can show the same physical pixels as a wide
 // desktop viewport. Bound the backing store, not the mobile density ratio.
 /** @param {import('../../../typings/reader-pdf-renderer-strict').PdfViewport} viewport */
-export function pdfOutputScale(viewport) {
+function pdfOutputScale(viewport) {
   const reported = Number(window.devicePixelRatio);
   const dpr = Number.isFinite(reported) && reported > 0 ? reported : 1;
   const memory = Number(/** @type {Navigator & {deviceMemory?: number}} */ (navigator).deviceMemory);

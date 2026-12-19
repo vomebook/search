@@ -430,6 +430,7 @@ async function crossCheck(githubRoot, hfRoot) {
     "reader/pdf/reader-pdf-range-cache.mjs",
     "reader/pdf/reader-pdf-range-hints.mjs",
     "reader/pdf/reader-pdf-text-store.mjs",
+    "reader/search/reader-search-abort.mjs",
     "reader/search/reader-chapter-search-core.mjs",
     "reader/search/reader-chapter-search-proxy-url.mjs",
     "reader/search/reader-chapter-search-index.mjs",
@@ -477,11 +478,10 @@ async function crossCheck(githubRoot, hfRoot) {
   ];
   const chapterFormat = "reader/formats/reader-chapter-format.mjs";
   const chapterSource = root => fs.readFileSync(path.join(root, "static", chapterFormat), "utf8");
-  const exportedHelper = "export function chapterOptionalText(value) {";
   const githubChapter = chapterSource(githubRoot), hfChapter = chapterSource(hfRoot);
-  assert(!githubChapter.includes(exportedHelper) && hfChapter.includes(exportedHelper), "HF-only chapter helper export mismatch");
-  equal(githubChapter, hfChapter.replace(exportedHelper, "function chapterOptionalText(value) {"),
-    `cross-project drift: ${chapterFormat}`);
+  assert(!githubChapter.includes("export function chapterOptionalText(") &&
+    !hfChapter.includes("export function chapterOptionalText("), "chapter helper must remain private");
+  equal(githubChapter, hfChapter, `cross-project drift: ${chapterFormat}`);
 
   const sharedHostFiles = hf.searchHostFiles.filter(file => !siteVariants.has(file))
     .filter(file => !hfHostFiles.includes(file));

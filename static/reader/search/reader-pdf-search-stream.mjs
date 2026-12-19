@@ -1,3 +1,4 @@
+import { aborted } from "./reader-search-abort.mjs";
 // Bounded streams used by the PDF book/partition search Worker.
 // Both sinks preserve cancellation and reject before returning partial data.
 
@@ -38,9 +39,9 @@ async function consume(reader, signal, limit, sink) {
   signal.addEventListener("abort", cancel, {once: true});
   try {
     while (true) {
-      if (signal.aborted) throw new DOMException("Search cancelled", "AbortError");
+      if (signal.aborted) throw aborted();
       const {value, done} = await reader.read();
-      if (signal.aborted) throw new DOMException("Search cancelled", "AbortError");
+      if (signal.aborted) throw aborted();
       if (done) break;
       size += value.byteLength;
       if (size > limit) throw new Error("READER_RESOURCE_LIMIT");

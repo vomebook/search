@@ -1,4 +1,5 @@
 /// <reference path="../../../typings/reader-pdf-search-strict.d.ts" />
+import { aborted } from "../search/reader-search-abort.mjs";
 
 // One shared, bounded per-query checkpoint budget. Checkpoints are hints only:
 // if extracted text is replaced or the budget fills, retain the complete scan.
@@ -313,7 +314,7 @@ export function createReaderPdfSearch(readerContext) {
   /** @param {number} generation */
   function assertPdfSearchCurrent(generation) {
     if (!readerContext.isReaderGenerationCurrent("search", generation))
-      throw new DOMException("Search cancelled", "AbortError");
+      throw aborted();
   }
 
   /** @param {ReaderPdfSearch.Group[]} groups @param {number} total @param {RegExp} pattern @param {ReaderPdfSearch.Result[]} firstPage */

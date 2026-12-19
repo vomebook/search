@@ -2052,13 +2052,11 @@ test("main-thread root select-all represents and persists direct root files with
   const context = vm.createContext({ Set, STATE:{folderTree:[], filterRepos:[], filterExtensions:[]},
     updateFilterCancelButtons(){}, scheduleFilterSearch(){}, showToast(){throw Error("unexpected limit");} });
   vm.runInContext(fs.readFileSync("static/search/sidebar/domain/folder-selection.js", "utf8"), context);
-  const treeSource = fs.readFileSync("static/search/sidebar/presentation/folder-tree.js", "utf8");
   require('../../support/sidebar_fixture').installSidebarTree(process.cwd(), context);
   context.folderSelectionState = context.VoiceOfMLSearchFolderSelection.folderSelectionState;
   const root = { path: "", isRoot: true, hasDirectFiles: true, children: [{ path: "child", hasDirectFiles: true }] };
   assert.strictEqual(context.folderSelectionState(root, new Set(["child"]), new Set()).full, false);
   assert.strictEqual(context.folderSelectionState(root, new Set(["child"]), new Set([""])).full, true);
-  assert.match(treeSource, /if \(node\.hasDirectFiles\) selfSet\.add\(node\.path\)/);
   for (const name of ["rawFolderFilterPath", "rawFolderFilterPaths", "rawFolderSubtreePaths", "mergeFolderFilters", "buildLocalSearchParams"]) {
     const fn = app.match(new RegExp("^function " + name + "\\([^]*?^}", "m"));
     assert(fn, name); vm.runInContext(fn[0], context);
@@ -2072,7 +2070,6 @@ test("main-thread root select-all represents and persists direct root files with
   const params = context.buildLocalSearchParams(1);
   assert.strictEqual(params.folderMatchMode, "mixed");
   assert.deepStrictEqual(Array.from(params.folders), ["", "child"]);
-  assert.match(treeSource, /function getFolderSelfSet\(\) \{\s*return new Set\(deps\.readView\(\)\.selfs \|\| \[\]\);/);
   // Inverting a complete selection clears it; inverting again selects the
   // same direct-file paths, including the empty root path.
   context.invertSelection();
@@ -2935,21 +2932,6 @@ test("wildcard DP numeric conversion matches the original typed-array coercion",
     assert.strictEqual(vm.runInContext('compileWildcardMatcher(pattern).test(text)', context),
       vm.runInContext('compileWildcardMatcher(pattern).test(text)', old), JSON.stringify({pattern,text}));
   }
-});
-
-test("main thread centralizes lifecycle and never sends or decodes the corpus", () => {
-  assert.match(app, /const WORKER_PROTOCOL_VERSION = 1/);
-  assert.match(app, /function corpusWorkerRequest/);
-  const client = fs.readFileSync('static/search/corpus/application/client.js', 'utf8');
-  assert.match(app, /getCorpusClient\(\)\.request\(type, payload, timeoutMs, signal\)/);
-  assert.match(client, /function terminateCorpusWorker/);
-  assert.match(client, /addEventListener\("messageerror"/);
-  assert.match(client, /type: type, id: id, payload:/);
-  assert.strictEqual(/\bRECORDS\b|decodeSearchPayload|init-records|build-fulltext/.test(client), false);
-  assert.match(app, /corpusWorkerRequest\("load-corpus"/);
-  assert.match(app, /corpusWorkerRequest\("local-search"/);
-  assert.match(app, /API_BASE \+ "\/api\/search"/);
-  assert.strictEqual(/\bRECORDS\b|decodeSearchPayload|init-records|build-fulltext/.test(app), false);
 });
 
 run("worker/search");

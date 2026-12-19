@@ -1,6 +1,7 @@
 const PACKED_LIMIT = 64 * 1024 * 1024;
 const TEXT_LIMIT = 256 * 1024 * 1024;
-import {countMatches, resultPage, aborted, PAGE_SIZE} from "../reader-chapter-search-core.mjs";
+import {countMatches, resultPage, PAGE_SIZE} from "../reader-chapter-search-core.mjs";
+import {aborted} from "../reader-search-abort.mjs";
 import {isSearchIndexProxyURL} from "../reader-chapter-search-proxy-url.mjs";
 import {validateIndex} from "../reader-chapter-search-index.mjs";
 

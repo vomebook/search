@@ -1,3 +1,4 @@
+import { aborted } from "./reader-search-abort.mjs";
 /** @typedef {import('../../../typings/reader-chapter-search-strict').Response} SearchResponse */
 /** @param {import('../../../typings/reader-chapter-search-strict').Configuration} configuration */
 export function createChapterSearch(configuration) {
@@ -10,7 +11,7 @@ export function createChapterSearch(configuration) {
   /** @type {Error | null} */
   let failure = null;
   const cancelPending = () => {
-    pending?.reject(new DOMException("Search cancelled", "AbortError"));
+    pending?.reject(aborted());
     pending = null;
   };
   worker.onmessage = (event) => {

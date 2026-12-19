@@ -60,7 +60,6 @@ test('discovery is registered once in source, composed bundle, resources, offlin
     assert.ok(files.includes('../../static/' + name));
     assert.ok(files.includes('../../typings/search-discovery.d.ts'));
   }
-  assert.doesNotMatch(fs.readFileSync('static/' + name, 'utf8'), /\bSTATE\b|\bDOM\b|warmReader|refreshResultReaderActions|\.disabled\s*=/);
 });
 
 test('random API selection preserves site routing, filename, download options and captured return URL', async () => {

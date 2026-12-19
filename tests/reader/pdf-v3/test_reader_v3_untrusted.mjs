@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 // Load the actual classic-script contract, including its RegExp-based isBucketPath.
 globalThis.window = globalThis;
 createRequire(import.meta.url)('../../../static/reader/core/reader-contract.js');
-const { validateResource, validateReadingManifest, validatePageMap, validateTextLayer, partitionFor, createV3Repository } =
+const { validateResource, validateReadingManifest, validatePageMap, createV3Repository } =
   await import('../../../static/reader/pdf/reader-v3.mjs');
 const json = value => JSON.parse(JSON.stringify(value));
 const invalid = error => error?.message === 'PDF_V3_INVALID';
@@ -33,6 +33,33 @@ function repository(root = index, pages = partition, text = layer) {
   return createV3Repository({ pageCount: 1, sourceSha: s, resourceUrl: r => r.path,
     readJson: url => JSON.parse(payloads.get(url)) });
 }
+function pageFor(layerValue = layer, entryValue = entry) {
+  const pages = { ...partition, pages: [entryValue] };
+  const payloads = new Map([[indexRef.path, JSON.stringify(index)], [partRef.path, JSON.stringify(pages)],
+    [layerRef.path, JSON.stringify(layerValue)]]);
+  return createV3Repository({ pageCount: 1, sourceSha: s, resourceUrl: r => r.path,
+    readJson: url => JSON.parse(payloads.get(url)) }).textPage(json(indexRef), 1);
+}
+function multiPageRepository() {
+  const ranges = [[1, 3], [4, 8], [9, 10]];
+  const parts = ranges.map(([start, end]) => ({ start, end,
+    resource: res(`text/partition-${String(start).padStart(6, '0')}-${String(end).padStart(6, '0')}-manifest.json`) }));
+  const root = { ...index, page_count: 10, partitions: parts };
+  delete root.search_partitions;
+  const payloads = new Map([[indexRef.path, JSON.stringify(root)]]);
+  for (const part of parts) {
+    const pages = Array.from({ length: part.end - part.start + 1 }, (_, offset) => {
+      const page = part.start + offset;
+      const layerRes = res(`text/page-${String(page).padStart(6, '0')}.json.gz`);
+      payloads.set(layerRes.path, JSON.stringify({ ...layer, page }));
+      return { ...entry, page, resource: layerRes };
+    });
+    payloads.set(part.resource.path, JSON.stringify({ version: 1, kind: 'pdf-text-partition',
+      source_sha256: s, generation: gen, start: part.start, end: part.end, pages }));
+  }
+  return createV3Repository({ pageCount: 10, sourceSha: s, resourceUrl: r => r.path,
+    readJson: url => JSON.parse(payloads.get(url)) });
+}
 
 test('resource paths use the real contract and reject JSON coercion', () => {
   for (const r of [res('page-map.json.gz'), res('pages/page-000001.png'),
@@ -56,24 +83,23 @@ test('page map null entry', () => {
 });
 test('text index, partition and layer positive chain', async () => {
   assert.deepEqual(await repository().textPage(json(indexRef), 1), layer);
-  const ranges = [{start: 2, end: 3}, {start: 6, end: 8}, {start: 10, end: 10}];
-  for (const [page, expected] of [[1, null], [2, ranges[0]], [4, null], [6, ranges[1]],
-    [8, ranges[1]], [9, null], [10, ranges[2]], [11, null]]) {
-    assert.strictEqual(partitionFor(ranges, page), expected);
+  const multi = multiPageRepository();
+  for (const page of [1, 2, 3, 4, 8, 9, 10]) {
+    assert.deepEqual(await multi.textPage(json(indexRef), page), { ...layer, page });
   }
-  assert.strictEqual(partitionFor([], 1), null);
-  assert.deepEqual(validateTextLayer(json(layer), json(entry), s), layer);
+  for (const page of [0, 11]) await assert.rejects(multi.textPage(json(indexRef), page), invalid);
+  assert.deepEqual(await pageFor(json(layer), json(entry)), layer);
   const region = (order,start,end,text) => ({id:`r${order}`,order,start,end,text,box:[0,0,1,1],
     quad:[[0,0],[1,0],[1,1],[0,1]],writing_mode:'horizontal-ltr',direction:'ltr'});
   // The cursor treats a surrogate pair as one point and lone halves as
   // individual points, exactly as Array.from; omitted gaps are allowed.
   const sample = {...layer,text:'A😀中\ud800X\udc00Z',regions:[
     region(0,1,2,'😀'),region(1,3,4,'\ud800'),region(2,5,6,'\udc00')]};
-  assert.strictEqual(validateTextLayer(sample,entry,s),sample);
+  assert.deepEqual(await pageFor(sample, entry), sample);
   const ambiguous = {...layer,text:'\ud800\udc00\ud800\ud800\udc00\udc00',regions:[
     region(0,0,1,'\ud800\udc00'),region(1,1,2,'\ud800'),
     region(2,2,3,'\ud800\udc00'),region(3,3,4,'\udc00')]};
-  assert.strictEqual(validateTextLayer(ambiguous,entry,s),ambiguous);
+  assert.deepEqual(await pageFor(ambiguous, entry), ambiguous);
   // Every field below is independent of the Unicode-offset optimization.
   for (const mutate of [
     r=>({...r,box:[0,0,0,1]}), r=>({...r,box:[0,0,NaN,1]}),
@@ -82,7 +108,7 @@ test('text index, partition and layer positive chain', async () => {
     r=>({...r,writing_mode:'invalid'}), r=>({...r,direction:'invalid'}),
     r=>({...r,id:null}), r=>({...r,start:0.5}), r=>({...r,end:Number.MAX_SAFE_INTEGER+1}),
     r=>({...r,text:null})
-  ]) assert.throws(()=>validateTextLayer({...sample,regions:[mutate(sample.regions[0])]},entry,s),invalid);
+  ]) await assert.rejects(pageFor({...sample,regions:[mutate(sample.regions[0])]}, entry), invalid);
   for (const mutate of [
     v=>({...v,generation:'0'.repeat(64)}), v=>({...v,page_identity:'0'.repeat(64)}),
     v=>({...v,source_sha256:'0'.repeat(64)}), v=>({...v,page:2}),
@@ -90,21 +116,21 @@ test('text index, partition and layer positive chain', async () => {
     v=>({...v,processing:'pending'}), v=>({...v,geometry:{...v.geometry,width:0}}),
     v=>({...v,geometry:{...v.geometry,coordinate_space:'pixels'}}),
     v=>({...v,regions:Array(10001).fill(sample.regions[0])})
-  ]) assert.throws(()=>validateTextLayer(mutate(sample),entry,s),invalid);
+  ]) await assert.rejects(pageFor(mutate(sample), entry), invalid);
   const correctedEntry = {...entry,quality:'partially-reviewed'};
   const corrected = {...sample,revision:'accepted',quality:'partially-reviewed',
     parent_generation:s,acceptances:[{id:'accepted'}]};
-  assert.strictEqual(validateTextLayer(corrected,correctedEntry,s),corrected);
+  assert.deepEqual(await pageFor(corrected, correctedEntry), corrected);
   for (const broken of [
     {...corrected,parent_generation:'bad'}, {...corrected,acceptances:[]},
     {...corrected,quality:'unreviewed'}
-  ]) assert.throws(()=>validateTextLayer(broken,correctedEntry,s),invalid);
+  ]) await assert.rejects(pageFor(broken, correctedEntry), invalid);
   for (const regions of [
     [region(0,1,2,'中')], [region(0,1,2,'\ud83d')],
     [region(0,7,8,'Z')], [region(0,6,8,'Z')], [region(0,2,2,'')],
     [region(0,0,2,'A😀'),region(1,1,2,'😀')], [region(0,1,2,'😀'),region(1,3,4,'\ud800')].map(r=>({...r,id:'same'})),
     [region(0,0,1,'A'),{...region(1,1,2,'😀'),order:2}],
-  ]) assert.throws(()=>validateTextLayer({...sample,regions},entry,s),invalid);
+  ]) await assert.rejects(pageFor({...sample,regions}, entry), invalid);
 
   // Differentially check the code-point/text envelope against the prior
   // Array.from semantics, including unpaired surrogates and escaped controls.
@@ -121,7 +147,7 @@ test('text index, partition and layer positive chain', async () => {
     const expected = start >= 0 && end > start && end <= chars.length &&
       chars.slice(start,end).join('') === value.regions[0].text;
     let accepted = true;
-    try {validateTextLayer(value,entry,s);} catch (error) {if (!invalid(error)) throw error; accepted = false;}
+    try {await pageFor(value, entry);} catch (error) {if (!invalid(error)) throw error; accepted = false;}
     assert.equal(accepted,expected,JSON.stringify({text,start,end,regions:value.regions}));
   }
 
@@ -130,16 +156,15 @@ test('text index, partition and layer positive chain', async () => {
   const nativeFrom = Array.from, hugeText = '😀中'.repeat(150000);
   try {
     Array.from = (...args) => {if (typeof args[0] === 'string') throw new Error('unexpected code-point array');return nativeFrom(...args);};
-    assert.strictEqual(validateTextLayer({...layer,text:hugeText,regions:[]},entry,s).text,hugeText);
+    assert.equal((await pageFor({...layer,text:hugeText,regions:[]}, entry)).text,hugeText);
     const last = {...layer,text:hugeText,regions:[region(0,299998,300000,'😀中')]};
-    assert.strictEqual(validateTextLayer(last,entry,s),last);
+    assert.deepEqual(await pageFor(last, entry), last);
     const tooLong = {...layer,text:hugeText,regions:[region(0,299998,300001,'😀中')]};
-    assert.throws(()=>validateTextLayer(tooLong,entry,s),invalid);
+    await assert.rejects(pageFor(tooLong, entry), invalid);
   } finally {Array.from = nativeFrom;}
 });
-test('text layer null entry', () => {
-  // Direct API boundary, not independently reachable through validated partition pages.
-  assert.throws(() => validateTextLayer(json(layer), json(null), s), invalid);
+test('text layer null entry', async () => {
+  await assert.rejects(repository(index, {...partition, pages: [null]}, layer).textPage(json(indexRef), 1), invalid);
 });
 for (const [name, root] of [
   ['root null', null], ['part null', { ...index, partitions: [null] }],

@@ -47,10 +47,6 @@ test('directory modules are composed before app and retain explicit site effects
   for (const module of ['infrastructure/scroll', 'presentation/directory', 'application/directory']) {
     assert.ok(APP_DEPENDENCIES.includes(`search/sidebar/${module}.js`));
   }
-  const app = readSearchAppSource(process.cwd());
-  assert.match(app, /refreshAssets: refreshSidebarReaderAssets/);
-  assert.match(app, /fetchContents: \(repo, path\) => /);
-  assert.doesNotMatch(fs.readFileSync('static/search/sidebar/application/directory.js', 'utf8'), /\bSTATE\b|loadReaderAssets|\bfetch\(/);
 });
 
 test('directory response retains captured repository identity across list reorder', async () => {

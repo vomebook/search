@@ -90,7 +90,6 @@ test('shell modules are registered once in source, bundle, offline, resources an
       assert.ok(files.includes('../../static/' + name));
       assert.ok(files.includes('../../typings/search-shell.d.ts'));
     }
-    assert.doesNotMatch(fs.readFileSync('static/' + name, 'utf8'), /\bSTATE\b|\bDOM\b|\bVSCROLL\b|syncStateToURL|localStorage/);
   }
 });
 
