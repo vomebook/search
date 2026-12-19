@@ -28,28 +28,32 @@ function updateFolderTreeControls(loading = false) {
   button.disabled = !enabled;
   button.textContent = expanded ? "收起" : "展开";
   button.setAttribute("aria-expanded", String(expanded));
-  button.setAttribute("aria-label", expanded ? "收起所有子目录" : "展开所有子目录");
+  button.setAttribute("aria-label", expanded ? "收起所有子目录" : "展开第一层子目录");
   button.title = button.getAttribute("aria-label") || "";
 }
 
 /** @param {boolean} collapsed */
 function setAllFoldersCollapsed(collapsed) {
   if (!deps.toggleAll || deps.toggleAll.disabled) return;
-  const stack = [...deps.readView().tree];
+  const { tree } = deps.readView();
+  const stack = [...tree];
   while (stack.length) {
     const node = stack.pop();
-    if (!node || !hasFolderBranches(node)) continue;
-    deps.setCollapsed(node.path, collapsed);
-    stack.push(...(node.children || []));
+    if (!node) continue;
+    if (node.path) deps.setCollapsed(node.path, true);
+    for (const child of node.children || []) stack.push(child);
+  }
+  if (!collapsed) {
+    for (const root of tree) if (root.path) deps.setCollapsed(root.path, false);
   }
   if (deps.container.contains(document.activeElement)) {
     deps.toggleAll.focus({ preventScroll: true });
   }
-  // Use the owned, time-sliced tree renderer. Superseding bulk actions and
-  // route changes cancel old batches; selections/search state stay untouched.
+  // Bulk layout changes neither select paths nor start a search. Expanding
+  // opens only the repository roots; deeper levels stay closed unless opened
+  // by hand, so bulk expansion cannot create thousands of rows at once.
   renderFilterFolderTree();
 }
-
 function renderFilterFolderTree() {
   cancelFolderTreeRendering();
   folderSelectionMemo = null;
@@ -161,6 +165,9 @@ async function loadLazyFolderBranch(node, children, toggle) {
   node.lazy = false;
   node.hasChildren = loaded.length > 0;
   node.showSelfToggle = !!node.hasDirectFiles && loaded.length > 0;
+  // Show only the repository's first level after the tree loads. Deeper levels
+  // stay collapsed until opened by hand, avoiding a huge initial DOM.
+  initializeFolderTreeCollapsed(loaded, true);
   const row = /** @type {VoiceOfMLFolderElement} */ (children.previousElementSibling);
   const selfToggle = /** @type {HTMLButtonElement} */ (row.querySelector(".folder-self-toggle"));
   selfToggle.hidden = !node.showSelfToggle;
@@ -238,11 +245,11 @@ function getFolderSubtreeSet() {
   return new Set(deps.readView().subtrees || []);
 }
 
-/** @param {VoiceOfMLFilterFolder[] | null | undefined} nodes */
-function initializeFolderTreeCollapsed(nodes) {
+/** @param {VoiceOfMLFilterFolder[] | null | undefined} nodes @param {boolean} [collapseAll] */
+function initializeFolderTreeCollapsed(nodes, collapseAll = false) {
   for (const node of nodes || []) {
-    if (node.path && !(node.path in deps.readView().collapsed)) deps.setCollapsed(node.path, !!node.lazy);
-    if (hasFolderChildren(node.children)) initializeFolderTreeCollapsed(node.children);
+    if (node.path && !(node.path in deps.readView().collapsed)) deps.setCollapsed(node.path, collapseAll || !!node.lazy);
+    if (hasFolderChildren(node.children)) initializeFolderTreeCollapsed(node.children, collapseAll);
   }
 }
 
@@ -395,6 +402,7 @@ async function loadInversionBranches(tree, subtreeSet, selfSet, snapshot) {
     node.lazy = false;
     node.hasChildren = loaded.length > 0;
     node.showSelfToggle = [node.hasDirectFiles, loaded.length > 0].every(Boolean);
+    initializeFolderTreeCollapsed(loaded, true);
   }
   folderSelectionMemo = null;
   renderFilterFolderTree();

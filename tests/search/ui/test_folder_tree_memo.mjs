@@ -332,6 +332,27 @@ test('bulk collapse includes lazy branches and top controls ignore leaf nodes', 
   assert.equal(f.toggleAll.attributes['aria-expanded'], 'false');
 });
 
+test('bulk expand opens only repository roots and keeps deeper levels collapsed', () => {
+  const f = fixture();
+  const grand = {path: '@repo/docs/archive', name: 'archive', children: [], lazy: false, isRoot: false,
+    hasDirectFiles: true, hasChildren: false, showSelfToggle: false};
+  const docs = {path: '@repo/docs', name: 'docs', children: [grand], lazy: false, isRoot: false,
+    hasDirectFiles: true, hasChildren: true, showSelfToggle: true};
+  const repo = {path: '@repo', name: 'repo', children: [docs], lazy: false, isRoot: false,
+    hasDirectFiles: false, hasChildren: true, showSelfToggle: false};
+  f.view.tree = [repo]; f.view.collapsed = {};
+  f.controller.setAllCollapsed(false);
+  assert.equal(f.view.collapsed['@repo'], false);
+  assert.equal(f.view.collapsed['@repo/docs'], true);
+  assert.equal(f.view.collapsed['@repo/docs/archive'], true);
+  assert.equal(f.toggleAll.attributes['aria-label'], '收起所有子目录');
+  f.view.collapsed = {};
+  f.controller.initialize([repo], true);
+  assert.equal(f.view.collapsed['@repo'], true);
+  assert.equal(f.view.collapsed['@repo/docs'], true);
+  assert.equal(f.view.collapsed['@repo/docs/archive'], true);
+});
+
 test('bulk selection suppresses row transitions until after the next paint', () => {
   const f = fixture();
   f.controller.render();

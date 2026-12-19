@@ -81,6 +81,28 @@ test('late directory API response cannot replace a newer repository route', asyn
   assert.equal(f.draws[0].data, data);
 });
 
+test('browser payload renders a folder without another contents request', async () => {
+  const data = {folders: [{name: 'docs', path: 'docs'}], files: [{name: 'book', ext: 'txt'}]};
+  const f = fixture({browserContents: () => data});
+  await f.controller.browse('docs', 1);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.draws.length, 1);
+  assert.equal(f.draws[0].data, data);
+});
+
+test('browser payload takes priority over local worker data', async () => {
+  if (space) return;
+  const data = {folders: [{name: 'docs', path: 'docs'}], files: []};
+  let localCalls = 0;
+  const f = fixture({browserContents: () => data,
+    localContents: async () => { localCalls++; return {files: [{name: 'local'}]}; }});
+  Object.assign(f.view, {useLocalMode: true, dataLoaded: true});
+  await f.controller.browse('docs', 1);
+  assert.equal(localCalls, 0);
+  assert.equal(f.requests.length, 0);
+  assert.deepEqual(f.draws.map(draw => draw.data), [data]);
+});
+
 test('Pages renders an accepted initial repository root exactly once', async () => {
   if (space) return; // Space legitimately follows its initial snapshot with API data.
   const initial = {folders: [{name: 'docs', path: 'docs'}], files: [{name: 'book', ext: 'txt'}]};
