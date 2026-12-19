@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readSearchAppSource } = require('../../support/search_app_source');
 
 function installBatchModules(sandbox) {
   for (const name of ["application/batch.js", "presentation/queue.js"]) {
@@ -607,7 +608,7 @@ test("detailed shared callers cancel independently and handoff attempts remain p
 
 
 test("batch retries only definite failures and reports uncertainty", async () => {
-  const source = fs.readFileSync(path.join(__dirname, "../../../static/app.js"), "utf8");
+  const source = readSearchAppSource(path.join(__dirname, "../../.."));
   const start = source.indexOf("const downloadBatches =");
   const end = source.indexOf("function setupDownloadIntentWarming() {", start);
   assert.ok(start >= 0 && end > start);
@@ -735,7 +736,7 @@ test("uncertain feedback belongs to each live non-quiet shared subscriber", asyn
 
 
 test("single uncertain handoff is retained and a later batch failure is visible but not retried", async () => {
-  const source = fs.readFileSync(path.join(__dirname, "../../../static/app.js"), "utf8");
+  const source = readSearchAppSource(path.join(__dirname, "../../.."));
   const start = source.indexOf("const downloadBatches =");
   const end = source.indexOf("function setupDownloadIntentWarming() {", start);
   assert.ok(start >= 0 && end > start);
@@ -772,7 +773,7 @@ test("single uncertain handoff is retained and a later batch failure is visible 
 
 
 test("all batch workers recheck uncertainty when consuming queued items", async () => {
-  const source = fs.readFileSync(path.join(__dirname, "../../../static/app.js"), "utf8");
+  const source = readSearchAppSource(path.join(__dirname, "../../.."));
   const start = source.indexOf("const downloadBatches =");
   const end = source.indexOf("function setupDownloadIntentWarming() {", start);
   assert.ok(start >= 0 && end > start);

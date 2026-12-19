@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {installClassicSearchModules} from '../../support/classic_search_modules.js';
 import {APP_DEPENDENCIES, stripBundledScripts} from '../../../scripts/build/compose_app.mjs';
 import {installSourcePrecachePaths} from '../../support/shell_assets.mjs';
 
-const source = fs.readFileSync('static/app.js', 'utf8');
+const source = readSearchAppSource(process.cwd());
 function fixture(names, values = {}) {
   const c = vm.createContext({AbortController, DOMException, ...values});
   installClassicSearchModules(process.cwd(), c);

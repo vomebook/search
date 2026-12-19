@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {createRequire} from 'node:module';
 import {APP_DEPENDENCIES, stripBundledScripts} from '../../../scripts/build/compose_app.mjs';
 import {installPrecachePaths, shellScriptPaths} from '../../support/shell_assets.mjs';
 
 const names = ['search/shell/presentation/view.js', 'search/shell/application/controller.js'];
-const app = fs.readFileSync('static/app.js', 'utf8');
+const app = readSearchAppSource(process.cwd());
 const space = fs.existsSync('pyrightconfig.json');
 const functions = ['getShell', 'toggleTheme', 'applyTheme', 'toggleMobile', 'applyMobileMode',
   'toggleLeftSidebar', 'toggleRightSidebar', 'closeLeftSidebar',

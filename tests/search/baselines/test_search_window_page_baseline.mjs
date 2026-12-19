@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 
 /** @typedef {number | {valueOf(): number}} CoercibleNumber */
 /** @typedef {{results: unknown[], page: CoercibleNumber, page_size: CoercibleNumber, total: number, generation?: string | undefined}} RawPage */
@@ -24,7 +25,7 @@ const root = process.cwd();
 const fixture = fs.readFileSync(path.join(root, 'tests/search/baselines/search-window-original.js.fixture'), 'utf8');
 assert.equal(createHash('sha256').update(fixture).digest('hex'),
   'c304ae02c0a28a48ccd5cb8b29df24fc1493005e3107b95e1aec09d39d02d4fd', 'reviewed original validator changed');
-const source = fs.readFileSync(path.join(root, 'static/app.js'), 'utf8');
+const source = readSearchAppSource(root);
 const match = source.match(/^function validatePositionWindowPage\(data, page, pageSize, expected\) \{\n[^]*?^\}/m);
 assert.ok(match, 'host validator missing');
 const context = vm.createContext({});

@@ -4,7 +4,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 // Expectations were captured from each site's original app.js functions.
-const app = fs.readFileSync(path.join(__dirname, "../../../static/app.js"), "utf8");
+const { readSearchAppSource } = require("../../support/search_app_source");
+const app = readSearchAppSource(path.join(__dirname, "../../.."));
 const sandbox = vm.createContext({HF_DATASET_BASE: "https://huggingface.co/datasets"});
 const filename = path.join(__dirname, "../../../static/search/catalog/domain/record-path.js");
 vm.runInContext(fs.readFileSync(filename, "utf8"), sandbox, {filename});

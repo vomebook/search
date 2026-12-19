@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {installClassicSearchModules} from '../../support/classic_search_modules.js';
 
-const source = fs.readFileSync('static/app.js', 'utf8');
+const source = readSearchAppSource(process.cwd());
 const key = JSON.stringify({pageSize: 2});
 const position = {version: 1, key, index: 4, offset: 7, anchorId: 'r4', loadedPage: 3, savedAt: Date.now()};
 const preview = (saved = position) => ({key, savedAt: Date.now(), total: 12, generation: 'A', resultBackend: 'api',

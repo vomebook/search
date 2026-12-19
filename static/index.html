@@ -49,7 +49,8 @@
 <link rel="preconnect" href="https://voiceofml-search.hf.space" crossorigin>
 <script>
 if (!document.hidden && navigator.onLine) {
-  fetch("https://voiceofml-search.hf.space/api/ping", { cache: "no-store" }).catch(() => {});
+  const apiOrigin = window.__VOICEOFML_API_ORIGIN__ || (location.hostname.endsWith(".github.io") || location.hostname === "localhost" || location.hostname === "127.0.0.1" ? "https://voiceofml-search.hf.space" : location.origin);
+  fetch(apiOrigin + "/api/ping", { cache: "no-store" }).catch(() => {});
 }
 </script>
 <link rel="preload" href="/search/data/initial/global.json" as="fetch" crossorigin="anonymous">
@@ -447,6 +448,22 @@ if ("serviceWorker" in navigator) {
 <script src="static/search/reader-assets/infrastructure/sidecar.js"></script>
 <script src="static/search/reader-assets/application/snapshot.js"></script>
 <script src="static/search/reader-assets/application/intent-warming.js"></script>
+<script src="static/search/app/core.js"></script>
+<script src="static/search/app/state.js"></script>
+<script src="static/search/app/routing.js"></script>
+<script src="static/search/app/reader.js"></script>
+<script src="static/search/app/corpus.js"></script>
+<script src="static/search/app/query.js"></script>
+<script src="static/search/app/execution.js"></script>
+<script src="static/search/app/snapshots.js"></script>
+<script src="static/search/app/positions.js"></script>
+<script src="static/search/app/results.js"></script>
+<script src="static/search/app/virtual-results.js"></script>
+<script src="static/search/app/status.js"></script>
+<script src="static/search/app/sidebar.js"></script>
+<script src="static/search/app/paging.js"></script>
+<script src="static/search/app/shell.js"></script>
+<script src="static/search/app/interactions.js"></script>
 <script src="static/app.js"></script>
 </body>
 </html>

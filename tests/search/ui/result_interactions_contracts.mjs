@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { readSearchAppSource } from '../../support/search_app_source.js';
 import test from 'node:test';
 import {APP_DEPENDENCIES, stripBundledScripts} from '../../../scripts/build/compose_app.mjs';
 import {installSourcePrecachePaths} from '../../support/shell_assets.mjs';
 import {createRequire} from 'node:module';
 const space = fs.existsSync('pyrightconfig.json');
-const app = fs.readFileSync('static/app.js', 'utf8');
+const app = readSearchAppSource(process.cwd());
 const names = ['search/results/presentation/row.js', 'search/results/application/interactions.js'];
 const turn = () => new Promise(resolve => setImmediate(resolve));
 function installHost(c, names) {
   for (const name of names) {
-    const match = app.match(new RegExp('^function ' + name + '\\([^]*?^}', 'm'));
+    const match = app.match(new RegExp('^function ' + name + '\\([^\\n]*\\}\\s*$|^function ' + name + '\\([^]*?^}', 'm'));
     assert.ok(match, name); vm.runInContext(match[0], c);
   }
 }

@@ -69,5 +69,8 @@ assert.ok(APP_DEPENDENCIES.indexOf(sidebarMarkup) < APP_DEPENDENCIES.indexOf('se
 const directoryFiles = ['search/sidebar/infrastructure/scroll.js', 'search/sidebar/presentation/directory.js',
   'search/sidebar/application/directory.js'];
 assert.ok(directoryFiles.every(name => APP_DEPENDENCIES.includes(name)));
-assert.equal(APP_DEPENDENCIES.at(-1), directoryFiles.at(-1));
+assert.ok(directoryFiles.every(name => APP_DEPENDENCIES.includes(name)));
+const appHostModules = /^search\/app\/.+\.js$/;
+assert.ok(APP_DEPENDENCIES.indexOf('search/app/core.js') > APP_DEPENDENCIES.indexOf(directoryFiles.at(-1)));
+assert.equal(APP_DEPENDENCIES.filter(name => appHostModules.test(name)).at(-1), APP_DEPENDENCIES.at(-1));
 console.log('record path source and bundled shell/SW contracts preserved');

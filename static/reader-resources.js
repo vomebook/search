@@ -315,6 +315,22 @@
       "search/sidebar/infrastructure/scroll.js",
       "search/sidebar/presentation/directory.js",
       "search/sidebar/application/directory.js",
+      "search/app/core.js",
+      "search/app/state.js",
+      "search/app/routing.js",
+      "search/app/reader.js",
+      "search/app/corpus.js",
+      "search/app/query.js",
+      "search/app/execution.js",
+      "search/app/snapshots.js",
+      "search/app/positions.js",
+      "search/app/results.js",
+      "search/app/virtual-results.js",
+      "search/app/status.js",
+      "search/app/sidebar.js",
+      "search/app/paging.js",
+      "search/app/shell.js",
+      "search/app/interactions.js",
   ]);
   /** @param {string} project */
   function buildFiles(project) {
