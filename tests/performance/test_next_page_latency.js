@@ -5,6 +5,7 @@ const assert = require("assert");
 const {test, run} = require("../support/test_harness");
 const {searchTestProjects} = require("../support/search_test_projects");
 const {installClassicSearchModules} = require("../support/classic_search_modules");
+const {readSearchAppSource} = require("../support/search_app_source");
 
 function install(source, context, names) {
   for (const name of names) {
@@ -139,7 +140,7 @@ function createFixture(source, root, pages) {
 }
 
 for (const {name:project,root} of searchTestProjects()) {
-  const source = fs.readFileSync(path.join(root,"static/app.js"),"utf8");
+  const source = readSearchAppSource(root);
   const fixture = source => createFixture(source, root, project === "github-Search");
   function sparseFixture() {
     const f=fixture(source), c=f.context;

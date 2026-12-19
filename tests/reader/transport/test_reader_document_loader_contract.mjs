@@ -386,6 +386,29 @@ test("script load releases timers, handlers and resources on success, error and 
   } finally {globalThis.document = oldDocument; globalThis.setTimeout = oldSet; globalThis.clearTimeout = oldClear;}
 });
 
+test("configured API origin normalizes legacy bucket links and rejects invalid overrides", {timeout: 10000}, async () => {
+  const oldResources = globalThis.VoiceOfMLReaderResources;
+  try {
+    for (const value of ["ftp://proxy.example", "not a url"]) {
+      const h = fixture();
+      globalThis.VoiceOfMLReaderResources = {apiOrigin: () => value};
+      assert.equal(await (await h.loader.fetchReaderUrl(
+        "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=x")).text(), "content");
+      assert.equal(h.requests[0].url, "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=x");
+      h.close();
+    }
+    const h = fixture();
+    globalThis.VoiceOfMLReaderResources = {apiOrigin: () => "https://proxy.example" + "/ignored"};
+    assert.equal(await (await h.loader.fetchReaderUrl(
+      "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=x")).text(), "content");
+    assert.equal(h.requests[0].url, "https://proxy.example/api/reader-bucket-resource?path=x");
+    h.close();
+  } finally {
+    if (oldResources === undefined) delete globalThis.VoiceOfMLReaderResources;
+    else globalThis.VoiceOfMLReaderResources = oldResources;
+  }
+});
+
 test("image load stays on the proxy when the dataset host is unreachable", {timeout: 10000}, async () => {
   const oldImage = globalThis.Image;
   globalThis.Image = class {};

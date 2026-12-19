@@ -84,7 +84,7 @@
       const source = openingSource("pdf");
       if (!source) return;
       const url = openingResourceUrl(source, location.origin);
-      if (!pdfPageSource(url.href, location.origin, apiOrigin())) return;
+      if (!pdfPageSource(url.href, location.origin, location.origin)) return;
       const security = root.VoiceOfMLReaderSecurity;
       if (!security) return;
       const { preload, onPageHide } = startOpeningManifest(url, security, "pdf");

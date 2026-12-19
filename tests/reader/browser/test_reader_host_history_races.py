@@ -237,7 +237,7 @@ class ReaderHostHistoryRaceTests(unittest.TestCase):
         self.page.evaluate('url => history.replaceState(null, "", url)', target)
         self.page.reload(wait_until='commit')
         self.page.wait_for_function("!!document.querySelector('#search-input')?._earlySearchInput")
-        self.assertEqual(self.page.evaluate('typeof setupSearchInput'), 'undefined')
+        self.assertFalse(self.page.evaluate('window.__testSearchInputReady === true'))
         field = self.page.locator('#search-input')
         self.assertTrue(field.is_enabled())
         if navigate:

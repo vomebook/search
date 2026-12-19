@@ -24,12 +24,42 @@ const SEARCH_APP_MODULES = Object.freeze([
   "static/app.js"
 ]);
 
+const HF_APP_MODULES = Object.freeze([
+  "static/search/app/snapshots.js",
+  "static/search/app/state.js",
+  "static/search/app/positions.js",
+  "static/search/app/requests.js",
+  "static/search/app/dom.js",
+  "static/search/app/status.js",
+  "static/search/app/reader.js",
+  "static/search/app/links.js",
+  "static/search/app/catalog.js",
+  "static/search/app/routing.js",
+  "static/search/app/sidebar.js",
+  "static/search/app/results-render.js",
+  "static/search/app/virtual-results.js",
+  "static/search/app/paging.js",
+  "static/search/app/filters.js",
+  "static/search/app/discovery.js",
+  "static/search/app/scroll-paging.js",
+  "static/search/app/shell.js",
+  "static/search/app/keyboard.js",
+  "static/search/app/result-interactions.js",
+  "static/app.js"
+]);
+
+/** @param {string} root */
+function appModules(root) {
+  return fs.existsSync(path.join(root, "static/search/app/core.js")) ? SEARCH_APP_MODULES : HF_APP_MODULES;
+}
+
 /** @param {string} [root] @param {{includeEntry?: boolean}} [options] */
 function readSearchAppSource(root = process.cwd(), options = {}) {
+  const modules = appModules(root);
   const files = options.includeEntry === false
-    ? SEARCH_APP_MODULES.filter(file => file !== "static/app.js")
-    : SEARCH_APP_MODULES;
+    ? modules.filter(file => file !== "static/app.js")
+    : modules;
   return files.map(file => fs.readFileSync(path.join(root, file), "utf8")).join("\n");
 }
 
-module.exports = { SEARCH_APP_MODULES, readSearchAppSource };
+module.exports = { SEARCH_APP_MODULES, HF_APP_MODULES, appModules, readSearchAppSource };

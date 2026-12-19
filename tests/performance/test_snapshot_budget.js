@@ -6,6 +6,7 @@ const { TextEncoder } = require("util");
 const { test, run } = require("../support/test_harness");
 const { searchTestProjects } = require("../support/search_test_projects");
 const { installClassicSearchModules } = require("../support/classic_search_modules");
+const { readSearchAppSource } = require("../support/search_app_source");
 
 function fixture(source, root) {
   const encoded = [];
@@ -46,7 +47,7 @@ function fixture(source, root) {
 }
 
 for (const { name: project, root } of searchTestProjects()) {
-  const source = fs.readFileSync(path.join(root, "static/app.js"), "utf8");
+  const source = readSearchAppSource(root);
   test(project + " snapshot bytes equal UTF-8 JSON across page boundaries and sparse holes", () => {
     const {c} = fixture(source, root);
     for (const length of [0,1,99,100,101,201]) {

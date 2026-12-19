@@ -8,32 +8,27 @@ const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
 /** @returns {string} */
 function apiOrigin() {
   const worker = /** @type {typeof self & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self);
-  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
-  const resources = worker.VoiceOfMLReaderResources || host.VoiceOfMLReaderResources;
+  const resources = worker.VoiceOfMLReaderResources;
   if (resources && typeof resources.apiOrigin === "function") {
     try {
       const parsed = new URL(resources.apiOrigin());
       if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
     } catch (_) {}
   }
-  try {
-    const location = worker.location;
-    if (location) {
-      const origin = typeof location.origin === "string" ? location.origin : "";
-      if (origin) {
-        let protocol = typeof location.protocol === "string" ? location.protocol : "";
-        let hostname = typeof location.hostname === "string" ? location.hostname : "";
-        try {
-          const parsed = new URL(origin);
-          if (!protocol) protocol = parsed.protocol;
-          if (!hostname) hostname = parsed.hostname;
-        } catch (_) {}
+  const location = worker.location;
+  if (location) {
+    const origin = typeof location.origin === "string" ? location.origin : "";
+    if (origin) {
+      try {
+        const parsed = new URL(origin);
+        const protocol = typeof location.protocol === "string" && location.protocol ? location.protocol : parsed.protocol;
+        const hostname = typeof location.hostname === "string" && location.hostname ? location.hostname : parsed.hostname;
         if ((protocol === "http:" || protocol === "https:") &&
             hostname !== "localhost" && hostname !== "127.0.0.1" && !hostname.endsWith(".github.io"))
           return origin;
-      }
+      } catch (_) {}
     }
-  } catch (_) {}
+  }
   return LEGACY_API_ORIGIN;
 }
 
@@ -198,7 +193,7 @@ if (typeof self !== "undefined" && typeof self.postMessage === "function") {
       if (isRecord(data) && typeof data.id === 'number') scope.postMessage({id:data.id,error:'全文搜索索引无效'});
       return;
     }
-    if (data.type === "init") { configuration = data.configuration; return; }
+    if (data.type === "init") { configuration = data.configuration; chapters = undefined; return; }
     if (data.type === "cancel") { active++; session = null; loadController?.abort(); return; }
     return handleRequest(data,scope);
   };
