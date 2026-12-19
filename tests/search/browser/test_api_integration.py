@@ -94,7 +94,7 @@ class ApiIntegrationTest(unittest.TestCase):
         self.load()
         self.page.wait_for_function("STATE.dataLoaded", timeout=30000)
         observed = self.page.evaluate('''async () => {
-          const count = 4000;
+          const count = 40000;
           await corpusWorkerRequest('replace-corpus', {data:{v:2,rp:['VoiceOfML/Test'],fd:[['directory']],
             rc:Array.from({length:count},(_,i)=>[0,'alpha guide '+i,'txt',0,1,0])}});
           const {worker, restartCount: restarts} = getCorpusClient().inspect();
@@ -108,7 +108,7 @@ class ApiIntegrationTest(unittest.TestCase):
           return {cancelled,count:metadata.count,total:current.total,rows:current.results.length,
             sameWorker:worker===getCorpusClient().inspect().worker,restarts:getCorpusClient().inspect().restartCount-restarts};
         }''')
-        self.assertEqual(observed, {'cancelled':'AbortError', 'count':4000, 'total':4000,
+        self.assertEqual(observed, {'cancelled':'AbortError', 'count':40000, 'total':40000,
                                     'rows':100, 'sameWorker':True, 'restarts':0})
 
     def test_special_unicode_boundary_wildcard_matches_ascii_file(self):

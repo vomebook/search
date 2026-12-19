@@ -915,6 +915,9 @@ class PdfLoadingTests(unittest.TestCase):
         for _ in range(100):
             if held: break
             self.page.wait_for_timeout(10)
+        for _ in range(100):
+            if self.modules: break
+            self.page.wait_for_timeout(10)
         self.assertGreaterEqual(len(self.modules),1)
         self.assertEqual(len(self.documents),0)
         self.assertEqual(len(held),1)
