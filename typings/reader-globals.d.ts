@@ -82,6 +82,7 @@ interface VoiceOfMLWindowPageAccepted {page: number; indices: number[]; pageSize
 interface VoiceOfMLResultWindowHost extends Omit<VoiceOfMLWindowRequestDependencies, "isCurrent" | "readRecent"> {
   currentKey(): string; results(): unknown[];
   isRestoring(): boolean; isPreview(): boolean; isDragging(): boolean;
+  restoreClaimsPage?(page: number): boolean;
   isRecoverable(error: unknown): boolean;
   readRecent(key: string, page: number, expected: VoiceOfMLResultWindow, delay: number, signal: AbortSignal): Promise<VoiceOfMLCachedWindowPage | null>;
   accepted(event: VoiceOfMLWindowPageAccepted): void;

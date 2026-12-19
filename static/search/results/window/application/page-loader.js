@@ -175,9 +175,10 @@
         owner.pending.size < MAX_PENDING && !owner.missingPages?.has(page) && !owner.failures.has(page);
     }
 
-    /** @param {VoiceOfMLManagedResultWindow} owner */
-    function canFetchPreview(owner) {
-      return owner.total > 0 && (owner.query.resultBackend === "api" || owner.query.resultBackend === "local");
+    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page */
+    function canFetchPreview(owner, page) {
+      return owner.total > 0 && !host.restoreClaimsPage?.(page) &&
+        (owner.query.resultBackend === "api" || owner.query.resultBackend === "local");
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page @param {boolean} [allowFetch] */
@@ -186,7 +187,7 @@
       if (allowFetch && owner.prefetched?.has(page)) { void load(page, false, true); return; }
       if (owner.pending.has(page) || owner.pending.size >= MAX_PENDING) return;
       if (owner.missingPages?.has(page)) {
-        if (allowFetch && canFetchPreview(owner)) void load(page, false, true);
+        if (allowFetch && canFetchPreview(owner, page)) void load(page, false, true);
         return;
       }
       if (!canPreviewPage(owner, page)) return;
@@ -204,7 +205,7 @@
       }
       if (!fetchMissing) return;
       (owner.missingPages ||= new Set()).add(page);
-      if (allowFetch && canFetchPreview(owner)) void load(page, false, true);
+      if (allowFetch && canFetchPreview(owner, page)) void load(page, false, true);
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page
