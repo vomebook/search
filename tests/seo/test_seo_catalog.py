@@ -135,33 +135,15 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(len(facts.descriptions), 1)
             self.assertTrue(facts.descriptions[0])
             if path.startswith("book/"):
-                self.assertEqual(facts.properties, {})
+                self.assertEqual(set(facts.properties), {"og:type", "og:site_name", "og:title", "og:description", "og:url"})
+                self.assertEqual(facts.properties["og:type"], "article")
+                self.assertEqual(facts.properties["og:site_name"], seo.SITE_TITLE)
             else:
                 self.assertEqual(facts.properties.get("og:site_name"), seo.SITE_TITLE)
 
-    def test_hf_new_mirrors_do_not_add_a_second_canonical(self):
-        result = self.build("hf")
-        self.assertNotIn("sitemap.xml", result["files"])
-        self.assertNotIn("robots.txt", result["files"])
-        self.assertEqual(result["manifest"]["sitemap_files"], [])
-        for path, body in result["files"].items():
-            facts = Facts(body)
-            self.assertEqual(facts.canonicals, [])
-            self.assertEqual(facts.robots, ["noindex,follow"])
-            self.assertTrue(any(link.startswith(seo.PAGES) for link in facts.links))
-            self.assertIn(seo.BRAND, facts.titles[0])
-        book = next(body for path, body in result["files"].items() if path.startswith("catalog/book/"))
-        self.assertIn('href="' + seo.PAGES + 'book/', book)
-        alpha = result["files"]["catalog/Alpha/index.html"]
-        self.assertIn('href="' + seo.PAGES + 'Alpha/"', alpha)
-        folder = next(body for path, body in result["files"].items() if path.startswith("catalog/folders/"))
-        self.assertIn('href="' + seo.PAGES + 'catalog/folders/', folder)
-
-    def test_hf_catalog_repo_search_links_filter_that_repo(self):
-        result = self.build("hf")
-        facts = Facts(result["files"]["catalog/Alpha/index.html"])
-        self.assertIn(seo.HF + "?repo=Alpha", facts.links)
-        self.assertNotIn(seo.HF + "Alpha/", facts.links)
+    def test_only_pages_project_is_supported(self):
+        with self.assertRaisesRegex(ValueError, "Unknown project"):
+            self.build("hf")
 
     def test_sitemap_contains_only_exact_indexable_page_set(self):
         result = self.build()
@@ -202,10 +184,6 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(set(urls), expected)
         self.assertEqual(len(urls), len(expected))
         self.assertIn(f"Sitemap: {seo.PAGES}sitemap.xml\n", result["files"]["robots.txt"])
-        with patch.object(seo, "SITEMAP_LIMIT", 3):
-            hf = self.build("hf")
-        self.assertEqual(hf["manifest"]["sitemap_files"], [])
-        self.assertFalse(any(path.startswith("sitemap") for path in hf["files"]))
 
     def test_directory_links_reach_every_detail_without_javascript(self):
         result = self.build()
@@ -236,7 +214,8 @@ class CatalogTests(unittest.TestCase):
         document = facts.jsonld[0]
         self.assertEqual(document["@type"], "DigitalDocument")
         self.assertEqual(document["name"], '坏&标题"<')
-        self.assertEqual(facts.properties, {})
+        self.assertEqual(facts.properties["og:type"], "article")
+        self.assertEqual(facts.properties["og:title"], '坏&标题"< — 马列之声 资源详情')
 
     def test_source_id_matches_fnv_reference_across_shared_prefixes(self):
         def reference(url):
@@ -294,18 +273,15 @@ class CatalogTests(unittest.TestCase):
         child = {**self.records[0], "Folder": ["资料", "新增子目录"], "File": "deep2"}
         many = [{**self.records[0], "Folder": [], "File": f"root{i}"} for i in range(65)]
         records = [*self.records, child, *many]
-        for project in ("pages", "hf"):
-            with self.subTest(project=project):
-                result = self.build(project, records=records)
-                self.assertEqual(result["manifest"]["record_count"], len(records))
-                self.assertEqual(result["manifest"]["detail_count"], len(records))
-                self.assertEqual(result["manifest"]["folder_count"], 3)
-                self.assertEqual(len(self.folder_pages(result)), 3)
-                self.assertEqual(len([p for p in result["files"] if p.startswith(("book/", "catalog/book/"))]),
-                                 len(records))
-                catalog = result["files"]["catalog/index.html"]
-                self.assertIn(f"全部 {len(records):,} 条记录均已提供详情页", catalog)
-                self.assertIn("3 个目录页", catalog)
+        result = self.build(records=records)
+        self.assertEqual(result["manifest"]["record_count"], len(records))
+        self.assertEqual(result["manifest"]["detail_count"], len(records))
+        self.assertEqual(result["manifest"]["folder_count"], 3)
+        self.assertEqual(len(self.folder_pages(result)), 3)
+        self.assertEqual(len([p for p in result["files"] if p.startswith("book/")]), len(records))
+        catalog = result["files"]["catalog/index.html"]
+        self.assertIn(f"全部 {len(records):,} 条记录均已提供详情页", catalog)
+        self.assertIn("3 个目录页", catalog)
         root_only = self.build(records=self.records[3:])
         self.assertEqual(root_only["manifest"]["folder_count"], 0)
         self.assertEqual(root_only["manifest"]["detail_count"], 1)
@@ -371,10 +347,69 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.titles, [f"{seo.BRAND} 文库目录"])
         self.assertEqual(catalog.properties["og:site_name"], seo.SITE_TITLE)
         self.assertEqual(catalog.jsonld[0]["@graph"][0]["name"], seo.SITE_TITLE)
+        self.assertEqual(catalog.jsonld[0]["@graph"][0]["potentialAction"]["@type"], "SearchAction")
         detail = next(Facts(body) for path, body in result["files"].items() if path.startswith("book/"))
         self.assertIn(seo.BRAND, detail.titles[0])
         self.assertIn(seo.BRAND, detail.descriptions[0])
         self.assertEqual(detail.jsonld[0]["@type"], "DigitalDocument")
+
+    def test_duplicate_file_names_get_distinct_titles_and_descriptions(self):
+        records = [
+            {**self.records[0], "Folder": ["A"], "File": "same", "Extension": "pdf"},
+            {**self.records[0], "Folder": ["B"], "File": "same", "Extension": "txt"},
+            {**self.records[0], "Folder": ["A"], "File": "same", "Extension": "txt"},
+            {**self.records[0], "Folder": ["C"], "File": "unique", "Extension": "pdf"},
+        ]
+        result = self.build(records=records)
+        details = [Facts(body) for path, body in result["files"].items() if path.startswith("book/")]
+        titles = [facts.titles[0] for facts in details]
+        descriptions = [facts.descriptions[0] for facts in details]
+        self.assertEqual(len(titles), 4)
+        self.assertEqual(len(set(titles)), 4)
+        self.assertEqual(len(set(descriptions)), 4)
+        self.assertIn("unique — 马列之声 资源详情", titles)
+        self.assertTrue(all("Alpha/" in title and "[PDF]" in title or "Alpha/" in title and "[TXT]" in title
+                            for title in titles if "unique" not in title))
+        self.assertTrue(any("A [PDF]" in description or "Alpha/A [PDF]" in description for description in descriptions))
+
+    def test_large_folder_listing_is_paginated_with_self_canonicals(self):
+        records = [{**self.records[0], "Folder": ["大批"], "File": f"root{i}", "Extension": "txt"} for i in range(5)]
+        with patch.object(seo, "FOLDER_PAGE_SIZE", 2):
+            result = self.build(records=records)
+        self.assertEqual(result["manifest"]["folder_count"], 1)
+        self.assertEqual(result["manifest"]["page_count"], 1 + 1 + 3 + 5)
+        route = seo._folder_route(("大批",), "VoiceOfML/Alpha")
+        pages = [route + "index.html", route + "page-2/index.html", route + "page-3/index.html"]
+        for number, path in enumerate(pages, 1):
+            self.assertIn(path, result["files"])
+            facts = Facts(result["files"][path])
+            self.assertEqual(facts.canonicals, [seo.PAGES + path.removesuffix("index.html")])
+            self.assertEqual(len(facts.titles), 1)
+            self.assertIn(f"第 {number}/3 页", facts.titles[0])
+            self.assertIn(f"第 {number}/3 页", result["files"][path])
+            if number > 1:
+                self.assertIn(seo.PAGES + pages[number - 2].removesuffix("index.html"), facts.links)
+            if number < 3:
+                self.assertIn(seo.PAGES + pages[number].removesuffix("index.html"), facts.links)
+        linked = {link for path in pages for link in Facts(result["files"][path]).links
+                  if "/book/" in link}
+        self.assertEqual(len(linked), 5)
+        sitemap = ElementTree.fromstring(result["files"]["sitemap.xml"])
+        urls = {element.text for element in sitemap.findall("{*}url/{*}loc")}
+        self.assertEqual(urls, {seo.PAGES, *(seo.PAGES + path.removesuffix("index.html")
+                                             for path in result["files"] if path.endswith(".html"))})
+
+    def test_root_search_shell_exposes_no_script_content_and_search_action(self):
+        shell = (ROOT / "static/index.html").read_text(encoding="utf-8")
+        self.assertIn('<h1 class="sr-only">马列之声ebook 资料全文搜索</h1>', shell)
+        self.assertIn("<noscript>", shell)
+        self.assertIn('href="/search/catalog/"', shell)
+        facts = Facts(shell)
+        website = facts.jsonld[0]
+        action = website["potentialAction"]
+        self.assertEqual(action["@type"], "SearchAction")
+        self.assertEqual(action["target"]["urlTemplate"], seo.PAGES + "#/?q={search_term_string}")
+        self.assertEqual(action["query-input"], "required name=search_term_string")
 
     def test_reader_shell_is_explicitly_non_indexable(self):
         shell = (ROOT / "static/reader.html").read_text(encoding="utf-8")
