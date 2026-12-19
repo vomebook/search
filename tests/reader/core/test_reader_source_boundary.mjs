@@ -43,6 +43,34 @@ function fixture() {
     event: { currentTarget: button, preventDefault() {} } };
 }
 
+test("configured proxy origin normalizes legacy endpoints without widening bucket validation", async () => {
+  const f = fixture();
+  const reader = globalThis.VoiceOfMLReader;
+  const resources = globalThis.VoiceOfMLReaderResources;
+  globalThis.VoiceOfMLReaderResources = { apiOrigin: () => "https://proxy.example/" };
+  globalThis.VoiceOfMLReader = { isBucketPath: () => true };
+  try {
+    assert.equal(f.source.readerDownloadApiUrl("/api/download"), "https://proxy.example/api/download");
+    assert.equal(f.source.readerContentUrl("https://example.test/book"), "https://proxy.example/api/reader-content?url=https%3A%2F%2Fexample.test%2Fbook");
+    assert.equal(f.source.readerContentUrl("https://voiceofml-search.hf.space/api/reader-content?url=https%3A%2F%2Fexample.test%2Fbook"), "https://proxy.example/api/reader-content?url=https%3A%2F%2Fexample.test%2Fbook");
+    assert.equal(f.source.readerContentUrl("/api/reader-bucket-resource?path=book"), "https://proxy.example/api/reader-bucket-resource?path=book");
+    assert.equal(f.source.readerContentUrl("https://huggingface.co/buckets/vomebook/pdf-pages-v2/resolve/book"), "https://proxy.example/api/reader-bucket-resource?path=book");
+    assert.equal(f.source.normalizeSourceUrl("/api/reader-bucket-resource?path=book"), "https://proxy.example/api/reader-bucket-resource?path=book");
+    assert.equal(f.source.normalizeSourceUrl("https://voiceofml-search.hf.space/api/reader-resolve?id=x"), "https://proxy.example/api/reader-resolve?id=x");
+    assert.equal(f.source.validSource("https://proxy.example/api/reader-bucket-resource?path=books/a.pdf"), true);
+    assert.equal(f.source.validSource("https://voiceofml-search.hf.space/api/reader-bucket-resource?path=books/a.pdf"), true);
+    assert.equal(f.source.validSource("https://evil.example/api/reader-bucket-resource?path=books/a.pdf"), false);
+    assert.equal(f.source.validSource("https://proxy.example/api/reader-bucket-resource?path=../secret&extra=1"), false);
+    let endpoint;
+    f.context.readerRequestManager.requestBuffered = async url => { endpoint = url; return { ok: true, json: async () => ({}) }; };
+    await f.source.resolveReaderId("id");
+    assert.equal(endpoint, "https://proxy.example/api/reader-resolve?id=id");
+  } finally {
+    if (reader === undefined) delete globalThis.VoiceOfMLReader; else globalThis.VoiceOfMLReader = reader;
+    if (resources === undefined) delete globalThis.VoiceOfMLReaderResources; else globalThis.VoiceOfMLReaderResources = resources;
+  }
+});
+
 test("download validates unknown JSON and preserves server messages", async () => {
   for (const [data, ok, expected] of [
     [{ ok: true }, true, "已发起下载"],

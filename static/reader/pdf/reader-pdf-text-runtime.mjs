@@ -26,6 +26,22 @@ function storePageCache(cache, page, record, total, limit) {
   return total;
 }
 
+const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
+/** @returns {string} */
+function apiOrigin() {
+  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
+  const worker = typeof self !== "undefined"
+    ? /** @type {{VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self) : null;
+  const resources = host.VoiceOfMLReaderResources || worker?.VoiceOfMLReaderResources;
+  if (resources && typeof resources.apiOrigin === "function") {
+    try {
+      const parsed = new URL(resources.apiOrigin());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+    } catch (_) {}
+  }
+  return LEGACY_API_ORIGIN;
+}
+
 /** @param {import('../../../typings/reader-pdf-text-runtime-strict').Context} readerContext */
 export function createReaderPdfTextRuntime(readerContext) {
   // Remounts and visibility changes must not spin on a failed OCR object.
@@ -39,7 +55,7 @@ export function createReaderPdfTextRuntime(readerContext) {
   }
   /** @returns {import('../../../typings/reader-pdf-text-runtime-strict').OcrSource | null} */
   function pdfOcrSource() {
-    return /** @type {import('../../../typings/reader-pdf-text-runtime-strict').OcrSource | null} */ (VoiceOfMLReader.pdfPageSource(readerContext.ocrManifestUrl, location.href, "https://voiceofml-search.hf.space", "ocr-manifest.json"));
+    return /** @type {import('../../../typings/reader-pdf-text-runtime-strict').OcrSource | null} */ (VoiceOfMLReader.pdfPageSource(readerContext.ocrManifestUrl, location.href, apiOrigin(), "ocr-manifest.json"));
   }
 
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').V3Resource} ref */

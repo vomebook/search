@@ -32,7 +32,15 @@
       hitokotoState.controller = controller;
       const timeout = setTimeout(() => controller.abort(), 8000);
       try {
-        const resp = await fetch("https://vomebook-hitokoto.hf.space/", { signal: controller.signal });
+        const configured = /** @type {typeof globalThis & {__VOICEOFML_QUOTE_ORIGIN__?: unknown}} */ (globalThis).__VOICEOFML_QUOTE_ORIGIN__;
+        let origin = "https://vomebook-hitokoto.hf.space";
+        if (typeof configured === "string") {
+          try {
+            const parsed = new URL(configured);
+            if (parsed.protocol === "http:" || parsed.protocol === "https:") origin = parsed.origin;
+          } catch (_) {}
+        }
+        const resp = await fetch(origin + "/", { signal: controller.signal });
         if (!resp.ok) throw new Error("Hitokoto unavailable");
         const data = await resp.json();
         if (hitokotoState.controller !== controller || !hitokotoVisible() || controller.signal.aborted) return;

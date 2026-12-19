@@ -310,7 +310,14 @@
 })();
 
 if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}} */ (window).CCRDSpeech = (() => {
-  const ORIGIN = "https://vomebook-hitokoto.hf.space";
+  let ORIGIN = "https://vomebook-hitokoto.hf.space";
+  const configuredOrigin = /** @type {unknown} */ (/** @type {typeof globalThis & {__VOICEOFML_TTS_ORIGIN__?: unknown}} */ (globalThis).__VOICEOFML_TTS_ORIGIN__);
+  if (typeof configuredOrigin === "string") {
+    try {
+      const parsed = new URL(configuredOrigin);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") ORIGIN = parsed.origin;
+    } catch (_) {}
+  }
   const plan = /** @type {typeof globalThis & {CCRDSpeechPlan: import('../typings/tts-client-strict').Plan}} */ (globalThis).CCRDSpeechPlan;
   /** @param {string} selector */
   const $ = selector => document.querySelector(selector);

@@ -27,6 +27,22 @@
  * @property {AbortController} readerAbortController
  * @property {{load: (image: HTMLImageElement, url: string, signal: AbortSignal, deadline: number) => Promise<HTMLImageElement>}} imageLoader
  */
+const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
+/** @returns {string} */
+function apiOrigin() {
+  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
+  const worker = typeof self !== "undefined"
+    ? /** @type {{VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self) : null;
+  const resources = host.VoiceOfMLReaderResources || worker?.VoiceOfMLReaderResources;
+  if (resources && typeof resources.apiOrigin === "function") {
+    try {
+      const parsed = new URL(resources.apiOrigin());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+    } catch (_) {}
+  }
+  return LEGACY_API_ORIGIN;
+}
+
 /** @param {ReaderDocumentLoaderContext} readerContext */
 export function createReaderDocumentLoader(readerContext) {
   /** @param {string} url */
@@ -94,7 +110,7 @@ export function createReaderDocumentLoader(readerContext) {
 
   /** @param {URL} target @param {string} proxyOrigin */
   function isReaderBucketProxyTarget(target, proxyOrigin) {
-    return ["https://voiceofml-search.hf.space", proxyOrigin].includes(target.origin) &&
+    return [LEGACY_API_ORIGIN, apiOrigin(), proxyOrigin].includes(target.origin) &&
       !target.username && !target.password && !target.hash && target.pathname === "/api/reader-bucket-resource" &&
       target.searchParams.getAll("path").length === 1 &&
       [...target.searchParams.keys()].every(key => key === "path");
@@ -106,11 +122,14 @@ export function createReaderDocumentLoader(readerContext) {
     // Some chapter URLs already name the deployed API, even on a local Space
     // origin. Don't interpret an arbitrary URL containing the route as a proxy.
     try {
-      const base = typeof location === "undefined" ? "https://voiceofml-search.hf.space" : location.href;
+      const base = typeof location === "undefined" ? apiOrigin() : location.href;
       const target = new URL(rawUrl, base);
       const proxyOrigin = new URL(readerContext.readerDownloadApiUrl("/api/reader-bucket-resource"), base).origin;
       if (isReaderBucketProxyTarget(target, proxyOrigin)) {
-        return { proxyUrl: /^https?:\/\//.test(rawUrl) ? target.href : proxyUrl, alreadyProxied: true };
+        const configuredOrigin = apiOrigin();
+        const normalized = target.origin === LEGACY_API_ORIGIN && configuredOrigin !== LEGACY_API_ORIGIN
+          ? new URL(target.pathname + target.search, configuredOrigin) : target;
+        return { proxyUrl: /^https?:\/\//.test(rawUrl) ? normalized.href : proxyUrl, alreadyProxied: true };
       }
     } catch (_) {}
     return { proxyUrl, alreadyProxied: false };

@@ -1,5 +1,22 @@
 import { pdfTextRunCaret } from "./reader-pdf-text.js";
 
+const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
+/** @returns {string} */
+function apiOrigin() {
+  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
+  const worker = typeof self !== "undefined"
+    ? /** @type {{VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self) : null;
+  const resources = host.VoiceOfMLReaderResources || worker?.VoiceOfMLReaderResources;
+  if (resources && typeof resources.apiOrigin === "function") {
+    try {
+      const parsed = new URL(resources.apiOrigin());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+    } catch (_) {}
+  }
+  return LEGACY_API_ORIGIN;
+}
+
+
 /** @param {import('../../../typings/reader-page-window-strict').PageWindowContext} readerContext */
 export function createReaderPdfPageWindow(readerContext) {
   /** @param {number} page @param {string} target */
@@ -16,15 +33,12 @@ export function createReaderPdfPageWindow(readerContext) {
   }
 
   function pdfManifestSource() {
+    const origin = apiOrigin();
     if (String(readerContext.sourceUrl).includes("reading-manifest.json"))
-      return VoiceOfMLReader.pdfPageSource(readerContext.sourceUrl, location.href, location.origin, "reading-manifest.json");
+      return VoiceOfMLReader.pdfPageSource(readerContext.sourceUrl, location.href, origin, "reading-manifest.json");
     return readerContext.capability.mode === "image-pages"
-      ? VoiceOfMLReader.imagePageSource(readerContext.sourceUrl, location.href, "https://voiceofml-search.hf.space")
-      : VoiceOfMLReader.pdfPageSource(
-          readerContext.sourceUrl,
-          location.href,
-          "https://voiceofml-search.hf.space"
-        );
+      ? VoiceOfMLReader.imagePageSource(readerContext.sourceUrl, location.href, origin)
+      : VoiceOfMLReader.pdfPageSource(readerContext.sourceUrl, location.href, origin);
   }
 
   /** @param {number} page */

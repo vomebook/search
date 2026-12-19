@@ -295,6 +295,8 @@ interface ReaderResourcesApi {
   readonly vendors: Record<string, { readonly url: string; readonly file: string; readonly sha256: string }>;
   readonly readerFiles: readonly string[];
   readonly readerComponentFiles: readonly string[];
+  apiOrigin(): string;
+  apiUrl(path: string): string;
   vendorUrl(name: string, base: string): string;
   runtimePaths(base: string): string[];
   shellAssets(base: string): string[];

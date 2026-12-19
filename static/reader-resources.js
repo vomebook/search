@@ -1,5 +1,59 @@
 (function (root) {
   "use strict";
+  const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
+  /** @param {unknown} value @returns {string} */
+  function absoluteHttpOrigin(value) {
+    if (typeof value !== "string" || !value.trim()) return "";
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : "";
+    } catch (_) {
+      const match = /^(https?):\/\/([^/?#@\s]+)(?:[/?#]|$)/i.exec(value.trim());
+      if (!match) return "";
+      const protocol = (match[1] || "").toLowerCase(), host = (match[2] || "").toLowerCase();
+      return protocol && host ? protocol + "://" + host : "";
+    }
+  }
+  /** @returns {string} */
+  function apiOrigin() {
+    const globalRoot = /** @type {{__VOICEOFML_API_ORIGIN__?: unknown}} */ (
+      typeof globalThis === "undefined" ? root : globalThis
+    );
+    const override = absoluteHttpOrigin(globalRoot.__VOICEOFML_API_ORIGIN__);
+    if (override) return override;
+    if (typeof document !== "undefined" && document && typeof document.querySelector === "function") {
+      try {
+        const meta = /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="voiceofml-api-origin"]'));
+        const content = meta && (typeof meta.content === "string" ? meta.content : meta.getAttribute("content"));
+        const metaOrigin = absoluteHttpOrigin(content);
+        if (metaOrigin) return metaOrigin;
+      } catch (_) {}
+    }
+    const locationValue = typeof location === "undefined" ? null : location;
+    if (locationValue) {
+      const protocol = typeof locationValue.protocol === "string" ? locationValue.protocol : "";
+      if (protocol && protocol !== "http:" && protocol !== "https:") return LEGACY_API_ORIGIN;
+      const href = typeof locationValue.href === "string" ? locationValue.href : "";
+      const origin = absoluteHttpOrigin(href || locationValue.origin || "");
+      if (origin) {
+        let hostname = typeof locationValue.hostname === "string" ? locationValue.hostname : "";
+        if (!hostname) {
+          try { hostname = new URL(origin).hostname; } catch (_) {
+            hostname = origin.replace(/^https?:\/\//i, "").split(/[/:?#]/)[0] || "";
+          }
+        }
+        if (hostname === "localhost" || hostname === "127.0.0.1" || hostname.endsWith(".github.io"))
+          return LEGACY_API_ORIGIN;
+        return origin;
+      }
+    }
+    return LEGACY_API_ORIGIN;
+  }
+  /** @param {string} path @returns {string} */
+  function apiUrl(path) {
+    if (/^https?:\/\//i.test(path)) return path;
+    return apiOrigin() + path;
+  }
   // Canonical resource inventory for runtime, warming, caching and static builds.
   /** @type {Record<string, {url: string, file: string, sha256: string, path?: string}>} */
   const vendors = {
@@ -296,6 +350,8 @@
     ruffleAssets,
     readerFiles,
     readerComponentFiles,
+    apiOrigin,
+    apiUrl,
     vendorUrl,
     runtimePaths,
     shellAssets,
