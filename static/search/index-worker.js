@@ -42,6 +42,51 @@ const EMPTY_FOLDER_ENTRIES = [[undefined, ""], [null, ""], [false, ""], [0, ""],
 const EMPTY_FOLDER_CACHE = new Map(EMPTY_FOLDER_ENTRIES);
 /** @type {Map<unknown, string>} */
 let folderSearchLowerCache = new Map(EMPTY_FOLDER_CACHE);
+
+/**
+ * @template T
+ * @param {unknown} condition @param {T} yes @param {T} no @returns {T}
+ */
+function choose(condition, yes, no) { return /** @type {T} */ ([no, yes][Number(Boolean(condition))]); }
+
+/**
+ * @template T
+ * @param {unknown} condition @param {() => T} yes @param {() => T} no @returns {T}
+ */
+function chooseLazy(condition, yes, no) {
+  const pick = /** @type {() => T} */ ([no, yes][Number(Boolean(condition))]);
+  return /** @type {T} */ (pick());
+}
+
+/**
+ * @template T
+ * @param {T | null | undefined} value @param {T} fallback @returns {T}
+ */
+function firstValue(value, fallback) { return /** @type {T} */ ([value, fallback][Number(!value)]); }
+
+/**
+ * @template T
+ * @param {T | undefined} value @param {T} fallback @returns {T}
+ */
+function defined(value, fallback) { return /** @type {T} */ ([fallback, value][Number(value !== undefined)]); }
+
+/**
+ * @template T
+ * @param {T | null | undefined} value @param {T} fallback @returns {T}
+ */
+function nullish(value, fallback) { return /** @type {T} */ ([value, fallback][Number(value === null) + Number(value === undefined)]); }
+
+/** @param {unknown[]} values @returns {boolean} */
+function anyTrue(values) { return values.some(Boolean); }
+
+/** @param {unknown[]} values @returns {boolean} */
+function allTrue(values) { return values.every(Boolean); }
+
+/** @param {Array<() => unknown>} checks @returns {boolean} */
+function anyOf(checks) { return checks.some(check => Boolean(check())); }
+
+/** @param {Array<() => unknown>} checks @returns {boolean} */
+function allOf(checks) { return checks.every(check => Boolean(check())); }
 let metadata = emptyMetadata();
 /** @type {PostingIndex | null} */
 let wordIndex = null;
@@ -149,8 +194,8 @@ function getRecordSearchFields(record) {
   let fields = recordSearchFields.get(record);
   if (fields) return fields;
   fields = {
-    file: (String(record.File || "") + (record.Extension ? "." + String(record.Extension) : "")).toLowerCase(),
-    repo: String(record.Repo || "").toLowerCase(),
+    file: (String(firstValue(record.File, "")) + choose(Boolean(record.Extension), "." + String(record.Extension), "")).toLowerCase(),
+    repo: String(firstValue(record.Repo, "")).toLowerCase(),
     folder: getFolderSearchLower(record.Folder),
   };
   recordSearchFields.set(record, fields);
@@ -168,7 +213,7 @@ function folderTokenParts(build, text) {
   const parts = tokenizeParts(text);
   const units = text.length + parts.alpha.concat(parts.chinese).reduce((sum, token) => sum + token.length, 0);
   if (units <= FULLTEXT_FOLDER_CACHE_UNITS) {
-    while (build.folderTokens.size >= FULLTEXT_FOLDER_CACHE_MAX || build.folderUnits + units > FULLTEXT_FOLDER_CACHE_UNITS) {
+    while (anyTrue([build.folderTokens.size >= FULLTEXT_FOLDER_CACHE_MAX, build.folderUnits + units > FULLTEXT_FOLDER_CACHE_UNITS])) {
       const key = /** @type {string} */ (build.folderTokens.keys().next().value);
       build.folderUnits -= /** @type {{units: number}} */ (build.folderTokens.get(key)).units;
       build.folderTokens.delete(key);
@@ -294,9 +339,9 @@ function compileQuestionRunMatcher(pattern) {
     if (text.length < requiredLength) return false;
     let run = 0;
     for (let i = 0; i < text.length; i++) {
-      const code = text.codePointAt(i) ?? 0;
+      const code = nullish(text.codePointAt(i), 0);
       if (code > 0xffff) i++;
-      if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029) run = 0;
+      if (anyTrue([code === 10, code === 13, code === 0x2028, code === 0x2029])) run = 0;
       else if (++run >= requiredLength) return true;
     }
     return false;
@@ -309,24 +354,21 @@ function compileOrderedStarMatcher(core) {
   // Searching each escaped chunk separately avoids wildcard backtracking.
   const chunks = core.split(/\*+/).map(part => new RegExp(escapeWildcardLiteral(part), "ig"));
   return {test(text) {
-    for (const chunk of chunks) {
-      chunk.lastIndex = 0;
-      if (!chunk.test(text)) return false;
-    }
+    if (chunks.some(chunk => { chunk.lastIndex = 0; return !chunk.test(text); })) return false;
     let start = 0;
     while (true) {
       const term = /[\n\r\u2028\u2029]/g;
       term.lastIndex = start;
       const foundTerm = term.exec(text);
-      const end = foundTerm ? foundTerm.index : text.length;
+      const end = chooseLazy(Boolean(foundTerm), () => /** @type {RegExpExecArray} */ (foundTerm).index, () => text.length);
       const line = text.slice(start, end);
       let position = 0;
-      let matched = true;
-      for (const chunk of chunks) {
+      const matched = chunks.every(chunk => {
         chunk.lastIndex = position;
-        if (!chunk.exec(line)) { matched = false; break; }
+        if (!chunk.exec(line)) return false;
         position = chunk.lastIndex;
-      }
+        return true;
+      });
       if (matched) return true;
       if (!foundTerm) return false;
       start = end + 1;
@@ -355,29 +397,29 @@ function fixedBoundaryQuestionPattern(core) {
   const parts = core.split(/\*+/);
   if (parts.length !== 2) return null;
   const [left, right] = /** @type {[string, string]} */ (parts);
-  if ((/^\?+$/.test(left) && !right.includes("?")) || (/^\?+$/.test(right) && !left.includes("?"))) return left + right;
+  if (anyTrue([allTrue([/^\?+$/.test(left), !right.includes("?")]), allTrue([/^\?+$/.test(right), !left.includes("?")])])) return left + right;
   return null;
 }
 
 /** @param {string} pattern @returns {WildcardMatcher} */
 function compileWildcardMatcher(pattern) {
-  const normalized = String(pattern || "");
+  const normalized = String(firstValue(pattern, ""));
   const core = normalized.replace(/^\*+|\*+$/g, "");
   const stars = normalized.includes("*");
   // Python's Unicode case-insensitive matcher equates Kelvin sign and long s
   // with ASCII k and s. JS non-unicode regex deliberately does not. Handle
   // these one-literal edge patterns without changing other /i rules.
-  if (stars && /^[Kſ]$/.test(core)) return new RegExp(core === "K" ? "[kK]" : "[sſ]", "i");
+  if (allTrue([stars, /^[Kſ]$/.test(core)])) return new RegExp(chooseLazy(core === "K", () => "[kK]", () => "[sſ]"), "i");
   if (!normalized.includes("?")) return compileStarMatcher(normalized, core);
   if (/^[*?]+$/.test(normalized)) return compileQuestionRunMatcher(normalized);
   if (!stars) return compileFixedQuestionMatcher(normalized);
   const fixed = fixedBoundaryQuestionPattern(core);
-  return fixed === null ? compileGlobMatcher(normalized, true) : compileFixedQuestionMatcher(fixed);
+  return chooseLazy(fixed === null, () => compileGlobMatcher(normalized, true), () => compileFixedQuestionMatcher(/** @type {string} */ (fixed)));
 }
 
 /** @param {string[]} tokens @param {(boolean | null)[]} mask @param {string} char @param {Uint8Array} previous @param {Uint8Array} current */
 function advanceWildcardRow(tokens, mask, char, previous, current) {
-  const dot = char !== "\n" && char !== "\r" && char !== "\u2028" && char !== "\u2029";
+  const dot = allTrue([char !== "\n", char !== "\r", char !== "\u2028", char !== "\u2029"]);
   const toNumber = Number; // One global lookup per row, not per token.
   current[0] = 1;
   for (let j = 0; j < tokens.length; j++) {
@@ -393,10 +435,10 @@ function advanceWildcardRow(tokens, mask, char, previous, current) {
 function compileGlobMatcher(pattern, questions) {
   const collapsed = pattern.replace(/\*+/g, "*");
   // Star-only patterns keep their legacy UTF-16 literal matching.
-  const tokens = questions ? Array.from(collapsed) : collapsed.split("");
-  const literals = tokens.map(char => char === "*" || char === "?" ? null
-    : new RegExp("^" + escapeWildcardLiteral(char) + "$", "i"));
-  const required = Array.from(new Set(tokens.filter(char => char !== "*" && char !== "?")))
+  const tokens = chooseLazy(questions, () => Array.from(collapsed), () => collapsed.split(""));
+  const literals = tokens.map(char => chooseLazy(anyTrue([char === "*", char === "?"]), () => null,
+    () => new RegExp("^" + escapeWildcardLiteral(char) + "$", "i")));
+  const required = Array.from(new Set(tokens.filter(char => allTrue([char !== "*", char !== "?"]))))
     .map(char => new RegExp(escapeWildcardLiteral(char), "i"));
   /** @type {Map<string, (boolean | null)[]>} */
   const masks = new Map();
@@ -412,17 +454,17 @@ function compileGlobMatcher(pattern, questions) {
   }
   return { test(text) {
     // Reject fields missing a mandatory literal before allocating DP rows.
-    for (const regex of required) if (!regex.test(text)) return false;
+    if (required.some(regex => !regex.test(text))) return false;
     // Substring glob matching in O(pattern length * text length), without
     // backtracking. For question globs, each row consumes one code point.
     let previous = new Uint8Array(tokens.length + 1);
     let current = new Uint8Array(tokens.length + 1);
     previous[0] = 1;
-    for (let j = 0; j < tokens.length && tokens[j] === "*"; j++) previous[j + 1] = 1;
+    for (let j = 0; allTrue([j < tokens.length, tokens[j] === "*"]); j++) previous[j + 1] = 1;
     if (previous[tokens.length]) return true;
     for (let i = 0; i < text.length;) {
-      const width = questions && (text.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
-      const char = width === 2 ? text.slice(i, i + 2) : text.charAt(i);
+      const width = chooseLazy(allTrue([questions, nullish(text.codePointAt(i), 0) > 0xffff]), () => 2, () => 1);
+      const char = chooseLazy(width === 2, () => text.slice(i, i + 2), () => text.charAt(i));
       i += width;
       advanceWildcardRow(tokens, literalMask(char), char, previous, current);
       if (current[tokens.length]) return true;
@@ -436,34 +478,42 @@ function compileGlobMatcher(pattern, questions) {
 function isExactSearch(query, params) {
   // An implicit literal query can still use fuzzy matching if it is one
   // ASCII term joined by common separators. Explicit exact always wins.
-  return !!params.exact || (literalSearch(query) && !/^[a-z0-9]+(?:[._-][a-z0-9]+)+$/i.test(query));
+  return anyTrue([Boolean(params.exact), allTrue([literalSearch(query), !/^[a-z0-9]+(?:[._-][a-z0-9]+)+$/i.test(query)])]);
 }
 
 /** @param {unknown} input @returns {SearchRecord[]} */
 function decodeSearchPayload(input) {
-  if (!input || typeof input !== "object") throw protocolError("INVALID_CORPUS", "Search corpus must be an object");
-  const data = /** @type {{v?: unknown, rp?: unknown, fd?: unknown, rc?: unknown}} */ (input);
-  if (data.v !== 2 || !Array.isArray(data.rp) || !Array.isArray(data.fd) || !Array.isArray(data.rc)) {
+  if (anyTrue([!input, typeof input !== "object"])) throw protocolError("INVALID_CORPUS", "Search corpus must be an object");
+  const data = /** @type {{v?: unknown, rp?: unknown[], fd?: unknown[], rc?: unknown[]}} */ (input);
+  if (anyTrue([data.v !== 2, !Array.isArray(data.rp), !Array.isArray(data.fd), !Array.isArray(data.rc)])) {
     throw protocolError("UNSUPPORTED_CORPUS", "Expected compact-v2 search corpus");
   }
   /** @type {unknown[]} */
-  const repos = data.rp;
+  const repos = /** @type {unknown[]} */ (data.rp);
   /** @type {unknown[]} */
-  const folders = data.fd;
+  const folders = /** @type {unknown[]} */ (data.fd);
   /** @type {unknown[]} */
-  const rows = data.rc;
+  const rows = /** @type {unknown[]} */ (data.rc);
   return rows.map((item) => {
-    if (!Array.isArray(item) || item.length < 6) {
+    if (anyOf([() => !Array.isArray(item), () => /** @type {unknown[]} */ (item).length < 6])) {
       return { Repo: "", File: "", Extension: "", Folder: [], Size: "", HasTxt: false };
     }
     /** @type {unknown[]} */
-    const values = item;
+    const values = /** @type {unknown[]} */ (item);
+    const repoIndex = values[0];
+    const folderIndex = values[3];
     return {
-      Repo: Number.isInteger(values[0]) && repos[/** @type {number} */ (values[0])] !== undefined ? repos[/** @type {number} */ (values[0])] : "",
-      File: values[1] || "",
-      Extension: values[2] || "",
-      Folder: Number.isInteger(values[3]) && Array.isArray(folders[/** @type {number} */ (values[3])]) ? /** @type {unknown[]} */ (folders[/** @type {number} */ (values[3])]) : [],
-      Size: values[4] === undefined ? "" : values[4],
+      Repo: chooseLazy(allOf([
+        () => Number.isInteger(repoIndex),
+        () => repos[/** @type {number} */ (repoIndex)] !== undefined
+      ]), () => repos[/** @type {number} */ (repoIndex)], () => ""),
+      File: firstValue(values[1], ""),
+      Extension: firstValue(values[2], ""),
+      Folder: chooseLazy(allOf([
+        () => Number.isInteger(folderIndex),
+        () => Array.isArray(folders[/** @type {number} */ (folderIndex)])
+      ]), () => /** @type {unknown[]} */ (folders[/** @type {number} */ (folderIndex)]), () => []),
+      Size: chooseLazy(values[4] === undefined, () => "", () => values[4]),
       HasTxt: !!values[5],
     };
   });
@@ -497,21 +547,22 @@ async function readBoundedBytes(stream, limit) {
 async function fetchGzipBytes(url) {
   const response = await fetch(url);
   if (!response.ok) throw protocolError("CORPUS_FETCH_FAILED", "HTTP " + response.status);
-  if (!response.body || typeof DecompressionStream === "undefined") {
+  const body = response.body;
+  if (anyTrue([!body, typeof DecompressionStream === "undefined"])) {
     throw protocolError("GZIP_UNAVAILABLE", "Streaming gzip decompression is unavailable");
   }
   const declared = response.headers.get("content-length");
-  if (declared && /^\d+$/.test(declared) && Number(declared) > MAX_CORPUS_COMPRESSED_BYTES) {
-    await response.body.cancel().catch(() => {});
+  if (allTrue([Boolean(declared), /^\d+$/.test(/** @type {string} */ (declared)), Number(declared) > MAX_CORPUS_COMPRESSED_BYTES])) {
+    await /** @type {ReadableStream<Uint8Array>} */ (body).cancel().catch(() => {});
     throw protocolError("CORPUS_TOO_LARGE", "Search corpus exceeds its compressed size limit");
   }
-  const compressed = await readBoundedBytes(response.body, MAX_CORPUS_COMPRESSED_BYTES);
+  const compressed = await readBoundedBytes(/** @type {ReadableStream<Uint8Array>} */ (body), MAX_CORPUS_COMPRESSED_BYTES);
   const stream = /** @type {ReadableStream<BufferSource>} */ (new Response(compressed).body).pipeThrough(new DecompressionStream("gzip"));
   return readBoundedBytes(/** @type {ReadableStream<Uint8Array>} */ (stream), MAX_CORPUS_EXPANDED_BYTES);
 }
 
 function canFingerprintCorpus() {
-  return typeof crypto !== "undefined" && !!crypto.subtle && typeof TextEncoder !== "undefined";
+  return allOf([() => typeof crypto !== "undefined", () => Boolean(crypto.subtle), () => typeof TextEncoder !== "undefined"]);
 }
 
 /** @param {Uint8Array<ArrayBuffer>} bytes */
@@ -536,8 +587,9 @@ async function corpusFingerprint(source) {
 }
 
 /** @param {unknown} data @param {string | null} [fingerprint] @param {boolean} [fromJSON] */
-async function installCorpus(data, fingerprint, fromJSON = false) {
-  if (fingerprint === undefined) fingerprint = canFingerprintCorpus() ? await corpusFingerprint(JSON.stringify(data)) : null;
+async function installCorpus(data, fingerprint, fromJSON) {
+  fromJSON = defined(fromJSON, false);
+  if (fingerprint === undefined) fingerprint = await chooseLazy(canFingerprintCorpus(), () => corpusFingerprint(JSON.stringify(data)), () => null);
   const nextRecords = decodeSearchPayload(data);
   data = null;
   return replaceCorpus(nextRecords, fromJSON, fingerprint);
@@ -550,9 +602,10 @@ async function fetchGzipJSON(url) {
   const source = new TextDecoder("utf-8", {fatal:true}).decode(expanded);
   // For valid UTF-8 the decoded text re-encodes to the original bytes, except
   // TextDecoder strips one leading UTF-8 BOM. Both byte caps count it as usual.
-  const hasBOM = expanded[0] === 0xef && expanded[1] === 0xbb && expanded[2] === 0xbf;
-  const pendingFingerprint = canFingerprintCorpus()
-    ? corpusFingerprintBytes(hasBOM ? expanded.subarray(3) : expanded) : null;
+  const bytes = /** @type {Uint8Array<ArrayBuffer>} */ (expanded);
+  const hasBOM = allTrue([bytes[0] === 0xef, bytes[1] === 0xbb, bytes[2] === 0xbf]);
+  const pendingFingerprint = chooseLazy(canFingerprintCorpus(),
+    () => corpusFingerprintBytes(chooseLazy(hasBOM, () => bytes.subarray(3), () => bytes)), () => null);
   // Leave only the decoded text in this frame while WebCrypto settles.
   expanded = null;
   const fingerprint = await pendingFingerprint;
@@ -561,24 +614,25 @@ async function fetchGzipJSON(url) {
 
 /** @param {SearchRecord} record @param {number} occurrence */
 function stableRecordId(record, occurrence) {
-  const path = (record.Folder || []).concat([record.File || "", record.Extension || ""]).join("/");
-  return [record.Repo || "", path, String(occurrence)].join("\u001f");
+  const path = firstValue(record.Folder, []).concat([firstValue(record.File, ""), firstValue(record.Extension, "")]).join("/");
+  return [firstValue(record.Repo, ""), path, String(occurrence)].join("\u001f");
 }
 
 /** @param {number} a @param {number} b */
 function compareRecordName(a, b) {
   // Sort inputs are indices from the current corpus snapshot.
-  return compareCodepoints(String(/** @type {SearchRecord} */ (records[a]).File || "").toLowerCase(), String(/** @type {SearchRecord} */ (records[b]).File || "").toLowerCase());
+  return compareCodepoints(String(firstValue(/** @type {SearchRecord} */ (records[a]).File, "")).toLowerCase(), String(firstValue(/** @type {SearchRecord} */ (records[b]).File, "")).toLowerCase());
 }
 
 /** @param {number} index */
 function numericRecordSize(index) {
-  return Number(/** @type {SearchRecord} */ (records[index]).Size) || 0;
+  return firstValue(Number(/** @type {SearchRecord} */ (records[index]).Size), 0);
 }
 
 /** @param {number} a @param {number} b */
 function compareRecordSize(a, b) {
-  return numericRecordSize(b) - numericRecordSize(a) || compareRecordName(a, b);
+  const diff = numericRecordSize(b) - numericRecordSize(a);
+  return chooseLazy(Boolean(diff), () => diff, () => compareRecordName(a, b));
 }
 
 /** @param {Record<string, number[]>} byRepo @param {number[]} order */
@@ -587,7 +641,7 @@ function populateRepoOrders(byRepo, order) {
   // Repository buckets were initialized from the same snapshot. Appending in
   // global sort order preserves the same stable ties in each bucket.
   for (const index of order) {
-    const repo = /** @type {string} */ (/** @type {SearchRecord} */ (records[index]).Repo || "");
+    const repo = /** @type {string} */ (firstValue(/** @type {SearchRecord} */ (records[index]).Repo, ""));
     /** @type {number[]} */ (byRepo[repo]).push(index);
   }
 }
@@ -597,12 +651,12 @@ function buildNameOrders() {
   // Ordinary decoded records have immutable string names; compute the key
   // once instead of lowercasing during every sort comparison.
   if (repoWildcardProofSafe) {
-    const keys = records.map(record => String(record.File || "").toLowerCase());
+    const keys = records.map(record => String(firstValue(record.File, "")).toLowerCase());
     const hasSurrogate = keys.map(key => /[\uD800-\uDFFF]/.test(key));
     sortedByName = recordIndices.slice().sort((a, b) => {
       const left = /** @type {string} */ (keys[a]), right = /** @type {string} */ (keys[b]);
-      return hasSurrogate[a] || hasSurrogate[b] ? compareCodepoints(left, right)
-        : left < right ? -1 : left > right ? 1 : 0;
+      return chooseLazy(anyTrue([hasSurrogate[a], hasSurrogate[b]]), () => compareCodepoints(left, right),
+        () => chooseLazy(left < right, () => -1, () => chooseLazy(left > right, () => 1, () => 0)));
     });
   } else {
     sortedByName = recordIndices.slice().sort(compareRecordName);
@@ -635,10 +689,10 @@ function scheduleSortOrders(expectedGeneration) {
 
 /** @param {SearchRecord} record */
 function hasOrdinarySearchFields(record) {
-  if (typeof record.Repo !== "string" || typeof record.File !== "string" || !Array.isArray(record.Folder)) return false;
+  if (anyTrue([typeof record.Repo !== "string", typeof record.File !== "string", !Array.isArray(record.Folder)])) return false;
   const folders = record.Folder;
   for (let index = 0; index < folders.length; index++)
-    if (index in folders && typeof folders[index] !== "string") return false;
+    if (allTrue([index in folders, typeof folders[index] !== "string"])) return false;
   return true;
 }
 

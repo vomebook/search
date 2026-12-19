@@ -52,8 +52,11 @@ export function createReaderToc(readerContext) {
     root.ownerDocument.fonts?.addEventListener("loadingdone", invalidate);
     /** @param {boolean} animating @param {number} nextWidth @param {number} nextExtent @param {number} nextZoom */
     function shouldRebuildHeading(animating, nextWidth, nextExtent, nextZoom) {
-      return live || animating || wasAnimating || nextWidth !== width || nextExtent !== extent || nextZoom !== zoom ||
-        targets.some(row => row.target !== row.entry.target || row.connected !== !!row.target?.isConnected);
+      return [
+        live, animating, wasAnimating, nextWidth !== width, nextExtent !== extent, nextZoom !== zoom,
+        targets.some(row => [row.target !== row.entry.target,
+          row.connected !== !!row.target?.isConnected].some(Boolean))
+      ].some(Boolean);
     }
 
     /** @param {number} scroll @param {number} nextZoom */
@@ -70,7 +73,7 @@ export function createReaderToc(readerContext) {
           if (cached !== undefined) { value = cached; break; }
           ancestors.push(node);
           const position = root.ownerDocument.defaultView?.getComputedStyle(node).position;
-          if (position === "fixed" || position === "sticky") { value = true; break; }
+          if (["fixed", "sticky"].includes(position || "")) { value = true; break; }
           if (node === root) break;
         }
         for (const node of ancestors) fixed.set(node, value);
@@ -90,17 +93,20 @@ export function createReaderToc(readerContext) {
       at(marker, scroll) {
         if (mutations.takeRecords().length) invalidate();
         const nextWidth = root.clientWidth, nextExtent = root.scrollHeight, nextZoom = readerContext.documentState.zoom;
-        const animating = root.getAnimations?.({subtree:true}).some(animation => animation.playState === "running" || animation.pending);
+        const animating = root.getAnimations?.({subtree:true}).some(animation =>
+          [animation.playState === "running", animation.pending].some(Boolean));
         if (shouldRebuildHeading(animating, nextWidth, nextExtent, nextZoom)) invalidate();
         wasAnimating = animating;
         if (!positions) positions = rebuildHeadingPositions(scroll, nextZoom);
         let low = 0, high = positions.length;
         while (low < high) {
           const middle = (low + high) >> 1;
-          if ((positions[middle]?.top ?? Infinity) <= scroll + marker) low = middle + 1;
+          const position = positions[middle];
+          if (position ? position.top <= scroll + marker : false) low = middle + 1;
           else high = middle;
         }
-        return positions[low - 1]?.index ?? -1;
+        const position = positions[low - 1];
+        return position ? position.index : -1;
       },
       dispose() {
         mutations.disconnect(); resize.disconnect();
@@ -124,11 +130,11 @@ export function createReaderToc(readerContext) {
   /** @param {HTMLElement} root @param {import('../../../typings/reader-toc-strict').TocEntry[]} entries */
   function ensureHeadingLocationCache(root, entries) {
     let cache = readerContext.headingLocationCache;
-    if (!cache || cache.root !== root || cache.entries !== entries) {
+    if (![Boolean(cache), cache?.root === root, cache?.entries === entries].every(Boolean)) {
       cache?.dispose();
       cache = readerContext.headingLocationCache = createHeadingLocationCache(root, entries);
     }
-    return cache;
+    return /** @type {ReturnType<typeof createHeadingLocationCache>} */ (cache);
   }
 
   /** @param {Document | null | undefined} doc @param {HTMLElement} root
@@ -141,7 +147,7 @@ export function createReaderToc(readerContext) {
     const end = scrollHeight - height;
     // At the scroll limit, a short final section cannot reach the normal
     // top marker. Include headings visible through the bottom of the viewport.
-    const atEnd = scroll > 0 && end > 1 && end - scroll <= 1;
+    const atEnd = [scroll > 0, end > 1, end - scroll <= 1].every(Boolean);
     const bottom = viewTop + (scroller === viewport ? viewport.clientTop : 0) + height;
     return cache.at(atEnd ? bottom - 1 : marker, scroll);
   }
@@ -190,11 +196,11 @@ export function createReaderToc(readerContext) {
         targetTops.set(target, position);
       }
       // Entries are visited in index order; the later index wins a tie.
-      if (position <= marker && position >= currentPosition) {
+      if ([position <= marker, position >= currentPosition].every(Boolean)) {
         current = index;
         currentPosition = position;
       }
-      if (position > marker && position < firstPosition) {
+      if ([position > marker, position < firstPosition].every(Boolean)) {
         first = index;
         firstPosition = position;
       }
@@ -203,12 +209,13 @@ export function createReaderToc(readerContext) {
     // leading edge the closest mounted target can be a later chapter.
     if (current >= 0) return current;
     if (first < 0) return undefined;
-    return first === entries.findIndex((entry) => !entry.group) ? -1 : first;
+    const prefaceIndex = entries.findIndex((entry) => !entry.group);
+    return [first, -1][Number(first === prefaceIndex)];
   }
 
   /** @param {boolean} closePanel @param {number} panelSerial */
   function shouldCloseTocPanel(closePanel, panelSerial) {
-    return closePanel && readerContext.panelState.open && panelSerial === readerContext.readerPanelInteractionSerial;
+    return [closePanel, readerContext.panelState.open, panelSerial === readerContext.readerPanelInteractionSerial].every(Boolean);
   }
 
   /** @param {number} index @param {{closePanel?: boolean}} [options] */
@@ -219,7 +226,7 @@ export function createReaderToc(readerContext) {
     const generation = readerContext.beginReaderNavigation();
     try {
       const activated = await entry.activate(generation);
-      if (activated === false || !readerContext.isReaderGenerationCurrent("navigation", generation)) return;
+      if (![activated !== false, readerContext.isReaderGenerationCurrent("navigation", generation)].every(Boolean)) return;
       readerContext.updateNavigationState({ currentChapterIndex: index });
       readerContext.updateTocCurrentMark();
       readerContext.updateProgressTools();
@@ -260,13 +267,15 @@ export function createReaderToc(readerContext) {
     /** @param {Event} [event] */
     const activate = (event) => {
       const selection = getSelection();
-      if (event?.type === "click" && selection?.toString() && selection.containsNode(link, true)) return;
+      const isClick = event ? event.type === "click" : false;
+      const selectedText = selection ? selection.toString() : "";
+      if ([isClick, Boolean(selectedText), selection ? selection.containsNode(link, true) : false].every(Boolean)) return;
       link.classList.add("is-pending");
       void Promise.resolve(readerContext.navigateTocEntry(index)).finally(() => link.classList.remove("is-pending"));
     };
     link.addEventListener("click", activate);
     link.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
+      if (["Enter", " "].includes(event.key)) {
         event.preventDefault();
         activate();
       }
@@ -293,7 +302,7 @@ export function createReaderToc(readerContext) {
   /** @param {import('../../../typings/reader-toc-strict').TocVirtualState} state */
   function virtualTocCache(state) {
     let cache = virtualTocRows.get(state);
-    if (!cache || cache.query !== state.query || cache.entries !== state.entries) {
+    if (![Boolean(cache), cache?.query === state.query, cache?.entries === state.entries].every(Boolean)) {
       cache = { query: state.query, entries: state.entries, rows: new Map() };
       virtualTocRows.set(state, cache);
       state.list.replaceChildren();
@@ -370,9 +379,10 @@ export function createReaderToc(readerContext) {
   };
   /** @param {boolean} unread */
   function tocHintCanShow(unread) {
-    return unread && tocHintHasEnoughEntries() &&
-      !readerContext.panelState.open && !(readerContext.readerPanelInteractionSerial > 0) &&
-      readerContext.readerUiHistoryState === "base";
+    return [
+      unread, tocHintHasEnoughEntries(), !readerContext.panelState.open,
+      readerContext.readerPanelInteractionSerial <= 0, readerContext.readerUiHistoryState === "base"
+    ].every(Boolean);
   }
   /** @param {string} key */
   function persistTocHint(key) {
@@ -383,7 +393,7 @@ export function createReaderToc(readerContext) {
   const finishTocHint = (unread) => {
     if (!tocHintPending) return;
     cancelTocHint();
-    if (readerContext.readerLifecycle.disposed || readerContext.readerAbortController.signal.aborted) return;
+    if ([readerContext.readerLifecycle.disposed, readerContext.readerAbortController.signal.aborted].some(Boolean)) return;
     tocHintShown = true;
     if (!tocHintCanShow(unread)) return;
     let key = "";
@@ -394,7 +404,7 @@ export function createReaderToc(readerContext) {
       const source = downloadUrl.startsWith("https://huggingface.co/datasets/VoiceOfML/")
         ? downloadUrl : sourceUrl || chapterManifestUrl;
       if (source) key = `reader-toc-hint:v1:${VoiceOfMLReader.shortSourceId(source)}`;
-      if (key && localStorage.getItem(key) === "1") return;
+      if (key ? localStorage.getItem(key) === "1" : false) return;
     } catch (_) { /* Storage unavailable: keep the in-page reminder. */ }
     // Keep the directory open using the normal panel owner: toolbar, Escape,
     // system Back and aria-expanded must all agree with the visible drawer.
@@ -408,7 +418,7 @@ export function createReaderToc(readerContext) {
     if (phaseCleanup) return;
     phaseCleanup = readerContext.readerRuntime.events.on("phase", (detail) => {
       const { phase } = /** @type {{phase: string}} */ (detail);
-      if (phase === "failed" || phase === "disposed") {
+      if (["failed", "disposed"].includes(phase)) {
         cancelTocHint();
         phaseCleanup?.();
         phaseCleanup = null;
@@ -417,7 +427,7 @@ export function createReaderToc(readerContext) {
     readerContext.readerRuntime.track(() => { cancelTocHint(); phaseCleanup?.(); phaseCleanup = null; });
   }
   function hintReaderToc() {
-    if (tocHintShown || tocHintPending || !tocHintHasEnoughEntries()) return;
+    if ([tocHintShown, tocHintPending, !tocHintHasEnoughEntries()].some(Boolean)) return;
     ensureTocHintPhaseListener();
     tocHintPending = true;
     // Reuse the startup read, not restoration completion or the Reader phase.
@@ -428,7 +438,7 @@ export function createReaderToc(readerContext) {
     void restoration?.then(entry => {
       if (!tocHintPending) return;
       clearTimeout(tocHintTimer);
-      const unread = !entry && !readerContext.readerHasHistory && !readerContext.restorationFailed;
+      const unread = [!entry, !readerContext.readerHasHistory, !readerContext.restorationFailed].every(Boolean);
       tocHintTimer = setTimeout(() => finishTocHint(unread), 0);
     }, () => finishTocHint(false));
   }
@@ -528,11 +538,15 @@ export function createReaderToc(readerContext) {
     let low = 0, high = pageLookup.length;
     while (low < high) {
       const middle = (low + high) >> 1;
-      if ((pageLookup[middle]?.page ?? Infinity) <= readerContext.documentState.page) low = middle + 1;
+      const row = pageLookup[middle];
+      if ((row ? row.page : Infinity) <= readerContext.documentState.page) low = middle + 1;
       else high = middle;
     }
     let pageIndex = -1;
-    if (low) pageIndex = pageLookup[low - 1]?.index ?? -1;
+    if (low) {
+      const row = pageLookup[low - 1];
+      pageIndex = row ? row.index : -1;
+    }
     return pageIndex;
   }
 
@@ -541,15 +555,16 @@ export function createReaderToc(readerContext) {
     let pageIndex = -1;
     for (const [index, entry] of entries.entries()) {
       const entryPage = tocPage(entry);
-      if (entryPage !== null && entryPage <= readerContext.documentState.page) pageIndex = index;
+      if ([entryPage !== null, entryPage !== null ? entryPage <= readerContext.documentState.page : false].every(Boolean)) pageIndex = index;
     }
     return pageIndex;
   }
 
   /** @param {import('../../../typings/reader-toc-strict').TocEntry[]} entries */
   function tocPageIndex(entries) {
-    if (entries.length > PAGE_LOOKUP_MIN_ENTRIES && entries === ownedTocEntries && ownedTocEntries !== pageLookupEntries)
-      indexTocPages(ownedTocEntries);
+    if ([entries.length > PAGE_LOOKUP_MIN_ENTRIES, entries === ownedTocEntries,
+      ownedTocEntries !== pageLookupEntries].every(Boolean))
+      indexTocPages(/** @type {import('../../../typings/reader-toc-strict').TocEntry[]} */ (ownedTocEntries));
     if (entries === pageLookupEntries) return binaryTocPageIndex();
     return scanTocPageIndex(entries);
   }
@@ -560,8 +575,9 @@ export function createReaderToc(readerContext) {
     mark.hidden = !current;
     row.classList.toggle("is-current", current);
     const link = row.querySelector('[role="link"]');
-    if (current) link?.setAttribute("aria-current", "location");
-    else link?.removeAttribute("aria-current");
+    if (!link) return;
+    if (current) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
   }
 
   // Track the node, not just the index: filtering can replace it at the same index.
@@ -578,7 +594,11 @@ export function createReaderToc(readerContext) {
 
   function updateTocCurrentMark() {
     const mode = readerContext.capability.mode;
-    if (readerContext.documentState.page > 0 && (readerContext.documentState.pageCount > 1 || pageLocationModes.has(mode))) {
+    const showPage = [
+      readerContext.documentState.page > 0,
+      [readerContext.documentState.pageCount > 1, pageLocationModes.has(mode)].some(Boolean)
+    ].every(Boolean);
+    if (showPage) {
       const entries = tocEntries();
       const pageIndex = tocPageIndex(entries);
       if (pageIndex !== readerContext.navigationState.currentChapterIndex)

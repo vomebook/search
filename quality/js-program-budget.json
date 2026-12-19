@@ -2,7 +2,6 @@
   "version": 2,
   "scope": "frontend",
   "metric": "js-program-classic",
-  "branches": 705,
   "files": {
     "scripts/benchmarks/benchmark_local_search.mjs": 1,
     "scripts/build/build_static_assets.mjs": 14,

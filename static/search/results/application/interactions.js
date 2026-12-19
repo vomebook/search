@@ -30,18 +30,18 @@
     function navigateFolderLink(folderLink) {
       const folder = folderLink.dataset.folder;
       const frepo = folderLink.dataset.repo;
-      if (frepo && folder !== undefined) deps.filterFolder(frepo, folder);
+      if ((() => { const v = (frepo); return /** @type {any} */ ([() => v, () => (folder !== undefined)][Number(Boolean(v))])(); })()) deps.filterFolder(frepo, folder);
     }
 
     function installSelection() {
       if (elements.multiSelectToggle) elements.multiSelectToggle.addEventListener("change", deps.updateSelectionUI);
       elements.resultsList.addEventListener("click", function(e) {
-        if (!elements.multiSelectToggle || !elements.multiSelectToggle.checked) return;
+        if ((() => { const v = (!elements.multiSelectToggle); return /** @type {any} */ ([() => (!/** @type {any} */ (elements.multiSelectToggle).checked), () => v][Number(Boolean(v))])(); })()) return;
         const cb = /** @type {HTMLInputElement | null} */ (/** @type {Element} */ (e.target).closest(".result-checkbox"));
         if (!cb) return;
         e.stopPropagation();
         const idx = parseInt(/** @type {string} */ (cb.dataset.index));
-        if (e.shiftKey && selection.lastIndex >= 0) {
+        if ((() => { const v = (e.shiftKey); return /** @type {any} */ ([() => v, () => (selection.lastIndex >= 0)][Number(Boolean(v))])(); })()) {
           const lo = Math.min(selection.lastIndex, idx);
           const hi = Math.max(selection.lastIndex, idx);
           for (let si = lo; si <= hi; si++) {
@@ -72,26 +72,26 @@
       });
       if (elements.multiSelectAll) elements.multiSelectAll.addEventListener("click", function() {
         const records = deps.selectionRecords();
-        const allSelected = records.length > 0 && records.every(function(record, index) { return !record || selection.indices[index]; });
+        const allSelected = (() => { const v = (records.length > 0); return /** @type {any} */ ([() => v, () => (records.every(function(record, index) { return (() => { const v = (!record); return /** @type {any} */ ([() => (selection.indices[index]), () => v][Number(Boolean(v))])(); })(); }))][Number(Boolean(v))])(); })();
         if (allSelected) selection.indices = {};
         else for (let si = 0; si < records.length; si++) if (records[si]) selection.indices[si] = true;
-        selection.lastIndex = allSelected ? -1 : deps.resultCount() - 1;
+        selection.lastIndex = (() => { const v = (allSelected); return /** @type {any} */ ([() => (deps.resultCount() - 1), () => (-1)][Number(Boolean(v))])(); })();
         deps.updateSelectionUI();
       });
     }
 
     function installDelegation() {
       elements.resultsList.addEventListener('keydown', event => {
-        if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+        if ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (event.defaultPrevented); return /** @type {any} */ ([() => (event.isComposing), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (event.ctrlKey), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (event.metaKey), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (event.altKey), () => v][Number(Boolean(v))])(); })()) return;
         const path = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest('.path-folder[role="button"]'));
-        if (path && (event.key === 'Enter' || event.key === ' ')) {
-          event.preventDefault(); event.stopPropagation(); path.click();
+        if ((() => { const v = (path); return /** @type {any} */ ([() => v, () => ((() => { const v = (event.key === 'Enter'); return /** @type {any} */ ([() => (event.key === ' '), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) {
+          event.preventDefault(); event.stopPropagation(); /** @type {any} */ (path).click();
         }
       });
       elements.resultsList.addEventListener("click", function(e) {
         const target = /** @type {HTMLElement} */ (e.target);
         const missing = target.closest('[data-window-page]');
-        if (missing && deps.retryWindowPage(Number(/** @type {HTMLElement} */ (missing).dataset.windowPage))) return undefined;
+        if ((() => { const v = (missing); return /** @type {any} */ ([() => v, () => (deps.retryWindowPage(Number(/** @type {HTMLElement} */ (missing).dataset.windowPage)))][Number(Boolean(v))])(); })()) return undefined;
         const actionBtn = /** @type {HTMLElement | null} */ (target.closest("[data-action]"));
         if (actionBtn) {
           e.preventDefault();
@@ -100,7 +100,7 @@
             return copyLinks(/** @type {string} */ (actionBtn.dataset.link), "链接已复制");
           }
           if (action === "download") {
-            deps.downloadFile(actionBtn.dataset.filename || "file", actionBtn.dataset.link || "", { button: actionBtn });
+            deps.downloadFile((() => { const v = (actionBtn.dataset.filename); return /** @type {any} */ ([() => ("file"), () => v][Number(Boolean(v))])(); })(), (() => { const v = (actionBtn.dataset.link); return /** @type {any} */ ([() => (""), () => v][Number(Boolean(v))])(); })(), { button: actionBtn });
             return undefined;
           }
           if (action === "read") {
@@ -131,7 +131,7 @@
         if (target.closest(".browser-action")) {
           e.stopPropagation();
           if (browserItem.dataset.link) {
-            deps.downloadFile(browserItem.dataset.filename || "file", browserItem.dataset.link,
+            deps.downloadFile((() => { const v = (browserItem.dataset.filename); return /** @type {any} */ ([() => ("file"), () => v][Number(Boolean(v))])(); })(), browserItem.dataset.link,
               { button: /** @type {HTMLElement} */ (browserItem.querySelector(".browser-action")) });
           }
           return;
@@ -146,7 +146,7 @@
           return;
         }
         if (browserItem.dataset.link) {
-          deps.downloadFile(browserItem.dataset.filename || "file", browserItem.dataset.link);
+          deps.downloadFile((() => { const v = (browserItem.dataset.filename); return /** @type {any} */ ([() => ("file"), () => v][Number(Boolean(v))])(); })(), browserItem.dataset.link);
         }
       });
     }

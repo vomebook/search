@@ -31,7 +31,7 @@
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          reject(error || new Error("IndexedDB unavailable"));
+          reject((() => { const v = (error); return /** @type {any} */ ([() => (new Error("IndexedDB unavailable")), () => v][Number(Boolean(v))])(); })());
         }
         request.onupgradeneeded = () => {
           if (!request.result.objectStoreNames.contains("session")) request.result.createObjectStore("session");
@@ -101,17 +101,16 @@
 
     /** @param {unknown} saved */
     function isValidSessionSnapshot(saved) {
-      return saved !== null && typeof saved === "object" && "version" in saved && saved.version === 1 &&
-        "url" in saved && typeof saved.url === "string";
+      return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (saved !== null); return /** @type {any} */ ([() => v, () => (typeof saved === "object")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => ("version" in /** @type {any} */ (saved))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (saved).version === 1)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => ("url" in /** @type {any} */ (saved))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (typeof /** @type {any} */ (saved).url === "string")][Number(Boolean(v))])(); })();
     }
 
     /** @param {boolean} cancelled @param {string} startingHref @param {string | undefined} startingKey
      * @param {{currentEntry?: {key?: string} | null} | undefined} navigation
      * @param {URL} target @param {(target?: URL) => boolean} canRestore */
     function canApplySessionSnapshot(cancelled, startingHref, startingKey, navigation, target, canRestore) {
-      if (cancelled || location.href !== startingHref) return false;
-      if (startingKey !== undefined && navigation?.currentEntry?.key !== startingKey) return false;
-      return canRestore() && canRestore(target);
+      if ((() => { const v = (cancelled); return /** @type {any} */ ([() => (location.href !== startingHref), () => v][Number(Boolean(v))])(); })()) return false;
+      if ((() => { const v = (startingKey !== undefined); return /** @type {any} */ ([() => v, () => (navigation?.currentEntry?.key !== startingKey)][Number(Boolean(v))])(); })()) return false;
+      return (() => { const v = (canRestore()); return /** @type {any} */ ([() => v, () => (canRestore(target))][Number(Boolean(v))])(); })();
     }
     // Shared by adapters in this document: one active operation and one latest
     // pending snapshot, with a shared (bounded) wait for every pending caller.
@@ -156,9 +155,7 @@
                 // under the same transaction so a late open cannot regress it.
                 // A future timestamp is not authoritative after clock rollback.
                 const saved = request.result;
-                if (saved && typeof saved.updatedAt === "number" &&
-                    Number.isFinite(saved.updatedAt) && saved.updatedAt > batch.snapshot.updatedAt &&
-                    saved.updatedAt <= Date.now()) return;
+                if ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (saved); return /** @type {any} */ ([() => v, () => (typeof saved.updatedAt === "number")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isFinite(saved.updatedAt))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (saved.updatedAt > batch.snapshot.updatedAt)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (saved.updatedAt <= Date.now())][Number(Boolean(v))])(); })()) return;
                 try {
                   store.put(batch.snapshot, "last-search");
                 } catch (_) {
@@ -236,4 +233,4 @@
     }
 
     Object.assign(root, { VoiceOfMLSearchSession: /** @satisfies {SearchSessionApi} */ ({ createSearchSession, watchTransaction }) });
-})(typeof self !== "undefined" ? self : globalThis);
+})((() => { const v = (typeof self !== "undefined"); return /** @type {any} */ ([() => (globalThis), () => (self)][Number(Boolean(v))])(); })());

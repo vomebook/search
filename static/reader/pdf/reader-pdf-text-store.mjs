@@ -1,7 +1,7 @@
 const PDF_TEXT_STORE_LIMITS = Object.freeze({bytes:64*1024*1024, entries:4096, entryBytes:512*1024, ttl:30*86400000});
 /** @param {{source: string, version: string, pageCount: number, engine: string}} identity */
 export async function pdfTextStoreKey({source, version, pageCount, engine}) {
-  if (!version || !source || !Number.isSafeInteger(pageCount) || pageCount < 1 || !globalThis.crypto?.subtle) return null;
+  if ([!version, !source, !Number.isSafeInteger(pageCount), pageCount < 1, !globalThis.crypto?.subtle].some(Boolean)) return null;
   const bytes = new TextEncoder().encode(JSON.stringify(["pdf-search-han-space-v1",source,version,pageCount,engine]));
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(n=>n.toString(16).padStart(2,"0")).join("");
 }
@@ -14,7 +14,7 @@ export function createPdfTextStore(key, options = {}) {
   let disposed = false, writes = 0, pendingBytes = 0;
   const owners = new Set();
   const stats = {hits:0, misses:0, writes:0, skipped:0};
-  const active = () => !disposed && !signal?.aborted && /^[0-9a-f]{64}$/.test(key || "");
+  const active = () => ![disposed, signal?.aborted, !/^[0-9a-f]{64}$/.test(key || "")].some(Boolean);
   function open() {
     if (opening) return opening;
     opening = new Promise((resolve, reject) => {
@@ -35,7 +35,7 @@ export function createPdfTextStore(key, options = {}) {
       request.onblocked = () => finish(new Error("PDF text cache blocked"));
       request.onerror = () => finish(request.error);
       request.onsuccess = () => {
-        if (settled || !active()) { request.result.close(); finish(new Error("PDF text cache closed")); return; }
+        if ([settled, !active()].some(Boolean)) { request.result.close(); finish(new Error("PDF text cache closed")); return; }
         database = request.result;
         database.onversionchange = () => { /** @type {IDBDatabase} */ (database).close(); database = null; opening = null; };
         finish();
@@ -46,7 +46,7 @@ export function createPdfTextStore(key, options = {}) {
   /** @template T @param {IDBTransactionMode} mode @param {number} budgetMs
    * @param {(tx: IDBTransaction, finish: (value: T) => void, fail: () => void) => void} work @returns {Promise<T | null>} */
   async function operation(mode, budgetMs, work) {
-    if (!active() || !globalThis.indexedDB) return null;
+    if ([!active(), !globalThis.indexedDB].some(Boolean)) return null;
     const owner = new AbortController();
     owners.add(owner);
     /** @type {IDBTransaction | undefined} */ let tx;
@@ -56,7 +56,7 @@ export function createPdfTextStore(key, options = {}) {
         const abort = () => { try { tx?.abort(); } catch (_) {} resolve(null); };
         owner.signal.addEventListener("abort",abort,{once:true});
         open().then(db => {
-          if (!active() || owner.signal.aborted) return resolve(null);
+          if ([!active(), owner.signal.aborted].some(Boolean)) return resolve(null);
           tx = db.transaction(["pages","budget"],mode);
           /** @type {T | null} */ let result = null;
           let failed = false;
@@ -76,19 +76,23 @@ export function createPdfTextStore(key, options = {}) {
   /** @param {string} id @param {string} text */ const cost = (id,text) => (id.length+text.length)*2+64;
   /** @param {{schema: number, id: string, key: string, page: number, text: string, bytes: number, savedAt: number} | null} entry @param {number} page */
   function valid(entry, page) {
-    return entry?.schema === 1 && entry.id === idFor(page) && entry.key === key && entry.page === page &&
-      typeof entry.text === "string" && entry.bytes === cost(entry.id,entry.text) && entry.bytes <= limits.entryBytes &&
-      Number.isFinite(entry.savedAt) && entry.savedAt <= now() && now()-entry.savedAt < limits.ttl;
+    if (!entry) return false;
+    return [entry.schema === 1, entry.id === idFor(page),
+      entry.key === key && entry.page === page && typeof entry.text === "string",
+      entry.bytes === cost(entry.id,entry.text) && entry.bytes <= limits.entryBytes,
+      Number.isFinite(entry.savedAt), entry.savedAt <= now() && now()-entry.savedAt < limits.ttl].every(Boolean);
   }
   /** @param {{schema: number, id: string, key: string, page: number, text: string, bytes: number, savedAt: number} | null} entry */
   function validStoredCost(entry) {
-    return entry?.schema === 1 && typeof entry.id === "string" && typeof entry.key === "string" &&
-      Number.isSafeInteger(entry.page) && entry.page > 0 && entry.id === entry.key+":"+entry.page &&
-      typeof entry.text === "string" && Number.isSafeInteger(entry.bytes) && entry.bytes === cost(entry.id,entry.text);
+    if (!entry) return false;
+    return [entry.schema === 1, typeof entry.id === "string", typeof entry.key === "string",
+      Number.isSafeInteger(entry.page), entry.page > 0, entry.id === entry.key+":"+entry.page,
+      typeof entry.text === "string", Number.isSafeInteger(entry.bytes),
+      Number.isSafeInteger(entry.bytes), entry.bytes === cost(entry.id,entry.text)].every(Boolean);
   }
   /** @param {number} page */
   async function get(page) {
-    if (!Number.isSafeInteger(page) || page < 1) return null;
+    if ([!Number.isSafeInteger(page), page < 1].some(Boolean)) return null;
     const text = await operation("readonly",150,(tx,finish) => {
       const request = tx.objectStore("pages").get(idFor(page));
       request.onsuccess = () => finish(valid(request.result,page) ? request.result.text : null);
@@ -99,8 +103,8 @@ export function createPdfTextStore(key, options = {}) {
   /** @param {number} page @param {string} text */
   async function put(page, text) {
     const id = idFor(page), bytes = typeof text === "string" ? cost(id,text) : Infinity;
-    if (!active() || !Number.isSafeInteger(page) || page < 1 || bytes > limits.entryBytes || bytes > limits.bytes ||
-        writes >= 2 || pendingBytes+bytes > 1024*1024) { stats.skipped++; return false; }
+    if ([!active(), !Number.isSafeInteger(page), page < 1, bytes > limits.entryBytes, bytes > limits.bytes,
+        writes >= 2 || pendingBytes+bytes > 1024*1024].some(Boolean)) { stats.skipped++; return false; }
     writes++; pendingBytes += bytes;
     try {
       // Page bodies and the global budget are committed atomically across tabs.
@@ -133,11 +137,11 @@ export function createPdfTextStore(key, options = {}) {
               }
               const full = () => ledger.bytes+bytes > limits.bytes || ledger.count >= limits.entries;
               const prune = timestamp-ledger.prunedAt >= 3600000;
-              if (!full() && !prune) return commit();
+              if (![full(), prune].some(Boolean)) return commit();
               const cursor = pages.index("savedAt").openCursor();
               cursor.onsuccess = () => {
                 const row = cursor.result;
-                if (row && (full() || (prune && timestamp-row.value.savedAt >= limits.ttl))) {
+                if (row && [full(), prune && timestamp-row.value.savedAt >= limits.ttl].some(Boolean)) {
                   if (!validStoredCost(row.value) || row.value.bytes > ledger.bytes || ledger.count < 1) return reset();
                   ledger.bytes -= row.value.bytes;
                   ledger.count--;
@@ -152,7 +156,7 @@ export function createPdfTextStore(key, options = {}) {
             };
           };
           if ((ledger.bytes === 0) !== (ledger.count === 0)) return reset();
-          if (!justReset && ledger.bytes === 0 && ledger.count === 0) {
+          if ([!justReset, ledger.bytes === 0, ledger.count === 0].every(Boolean)) {
             try {
               const count = pages.count();
               count.onsuccess = () => {

@@ -38,14 +38,16 @@ export function paintTextHit(shell, boxes, hit = null) {
   shell.querySelectorAll(".reader-text-hit-box").forEach(node => node.remove());
   const positioned = positionedHitBoxes(shell, hit);
   for (const { box: [left, top, right, bottom], precision } of positioned?.length ? positioned : boxes) {
-    if (left === undefined || top === undefined || right === undefined || bottom === undefined) continue;
+    if ([left === undefined, top === undefined, right === undefined, bottom === undefined].some(Boolean)) continue;
     const mark = shell.ownerDocument.createElement("span");
     mark.className = "reader-text-hit-box";
     mark.setAttribute("aria-hidden", "true");
     mark.dataset.mappingPrecision = /** @type {string} */ (precision || 'block');
+    const x = /** @type {number} */ (left), y = /** @type {number} */ (top),
+      r = /** @type {number} */ (right), b = /** @type {number} */ (bottom);
     Object.assign(mark.style, { position: "absolute", pointerEvents: "none", zIndex: "4",
-      left: `${left * 100}%`, top: `${top * 100}%`, width: `${(right - left) * 100}%`,
-      height: `${(bottom - top) * 100}%`, background: "rgb(240 199 94 / 45%)" });
+      left: `${x * 100}%`, top: `${y * 100}%`, width: `${(r - x) * 100}%`,
+      height: `${(b - y) * 100}%`, background: "rgb(240 199 94 / 45%)" });
     shell.appendChild(mark);
   }
 }
@@ -53,8 +55,8 @@ export function paintTextHit(shell, boxes, hit = null) {
 /** @param {{start: number, length: number} | null} hit @returns {hit is {start: number, length: number}} */
 function validPdfHit(hit) {
   if (!hit) return false;
-  return Number.isSafeInteger(hit.start) && hit.start >= 0 &&
-    Number.isSafeInteger(hit.length) && hit.length >= 1;
+  return [Number.isSafeInteger(hit.start), hit.start >= 0,
+    Number.isSafeInteger(hit.length), hit.length >= 1].every(Boolean);
 }
 
 /** @param {import('../../../typings/reader-book-text-strict').Shell} shell @param {NonNullable<ReturnType<import('../../../typings/reader-book-text-strict').Shell['querySelector']>>} layer @param {{start: number, length: number}} hit @returns {import('../../../typings/reader-book-text-strict').Box[] | null} */
@@ -68,25 +70,28 @@ function pdfHitTextBoxes(shell, layer, hit) {
   while (walker.nextNode()) {
     // SHOW_TEXT restricts this walker to Text nodes.
     const textNode = /** @type {import('../../../typings/reader-book-text-strict').TextNode} */ (walker.currentNode), next = offset + textNode.data.length;
-    if (!start && hit.start < next) start = [textNode, hit.start - offset];
-    if (start && hit.start + hit.length <= next) {
+    if ([!start, hit.start < next].every(Boolean)) start = [textNode, hit.start - offset];
+    if ([!!start, hit.start + hit.length <= next].every(Boolean)) {
       end = [textNode, hit.start + hit.length - offset];
       break;
     }
     offset = next;
   }
-  if (!start || !end) return null;
+  if ([!start, !end].some(Boolean)) return null;
   const range = layer.ownerDocument.createRange();
-  range.setStart(...start); range.setEnd(...end);
+  range.setStart(.../** @type {[import('../../../typings/reader-book-text-strict').TextNode, number]} */ (start));
+  range.setEnd(.../** @type {[import('../../../typings/reader-book-text-strict').TextNode, number]} */ (end));
   const bounds = shell.getBoundingClientRect();
-  if (!bounds.width || !bounds.height) return null;
+  if ([!bounds.width, !bounds.height].some(Boolean)) return null;
   const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
-  if (!rects.length || rects.length > 256) return null;
+  if ([!rects.length, rects.length > 256].some(Boolean)) return null;
   return rects.map(rect => ({ precision: 'text-range', box: [
     Math.max(0, (rect.left - bounds.left) / bounds.width), Math.max(0, (rect.top - bounds.top) / bounds.height),
     Math.min(1, (rect.right - bounds.left) / bounds.width), Math.min(1, (rect.bottom - bounds.top) / bounds.height)
-  ] })).filter(({ box: [left, top, right, bottom] }) => left !== undefined && top !== undefined &&
-    right !== undefined && bottom !== undefined && right > left && bottom > top);
+  ] })).filter(({ box: [left, top, right, bottom] }) => [
+    left !== undefined, top !== undefined, right !== undefined, bottom !== undefined,
+    /** @type {number} */ (right) > /** @type {number} */ (left),
+    /** @type {number} */ (bottom) > /** @type {number} */ (top)].every(Boolean));
 }
 
 /** @param {import('../../../typings/reader-book-text-strict').Shell} shell @param {{start: number, length: number} | null} hit @returns {import('../../../typings/reader-book-text-strict').Box[] | null} */

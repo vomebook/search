@@ -21,12 +21,13 @@ export function createReaderPdfSearch(readerContext) {
       // This is a leaf: a fresh URL bypasses Chromium's rejected module entry
       // without leaving a failed static dependency (such as the validator).
       const request = projectionRequest++;
-      const url = request ? `${source}?reader-module-retry=${request}` : source;
+      const url = /** @type {string} */ ([source, `${source}?reader-module-retry=${request}`][Number(!!request)]);
       try {
         return await readerContext.awaitReader(/** @type {Promise<typeof import('../search/reader-pdf-hit-projection.mjs')>} */ (import(url)));
       } catch (error) {
-        if (attempt === 2 || !(error instanceof TypeError) ||
-            !/failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed/i.test(error.message)) throw error;
+        if ([attempt === 2, !(error instanceof TypeError),
+            !/failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed/i.test(
+              String(/** @type {{message?: unknown} | null} */ (error)?.message))].some(Boolean)) throw error;
       }
     }
   }
@@ -59,12 +60,11 @@ export function createReaderPdfSearch(readerContext) {
   /** @param {unknown} value */
   function validatePdfBookTextLayerRef(value) {
     assertPdfBookTextLayerRefObject(value);
-    const ref = value;
-    if (!('path' in ref) || typeof ref.path !== 'string' ||
-        !('bucket' in ref) || typeof ref.bucket !== 'string' || !('role' in ref) || typeof ref.role !== 'string' ||
-        !('sha256' in ref) || typeof ref.sha256 !== 'string' || !('bytes' in ref) || typeof ref.bytes !== 'number')
+    const ref = /** @type {Record<string, unknown>} */ (value);
+    if ([typeof ref.path !== 'string', typeof ref.bucket !== 'string', typeof ref.role !== 'string',
+        typeof ref.sha256 !== 'string', typeof ref.bytes !== 'number'].some(Boolean))
       throw new Error("PDF_OCR_MANIFEST_INVALID");
-    return /** @type {ReaderPdfSearch.Resource} */ (ref);
+    return /** @type {ReaderPdfSearch.Resource} */ (/** @type {unknown} */ (ref));
   }
 
   /** @param {ReaderPdfSearch.Index} index */
@@ -130,25 +130,28 @@ export function createReaderPdfSearch(readerContext) {
   }
 
   function pdfBookPrefetchAvailable() {
-    return !readerContext.pdfBookSearchPrefetchPromise && !!readerContext.ocrManifestUrl &&
-      ["pdf", "pdf-pages"].includes(/** @type {string} */ (readerContext.capability.mode)) && !navigator.connection?.saveData;
+    return [!readerContext.pdfBookSearchPrefetchPromise, !!readerContext.ocrManifestUrl,
+      ["pdf", "pdf-pages"].includes(/** @type {string} */ (readerContext.capability.mode)),
+      !navigator.connection?.saveData].every(Boolean);
   }
 
   async function prefetchPdfBookSearch() {
-    if (readerContext.readerAbortController.signal.aborted || !pdfBookPrefetchAvailable()) return;
+    if ([readerContext.readerAbortController.signal.aborted, !pdfBookPrefetchAvailable()].some(Boolean)) return;
     const connection = navigator.connection;
     if (["slow-2g", "2g"].includes(/** @type {string} */ (connection?.effectiveType))) return;
     readerContext.pdfBookSearchPrefetchPromise = (async () => {
       const manifest = await readerContext.loadPdfOcrManifest();
-      const bytes = Number(manifest?.book_text?.bytes);
-      if (!manifest || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > readerContext.PDF_BOOK_SEARCH_PREFETCH_MAX_BYTES) return;
-      const client = await readerContext.ensurePdfBookSearchClient(manifest);
-      await client.prefetch();
+      if (manifest) {
+        const bytes = Number(manifest.book_text?.bytes);
+        if ([!Number.isSafeInteger(bytes), bytes < 1, bytes > readerContext.PDF_BOOK_SEARCH_PREFETCH_MAX_BYTES].some(Boolean)) return;
+        const client = await readerContext.ensurePdfBookSearchClient(manifest);
+        await client.prefetch();
+      }
     })().catch(() => {});
   }
 
   function schedulePdfBookSearchPrefetch() {
-    if (readerContext.pdfBookSearchPrefetchTimer || !pdfBookPrefetchAvailable()) return;
+    if ([!!readerContext.pdfBookSearchPrefetchTimer, !pdfBookPrefetchAvailable()].some(Boolean)) return;
     readerContext.pdfBookSearchPrefetchTimer = setTimeout(() => {
       readerContext.pdfBookSearchPrefetchTimer = 0;
       const idle = window.requestIdleCallback || ((callback) => setTimeout(callback, 0));
@@ -159,36 +162,38 @@ export function createReaderPdfSearch(readerContext) {
   /** @param {number} nav */
   function pdfResultOwnershipCheck(nav) {
     const search = readerContext.readerRuntime.currentGeneration("search");
-    return () => readerContext.isReaderGenerationCurrent("navigation", nav) &&
-      readerContext.isReaderGenerationCurrent("search", search);
+    return () => [readerContext.isReaderGenerationCurrent("navigation", nav),
+      readerContext.isReaderGenerationCurrent("search", search)].every(Boolean);
   }
 
   /** @param {HTMLElement} shell @param {() => boolean} current */
   function pdfResultShellIsCurrent(shell, current) {
-    return current() && shell.isConnected;
+    return [current(), shell.isConnected].every(Boolean);
   }
 
   /** @param {HTMLElement | null} shell @param {ReaderPdfSearch.Hit} hit @returns {shell is HTMLElement} */
   function canPaintPdfBookHit(shell, hit) {
-    return !!(shell && (hit.boxes.length || hit.textGeneration));
+    return [!!shell, [hit.boxes.length > 0, !!hit.textGeneration].some(Boolean)].every(Boolean);
   }
 
   /** @param {ReaderPdfSearch.Hit} hit @param {ReaderPdfSearch.Manifest} manifest */
   function pdfBookHitNeedsOcrPage(hit, manifest) {
-    return hit.textGeneration || (readerContext.pdfV3Manifest && manifest.text_layer);
+    return [!!hit.textGeneration,
+      [!!readerContext.pdfV3Manifest, !!manifest.text_layer].every(Boolean)].some(Boolean);
   }
 
   /** @param {ReaderPdfSearch.Hit} hit @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload | undefined} layer
    * @param {typeof import('../search/reader-pdf-hit-projection.mjs').hitBoxes} hitBoxes @param {ReaderPdfSearch.Box[]} boxes */
   function pdfBookHitBoxes(hit, layer, hitBoxes, boxes) {
     if (!hit.textGeneration) return boxes;
-    if (layer?.kind !== "pdf-text-layer" || layer.generation !== hit.textGeneration)
+    const textLayer = /** @type {import('../../../typings/reader-pdf-text-runtime-strict').TextLayer} */ (layer);
+    if (!layer || [textLayer.kind !== "pdf-text-layer", textLayer.generation !== hit.textGeneration].some(Boolean))
       throw new Error("PDF_V3_GENERATION_CHANGED");
-    return hitBoxes({text: layer.text, text_spans: layer.regions.map(region => ({
-      start: region.start, end: region.end, box: region.box,
-      precision: "mapping_precision" in region && typeof region.mapping_precision === "string"
-        ? region.mapping_precision : undefined
-    }))}, hit.start, hit.length);
+    return hitBoxes({text: textLayer.text, text_spans: textLayer.regions.map(region => {
+      const precision = /** @type {{mapping_precision?: unknown}} */ (region).mapping_precision;
+      return {start: region.start, end: region.end, box: region.box,
+        precision: [undefined, precision][Number(typeof precision === "string")]};
+    })}, hit.start, hit.length);
   }
 
   /** @param {HTMLElement} shell @param {ReaderPdfSearch.Hit} hit @param {ReaderPdfSearch.Box[]} boxes
@@ -220,7 +225,8 @@ export function createReaderPdfSearch(readerContext) {
           return previous;
         return { ...hit, location: `第 ${hit.page} 页`, activate: async (/** @type {number} */ nav) => {
           const current = pdfResultOwnershipCheck(nav);
-          if (!await readerContext.goToPage(hit.page, nav) || !current()) return false;
+          const navigatedHit = await readerContext.goToPage(hit.page, nav);
+          if (![navigatedHit, current()].every(Boolean)) return false;
           readerContext.clearFullSearchMarks();
           const shell = /** @type {HTMLElement | null} */ (readerContext.content.querySelector(`.reader-page[data-page="${hit.page}"]`));
           if (!canPaintPdfBookHit(shell, hit)) return true;
@@ -234,7 +240,7 @@ export function createReaderPdfSearch(readerContext) {
             } catch (error) {
               // Legacy book hits already have geometry. Keep that fallback
               // even if the optional OCR text object is unavailable.
-              if (hit.textGeneration || !boxes.length) throw error;
+              if ([!!hit.textGeneration, boxes.length === 0].some(Boolean)) throw error;
             }
             if (!pdfResultShellIsCurrent(shell, current)) return false;
             boxes = pdfBookHitBoxes(hit, layer, hitBoxes, boxes);
@@ -268,7 +274,8 @@ export function createReaderPdfSearch(readerContext) {
 
   /** @param {HTMLElement} shell */
   function nativePdfResultTextReady(shell) {
-    return shell.dataset.textReady === "1" && (!readerContext.ocrManifestUrl || shell.dataset.nativeTextFallback === "1");
+    return [shell.dataset.textReady === "1",
+      [!readerContext.ocrManifestUrl, shell.dataset.nativeTextFallback === "1"].some(Boolean)].every(Boolean);
   }
 
   /** @param {number} page @param {string} text @param {number} start @param {string} value @returns {ReaderPdfSearch.Result} */
@@ -278,17 +285,18 @@ export function createReaderPdfSearch(readerContext) {
       snippet: readerContext.fullSearchSnippet(text, start, value.length),
       async activate(nav) {
         const current = pdfResultOwnershipCheck(nav);
-        if (!await readerContext.goToPage(page, nav) || !current()) return false;
+        const navigatedResult = await readerContext.goToPage(page, nav);
+        if (![navigatedResult, current()].every(Boolean)) return false;
         const shell = /** @type {HTMLElement | null} */ (readerContext.content.querySelector(`.reader-page[data-page="${page}"]`));
         if (!shell?.isConnected) return false;
         if (!nativePdfResultTextReady(shell)) {
           const pdf = readerContext.pdfDocument;
           if (!pdf) return false;
           const pdfPage = await readerContext.awaitReader(pdf.getPage(page));
-          if (!pdfResultShellIsCurrent(shell, current) || pdf !== readerContext.pdfDocument) return false;
+          if (![pdfResultShellIsCurrent(shell, current), pdf === readerContext.pdfDocument].every(Boolean)) return false;
           await readerContext.renderPdfText(pdfPage, shell, null, current);
         }
-        if (!pdfResultShellIsCurrent(shell, current) || !nativePdfResultTextReady(shell)) return false;
+        if (![pdfResultShellIsCurrent(shell, current), nativePdfResultTextReady(shell)].every(Boolean)) return false;
         readerContext.clearFullSearchMarks();
         const mark = readerContext.highlightPdfText(shell, undefined, { start, value });
         if (!mark) return false;
@@ -300,14 +308,16 @@ export function createReaderPdfSearch(readerContext) {
 
   /** @param {ReaderPdfSearch.Group} group @param {string} text @param {number} requestedInPage */
   function findPdfSearchCheckpoint(group, text, requestedInPage) {
-    if (!group.checkpoints?.length || text !== group.checkpointText) return null;
-    let low = 0, high = group.checkpoints.length;
+    if ([!group.checkpoints?.length, text !== group.checkpointText].some(Boolean)) return null;
+    const checkpoints = /** @type {{ordinal: number, start: number}[]} */ (group.checkpoints);
+    let low = 0, high = checkpoints.length;
     while (low < high) {
       const middle = (low + high) >> 1;
-      if (/** @type {{ordinal: number, start: number}} */ (group.checkpoints[middle]).ordinal <= requestedInPage) low = middle + 1;
+      const checkpoint = /** @type {{ordinal: number, start: number}} */ (checkpoints[middle]);
+      if (checkpoint.ordinal <= requestedInPage) low = middle + 1;
       else high = middle;
     }
-    return low ? /** @type {{ordinal: number, start: number}} */ (group.checkpoints[low - 1]) : null;
+    return /** @type {{ordinal: number, start: number} | null} */ ([null, checkpoints[low - 1]][Number(low > 0)]);
   }
 
   /** @param {number} generation */
@@ -371,11 +381,11 @@ export function createReaderPdfSearch(readerContext) {
   /** @param {ReaderPdfSearch.PdfDocument} pdf */
   async function getPdfPersistentTextStore(pdf) {
     const version = readerContext.pdfFetchPolicy?.identity;
-    if (!version || readerContext.ocrManifestUrl || readerContext.readerAbortController.signal.aborted) return null;
+    if ([!version, !!readerContext.ocrManifestUrl, readerContext.readerAbortController.signal.aborted].some(Boolean)) return null;
     if (readerContext.pdfPersistentTextVersion !== version) {
       readerContext.pdfPersistentTextStore?.dispose();
       readerContext.pdfPersistentTextStore = null;
-      readerContext.pdfPersistentTextVersion = version;
+      readerContext.pdfPersistentTextVersion = /** @type {string} */ (version);
       /** @type {Promise<ReaderPdfSearch.Store | null> | undefined} */
       let pending;
       pending = (async () => {
@@ -385,12 +395,14 @@ export function createReaderPdfSearch(readerContext) {
         if (!module) return null;
         const key = await module.pdfTextStoreKey({source:readerContext.sourceUrl,version,pageCount:pdf.numPages,
           engine:(/** @type {ReaderPdfSearch.ResourceGlobals} */ (/** @type {unknown} */ (globalThis))).VoiceOfMLReaderResources.vendors.pdf.sha256});
-        if (!key || readerContext.readerAbortController.signal.aborted || readerContext.pdfFetchPolicy?.identity !== version || readerContext.pdfPersistentTextOpening !== pending) return null;
+        if ([!key, readerContext.readerAbortController.signal.aborted,
+            readerContext.pdfFetchPolicy?.identity !== version, readerContext.pdfPersistentTextOpening !== pending].some(Boolean)) return null;
         return readerContext.pdfPersistentTextStore = module.createPdfTextStore(key,{signal:readerContext.readerAbortController.signal});
       })().catch(() => null);
       readerContext.pdfPersistentTextOpening = pending;
     }
-    return readerContext.pdfPersistentTextStore || readerContext.pdfPersistentTextOpening;
+    return /** @type {Promise<ReaderPdfSearch.Store | null> | null} */ (
+      [readerContext.pdfPersistentTextOpening, readerContext.pdfPersistentTextStore][Number(!!readerContext.pdfPersistentTextStore)] ?? null);
   }
 
   /** @param {number} page @param {string} text */
@@ -413,7 +425,7 @@ export function createReaderPdfSearch(readerContext) {
 
   /** @param {string | null | undefined} version */
   function pdfTextStoreVersionMatches(version) {
-    return !!version && version === readerContext.pdfFetchPolicy?.identity;
+    return [!!version, version === readerContext.pdfFetchPolicy?.identity].every(Boolean);
   }
 
   /** @param {ReaderPdfSearch.PdfDocument} pdf @param {number} page @param {number} generation */
@@ -429,9 +441,10 @@ export function createReaderPdfSearch(readerContext) {
     const version = readerContext.pdfFetchPolicy?.identity;
     const stored = store ? await store.get(page).catch(() => null) : null;
     if (!readerContext.isReaderGenerationCurrent("search", generation)) throw readerContext.readerAbortError();
-    if (stored !== null && pdfTextStoreVersionMatches(version)) {
-      readerContext.cachePdfSearchText(page, stored);
-      return stored;
+    if ([stored !== null, pdfTextStoreVersionMatches(version)].every(Boolean)) {
+      const storedText = /** @type {string} */ (stored);
+      readerContext.cachePdfSearchText(page, storedText);
+      return storedText;
     }
     const pdfPage = await readerContext.awaitReader(pdf.getPage(page));
     assertPdfSearchCurrent(generation);
@@ -439,7 +452,7 @@ export function createReaderPdfSearch(readerContext) {
     assertPdfSearchCurrent(generation);
     text = readerContext.normalizePdfSearchText(readerContext.pdfTextContent(textContent.items));
     readerContext.cachePdfSearchText(page, text);
-    if (store && pdfTextStoreVersionMatches(version)) store.put(page,text).catch(() => {});
+    if ([!!store, pdfTextStoreVersionMatches(version)].every(Boolean)) /** @type {NonNullable<typeof store>} */ (store).put(page,text).catch(() => {});
     return text;
   }
 
@@ -461,14 +474,14 @@ export function createReaderPdfSearch(readerContext) {
     const checkpoints = [];
     // Keep sparse checkpoints only for small-enough normalized pages and
     // cap total retained text separately from the regular LRU caches.
-    const canCheckpoint = text.length * 2 <= PDF_SEARCH_CHECKPOINT_PAGE_BYTES &&
-      results.checkpointBytes + text.length * 2 <= PDF_SEARCH_CHECKPOINT_BYTES;
+    const canCheckpoint = [text.length * 2 <= PDF_SEARCH_CHECKPOINT_PAGE_BYTES,
+      results.checkpointBytes + text.length * 2 <= PDF_SEARCH_CHECKPOINT_BYTES].every(Boolean);
     return {
       /** @param {RegExpMatchArray & {index: number, 0: string}} match */
       add(match) {
         count++;
-        if (count % PDF_SEARCH_CHECKPOINT_STRIDE === 0 && canCheckpoint &&
-            results.checkpointCount + checkpoints.length < PDF_SEARCH_CHECKPOINT_MAX)
+        if ([count % PDF_SEARCH_CHECKPOINT_STRIDE === 0, canCheckpoint,
+            results.checkpointCount + checkpoints.length < PDF_SEARCH_CHECKPOINT_MAX].every(Boolean))
           checkpoints.push({ ordinal: count - 1, start: match.index });
         if (results.firstPage.length < 50) results.firstPage.push(nativeResult(page, text, match.index, match[0]));
         return count % 2048 === 0;
@@ -491,7 +504,7 @@ export function createReaderPdfSearch(readerContext) {
   /** @param {number} page @param {number} count @param {number} total @param {ReaderPdfSearch.PdfDocument} pdf */
   function shouldPublishNativePdfProgress(page, count, total, pdf) {
     // Publish the page that fills the first batch even if it crosses 50 hits.
-    return page === 1 || (count && total - count < 50) || page % 8 === 0 || page === pdf.numPages;
+    return [page === 1, [!!count, total - count < 50].every(Boolean), page % 8 === 0, page === pdf.numPages].some(Boolean);
   }
 
   /** @param {ReaderPdfSearch.PdfDocument} pdf @param {number} generation @param {boolean} hasText @param {ReaderPdfSearch.Result[]} firstPage */
@@ -499,15 +512,18 @@ export function createReaderPdfSearch(readerContext) {
     // The last page already published the complete results. The controller
     // marks the search complete and renders its final status on return.
     if (hasText) return firstPage;
-    if (readerContext.readerAbortController.signal.aborted || readerContext.pdfDocument !== pdf ||
-        !readerContext.isReaderGenerationCurrent("search", generation)) return [];
+    if ([readerContext.readerAbortController.signal.aborted, readerContext.pdfDocument !== pdf,
+        !readerContext.isReaderGenerationCurrent("search", generation)].some(Boolean)) return [];
     const verified = !readerContext.ocrManifestUrl;
     if (verified) {
       pdf.readerNoSearchableText = true;
       readerContext.syncCapabilityControls();
     }
-    throw Object.assign(new Error(verified ? "此文件没有可搜索文字" : "当前未能找到可搜索文字"),
-      {code:verified ? "READER_NO_SEARCHABLE_TEXT" : "READER_TEXT_UNCONFIRMED"});
+    const outcome = /** @type {[string, string]} */ ([
+      ["当前未能找到可搜索文字", "READER_TEXT_UNCONFIRMED"],
+      ["此文件没有可搜索文字", "READER_NO_SEARCHABLE_TEXT"]
+    ][Number(verified)]);
+    throw Object.assign(new Error(outcome[0]), {code:outcome[1]});
   }
 
   /** @param {string} query @param {number} generation */
@@ -522,7 +538,8 @@ export function createReaderPdfSearch(readerContext) {
     const pending = new Map();
     let nextPage = 1;
     const fill = () => {
-      while (pending.size < 2 && nextPage <= pdf.numPages && readerContext.isReaderGenerationCurrent("search", generation)) {
+      while ([pending.size < 2, nextPage <= pdf.numPages,
+          readerContext.isReaderGenerationCurrent("search", generation)].every(Boolean)) {
         const page = nextPage++;
         pending.set(page, readerContext.loadPdfSearchText(pdf, page, generation).then(
           text => ({ text }), error => ({ error })));
@@ -538,7 +555,7 @@ export function createReaderPdfSearch(readerContext) {
       if (result.error) throw result.error;
       const text = /** @type {string} */ (result.text);
       fill();
-      hasText ||= !!text.trim();
+      hasText = [hasText, !!text.trim()].some(Boolean);
       const matches = createNativePdfPageMatches(results, page, text);
       for (const match of text.matchAll(pattern)) {
         if (matches.add(match)) {

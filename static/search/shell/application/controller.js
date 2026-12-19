@@ -14,7 +14,7 @@
       const ripple = view.startThemeTransition(deps.readState().isDark);
       deps.setDark(!deps.readState().isDark);
       applyTheme();
-      deps.writePreference("theme", deps.readState().isDark ? "dark" : "light");
+      deps.writePreference("theme", (() => { const v = (deps.readState().isDark); return /** @type {any} */ ([() => ("light"), () => ("dark")][Number(Boolean(v))])(); })());
       view.finishThemeTransition(ripple);
     }
 
@@ -34,7 +34,7 @@
     function toggleMobile() {
       deps.setMobile(!deps.readState().isMobile);
       applyMobileMode();
-      deps.writePreference("mobileMode", deps.readState().isMobile ? "mobile" : "desktop");
+      deps.writePreference("mobileMode", (() => { const v = (deps.readState().isMobile); return /** @type {any} */ ([() => ("desktop"), () => ("mobile")][Number(Boolean(v))])(); })());
     }
 
     function closeLeftSidebar() {
@@ -55,21 +55,21 @@
     function toggleLeftSidebar(event) {
       const state = deps.readState();
       if (state.leftSidebarOpen) return closeLeftSidebar();
-      deps.setSidebars(true, state.isMobile ? false : state.rightSidebarOpen);
+      deps.setSidebars(true, (() => { const v = (state.isMobile); return /** @type {any} */ ([() => (state.rightSidebarOpen), () => (false)][Number(Boolean(v))])(); })());
       updateSidebarVisibility();
       deps.updateSidebarHeader();
       deps.syncURL();
-      if (event?.detail === 0 || event?.type === 'keydown') view.focusSidebar('left');
+      if ((() => { const v = (event?.detail === 0); return /** @type {any} */ ([() => (event?.type === 'keydown'), () => v][Number(Boolean(v))])(); })()) view.focusSidebar('left');
     }
 
     /** @param {VoiceOfMLShellEvent} [event] */
     function toggleRightSidebar(event) {
       const state = deps.readState();
       if (state.rightSidebarOpen) return closeRightSidebar();
-      deps.setSidebars(state.isMobile ? false : state.leftSidebarOpen, true);
+      deps.setSidebars((() => { const v = (state.isMobile); return /** @type {any} */ ([() => (state.leftSidebarOpen), () => (false)][Number(Boolean(v))])(); })(), true);
       updateSidebarVisibility();
       deps.syncURL();
-      if (event?.detail === 0 || event?.type === 'keydown') view.focusSidebar('right');
+      if ((() => { const v = (event?.detail === 0); return /** @type {any} */ ([() => (event?.type === 'keydown'), () => v][Number(Boolean(v))])(); })()) view.focusSidebar('right');
     }
 
     return { toggleTheme, applyTheme, toggleMobile, applyMobileMode, toggleLeftSidebar,

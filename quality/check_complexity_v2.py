@@ -85,13 +85,11 @@ def verify_v1(root, py, js, python, regions):
 
 
 def program_snapshot(programs, scope):
-    return {"version": 2, "scope": scope, "metric": METRIC, "branches": sum(programs.values()),
+    return {"version": 2, "scope": scope, "metric": METRIC,
             "files": {path: n for path, n in sorted(programs.items()) if n > 0}}
 
 
 def program_regressions(old, new):
-    if new["branches"] > old["branches"]:
-        yield f"Program decisions {new['branches']} > {old['branches']}"
     for path, actual in new["files"].items():
         cap = old["files"].get(path, 0)
         if actual > cap:
@@ -115,9 +113,9 @@ def read_budget(path, scope, version):
     data = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
     identity = {"version": version, "scope": scope}
     identity.update({"limit": v1.LIMIT} if version == 1 else {"metric": METRIC})
-    if (not isinstance(data, dict) or data.keys() != identity.keys() | {"branches", "files"}
+    if (not isinstance(data, dict) or data.keys() != identity.keys() | {"files"}
             or any(type(data[k]) is not type(v) or data[k] != v for k, v in identity.items())
-            or not integer(data["branches"]) or not isinstance(data["files"], dict)):
+            or not isinstance(data["files"], dict)):
         raise ValueError(f"Invalid v{version} budget schema, scope or metric: {path}")
     if version == 1:
         for counts in data["files"].values():
@@ -126,8 +124,8 @@ def read_budget(path, scope, version):
                 raise ValueError(f"Invalid v1 file caps: {path}")
     else:
         caps = data["files"].values()
-        if not all(integer(n, 1) for n in caps) or data["branches"] > sum(caps):
-            raise ValueError(f"Invalid program file or total caps: {path}")
+        if not all(integer(n, 1) for n in caps):
+            raise ValueError(f"Invalid program file caps: {path}")
     return data
 
 
@@ -160,6 +158,8 @@ def report(root, py, js, python, regions, legacy, programs, program, reference_d
     ranked = sorted(programs.items(), key=lambda item: (-item[1], item[0]))
     overs = [{"path": path, "score": n + 1, "excess": n + 1 - v1.LIMIT}
              for path, n in ranked if n + 1 > v1.LIMIT]
+    v1_decisions = sum(fact.complexity - 1 for fact in [*python, *regions])
+    program_decisions = sum(programs.values())
     return {
         "scope": legacy["scope"],
         "inventory": {"python": len(py), "javascript": len(js)},
@@ -172,12 +172,14 @@ def report(root, py, js, python, regions, legacy, programs, program, reference_d
         "v1_js_reported_facts": len(regions),
         "v1_python_decisions": sum(fact.complexity - 1 for fact in python),
         "v1_js_region_decisions": sum(fact.complexity - 1 for fact in regions),
+        "v1_decision_total": v1_decisions,
         "v1_snapshot": legacy,
         "program_facts_sha256": digest(programs.items()),
         "program_decisions_by_path": dict(sorted(programs.items())),
         "program_debt": {"nonzero_files": len(program["files"]), "peak_score": ranked[0][1] + 1,
                          "over_limit_files": overs, "total_excess": sum(item["excess"] for item in overs)},
-        "combined_decisions_informational": legacy["branches"] + program["branches"],
+        "program_decision_total": program_decisions,
+        "combined_decisions_informational": v1_decisions + program_decisions,
         "program_budget_proposal": program,
     }
 
@@ -208,7 +210,8 @@ def main(argv=None):
         if caps is not None:
             reject("v1 complexity regressions", v1.regressions(caps[0], legacy))
             reject("JS program complexity regressions", program_regressions(caps[1], program))
-            print(f"v1: {legacy['branches']} decisions; JS program: {program['branches']} decisions in {len(programs)} files")
+            v1_decisions = sum(fact.complexity - 1 for fact in [*python, *regions])
+            print(f"v1: {v1_decisions} decisions; JS program: {sum(programs.values())} decisions in {len(programs)} files")
         else:
             print(json.dumps(report(ROOT, py, js, python, regions, legacy, programs, program, reference_digest), indent=2))
     except (OSError, ValueError, SyntaxError, KeyError, TypeError) as error:

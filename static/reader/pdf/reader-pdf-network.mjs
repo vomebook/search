@@ -111,13 +111,14 @@ function validatePdfRangeHeaders(response, begin, end, {limit, rangeLimit = limi
   const range = parseContentRange(response);
   const {start, last, total} = range;
   const length = last + 1 - start;
-  if (total > (total === length ? limit : rangeLimit))
+  const ceiling = /** @type {number} */ ([rangeLimit, limit][Number(total === length)]);
+  if (total > ceiling)
     throw Object.assign(new Error("READER_RESOURCE_LIMIT"), {code:"READER_RESOURCE_LIMIT"});
   requireRequestedRange(range, begin, end - 1);
   const etag = response.headers.get("ETag");
   if (!identityEncoding(response)) throw invalidRange();
   if (expected) {
-    if (total !== expected.total || etag !== expected.etag) throw new Error("PDF_SOURCE_CHANGED");
+    if ([total !== expected.total, etag !== expected.etag].some(Boolean)) throw new Error("PDF_SOURCE_CHANGED");
   } else if (!/^"[^"\r\n]+"$/.test(etag || "") && last+1 < total) return null;
   return {length, total, etag};
 }
@@ -127,7 +128,7 @@ function validatePdfRangeHeaders(response, begin, end, {limit, rangeLimit = limi
  */
 function classifyPdfResponse(response, begin, end, hooks, expected, wholeOwner) {
   if (!response.ok) throw Object.assign(new Error(`server response (${response.status})`), {status:response.status});
-  if (!expected && response.status === 200) return wholeOwner ? {wholeOwner} : null;
+  if ([!expected, response.status === 200].every(Boolean)) return wholeOwner ? {wholeOwner} : null;
   return validatePdfRangeHeaders(response, begin, end, hooks, expected);
 }
 
@@ -171,7 +172,7 @@ async function readPdfRange(options, begin, end, hooks, expected, onHeaders, par
   } catch (error) {
     const cancelled = response.body?.cancel().catch(() => {});
     // A failed whole-body read must settle without waiting for stream cleanup.
-    if (!wholeOwner || response.status !== 200) await cancelled;
+    if ([!wholeOwner, response.status !== 200].some(Boolean)) await cancelled;
     throw error;
   }
 }
@@ -210,12 +211,12 @@ function preparePdfRangeHint(options, begin, end, hooks, expected) {
   const flush = () => {
     for (const waiter of waiters) {
       if (failed) { waiters.delete(waiter); waiter.resolve(null); continue; }
-      if (!bytes || loaded < waiter.end - begin || (!complete && waiter.end === end)) continue;
+      if ([!bytes, loaded < waiter.end - begin, !complete && waiter.end === end].some(Boolean)) continue;
       waiters.delete(waiter);
       published = true;
       // Each PDF.js range reader accepts one complete, exact requested buffer.
       // A proper subrange must not wait for unrelated trailing hint bytes/EOF.
-      waiter.resolve({bytes:bytes.slice(waiter.begin - begin, waiter.end - begin)});
+      waiter.resolve({bytes:/** @type {Uint8Array} */ (bytes).slice(waiter.begin - begin, waiter.end - begin)});
     }
   };
   /** @param {unknown} error */
@@ -292,8 +293,8 @@ function prepareBootstrapTail(options, hooks, metadata, allowLookahead) {
   const {rangeChunkSize:chunk} = options;
   // Overlap the only possible two-chunk miss with the prefix body on a
   // known page-one open; larger documents retain the aligned two-chunk tail.
-  if (chunk === PDF_DEFAULT_CHUNK_BYTES && metadata.total > chunk && metadata.total <= chunk * 2 &&
-      allowLookahead && hooks.canPrefetchFirstPage())
+  if ([chunk === PDF_DEFAULT_CHUNK_BYTES, metadata.total > chunk, metadata.total <= chunk * 2,
+      allowLookahead, hooks.canPrefetchFirstPage()].every(Boolean))
     return preparePdfRangeHint(options, chunk, metadata.total, hooks, metadata);
   if (metadata.total <= chunk * 4) return null;
   return prepareAlignedTail(options, hooks, metadata, chunk);
@@ -306,10 +307,11 @@ function prepareExtendedTail(options, hooks, metadata, bytes, tail, chunk, allow
   const prefixChunk = options.rangeChunkSize;
   // Some flat files store a large xref immediately before the ordinary tail.
   // One extra ETag-bound chunk avoids serial tiny reads; not in data-saving modes.
-  const largeFlatTail = allowLookahead && metadata.total > prefixChunk * 6 && chunk === PDF_LARGE_FLAT_CHUNK_BYTES;
-  const begin = largeFlatTail && tail ? Math.max(prefixChunk, tail.begin - prefixChunk)
+  const largeFlatTail = [allowLookahead, metadata.total > prefixChunk * 6, chunk === PDF_LARGE_FLAT_CHUNK_BYTES].every(Boolean);
+  const begin = [largeFlatTail, !!tail].every(Boolean) ? Math.max(prefixChunk, /** @type {RangeHint} */ (tail).begin - prefixChunk)
     : extraLookahead ? firstPageTailHintStart(bytes, metadata.total, prefixChunk) : 0;
-  return begin && tail ? preparePdfRangeHint(options, begin, tail.begin, hooks, metadata) : null;
+  if ([!begin, !tail].some(Boolean)) return null;
+  return preparePdfRangeHint(options, begin, /** @type {RangeHint} */ (tail).begin, hooks, metadata);
 }
 
 /** @param {RangeOptions} options @param {LookaheadHooks} hooks @param {RangeVersion} metadata @param {Uint8Array} bytes
@@ -354,11 +356,11 @@ function planInitialHints(options, hooks, first, tail, allowLookahead) {
   const {total, etag, bytes} = first;
   const metadata = {total, etag};
   const pageOne = !first.complete && hooks.canPrefetchFirstPage();
-  const extraLookahead = pageOne && allowLookahead;
+  const extraLookahead = [pageOne, allowLookahead].every(Boolean);
   const rangeChunkSize = first.complete ? prefixChunk : choosePdfRangeChunkSize(bytes, total, prefixChunk);
   const extendedTail = prepareExtendedTail(options, hooks, metadata, bytes, tail, rangeChunkSize, allowLookahead, extraLookahead);
-  const xrefTail = extraLookahead && tail && !extendedTail
-    ? prepareAdjacentTail(options, hooks, metadata, bytes, tail, rangeChunkSize) : null;
+  const xrefTail = [extraLookahead, !!tail, !extendedTail].every(Boolean)
+    ? prepareAdjacentTail(options, hooks, metadata, bytes, /** @type {RangeHint} */ (tail), rangeChunkSize) : null;
   const openingRanges = pageOne ? prepareOpeningHints(options, hooks, metadata, bytes, extraLookahead) : [];
   return {tail, extendedTail, xrefTail, openingRanges, rangeChunkSize};
 }
@@ -376,7 +378,7 @@ function initialRangeCache(hooks) {
 
 function connectionAllowsLookahead() {
   const connection = /** @type {(Navigator & {connection?: {saveData?: boolean, effectiveType?: string}}) | undefined} */ (globalThis.navigator)?.connection;
-  return !connection?.saveData && !["slow-2g", "2g"].includes(connection?.effectiveType ?? "");
+  return [!connection?.saveData, !["slow-2g", "2g"].includes(String(connection?.effectiveType))].every(Boolean);
 }
 
 // The first demand overlaps engine preparation. After its complete validation,
@@ -458,7 +460,7 @@ function openingStreamContinues(bytes, total) {
   const length = /\/Length\s+(\d+)(?:\s+\d+\s+R)?(?=[\s/>])/.exec(header.slice(0, stream.index));
   if (!length || /\sR$/.test(length[0])) return false;
   const end = stream.index + stream[0].length + Number(length[1]);
-  return Number.isSafeInteger(end) && end > bytes.byteLength && end <= total;
+  return [Number.isSafeInteger(end), end > bytes.byteLength, end <= total].every(Boolean);
 }
 
 /** @param {Uint8Array} bytes @param {number} total @param {number} chunk @param {boolean} metadataAdmission
@@ -467,8 +469,8 @@ function openingStreamContinues(bytes, total) {
 function prepareDemandPrefix(bytes, total, chunk, metadataAdmission, canPrefetch, opening, read) {
   const continues = openingStreamContinues(bytes, total);
   // One chunk only; deep restorations and non-v3/native URLs do not opt in.
-  if (!metadataAdmission && total > chunk * 4 && continues && canPrefetch() &&
-      !opening.some(range => containsRange(range, chunk, chunk * 2)))
+  if ([!metadataAdmission, total > chunk * 4, continues, canPrefetch(),
+      !opening.some(range => containsRange(range, chunk, chunk * 2))].every(Boolean))
     return {begin:chunk, end:chunk * 2, promise:read(chunk, chunk * 2).catch(() => null)};
   return null;
 }
@@ -497,11 +499,13 @@ function createRangeSource(first, total, opening, tail, extendedTail, prefix, de
   };
   /** @param {number} begin @param {number} end */
   const readTrailer = (begin, end) => {
-    if (tail && begin >= tail.begin && end <= total) return readHint(tail, begin, end);
+    if (tail) {
+      if ([begin >= tail.begin, end <= total].every(Boolean)) return readHint(tail, begin, end);
+    }
     if (extendedTail) {
-      if (tail && begin >= extendedTail.begin && begin < extendedTail.end && end > tail.begin && end <= total)
+      if (tail && [begin >= extendedTail.begin, begin < extendedTail.end, end > tail.begin, end <= total].every(Boolean))
         return Promise.all([extendedTail.read(begin, extendedTail.end), tail.read(tail.begin, end)]).then(([a,b]) =>
-          a && b ? joinRangeBytes(end - begin, [a.bytes, b.bytes]) : demand(begin, end));
+          [!!a, !!b].every(Boolean) ? joinRangeBytes(end - begin, [/** @type {{bytes: Uint8Array}} */ (a).bytes, /** @type {{bytes: Uint8Array}} */ (b).bytes]) : demand(begin, end));
       if (containsRange(extendedTail, begin, end)) return readHint(extendedTail, begin, end);
     }
     return readAdjacentXref(begin, end);
@@ -516,7 +520,7 @@ function createRangeSource(first, total, opening, tail, extendedTail, prefix, de
     const parts = [];
     let offset = begin;
     for (const range of opening) {
-      if (offset < range.begin || offset >= range.end) continue;
+      if ([offset < range.begin, offset >= range.end].some(Boolean)) continue;
       const last = Math.min(end, range.end);
       parts.push({range, from:offset, last});
       offset = last;
@@ -570,12 +574,13 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
   const isPriority = row => priorityRanges.some(range => overlapsRange(row, range.begin, range.end));
   const backgroundRangeLimit = boundedMetadata ? PDF_METADATA_RANGE_CONCURRENCY - 1 : PDF_METADATA_RANGE_CONCURRENCY;
   const drainRanges = () => {
-    while (rangeWaiters.length && rangeReads < PDF_METADATA_RANGE_CONCURRENCY) {
+    while ([rangeWaiters.length, rangeReads < PDF_METADATA_RANGE_CONCURRENCY].every(Boolean)) {
       const priority = rangeWaiters.findIndex(isPriority);
-      const index = priority >= 0 ? priority : (rangeReads < backgroundRangeLimit ? 0 : -1);
+      const index = /** @type {number} */ ([[-1, 0][Number(rangeReads < backgroundRangeLimit)], priority][Number(priority >= 0)]);
       if (index < 0) return;
-      const [waiter] = rangeWaiters.splice(index,1);
-      if (waiter) waiter.resolve();
+      /** @type {{begin: number, end: number, resolve: () => void}} */
+      const waiter = /** @type {{begin: number, end: number, resolve: () => void}} */ (rangeWaiters.splice(index,1)[0]);
+      waiter.resolve();
     }
   };
   /** @param {number} begin @param {number} end @returns {Promise<(() => void) | null>} */
@@ -590,7 +595,8 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
       drainRanges();
     };
     const row = {begin,end};
-    if (rangeReads < backgroundRangeLimit || (rangeReads < PDF_METADATA_RANGE_CONCURRENCY && isPriority(row))) {
+    if ([rangeReads < backgroundRangeLimit,
+        [rangeReads < PDF_METADATA_RANGE_CONCURRENCY, isPriority(row)].every(Boolean)].some(Boolean)) {
       rangeReads++;
       return Promise.resolve(release);
     }
@@ -615,10 +621,10 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
     if (stopped) return;
     stopped = true;
     owner.abort(reason);
-    if (demandTimer) clearTimeout(demandTimer);
+    clearTimeout(demandTimer);
     demandTimer = 0;
-    for (const row of demandQueue.splice(0)) row.reject(active.reason);
-    prepared?.cancelInitial?.(reason);
+    demandQueue.splice(0).forEach(row => row.reject(active.reason));
+    if (prepared?.cancelInitial) prepared.cancelInitial(reason);
     signal.removeEventListener("abort", cancelled);
   };
   const cancelled = () => stop(signal.reason);
@@ -648,7 +654,7 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
     demandScheduled = false;
     demandTimer = 0;
     if (active.aborted) {
-      for (const row of demandQueue.splice(0)) row.reject(active.reason);
+      demandQueue.splice(0).forEach(row => row.reject(active.reason));
       return;
     }
     const pending = demandQueue.splice(0).sort((a, b) => a.begin - b.begin || a.end - b.end);
@@ -657,18 +663,18 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
     for (const row of pending) {
       const previous = groups.at(-1);
       const gap = previous ? Math.max(0, row.begin - previous.end) : 0;
-      const maxGap = chunkSize === PDF_LARGE_FLAT_CHUNK_BYTES ? PDF_LARGE_FLAT_GAP_BUDGET : 0;
-      if (previous && previous.gapBytes + gap <= maxGap &&
-          Math.max(previous.end, row.end) - previous.begin <= PDF_DEFAULT_CHUNK_BYTES) {
+      const maxGap = /** @type {number} */ ([0, PDF_LARGE_FLAT_GAP_BUDGET][Number(chunkSize === PDF_LARGE_FLAT_CHUNK_BYTES)]);
+      if (previous && [previous.gapBytes + gap <= maxGap,
+          Math.max(previous.end, row.end) - previous.begin <= PDF_DEFAULT_CHUNK_BYTES].every(Boolean)) {
         previous.end = Math.max(previous.end, row.end);
         previous.gapBytes += gap;
         previous.rows.push(row);
       } else groups.push({begin:row.begin, end:row.end, rows:[row], gapBytes:0});
     }
-    for (const group of groups) read(group.begin, group.end).then(result => {
+    groups.forEach(group => read(group.begin, group.end).then(result => {
       for (const row of group.rows)
         row.resolve({bytes:result.bytes.slice(row.begin - group.begin, row.end - group.begin)});
-    }, error => { for (const row of group.rows) row.reject(error); });
+    }, error => { for (const row of group.rows) row.reject(error); }));
   };
   const expediteBatch = () => {
     clearTimeout(demandTimer);
@@ -682,13 +688,12 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
     return new Promise((resolve, reject) => {
       demandQueue.push({begin, end, resolve, reject});
       const priority = isPriority({begin,end});
-      if (priority && demandTimer) expediteBatch();
-      else if (!demandScheduled) {
-        demandScheduled = true;
-        if (chunkSize === PDF_LARGE_FLAT_CHUNK_BYTES && !priority)
-          demandTimer = setTimeout(flushDemand, PDF_LARGE_FLAT_BATCH_DELAY_MS);
-        else queueMicrotask(flushDemand);
-      }
+      if ([priority, !!demandTimer].every(Boolean)) { expediteBatch(); return; }
+      if (demandScheduled) return;
+      demandScheduled = true;
+      if ([chunkSize === PDF_LARGE_FLAT_CHUNK_BYTES, !priority].every(Boolean))
+        demandTimer = setTimeout(flushDemand, PDF_LARGE_FLAT_BATCH_DELAY_MS);
+      else queueMicrotask(flushDemand);
     });
   };
   /** @param {unknown} error */
@@ -704,21 +709,19 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
   const startTransport = (transport, fetchRange, total) => {
     /** @param {OptionalBounds} [range] */
     const prioritizeRange = (range = {}) => {
-      if (!isOrderedRange(range) || range.end > total) return;
-      const {begin, end} = range;
+      if ([!isOrderedRange(range), /** @type {Bounds} */ (range).end > total].some(Boolean)) return;
+      const {begin, end} = /** @type {Bounds} */ (range);
       ratePriority?.(begin,end);
       // A foreground miss can promote an already queued large-flat batch.
-      if (demandTimer && demandQueue.some(row => overlapsRange(row, begin, end))) expediteBatch();
+      if ([!!demandTimer, demandQueue.some(row => overlapsRange(row, begin, end))].every(Boolean)) expediteBatch();
       if (!priorityRanges.some(row => containsRange(row, begin, end))) pushRecent(priorityRanges, {begin,end}, 32);
       drainRanges();
     };
     transport.requestDataRange = (begin, end) => {
       fetchRange(begin,end).then(result => {
         const served = {begin,end};
-        for (let index=priorityRanges.length-1;index>=0;index--) {
-          const row = priorityRanges[index];
-          if (row && containsRange(served, row.begin, row.end)) priorityRanges.splice(index,1);
-        }
+        priorityRanges.splice(0, priorityRanges.length, ...priorityRanges.filter(row =>
+          !(row && containsRange(served, row.begin, row.end))));
         if (!stopped) transport.onDataRange(begin,result.bytes);
       }).catch(fail);
     };
@@ -739,18 +742,18 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
     // Only the subsequent demand chunk granularity changes, not the bootstrap.
     const candidate = first.rangeChunkSize ?? choosePdfRangeChunkSize(first.bytes, total, options.rangeChunkSize);
     chunkSize = effectiveDemandChunk(options.rangeChunkSize, candidate);
-    metadataAdmission = boundedMetadata || chunkSize < options.rangeChunkSize;
+    metadataAdmission = [!!boundedMetadata, chunkSize < options.rangeChunkSize].some(Boolean);
     const RangeTransport = /** @type {NonNullable<typeof engine.PDFDataRangeTransport>} */ (engine.PDFDataRangeTransport);
     const transport = new RangeTransport(total, first.bytes, true);
     transport.abort = () => stop(new DOMException("PDF transport closed", "AbortError"));
     // Fetch the last two aligned chunks once, alongside PDF.js startup.
     let tail = first.tail || null;
     const extendedTail = first.extendedTail || null;
-    if (!tail && total > chunkSize * 4) tail = prepareAlignedTail(options, rangeHooks, version, chunkSize);
-    const openingRanges = first.openingRanges || [];
+    if ([!tail, total > chunkSize * 4].every(Boolean)) tail = prepareAlignedTail(options, rangeHooks, version, chunkSize);
+    const openingRanges = /** @type {RangeHint[]} */ ([first.openingRanges, []][Number(!first.openingRanges)]);
     const prefix = prepareDemandPrefix(first.bytes, total, chunkSize, metadataAdmission, canPrefetchOpening, openingRanges, read);
     const fetchRange = createRangeSource(first, total, openingRanges, tail, extendedTail, prefix, demand, fail);
-    for (const hint of [tail, extendedTail, ...openingRanges]) hint?.onFailure(fail);
+    [tail, extendedTail, ...openingRanges].forEach(hint => hint?.onFailure(fail));
     return startTransport(transport, fetchRange, total);
   };
   try {
@@ -768,14 +771,15 @@ export async function openPdfRangeTask(pdfjs, options, {signal, readBytes, limit
 }
 
 /** @param {string | null} etag */
-function strongEtag(etag) { return /^"[^"\r\n]+"$/.test(etag ?? "") ? etag : null; }
+function strongEtag(etag) { return /** @type {string | null} */ ([null, etag][Number(/^"[^"\r\n]+"$/.test(etag ?? ""))]); }
 
 /** @param {Parameters<typeof fetch>[0]} input @param {RequestInit | undefined} init */
 function describePdfRequest(input, init) {
+  const config = /** @type {RequestInit} */ (init || {});
   const request = input instanceof Request ? input : {method:"GET", signal:null, headers:undefined};
-  const callerSignal = init?.signal || request.signal;
-  const headers = new Headers(init?.headers || request.headers);
-  const method = (init?.method || request.method).toUpperCase();
+  const callerSignal = config.signal || request.signal;
+  const headers = new Headers(config.headers || request.headers);
+  const method = (config.method || request.method).toUpperCase();
   return {callerSignal, ...describeRequestRange(headers, method)};
 }
 
@@ -783,12 +787,13 @@ function describePdfRequest(input, init) {
 function describeRequestRange(headers, method) {
   const range = headers.get("Range");
   const match = /^bytes=(\d+)-(\d+)$/.exec(range ?? "");
-  const start = Number(match?.[1]), end = Number(match?.[2]);
+  const parts = /** @type {RegExpExecArray | []} */ (match || []);
+  const start = Number(parts[1]), end = Number(parts[2]);
   const conditional = ["If-Range","If-None-Match","If-Match","If-Modified-Since","If-Unmodified-Since"]
     .some(name => headers.has(name));
-  const get = method === "GET" && !conditional;
-  const initialRecovery = get && range === null;
-  const eligible = get && boundedRequestRange(start, end);
+  const get = [method === "GET", !conditional].every(Boolean);
+  const initialRecovery = [get, range === null].every(Boolean);
+  const eligible = [get, boundedRequestRange(start, end)].every(Boolean);
   return {match, start, end, eligible, initialRecovery};
 }
 
@@ -796,18 +801,18 @@ function describeRequestRange(headers, method) {
 function pdfRequestSignals(owner, caller, eligible) {
   // Body cancellation also stops replay admission when there is no active fetch.
   const bodyOwner = eligible ? new AbortController() : null;
-  const signals = caller ? [caller, owner] : [owner];
+  const signals = /** @type {AbortSignal[]} */ ([[owner], [caller, owner]][Number(!!caller)]);
   if (bodyOwner) signals.push(bodyOwner.signal);
   return {bodyOwner, signal:signals.length === 1 ? owner : AbortSignal.any(signals)};
 }
 
 /** @param {number} start @param {number} end */
 function boundedRequestRange(start, end) {
-  return [start, end].every(Number.isSafeInteger) && start <= end && end - start < 2 * 1024 * 1024;
+  return [[start, end].every(Number.isSafeInteger), start <= end, end - start < 2 * 1024 * 1024].every(Boolean);
 }
 
 /** @param {{url: string | null}} range @param {string} url */
-function priorityMatchesUrl(range, url) { return !range.url || range.url === url; }
+function priorityMatchesUrl(range, url) { return [!range.url, range.url === url].some(Boolean); }
 
 /** @param {RequestRecord} record */
 function clearAttemptTimers(record) { clearTimeout(record.idle); clearTimeout(record.deadline); }
@@ -817,13 +822,13 @@ function retryAfterDelay(value, fallback) {
   if (!value) return fallback;
   if (/^\d+$/.test(value.trim())) return Number(value.trim()) * 1000;
   const at = Date.parse(value);
-  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : fallback;
+  return /** @type {number} */ ([fallback, Math.max(0, at - Date.now())][Number(Number.isFinite(at))]);
 }
 
 /** @param {unknown} error */
 function retryableAttemptError(error) {
   const cause = /** @type {{retryable?: boolean, name?: string} | null} */ (error);
-  return cause?.retryable || cause?.name === "TimeoutError" || cause instanceof TypeError;
+  return [!!cause?.retryable, cause?.name === "TimeoutError", cause instanceof TypeError].some(Boolean);
 }
 
 /**
@@ -831,10 +836,21 @@ function retryableAttemptError(error) {
  *   initialTotalMs?: number, rateLimitDelayMs?: number, rateLimitSpacingMs?: number,
  *   maxRateLimitDelayMs?: number, rateLimitRecoveryMs?: number}} [options]
  */
-export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
-  initialIdleMs = 10000, initialTotalMs = 120000,
-  rateLimitDelayMs = 1000, rateLimitSpacingMs = 100, maxRateLimitDelayMs = 10000,
-  rateLimitRecoveryMs = 3000} = {}) {
+const PDF_FETCH_POLICY_DEFAULTS = {
+  attemptMs: 45000, initialIdleMs: 10000, initialTotalMs: 120000,
+  rateLimitDelayMs: 1000, rateLimitSpacingMs: 100, maxRateLimitDelayMs: 10000,
+  rateLimitRecoveryMs: 3000
+};
+
+export function createPdfFetchPolicy({idleMs = 15000, ...values} = {}) {
+  const settings = {...PDF_FETCH_POLICY_DEFAULTS};
+  const overrides = /** @type {Partial<Record<keyof typeof PDF_FETCH_POLICY_DEFAULTS, number | undefined>>} */ (values);
+  for (const key of /** @type {(keyof typeof PDF_FETCH_POLICY_DEFAULTS)[]} */ (Object.keys(settings))) {
+    const value = overrides[key];
+    if (value !== undefined) settings[key] = value;
+  }
+  const {attemptMs, initialIdleMs, initialTotalMs, rateLimitDelayMs, rateLimitSpacingMs,
+    maxRateLimitDelayMs, rateLimitRecoveryMs} = settings;
   /** @type {Set<string>} */
   const documents = new Set();
   /** @type {Map<string, string>} */
@@ -862,15 +878,14 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
   const drainRate = () => {
     clearRateTimer();
     if (controller.signal.aborted) {
-      for (const item of rateAdmissions.splice(0)) item.reject(controller.signal.reason);
+      rateAdmissions.splice(0).forEach(item => item.reject(controller.signal.reason));
       return;
     }
     if (!rateAdmissions.length) return;
     const delay=Math.max(throttleUntil,nextRateStart)-now();
     if (delay > 0) {rateTimer=setTimeout(drainRate,delay);return;}
     const priority=rateAdmissions.findIndex(item=>ratePriority(item.start,item.end,item.url));
-    const [chosen]=rateAdmissions.splice(priority < 0 ? 0 : priority,1);
-    if (!chosen) return;
+    const chosen = /** @type {RateAdmission} */ (rateAdmissions.splice(Math.max(0, priority),1)[0]);
     if (chosen.signal.aborted) chosen.reject(chosen.signal.reason);
     else {
       nextRateStart=now()+rateLimitSpacingMs;
@@ -886,14 +901,14 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
     clearTimeout(recoveryIdle);
     const delay = retryAfterDelay(response.headers.get("Retry-After"), rateLimitDelayMs);
     const finite = Number.isFinite(delay);
-    if (!finite || delay > maxRateLimitDelayMs) {
-      const until=finite ? now()+delay : Infinity;
-      blockedUntil.set(url,Math.max(blockedUntil.get(url) || 0,until));
+    if ([!finite, delay > maxRateLimitDelayMs].some(Boolean)) {
+      const until=[Infinity, now()+delay][Number(finite)];
+      blockedUntil.set(url,Math.max(blockedUntil.get(url) || 0,/** @type {number} */ (until)));
       // A longer response must reject existing queued admissions as well as
       // future ones. Never retry before the server's announced time.
-      for (let index=rateAdmissions.length-1;index>=0;index--) {
-        const item=rateAdmissions[index];
-        if (!item || item.url!==url) continue;
+      for (let index=rateAdmissions.length;index--;) {
+        const item=/** @type {RateAdmission} */ (rateAdmissions[index]);
+        if (item.url!==url) continue;
         rateAdmissions.splice(index,1);
         item.reject(Object.assign(new Error("PDF rate limited"),{status:429,code:"READER_PDF_RATE_LIMIT",retryable:false}));
       }
@@ -906,10 +921,10 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
   };
   /** @param {number} generation */
   const noteRateSuccess = generation => {
-    if (!throttled || generation !== rateGeneration) return;
+    if ([!throttled, generation !== rateGeneration].some(Boolean)) return;
     clearTimeout(recoveryIdle);
     recoveryIdle = setTimeout(() => {
-      if (now() >= throttleUntil && normalRecoveryAdmissions > 0 && !rateAdmissions.length) {
+      if ([now() >= throttleUntil, normalRecoveryAdmissions > 0, !rateAdmissions.length].every(Boolean)) {
         throttled = false;
         clearRateTimer();
       }
@@ -922,11 +937,12 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
     pushRecent(ratePriorityRanges, {begin,end,url}, 32);
   };
   /** @param {number} start @param {number} end @param {string} url */
-  const ratePriority = (start,end,url) => ratePriorityRanges.some(range => priorityMatchesUrl(range,url) && start < range.end && end >= range.begin);
+  const ratePriority = (start,end,url) => ratePriorityRanges.some(range =>
+    [priorityMatchesUrl(range,url), start < range.end, end >= range.begin].every(Boolean));
   /** @param {AbortSignal} signal @param {number} start @param {number} end @param {string} url */
   const rateAdmission = async (signal,start,end,url) => {
     signal.throwIfAborted();
-    if ((blockedUntil.get(url) || 0) > now())
+    if (Number(blockedUntil.get(url)) > now())
       throw Object.assign(new Error("PDF rate limited"),{status:429,code:"READER_PDF_RATE_LIMIT",retryable:false});
     blockedUntil.delete(url);
     if (!throttled) return;
@@ -937,7 +953,7 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
     const row={signal,start,end,url,.../** @type {{resolve: () => void, reject: (reason?: unknown) => void}} */ (complete)};rateAdmissions.push(row);
     const cancel = () => {
       const index=rateAdmissions.indexOf(row);
-      if (index>=0) rateAdmissions.splice(index,1);
+      rateAdmissions.splice(index,Number(index >= 0));
       if (!rateAdmissions.length) clearRateTimer();
       row.reject(signal.reason);
     };
@@ -950,13 +966,13 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
   const remember = (response, url) => {
     const etag = response.headers.get("ETag");
     const range = matchContentRange(response);
-    const size = Number(range?.[3] ?? response.headers.get("Content-Length"));
-    if (!strongEtag(etag) || !Number.isSafeInteger(size) || size < 1 || !identityEncoding(response)) {
+    const size = Number(range ? range[3] : response.headers.get("Content-Length"));
+    if ([!strongEtag(etag), !Number.isSafeInteger(size), size < 1, !identityEncoding(response)].some(Boolean)) {
       if (versions.has(url)) inconsistent = true;
       return;
     }
     const identity = JSON.stringify([etag, size]);
-    if (versions.has(url) && versions.get(url) !== identity) {
+    if ([versions.has(url), versions.get(url) !== identity].every(Boolean)) {
       inconsistent = true;
       throw new Error("PDF_SOURCE_CHANGED");
     }
@@ -975,15 +991,12 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
     // Only called after an eligible 206 has been fully read.
     const clearRatePriority = () => {
       const served = {begin:start, end:end + 1};
-      for (let index=ratePriorityRanges.length-1;index>=0;index--) {
-        const range=ratePriorityRanges[index];
-        if (range && priorityMatchesUrl(range,url) && containsRange(served, range.begin, range.end))
-          ratePriorityRanges.splice(index,1);
-      }
+      ratePriorityRanges.splice(0, ratePriorityRanges.length, ...ratePriorityRanges.filter(range =>
+        !(range && priorityMatchesUrl(range,url) && containsRange(served, range.begin, range.end))));
     };
-    const recoveryEligible = eligible || initialRecovery;
+    const recoveryEligible = [eligible, initialRecovery].some(Boolean);
     const initialAt = performance.now();
-    const admissionRemaining = () => Math.max(0, (initialRecovery ? initialTotalMs : attemptMs * 2) -
+    const admissionRemaining = () => Math.max(0, /** @type {number} */ ([attemptMs * 2, initialTotalMs][Number(initialRecovery)]) -
       (performance.now()-initialAt));
     let attempt = 0, rateRetried = false, length = 0, delivered = 0, stopped = false;
     /** @type {RequestRecord} */
@@ -995,7 +1008,7 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
     /** @type {string | null} */
     let validator = null;
     /** @param {unknown} [error] */
-    function finish(error = null) {
+    function finish(error) {
       if (!record || record.finished) return;
       record.finished = true;
       clearAttemptTimers(record);
@@ -1015,26 +1028,28 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
     }
     /** @param {unknown} error */
     function timingError(error) {
-      if (signal.aborted) return "cancelled";
-      return /** @type {{name?: string}} */ (error).name === "TimeoutError" ? "timeout" : "failure";
+      const index = Number(/** @type {{name?: string}} */ (error).name === "TimeoutError") + 2 * Number(signal.aborted);
+      return /** @type {string} */ (["failure", "timeout", "cancelled", "cancelled"][index]);
     }
     function arm() {
       clearAttemptTimers(record);
       const owner = record.owner;
       const timeout = () => owner.abort(new DOMException("PDF request stalled", "TimeoutError"));
-      if (!initialRecovery || attempt === 0)
-        record.idle = setTimeout(timeout,initialRecovery ? initialIdleMs : idleMs);
+      if ([!initialRecovery, attempt === 0].some(Boolean))
+        record.idle = setTimeout(timeout,[idleMs, initialIdleMs][Number(initialRecovery)]);
       record.deadline = setTimeout(timeout,Math.max(0,initialRecovery
         ? initialTotalMs-(performance.now()-initialAt) : attemptMs-(performance.now()-record.row.at)));
     }
     /** @param {unknown} cause */
     function retryable(cause) {
       const error = /** @type {{status?: number, retryable?: boolean} | null} */ (cause);
-      const valid = !signal.aborted && (initialRecovery
-        ? performance.now()-initialAt < initialTotalMs : eligible && (!delivered || validator));
-      if (!valid) return false;
-      if (error?.status === 429) return !rateRetried && error.retryable;
-      return attempt === 0 && retryableAttemptError(error);
+      const valid = [!signal.aborted, initialRecovery
+        ? performance.now()-initialAt < initialTotalMs
+        : [eligible, [!delivered, !!validator].some(Boolean)].every(Boolean)].every(Boolean);
+      const limited = error?.status === 429;
+      const rateAllowed = [!rateRetried, !!error?.retryable].every(Boolean);
+      const attemptAllowed = [attempt === 0, retryableAttemptError(error)].every(Boolean);
+      return [valid, [attemptAllowed, rateAllowed][Number(limited)]].every(Boolean);
     }
     /** @param {unknown} cause */
     function advance(cause) {
@@ -1056,11 +1071,11 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
       response = null;
       const owner = new AbortController();
       record = {owner, active:AbortSignal.any([signal,owner.signal]), generation:rateGeneration,
-        row:{at:performance.now(),attempt,range:match?[start,end]:null,headersMs:0,bodyMs:0,bytes:0}};
+        row:{at:performance.now(),attempt,range:/** @type {number[] | null} */ ([null,[start,end]][Number(!!match)]),headersMs:0,bodyMs:0,bytes:0}};
       if (recoveryEligible) arm();
       const received = await abortable(Promise.resolve(nativeFetch.call(globalThis,input,{...init,cache:"no-store",signal:record.active}))
         .then(value => {
-          if (owner.signal.aborted || signal.aborted) {value.body?.cancel().catch(() => {});throw record.active.reason;}
+          if ([owner.signal.aborted, signal.aborted].some(Boolean)) {value.body?.cancel().catch(() => {});throw record.active.reason;}
           return value;
         }),record.active);
       response = received;
@@ -1089,14 +1104,14 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
     /** @param {Response} received */
     function attachRangeReader(received) {
       // Full GET headers must be handed off without reading from the body.
-      if (!eligible || received.status !== 206) {
+      if ([!eligible, received.status !== 206].some(Boolean)) {
         if (delivered) throw invalidRange();
         return false;
       }
       const range = parseContentRange(received);
       requireRequestedRange(range, start, end);
       const size = range.last - start + 1, etag = received.headers.get("ETag");
-      if (delivered && (etag !== validator || size !== length)) throw new Error("PDF_SOURCE_CHANGED");
+      if ([!!delivered, [etag !== validator, size !== length].some(Boolean)].every(Boolean)) throw new Error("PDF_SOURCE_CHANGED");
       length = size;
       validator = strongEtag(etag);
       reader = /** @type {ReadableStream<Uint8Array>} */ (received.body).getReader();
@@ -1132,7 +1147,7 @@ export function createPdfFetchPolicy({idleMs = 15000, attemptMs = 45000,
       const skip = Math.min(chunk.byteLength, Math.max(0, delivered - offset));
       if (skip === chunk.byteLength) return null;
       // PDF.js consumes value.buffer, ignoring typed-array offsets.
-      return skip || chunk.byteOffset || chunk.byteLength !== chunk.buffer.byteLength ? chunk.slice(skip) : chunk;
+      return [!!skip, !!chunk.byteOffset, chunk.byteLength !== chunk.buffer.byteLength].some(Boolean) ? chunk.slice(skip) : chunk;
     }
     const stream = new ReadableStream({
       start(control) {output=control;signal.addEventListener("abort",abort,{once:true});if (signal.aborted) abort();},

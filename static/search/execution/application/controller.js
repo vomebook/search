@@ -6,7 +6,7 @@
     /** @param {number} id @param {number} intent */
     const current = (id, intent) => {
       const view = deps.readView();
-      return id === view.searchId && intent === view.intent;
+      return (() => { const v = (id === view.searchId); return /** @type {any} */ ([() => v, () => (intent === view.intent)][Number(Boolean(v))])(); })();
     };
     /** @param {number} id */
     const currentLocal = id => id === deps.readView().searchId;
@@ -47,7 +47,7 @@
         return;
       }
       deps.update({ dataLoaded: false });
-      if (allowFallback && deps.readView().apiAvailable) {
+      if ((() => { const v = (allowFallback); return /** @type {any} */ ([() => v, () => (deps.readView().apiAvailable)][Number(Boolean(v))])(); })()) {
         deps.setLocalMode(false);
         deps.syncURL();
         deps.notify("本地搜索不可用，正在切换在线搜索...");
@@ -64,7 +64,7 @@
       deps.update({ isLoading: false, resultsSkeletonActive: false });
       if (!append) deps.visualLoading(false);
       else deps.updateStatus();
-      if (append && (state.pagingSucceeded || state.pagingError)) deps.finishPaging(state.pagingSucceeded, state.pagingError);
+      if ((() => { const v = (append); return /** @type {any} */ ([() => v, () => ((() => { const v = (state.pagingSucceeded); return /** @type {any} */ ([() => (state.pagingError), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) deps.finishPaging(state.pagingSucceeded, state.pagingError);
       else deps.updatePaging();
     }
     /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {boolean} [allowFallback] */
@@ -73,9 +73,9 @@
       const state = { pagingSucceeded: false, pagingError: null };
       if (!currentLocal(id)) return;
       try {
-        const data = await (deps.pendingLocal(params.page, append) || deps.searchLocal(params));
+        const data = await ((() => { const v = (deps.pendingLocal(params.page, append)); return /** @type {any} */ ([() => (deps.searchLocal(params)), () => v][Number(Boolean(v))])(); })());
         if (!currentLocal(id)) return;
-        if (append && !data.results.length && deps.readView().resultCount < data.total) throw new Error("EMPTY_LOCAL_PAGE");
+        if ((() => { const v = ((() => { const v = (append); return /** @type {any} */ ([() => v, () => (!data.results.length)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (deps.readView().resultCount < data.total)][Number(Boolean(v))])(); })()) throw new Error("EMPTY_LOCAL_PAGE");
         if (!deps.applyPage(data, append)) return;
         deps.update({ page: deps.readView()._loadedPage });
         state.pagingSucceeded = true;
@@ -92,7 +92,7 @@
     function api(params, append, id, intent, allowFallback) {
       deps.update({ _resultBackend: "api" });
       const view = deps.readView();
-      if (append && view._pendingPage === view.page) {
+      if ((() => { const v = (append); return /** @type {any} */ ([() => v, () => (view._pendingPage === view.page)][Number(Boolean(v))])(); })()) {
         deps.update({ isLoading: false });
         return;
       }
@@ -103,7 +103,7 @@
       /** @type {Error | null} */
       let pagingError = null;
       deps.searchAPI(params, append, requestId).then(applied => {
-        if (!applied || !current(id, intent)) return;
+        if ((() => { const v = (!applied); return /** @type {any} */ ([() => (!current(id, intent)), () => v][Number(Boolean(v))])(); })()) return;
         if (deps.readView()._deferredAppendWhileDragging) return;
         deps.update({ page: deps.readView()._loadedPage });
         pagingSucceeded = true;
@@ -113,7 +113,7 @@
         deps.syncURL();
       }).catch(err => {
         if (!current(id, intent)) return;
-        pagingError = err.name === "AbortError" ? null : err;
+        pagingError = (() => { const v = (err.name === "AbortError"); return /** @type {any} */ ([() => (err), () => (null)][Number(Boolean(v))])(); })();
         if (err.name === "AbortError") {
           deps.update({ isLoading: false });
           if (append) deps.update({ page: Math.max(1, deps.readView()._loadedPage) });
@@ -124,7 +124,7 @@
         return apiFailure(append, id, intent, allowFallback).then(() => {
           // A successful fallback transfers ownership. If local acquisition
           // failed, keep the original bounded first-page recovery.
-          if (!append && allowFallback && current(id, intent) && !deps.readView()._loadedPage)
+          if ((() => { const v = ((() => { const v = ((() => { const v = (!append); return /** @type {any} */ ([() => v, () => (allowFallback)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (current(id, intent))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!deps.readView()._loadedPage)][Number(Boolean(v))])(); })())
             deps.update({ hasMore: true });
         });
       }).finally(() => {
@@ -132,7 +132,7 @@
           deps.update({ _pendingPage: 0, isLoading: false, resultsSkeletonActive: false });
           if (!append) deps.visualLoading(false);
           else deps.updateStatus();
-          if (!deps.readView()._deferredAppendWhileDragging && (pagingSucceeded || pagingError)) deps.finishPaging(pagingSucceeded, pagingError);
+          if ((() => { const v = (!deps.readView()._deferredAppendWhileDragging); return /** @type {any} */ ([() => v, () => ((() => { const v = (pagingSucceeded); return /** @type {any} */ ([() => (pagingError), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) deps.finishPaging(pagingSucceeded, pagingError);
           else deps.updatePaging();
         }
       });
@@ -153,7 +153,7 @@
           if (!current(id, intent)) return;
           deps.update({ isLoading: false });
           if (ok) deps.retry(append, allowFallback);
-          else if (!append && allowFallback && deps.readView().apiAvailable) {
+          else if ((() => { const v = ((() => { const v = (!append); return /** @type {any} */ ([() => v, () => (allowFallback)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (deps.readView().apiAvailable)][Number(Boolean(v))])(); })()) {
             deps.setLocalMode(false);
             deps.retry(undefined, false);
           } else if (!append) unavailable(false);

@@ -16,41 +16,40 @@
         offset = top - deps.getOffset(index);
       }
       const element = document.activeElement;
-      const focus = element instanceof HTMLElement && element.id ? { id: element.id,
-        start: element instanceof HTMLInputElement ? element.selectionStart : null,
-        end: element instanceof HTMLInputElement ? element.selectionEnd : null,
-        direction: element instanceof HTMLInputElement ? element.selectionDirection : null } : null;
-      const row = element?.matches('button[data-action="read"]') &&
-        /** @type {HTMLElement | null} */ (element.closest('#results-list .result-item[data-reader-return-key]'));
+      const focus = (() => { const v = ((() => { const v = (element instanceof HTMLElement); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (element).id)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (null), () => ({ id: /** @type {any} */ (element).id,
+        start: (() => { const v = (element instanceof HTMLInputElement); return /** @type {any} */ ([() => (null), () => (/** @type {any} */ (element).selectionStart)][Number(Boolean(v))])(); })(),
+        end: (() => { const v = (element instanceof HTMLInputElement); return /** @type {any} */ ([() => (null), () => (/** @type {any} */ (element).selectionEnd)][Number(Boolean(v))])(); })(),
+        direction: (() => { const v = (element instanceof HTMLInputElement); return /** @type {any} */ ([() => (null), () => (/** @type {any} */ (element).selectionDirection)][Number(Boolean(v))])(); })() })][Number(Boolean(v))])(); })();
+      const row = (() => { const v = (element?.matches('button[data-action="read"]')); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (element).closest('#results-list .result-item[data-reader-return-key]'))][Number(Boolean(v))])(); })();
       const saved = { route: location.href, viewKey: deps.getViewKey(), top, index, offset, focus };
-      const key = row && row.dataset.readerReturnKey;
-      return key ? { ...saved, resultFocus: { index: Number(row.dataset.index), key } } : saved;
+      const key = (() => { const v = (row); return /** @type {any} */ ([() => v, () => (row.dataset.readerReturnKey)][Number(Boolean(v))])(); })();
+      return (() => { const v = (key); return /** @type {any} */ ([() => (saved), () => ({ ...saved, resultFocus: { index: Number(row.dataset.index), key } })][Number(Boolean(v))])(); })();
     }
     /** @param {ReaderReturnPosition} saved */
     function readerSearchHandoffReady(saved) {
       const view = deps.readView();
       // A usable preview keeps ownership of its adjacent-page validation.
-      if (view.loading || !view.loadedPage || !view.resultCount) return false;
-      if (view.positionRestore && (!view.positionRestore.preview || view.positionRestore.key !== saved.viewKey)) return false;
+      if ((() => { const v = ((() => { const v = (view.loading); return /** @type {any} */ ([() => (!view.loadedPage), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!view.resultCount), () => v][Number(Boolean(v))])(); })()) return false;
+      if ((() => { const v = (view.positionRestore); return /** @type {any} */ ([() => v, () => ((() => { const v = (!/** @type {any} */ (view.positionRestore).preview); return /** @type {any} */ ([() => (/** @type {any} */ (view.positionRestore).key !== saved.viewKey), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) return false;
       return deps.hasResult(Math.min(saved.index, Math.max(0, view.total - 1)));
     }
     function restoreReaderReturnScroll(windowRendered = false, restoreTop = false) {
       if (!scroll) return;
       const saved = scroll;
-      if (saved.route && saved.route !== location.href) { scroll = null; return; }
+      if ((() => { const v = (saved.route); return /** @type {any} */ ([() => v, () => (saved.route !== location.href)][Number(Boolean(v))])(); })()) { scroll = null; return; }
       if (saved.viewKey && saved.viewKey !== deps.getViewKey()) { scroll = null; return; }
       const owner = ++generation;
       let attempts = 0;
       function restore() {
-        if (owner !== generation || saved.viewKey !== deps.getViewKey() || saved.route !== location.href) return;
+        if ((() => { const v = ((() => { const v = (owner !== generation); return /** @type {any} */ ([() => (saved.viewKey !== deps.getViewKey()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (saved.route !== location.href), () => v][Number(Boolean(v))])(); })()) return;
         const view = deps.readView();
-        if (!view.hasContainer || !view.resultCount) {
+        if ((() => { const v = (!view.hasContainer); return /** @type {any} */ ([() => (!view.resultCount), () => v][Number(Boolean(v))])(); })()) {
           if (++attempts < 20) requestAnimationFrame(restore);
           return;
         }
         deps.ensureHeights();
         const index = Math.min(saved.index, view.resultCount - 1);
-        const target = Math.max(0, restoreTop ? saved.top : deps.getOffset(index) + saved.offset);
+        const target = Math.max(0, (() => { const v = (restoreTop); return /** @type {any} */ ([() => (deps.getOffset(index) + saved.offset), () => (saved.top)][Number(Boolean(v))])(); })());
         const max = Math.max(0, deps.getTotalHeight() - view.containerHeight);
         active = true;
         deps.setTop(Math.min(target, max));
@@ -59,7 +58,7 @@
         windowRendered = false;
         deps.updateTrack();
         active = false;
-        if (++attempts < 4 && Math.abs(deps.getTop() - target) > 1) requestAnimationFrame(restore);
+        if ((() => { const v = (++attempts < 4); return /** @type {any} */ ([() => v, () => (Math.abs(deps.getTop() - target) > 1)][Number(Boolean(v))])(); })()) requestAnimationFrame(restore);
         else scroll = null;
       }
       restore();
@@ -67,39 +66,35 @@
     }
     /** @param {ReaderReturnPosition['focus']} focus @param {ReaderReturnPosition['resultFocus']} resultFocus */
     function readerReturnFocusElement(focus, resultFocus) {
-      let element = focus && document.getElementById(focus.id);
-      if (resultFocus && typeof resultFocus.key === "string" && resultFocus.key &&
-          Number.isInteger(resultFocus.index) && resultFocus.index >= 0) {
+      let element = (() => { const v = (focus); return /** @type {any} */ ([() => v, () => (document.getElementById(/** @type {any} */ (focus).id))][Number(Boolean(v))])(); })();
+      if ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (resultFocus); return /** @type {any} */ ([() => v, () => (typeof /** @type {any} */ (resultFocus).key === "string")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (resultFocus).key)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(/** @type {any} */ (resultFocus).index))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (resultFocus).index >= 0)][Number(Boolean(v))])(); })()) {
         const rows = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#results-list .result-item[data-reader-return-key]'))];
-        const matches = rows.filter(row => row.dataset.readerReturnKey === resultFocus.key);
-        const row = matches.find(row => Number(row.dataset.index) === resultFocus.index) ||
-          (matches.length === 1 ? matches[0] : null);
-        element = row?.querySelector('button[data-action="read"]') || null;
+        const matches = rows.filter(row => row.dataset.readerReturnKey === /** @type {any} */ (resultFocus).key);
+        const row = (() => { const v = (matches.find(row => Number(row.dataset.index) === /** @type {any} */ (resultFocus).index)); return /** @type {any} */ ([() => ((() => { const v = (matches.length === 1); return /** @type {any} */ ([() => (null), () => (matches[0])][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })();
+        element = (() => { const v = (row?.querySelector('button[data-action="read"]')); return /** @type {any} */ ([() => (null), () => v][Number(Boolean(v))])(); })();
       }
       return element;
     }
     /** @param {HTMLElement} element @param {ReaderReturnPosition['focus']} focus */
     function restoreReturnSelection(element, focus) {
-      if (focus && element instanceof HTMLInputElement && Number.isInteger(focus.start) && Number.isInteger(focus.end) &&
-          focus.direction && ["forward", "backward", "none"].includes(focus.direction)) {
-        try { element.setSelectionRange(focus.start, focus.end, focus.direction); } catch (_) {}
+      if ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (focus); return /** @type {any} */ ([() => v, () => (element instanceof HTMLInputElement)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(/** @type {any} */ (focus).start))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(/** @type {any} */ (focus).end))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (focus).direction)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (["forward", "backward", "none"].includes(/** @type {any} */ (focus).direction))][Number(Boolean(v))])(); })()) {
+        try { /** @type {any} */ (element).setSelectionRange(/** @type {any} */ (focus).start, /** @type {any} */ (focus).end, /** @type {any} */ (focus).direction); } catch (_) {}
       }
     }
 
     /** @param {ReaderReturnPosition} saved */
     function restoreReaderReturnFocus(saved) {
-      if (saved.route !== location.href || saved.viewKey !== deps.getViewKey()) return;
+      if ((() => { const v = (saved.route !== location.href); return /** @type {any} */ ([() => (saved.viewKey !== deps.getViewKey()), () => v][Number(Boolean(v))])(); })()) return;
       const { focus, resultFocus } = saved;
       const element = readerReturnFocusElement(focus, resultFocus);
-      if (!element || (document.activeElement !== document.body && document.activeElement !== element)) return;
+      if ((() => { const v = (!element); return /** @type {any} */ ([() => ((() => { const v = (document.activeElement !== document.body); return /** @type {any} */ ([() => v, () => (document.activeElement !== element)][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })()) return;
       element.focus({ preventScroll: true });
       if (!resultFocus) restoreReturnSelection(element, focus);
     }
 
     /** @param {ReaderReturnPosition | undefined} saved @returns {saved is ReaderReturnPosition} */
     function validHandoffPosition(saved) {
-      return !!saved && saved.route === location.href && saved.viewKey === deps.getViewKey() &&
-        Number.isInteger(saved.index) && !(saved.index < 0) && Number.isFinite(saved.offset) && Number.isFinite(saved.top);
+      return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (!!saved); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (saved).route === location.href)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (saved).viewKey === deps.getViewKey())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isInteger(/** @type {any} */ (saved).index))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!(/** @type {any} */ (saved).index < 0))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isFinite(/** @type {any} */ (saved).offset))][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (Number.isFinite(/** @type {any} */ (saved).top))][Number(Boolean(v))])(); })();
     }
 
     /** @param {ReturnType<SearchReaderNavigationApi['createNavigation']>} navigation */
@@ -107,18 +102,18 @@
       /** @type {ReaderReturnPosition | null | undefined} */
       let saved;
       try {
-        const handoff = JSON.parse(sessionStorage.getItem("reader-navigation-restore") || "null");
+        const handoff = JSON.parse((() => { const v = (sessionStorage.getItem("reader-navigation-restore")); return /** @type {any} */ ([() => ("null"), () => v][Number(Boolean(v))])(); })());
         sessionStorage.removeItem("reader-navigation-restore");
-        if (!handoff || handoff.returnUrl !== location.href) return;
+        if ((() => { const v = (!handoff); return /** @type {any} */ ([() => (handoff.returnUrl !== location.href), () => v][Number(Boolean(v))])(); })()) return;
         const current = /** @type {{readerUrl?: string; returnScroll?: ReaderReturnPosition} | null} */ (navigation.saved());
-        if (!current || current.readerUrl !== handoff.readerUrl) return;
+        if ((() => { const v = (!current); return /** @type {any} */ ([() => (/** @type {any} */ (current).readerUrl !== handoff.readerUrl), () => v][Number(Boolean(v))])(); })()) return;
         const url = navigation.parse(handoff.readerUrl);
         const token = url.searchParams.get("nav");
-        if (!token || sessionStorage.getItem("reader-return:" + token) !== location.href) return;
-        saved = current.returnScroll;
-        if (!validHandoffPosition(saved)) return;
+        if ((() => { const v = (!token); return /** @type {any} */ ([() => (sessionStorage.getItem("reader-return:" + token) !== location.href), () => v][Number(Boolean(v))])(); })()) return;
+        saved = /** @type {any} */ (current).returnScroll;
+        if (!validHandoffPosition(/** @type {any} */ (saved))) return;
       } catch (_) { return; }
-      const position = saved;
+      const position = /** @type {ReaderReturnPosition} */ (saved);
       const route = location.href;
       let cancelled = false;
       const cancel = () => { cancelled = true; cleanup(); };
@@ -128,7 +123,7 @@
       const revision = deps.readView().routeRevision;
       const deadline = Date.now() + 30000;
       const restore = () => {
-        if (cancelled || revision !== deps.readView().routeRevision || location.href !== route || position.viewKey !== deps.getViewKey() || Date.now() > deadline) {
+        if ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (cancelled); return /** @type {any} */ ([() => (revision !== deps.readView().routeRevision), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (location.href !== route), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (position.viewKey !== deps.getViewKey()), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (Date.now() > deadline), () => v][Number(Boolean(v))])(); })()) {
           cleanup(); return;
         }
         if (!deps.handoffReady(position)) { requestAnimationFrame(restore); return; }

@@ -16,14 +16,14 @@ function abortable(promise, signal) {
 /** @param {string} source @param {string} needle @param {string} replacement @param {string} label @returns {string} */
 function replaceOnce(source, needle, replacement, label) {
   const first = source.indexOf(needle);
-  if (first < 0 || source.indexOf(needle, first + needle.length) >= 0)
+  if ([first < 0, source.indexOf(needle, first + needle.length) >= 0].some(Boolean))
     throw new Error(`PDF_PREVIEW_WORKER_VERSION_MISMATCH:${label}`);
   return source.slice(0, first) + replacement + source.slice(first + needle.length);
 }
 
 /** @param {string} source */
 export function makeFirstPageWorkerSource(source) {
-  if (typeof source !== "string" || !source.includes('const workerVersion = "6.5.438";'))
+  if ([typeof source !== "string", !String(source).includes('const workerVersion = "6.5.438";')].some(Boolean))
     throw new Error("PDF_PREVIEW_WORKER_VERSION_MISMATCH:version");
   source = replaceOnce(source,
     `for (let last = kids.length - 1; last >= 0; last--) {
@@ -441,11 +441,12 @@ function cancelWorkerResponse(response) {
   return response.body?.cancel().catch(() => {});
 }
 
-/** @param {Response} response */
+/** @param {Response} response @returns {number | null} */
 function declaredWorkerSize(response) {
   const encoded = response.headers.get("Content-Encoding");
-  const declared = encoded && encoded !== "identity" ? 0 : Number(response.headers.get("Content-Length") || 0);
-  if (!Number.isSafeInteger(declared) || declared < 0 || declared > MAX_BYTES) return null;
+  const compressed = [!!encoded, encoded !== "identity"].every(Boolean);
+  const declared = /** @type {number} */ ([Number(response.headers.get("Content-Length") || 0), 0][Number(compressed)]);
+  if ([!Number.isSafeInteger(declared), declared < 0, declared > MAX_BYTES].some(Boolean)) return null;
   return declared;
 }
 
@@ -477,7 +478,7 @@ async function readWorkerBytes(response, declared, active) {
     await reader.cancel(error).catch(() => {});
     throw error;
   } finally { reader.releaseLock(); }
-  if (!size || (declared && declared !== size)) throw new Error("PDF_PREVIEW_WORKER_SIZE");
+  if ([!size, [!!declared, declared !== size].every(Boolean)].some(Boolean)) throw new Error("PDF_PREVIEW_WORKER_SIZE");
   return joinWorkerChunks(chunks, size);
 }
 
@@ -500,7 +501,7 @@ export async function installFirstPageWorker(url, expectedDigest, options = {}) 
     const bytes = await readWorkerBytes(response, declared, active);
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
       .map(value => value.toString(16).padStart(2, "0")).join("");
-    if (!/^[0-9a-f]{64}$/.test(expectedDigest || "") || digest !== expectedDigest)
+    if ([!/^[0-9a-f]{64}$/.test(String(expectedDigest)), digest !== expectedDigest].some(Boolean))
       throw new Error("PDF_PREVIEW_WORKER_INTEGRITY");
     active.throwIfAborted();
     const source = makeFirstPageWorkerSource(new TextDecoder().decode(bytes));

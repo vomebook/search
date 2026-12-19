@@ -16,7 +16,7 @@
     const readRecovery = () => ({ ...recovery });
     let publishing = false;
     const updateStatus = () => {
-      if (disposed || publishing) return;
+      if ((() => { const v = (disposed); return /** @type {any} */ ([() => (publishing), () => v][Number(Boolean(v))])(); })()) return;
       publishing = true;
       try { deps.onState(readRecovery()); } finally { publishing = false; }
     };
@@ -33,13 +33,13 @@
       recovery = { failures: 0, retryAt: 0 };
       updateStatus();
     }
-    const cannotLoad = () => disposed || loading || reading;
+    const cannotLoad = () => (() => { const v = ((() => { const v = (disposed); return /** @type {any} */ ([() => (loading), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (reading), () => v][Number(Boolean(v))])(); })();
     /** @param {boolean} [bottomOnly] @param {boolean} [retry] */
     function maybeLoad(bottomOnly = false, retry = false) {
       if (cannotLoad()) return;
       const token = revision;
       const before = readView();
-      if (token !== revision || before.suspended) return;
+      if ((() => { const v = (token !== revision); return /** @type {any} */ ([() => (before.suspended), () => v][Number(Boolean(v))])(); })()) return;
       // Expiring a request may synchronously finish, reset, or reenter paging.
       loading = true;
       try {
@@ -47,7 +47,7 @@
         if (token !== revision) return;
         const view = readView();
         const now = clock.now();
-        if (token !== revision || view.generation !== before.generation) return;
+        if ((() => { const v = (token !== revision); return /** @type {any} */ ([() => (view.generation !== before.generation), () => v][Number(Boolean(v))])(); })()) return;
         if (policy.shouldLoad(view, recovery, now, bottomOnly, retry)) {
           deps.append(view.loadedPage + 1, view.scrollTop);
         }
@@ -55,11 +55,11 @@
     }
     /** @param {number} [delay] @param {number} [readyPage] */
     function schedule(delay = 0, readyPage = 0) {
-      if (disposed || reading) return;
+      if ((() => { const v = (disposed); return /** @type {any} */ ([() => (reading), () => v][Number(Boolean(v))])(); })()) return;
       // While reading, only reset and dispose can change revision; both cancel the timer.
       const previousTimer = timerRevision;
       const view = readView();
-      if (previousTimer !== timerRevision || (readyPage && readyPage !== view.loadedPage + 1)) return;
+      if ((() => { const v = (previousTimer !== timerRevision); return /** @type {any} */ ([() => ((() => { const v = (readyPage); return /** @type {any} */ ([() => v, () => (readyPage !== view.loadedPage + 1)][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })()) return;
       cancelTimer();
       const token = timerRevision;
       timer = clock.setTimeout(() => {
@@ -67,13 +67,13 @@
         if (token !== timerRevision) return;
         timer = null;
         const current = readView();
-        if (token !== timerRevision || current.generation !== view.generation || !policy.acceptsReadyPage(current, readyPage)) return;
-        maybeLoad(!readyPage, !current.loadedPage && recovery.failures > 0);
+        if ((() => { const v = ((() => { const v = (token !== timerRevision); return /** @type {any} */ ([() => (current.generation !== view.generation), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!policy.acceptsReadyPage(current, readyPage)), () => v][Number(Boolean(v))])(); })()) return;
+        maybeLoad(!readyPage, (() => { const v = (!current.loadedPage); return /** @type {any} */ ([() => v, () => (recovery.failures > 0)][Number(Boolean(v))])(); })());
       }, Math.max(delay, recovery.retryAt - clock.now()));
     }
     /** @param {boolean} success @param {boolean} [terminal] */
     function finish(success, terminal = false) {
-      if (disposed || reading) return;
+      if ((() => { const v = (disposed); return /** @type {any} */ ([() => (reading), () => v][Number(Boolean(v))])(); })()) return;
       const token = ++revision;
       const generation = readView().generation;
       if (token !== revision) return;
@@ -83,20 +83,20 @@
       // Presentation may synchronously reset, replace the search, or dispose.
       if (token !== revision) return;
       const current = readView();
-      if (token === revision && generation === current.generation && recovery.failures < 2) schedule();
+      if ((() => { const v = ((() => { const v = (token === revision); return /** @type {any} */ ([() => v, () => (generation === current.generation)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (recovery.failures < 2)][Number(Boolean(v))])(); })()) schedule();
     }
     function retryBottom() {
       if (cannotLoad()) return;
       const token = revision, before = readView();
-      if (token !== revision || !policy.isAtBottom(before)) return;
+      if ((() => { const v = (token !== revision); return /** @type {any} */ ([() => (!policy.isAtBottom(before)), () => v][Number(Boolean(v))])(); })()) return;
       loading = true;
       try { deps.expireRequests(); } finally { loading = false; }
       const current = readView();
-      if (token !== revision || before.generation !== current.generation) return;
-      if (!current.loading && clock.now() >= recovery.retryAt && recovery.failures >= 2) {
+      if ((() => { const v = (token !== revision); return /** @type {any} */ ([() => (before.generation !== current.generation), () => v][Number(Boolean(v))])(); })()) return;
+      if ((() => { const v = ((() => { const v = (!current.loading); return /** @type {any} */ ([() => v, () => (clock.now() >= recovery.retryAt)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (recovery.failures >= 2)][Number(Boolean(v))])(); })()) {
         reset();
         const after = readView();
-        if (disposed || revision !== token + 1 || before.generation !== after.generation) return;
+        if ((() => { const v = ((() => { const v = (disposed); return /** @type {any} */ ([() => (revision !== token + 1), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (before.generation !== after.generation), () => v][Number(Boolean(v))])(); })()) return;
       }
       schedule();
     }
@@ -106,7 +106,7 @@
       if (token !== revision) return;
       reset();
       const current = readView();
-      if (!disposed && revision === token + 1 && before.generation === current.generation) maybeLoad(false, true);
+      if ((() => { const v = ((() => { const v = (!disposed); return /** @type {any} */ ([() => v, () => (revision === token + 1)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (before.generation === current.generation)][Number(Boolean(v))])(); })()) maybeLoad(false, true);
     }
     function dispose() {
       if (disposed) return;

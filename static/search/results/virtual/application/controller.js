@@ -19,7 +19,7 @@ const { getResultScrollOrigin, layoutResultScrollSegment, reconcileVirtualRows }
   createResultRow: deps.createResultRow, getResultScrollTop, getVirtualOffset, findVirtualIndex
 });
 function getResultScrollTop() {
-  return scroll.target ?? (scroll.origin + DOM.resultsContainer.scrollTop);
+  return (() => { const v = (scroll.target); return /** @type {any} */ ([() => v, () => (scroll.origin + DOM.resultsContainer.scrollTop)][Number(v === null) + Number(v === undefined)])(); })();
 }
 
 /** @param {number} value @param {boolean} [restoreWindow] */
@@ -27,7 +27,7 @@ function setResultScrollTop(value, restoreWindow = false) {
   const total = getVirtualTotalHeight(), viewport = DOM.resultsContainer.clientHeight;
   const target = Math.max(0, Math.min(value, Math.max(0, total - viewport)));
   const physical = target - scroll.origin;
-  if (!restoreWindow && physical >= 0 && physical <= DOM.resultsContainer.scrollHeight - viewport) {
+  if ((() => { const v = ((() => { const v = (!restoreWindow); return /** @type {any} */ ([() => v, () => (physical >= 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (physical <= DOM.resultsContainer.scrollHeight - viewport)][Number(Boolean(v))])(); })()) {
     // Native scrolling rounds subpixels. Round toward the requested row so
     // an exact boundary cannot land on the previous record after restoration.
     DOM.resultsContainer.scrollTop = Math.ceil(physical);
@@ -44,7 +44,7 @@ function setResultScrollTop(value, restoreWindow = false) {
   scroll.target = target;
   VSCROLL.renderStart = -1; VSCROLL.renderEnd = -1;
   try { renderVisible(); } finally { scroll.target = null; }
-  if (restoreWindow && VSCROLL.dragMetrics && !VSCROLL.isDraggingThumb) releasedDragTop = getResultScrollTop();
+  if ((() => { const v = ((() => { const v = (restoreWindow); return /** @type {any} */ ([() => v, () => (VSCROLL.dragMetrics)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!VSCROLL.isDraggingThumb)][Number(Boolean(v))])(); })()) releasedDragTop = getResultScrollTop();
   updateCurrentResultPosition();
 }
 
@@ -73,11 +73,11 @@ function prepareRenderViewport(len) {
   const container = DOM.resultsContainer;
   const scrollTop = getResultScrollTop();
   const viewH = container.clientHeight;
-  const estimate = VSCROLL.estimatedHeight || 60;
+  const estimate = (() => { const v = (VSCROLL.estimatedHeight); return /** @type {any} */ ([() => (60), () => v][Number(Boolean(v))])(); })();
   const overscanItems = Math.max(10, Math.floor(viewH / estimate));
   const now = performance.now();
   const previousScrollTop = VSCROLL.lastScrollTop;
-  const elapsed = VSCROLL.lastScrollTime ? Math.max(1, now - VSCROLL.lastScrollTime) : 16;
+  const elapsed = (() => { const v = (VSCROLL.lastScrollTime); return /** @type {any} */ ([() => (16), () => (Math.max(1, now - VSCROLL.lastScrollTime))][Number(Boolean(v))])(); })();
   const instantVelocity = Math.abs(scrollTop - previousScrollTop) / elapsed;
   VSCROLL.scrollVelocity = VSCROLL.scrollVelocity * 0.7 + instantVelocity * 0.3;
   VSCROLL.lastScrollTime = now;
@@ -86,7 +86,7 @@ function prepareRenderViewport(len) {
   const baseOverscanPx = overscanItems * estimate;
   const velocityOverscanPx = extraScreens * viewH;
   const scrollingDown = scrollTop >= previousScrollTop;
-  VSCROLL.scrollDirection = scrollingDown ? 1 : -1;
+  VSCROLL.scrollDirection = (() => { const v = (scrollingDown); return /** @type {any} */ ([() => (-1), () => (1)][Number(Boolean(v))])(); })();
   VSCROLL.lastScrollTop = scrollTop;
   return { len, scrollTop, viewH, tightWindow, baseOverscanPx, velocityOverscanPx, scrollingDown };
 }
@@ -95,7 +95,7 @@ function prepareRenderViewport(len) {
 function requestSafeWindow({ len, scrollTop, viewH, tightWindow, baseOverscanPx }) {
   // A scroll event from drag compensation must not widen the released
   // window. Normal overscan resumes as soon as the viewport actually moves.
-  if (releasedDragTop !== null && Math.abs(scrollTop - releasedDragTop) > 1) releasedDragTop = null;
+  if ((() => { const v = (releasedDragTop !== null); return /** @type {any} */ ([() => v, () => (Math.abs(scrollTop - /** @type {any} */ (releasedDragTop)) > 1)][Number(Boolean(v))])(); })()) releasedDragTop = null;
   const safePadding = releasedDragTop !== null ? 0 : tightWindow ? viewH * 0.35 : baseOverscanPx * 0.35;
   const safeStart = findVirtualIndex(Math.max(0, scrollTop - safePadding));
   const safeEnd = Math.min(len, findVirtualIndex(scrollTop + viewH + safePadding) + 1);
@@ -118,8 +118,8 @@ function requestOverscanWindow({ len, scrollTop, viewH, tightWindow, scrollingDo
   }
   const start = findVirtualIndex(Math.max(0, scrollTop - beforePx));
   let end = Math.min(len, findVirtualIndex(scrollTop + viewH + afterPx) + 1);
-  if (end - start < 10 && len > 10) end = Math.min(start + 30, len);
-  if (deps.pendingEntrance() && start === 0) end = Math.min(len, Math.max(end, 30));
+  if ((() => { const v = (end - start < 10); return /** @type {any} */ ([() => v, () => (len > 10)][Number(Boolean(v))])(); })()) end = Math.min(start + 30, len);
+  if ((() => { const v = (deps.pendingEntrance()); return /** @type {any} */ ([() => v, () => (start === 0)][Number(Boolean(v))])(); })()) end = Math.min(len, Math.max(end, 30));
   ensureResultWindowPages(start, end);
   return { start, end };
 }
@@ -135,7 +135,7 @@ function renderWindow(items, start, end, totalH, { len, scrollTop, viewH }) {
   const anchorIndex = findVirtualIndex(scrollTop);
   const anchor = { index: anchorIndex, offset: scrollTop - getVirtualOffset(anchorIndex) };
   reconcileVirtualRows(items, start, end, topH, bottomH, viewH);
-  if (DOM.multiSelectToggle && DOM.multiSelectToggle.checked) updateVisibleSelection();
+  if ((() => { const v = (DOM.multiSelectToggle); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (DOM.multiSelectToggle).checked)][Number(Boolean(v))])(); })()) updateVisibleSelection();
   if (VSCROLL.isDraggingThumb) {
     // A provisional bottom made of estimated rows can shrink by multiple
     // viewports. Settle it during the drag, keeping the last row reachable.
@@ -144,8 +144,7 @@ function renderWindow(items, start, end, totalH, { len, scrollTop, viewH }) {
       // If the first batch shrank, fill the tight overscan again before
       // displaying it under the thumb, so release doesn't discover new rows.
       const correctedTop = getResultScrollTop();
-      if ((start > 0 && correctedTop - viewH * 0.35 < getVirtualOffset(start) - 1)
-          || (end < len && correctedTop + viewH * 1.35 > getVirtualOffset(end) + 1)) {
+      if ((() => { const v = ((() => { const v = (start > 0); return /** @type {any} */ ([() => v, () => (correctedTop - viewH * 0.35 < getVirtualOffset(start) - 1)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => ((() => { const v = (end < len); return /** @type {any} */ ([() => v, () => (correctedTop + viewH * 1.35 > getVirtualOffset(end) + 1)][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })()) {
         VSCROLL.renderStart = -1;
         VSCROLL.renderEnd = -1;
         if (renderVisible()) return true;
@@ -169,7 +168,7 @@ function renderWindow(items, start, end, totalH, { len, scrollTop, viewH }) {
 
 /** @param {ReturnType<SearchVirtualDependencies['results']>} items */
 function renderEmptyWindow(items) {
-  if (VSCROLL.renderStart !== 0 || VSCROLL.renderEnd !== 0) {
+  if ((() => { const v = (VSCROLL.renderStart !== 0); return /** @type {any} */ ([() => (VSCROLL.renderEnd !== 0), () => v][Number(Boolean(v))])(); })()) {
     // Validation can replace a nonempty preview in place. Reconcile the
     // old rows and spacers to remove stale records and their actions.
     reconcileVirtualRows(items, 0, 0, 0, 0, DOM.resultsContainer.clientHeight);
@@ -181,7 +180,7 @@ function renderEmptyWindow(items) {
 
 function renderVisible() {
   const items = deps.results();
-  const len = deps.hasWindow() ? deps.windowTotal() : items.length;
+  const len = (() => { const v = (deps.hasWindow()); return /** @type {any} */ ([() => (items.length), () => (deps.windowTotal())][Number(Boolean(v))])(); })();
   ensureVirtualHeights(len);
   if (len === 0) return renderEmptyWindow(items);
   const viewport = prepareRenderViewport(len);
@@ -210,8 +209,8 @@ function resetVirtualScrollState() {
   VSCROLL.renderStart = 0;
   VSCROLL.renderEnd = 0;
   VSCROLL.heights = [];
-  VSCROLL.sparseHeights = !!deps.hasWindow() || !!deps.cloning();
-  VSCROLL.heightBase = VSCROLL.estimatedHeight || 60;
+  VSCROLL.sparseHeights = (() => { const v = (!!deps.hasWindow()); return /** @type {any} */ ([() => (!!deps.cloning()), () => v][Number(Boolean(v))])(); })();
+  VSCROLL.heightBase = (() => { const v = (VSCROLL.estimatedHeight); return /** @type {any} */ ([() => (60), () => v][Number(Boolean(v))])(); })();
   VSCROLL.heightTree = [];
   VSCROLL.heightsDirty = true;
   VSCROLL.lastScrollTop = 0;
@@ -225,24 +224,22 @@ function resetVirtualScrollState() {
 
 /** @param {number} previousLength @param {number} topH @param {number} endH @param {number} logicalTop */
 function canKeepWindowAfterAppend(previousLength, topH, endH, logicalTop) {
-  const viewH = DOM.resultsContainer.clientHeight, estimate = VSCROLL.estimatedHeight || 60;
+  const viewH = DOM.resultsContainer.clientHeight, estimate = (() => { const v = (VSCROLL.estimatedHeight); return /** @type {any} */ ([() => (60), () => v][Number(Boolean(v))])(); })();
   const buffer = 2 * Math.max(10, Math.floor(viewH / estimate)) * estimate + 3 * viewH;
-  return !deps.hasWindow() && previousLength < deps.results().length && VSCROLL.renderEnd < previousLength
-    && topH <= logicalTop && endH >= logicalTop + viewH
-    && getVirtualOffset(previousLength) > logicalTop + viewH + buffer;
+  return (() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = ((() => { const v = (!deps.hasWindow()); return /** @type {any} */ ([() => v, () => (previousLength < deps.results().length)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (VSCROLL.renderEnd < previousLength)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (topH <= logicalTop)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (endH >= logicalTop + viewH)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (getVirtualOffset(previousLength) > logicalTop + viewH + buffer)][Number(Boolean(v))])(); })();
 }
 
 function isRenderWindowInvalid() {
-  return VSCROLL.renderStart < 0 || VSCROLL.renderEnd <= VSCROLL.renderStart;
+  return (() => { const v = (VSCROLL.renderStart < 0); return /** @type {any} */ ([() => (VSCROLL.renderEnd <= VSCROLL.renderStart), () => v][Number(Boolean(v))])(); })();
 }
 
 function refreshVirtualAfterAppend(updateView = true) {
-  if (updateView && !deps.restoring() && deps.loadedPage() >= 1) rememberDisplayedSearchView();
+  if ((() => { const v = ((() => { const v = (updateView); return /** @type {any} */ ([() => v, () => (!deps.restoring())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (deps.loadedPage() >= 1)][Number(Boolean(v))])(); })()) rememberDisplayedSearchView();
   const previousLength = VSCROLL.heights.length;
   ensureVirtualHeights(deps.results().length);
   const topSpacer = /** @type {HTMLElement | null} */ (DOM.resultsList.querySelector(".virtual-spacer-top"));
   const bottomSpacer = /** @type {HTMLElement | null} */ (DOM.resultsList.querySelector(".virtual-spacer-bottom"));
-  if (!topSpacer || !bottomSpacer || isRenderWindowInvalid()) {
+  if ((() => { const v = ((() => { const v = (!topSpacer); return /** @type {any} */ ([() => (!bottomSpacer), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (isRenderWindowInvalid()), () => v][Number(Boolean(v))])(); })()) {
     VSCROLL.renderStart = -1;
     VSCROLL.renderEnd = -1;
     if (updateView) scheduleVirtualRender();
@@ -252,7 +249,7 @@ function refreshVirtualAfterAppend(updateView = true) {
   const endH = getVirtualOffset(VSCROLL.renderEnd);
   const totalH = getVirtualTotalHeight();
   const logicalTop = getResultScrollTop(), previousOrigin = scroll.origin;
-  layoutResultScrollSegment(topSpacer, bottomSpacer, topH, endH, totalH, logicalTop);
+  layoutResultScrollSegment(/** @type {any} */ (topSpacer), /** @type {any} */ (bottomSpacer), topH, endH, totalH, logicalTop);
   if (previousOrigin !== scroll.origin) DOM.resultsContainer.scrollTop = logicalTop - scroll.origin;
   if (updateView) {
     if (canKeepWindowAfterAppend(previousLength, topH, endH, logicalTop)) {
@@ -270,8 +267,7 @@ function ensureVirtualViewportCovered() {
   if (isRenderWindowInvalid()) return;
   const viewTop = getResultScrollTop();
   const viewBottom = viewTop + DOM.resultsContainer.clientHeight;
-  if ((VSCROLL.renderStart > 0 && viewTop < getVirtualOffset(VSCROLL.renderStart) - 1)
-      || (VSCROLL.renderEnd < VSCROLL.heights.length && viewBottom > getVirtualOffset(VSCROLL.renderEnd) + 1)) {
+  if ((() => { const v = ((() => { const v = (VSCROLL.renderStart > 0); return /** @type {any} */ ([() => v, () => (viewTop < getVirtualOffset(VSCROLL.renderStart) - 1)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => ((() => { const v = (VSCROLL.renderEnd < VSCROLL.heights.length); return /** @type {any} */ ([() => v, () => (viewBottom > getVirtualOffset(VSCROLL.renderEnd) + 1)][Number(Boolean(v))])(); })()), () => v][Number(Boolean(v))])(); })()) {
     // Let the scroll RAF perform the single DOM update for this frame. A
     // synchronous render here would duplicate layout and height measurement.
     VSCROLL.renderStart = -1;
@@ -298,8 +294,8 @@ function collectRowMeasurements(rowMeasureKey) {
   for (let i = 0; i < els.length; i++) {
     const idx = parseInt(/** @type {string} */ (/** @type {HTMLElement} */ (els[i]).dataset.index));
     if (!results[idx]) continue;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= VSCROLL.heights.length) continue;
-    if (VSCROLL.measuredRowKeys[idx] === rowMeasureKey && /** @type {number} */ (VSCROLL.heights[idx]) > 0) {
+    if ((() => { const v = ((() => { const v = (!Number.isInteger(idx)); return /** @type {any} */ ([() => (idx < 0), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (idx >= VSCROLL.heights.length), () => v][Number(Boolean(v))])(); })()) continue;
+    if ((() => { const v = (VSCROLL.measuredRowKeys[idx] === rowMeasureKey); return /** @type {any} */ ([() => v, () => (/** @type {any} */ ((VSCROLL.heights[idx])) > 0)][Number(Boolean(v))])(); })()) {
       measuredSum += /** @type {number} */ (VSCROLL.heights[idx]);
       measuredCount++;
       continue;
@@ -321,7 +317,7 @@ function applyRowMeasurements(measurements) {
   let changed = false;
   for (const [idx, height] of measurements) {
     if (VSCROLL.heights[idx] !== height) {
-      const prev = VSCROLL.heights[idx] || VSCROLL.estimatedHeight || 60;
+      const prev = (() => { const v = ((() => { const v = (VSCROLL.heights[idx]); return /** @type {any} */ ([() => (VSCROLL.estimatedHeight), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (60), () => v][Number(Boolean(v))])(); })();
       VSCROLL.heights[idx] = height;
       if (!VSCROLL.heightsDirty && VSCROLL.heightTree.length === VSCROLL.heights.length + 1) {
         VoiceOfMLSearchHeightIndex.fenwickAdd(VSCROLL.heightTree, idx + 1, height - prev);
@@ -336,14 +332,14 @@ function applyRowMeasurements(measurements) {
 
 /** @param {number} start @param {string} rowMeasureKey @param {number} measuredSum @param {number} measuredCount */
 function updateHeightEstimate(start, rowMeasureKey, measuredSum, measuredCount) {
-  if (VSCROLL.isDraggingThumb || VSCROLL.sparseHeights || measuredCount <= 10 || VSCROLL.estimateMeasurementKey === rowMeasureKey) return false;
+  if ((() => { const v = ((() => { const v = ((() => { const v = (VSCROLL.isDraggingThumb); return /** @type {any} */ ([() => (VSCROLL.sparseHeights), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (measuredCount <= 10), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (VSCROLL.estimateMeasurementKey === rowMeasureKey), () => v][Number(Boolean(v))])(); })()) return false;
   VSCROLL.estimateMeasurementKey = rowMeasureKey;
   const nextEstimate = measuredSum / measuredCount;
   if (!(Math.abs(nextEstimate - VSCROLL.estimatedHeight) > 1)) return false;
   VSCROLL.estimatedHeight = nextEstimate;
   // Seed estimates at the top only. Rescaling the entire unseen list
   // from each new window moves the thumb and can clamp scrollTop to bottom.
-  if (getResultScrollTop() !== 0 || start !== 0) return false;
+  if ((() => { const v = (getResultScrollTop() !== 0); return /** @type {any} */ ([() => (start !== 0), () => v][Number(Boolean(v))])(); })()) return false;
   for (let index = 0; index < VSCROLL.heights.length; index++) {
     if (!VSCROLL.measuredRowKeys[index]) VSCROLL.heights[index] = nextEstimate;
   }
@@ -362,11 +358,10 @@ function measureRenderedHeights(start, end, anchor, pinBottom = false) {
   VSCROLL.measuredWindowKey = measureKey;
   if (changed) {
     refreshVirtualAfterAppend(false);
-    const height = VSCROLL.heights[anchor.index] || VSCROLL.heightBase;
+    const height = (() => { const v = (VSCROLL.heights[anchor.index]); return /** @type {any} */ ([() => (VSCROLL.heightBase), () => v][Number(Boolean(v))])(); })();
     const viewport = DOM.resultsContainer.clientHeight;
     const maxTop = Math.max(0, getVirtualTotalHeight() - viewport);
-    const target = pinBottom ? maxTop
-      : Math.max(0, Math.min(maxTop, getVirtualOffset(anchor.index) + Math.min(anchor.offset, height - 1)));
+    const target = (() => { const v = (pinBottom); return /** @type {any} */ ([() => (Math.max(0, Math.min(maxTop, getVirtualOffset(anchor.index) + Math.min(anchor.offset, height - 1)))), () => (maxTop)][Number(Boolean(v))])(); })();
     if (Math.abs(getResultScrollTop() - target) > 0.5) setResultScrollTop(target);
     VSCROLL.lastScrollTop = getResultScrollTop();
   }

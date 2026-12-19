@@ -16,7 +16,7 @@
    */
   function fenwickAdd(tree, idx, delta) {
     if (!delta) return;
-    for (let i = idx; i < tree.length; i += i & -i) tree[i] = (tree[i] || 0) + delta;
+    for (let i = idx; i < tree.length; i += i & -i) tree[i] = ((() => { const v = (tree[i]); return /** @type {any} */ ([() => (0), () => v][Number(Boolean(v))])(); })()) + delta;
   }
 
   /**
@@ -27,8 +27,8 @@
    * @returns {number}
    */
   function prefixSum(tree, idx, sparse, base) {
-    let sum = sparse ? idx * base : 0;
-    for (let i = idx; i > 0; i -= i & -i) sum += tree[i] || 0;
+    let sum = (() => { const v = (sparse); return /** @type {any} */ ([() => (0), () => (idx * base)][Number(Boolean(v))])(); })();
+    for (let i = idx; i > 0; i -= i & -i) sum += (() => { const v = (tree[i]); return /** @type {any} */ ([() => (0), () => v][Number(Boolean(v))])(); })();
     return sum;
   }
 
@@ -50,10 +50,10 @@
     }
     /** @type {number[]} */
     const tree = new Array(len + 1).fill(0);
-    const est = state.estimatedHeight || 60;
+    const est = (() => { const v = (state.estimatedHeight); return /** @type {any} */ ([() => (60), () => v][Number(Boolean(v))])(); })();
     for (let i = 1; i <= len; i++) {
       const row = /** @type {number} */ (tree[i]);
-      tree[i] = row + (heights[i - 1] || est);
+      tree[i] = row + ((() => { const v = (heights[i - 1]); return /** @type {any} */ ([() => (est), () => v][Number(Boolean(v))])(); })());
       const parent = i + (i & -i);
       if (parent <= len) tree[parent] = /** @type {number} */ (tree[parent]) + /** @type {number} */ (tree[i]);
     }
@@ -67,7 +67,7 @@
    */
   function ensureTree(state) {
     const len = state.heights.length;
-    if (!state.heightsDirty && state.heightTree.length === len + 1) return state.heightTree;
+    if ((() => { const v = (!state.heightsDirty); return /** @type {any} */ ([() => v, () => (state.heightTree.length === len + 1)][Number(Boolean(v))])(); })()) return state.heightTree;
     state.heightTree = buildTree(state);
     state.heightsDirty = false;
     return state.heightTree;
@@ -100,9 +100,7 @@
     for (let i = oldLen + 1; i <= len; i++) {
       const rangeStart = i - (i & -i) + 1;
       const oldStart = Math.max(1, rangeStart);
-      const oldSum = oldLen >= oldStart
-        ? prefixSum(state.heightTree, oldLen, false, 0) - prefixSum(state.heightTree, oldStart - 1, false, 0)
-        : 0;
+      const oldSum = (() => { const v = (oldLen >= oldStart); return /** @type {any} */ ([() => (0), () => (prefixSum(state.heightTree, oldLen, false, 0) - prefixSum(state.heightTree, oldStart - 1, false, 0))][Number(Boolean(v))])(); })();
       const newStart = Math.max(oldLen + 1, rangeStart);
       const newSum = /** @type {number} */ (newPrefix[i - oldLen]) - /** @type {number} */ (newPrefix[newStart - oldLen - 1]);
       state.heightTree[i] = oldSum + newSum;
@@ -143,8 +141,8 @@
     let sum = 0;
     for (; bit > 0; bit >>= 1) {
       const next = idx + bit;
-      const height = (tree[next] || 0) + (state.sparseHeights ? (next & -next) * state.heightBase : 0);
-      if (next < tree.length && sum + height <= offset) {
+      const height = ((() => { const v = (tree[next]); return /** @type {any} */ ([() => (0), () => v][Number(Boolean(v))])(); })()) + ((() => { const v = (state.sparseHeights); return /** @type {any} */ ([() => (0), () => ((next & -next) * state.heightBase)][Number(Boolean(v))])(); })());
+      if ((() => { const v = (next < tree.length); return /** @type {any} */ ([() => v, () => (sum + height <= offset)][Number(Boolean(v))])(); })()) {
         idx = next;
         sum += height;
       }

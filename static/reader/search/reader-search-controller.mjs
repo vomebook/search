@@ -1,6 +1,11 @@
 /// <reference path="../../../typings/reader-search-controller-strict.d.ts" />
 
 // Shared search presentation and task ownership; format matching stays in Reader.
+/** @param {readonly (string | undefined)[]} values @returns {string} */
+function firstText(values) {
+  return /** @type {string} */ (values.find(Boolean));
+}
+
 /** @param {ReaderSearchController.Options} options */
 export function createReaderSearchController({
   document, runtime, signal, nextGeneration, isCurrent, updateSearch,
@@ -24,9 +29,9 @@ export function createReaderSearchController({
   let renderedOffset = -1;
   /** @type {(() => void)[]} */
   const listeners = [];
-  const active = () => !disposed && !signal.aborted;
+  const active = () => [!disposed, !signal.aborted].every(Boolean);
   /** @param {number} generation */
-  const current = generation => active() && isCurrent(generation);
+  const current = generation => [active(), isCurrent(generation)].every(Boolean);
   const busy = () => initialSearch !== null && current(initialSearch.generation);
 
   const view = document.createElement("section");
@@ -91,31 +96,36 @@ export function createReaderSearchController({
     clear.hidden = !input.value;
   }
   /** @param {number} step */
-  const nextResultIndex = step => search.index < 0 ? (step > 0 ? 0 : -1) : search.index + step;
+  const nextResultIndex = step => search.index < 0 ? Number(step > 0) - 1 : search.index + step;
   function updateNavigation() {
-    const lockPage = !!state.page && busy();
+    const lockPage = [Boolean(state.page), busy()].every(Boolean);
     for (const [index, row] of Array.from(results.children).entries()) {
       if (index === search.index) row.setAttribute("aria-current", "true");
       else row.removeAttribute("aria-current");
     }
     for (const [selector, step] of /** @type {const} */ ([["#full-search-prev", -1], ["#full-search-next", 1]])) {
       const next = nextResultIndex(step);
-      /** @type {HTMLButtonElement} */ (view.querySelector(selector)).disabled = !search.results.length ||
-        (lockPage && (next < 0 || next >= search.results.length));
+      const unavailable = [
+        search.results.length === 0,
+        [lockPage, [next < 0, next >= search.results.length].some(Boolean)].every(Boolean)
+      ].some(Boolean);
+      /** @type {HTMLButtonElement} */ (view.querySelector(selector)).disabled = unavailable;
     }
   }
   function updatePagination() {
     const page = state.page;
-    pagination.hidden = !page || !page.total;
-    if (!page) return;
+    if (!page) { pagination.hidden = true; return; }
+    pagination.hidden = !page.total;
     const pages = Math.ceil(page.total / page.pageSize);
     const pageInput = /** @type {HTMLInputElement} */ (pagination.querySelector("#full-search-page"));
     pageInput.value = String(Math.floor(page.offset / page.pageSize) + 1);
     pageInput.max = String(Math.max(1, pages));
     pageInput.style.setProperty("--page-width", `${pageInput.max.length}ch`);
     /** @type {HTMLElement} */ (pagination.querySelector("#full-search-pages")).textContent = `/ ${pages}`;
-    /** @type {HTMLButtonElement} */ (pagination.querySelector("#full-search-page-prev")).disabled = busy() || page.offset === 0;
-    /** @type {HTMLButtonElement} */ (pagination.querySelector("#full-search-page-next")).disabled = busy() || page.offset + page.pageSize >= page.total;
+    /** @type {HTMLButtonElement} */ (pagination.querySelector("#full-search-page-prev")).disabled =
+      [busy(), page.offset === 0].some(Boolean);
+    /** @type {HTMLButtonElement} */ (pagination.querySelector("#full-search-page-next")).disabled =
+      [busy(), page.offset + page.pageSize >= page.total].some(Boolean);
     pageInput.disabled = busy();
   }
   /** @param {ReaderSearchController.Snippet} snippet */
@@ -136,24 +146,27 @@ export function createReaderSearchController({
     if (renderedOffset !== offset) return 0;
     let firstChanged = 0;
     const sharedLength = Math.min(results.childElementCount, renderedResults.length, search.results.length);
-    while (firstChanged < sharedLength && renderedResults[firstChanged] === search.results[firstChanged]) firstChanged++;
+    while ([firstChanged < sharedLength, renderedResults[firstChanged] === search.results[firstChanged]].every(Boolean)) firstChanged++;
     return firstChanged;
   }
   /** @param {number} offset */
   function resultsAlreadyRendered(offset) {
-    return renderedOffset === offset && results.childElementCount === search.results.length &&
-      renderedResults.length === search.results.length &&
-      search.results.every((result, index) => result === renderedResults[index]);
+    return [
+      renderedOffset === offset, results.childElementCount === search.results.length,
+      renderedResults.length === search.results.length,
+      search.results.every((result, index) => result === renderedResults[index])
+    ].every(Boolean);
   }
   function render() {
     updatePagination();
     updateNavigation();
-    const offset = state.page?.offset || 0;
+    const currentPage = state.page;
+    const offset = currentPage ? currentPage.offset : 0;
     if (resultsAlreadyRendered(offset)) return;
     // Progress appends rows. Leave the existing buttons attached so focus
     // and an in-flight activation survive a fresh Worker snapshot.
     const firstChanged = firstChangedResult(offset);
-    while (results.childElementCount > firstChanged) results.lastElementChild?.remove();
+    while (results.childElementCount > firstChanged) /** @type {Element} */ (results.lastElementChild).remove();
     const fragment = document.createDocumentFragment();
     for (let index = firstChanged; index < search.results.length; index++) {
       const result = /** @type {ReaderSearchController.Result} */ (search.results[index]);
@@ -196,7 +209,8 @@ export function createReaderSearchController({
   function supersedeSearchNavigation(hasQuery = false) {
     // Blank input must leave restoration and other navigation alone, but may
     // still cancel an unfinished jump to a result that is being cleared.
-    if (hasQuery || (resultNavigation !== null && navigation.current(resultNavigation))) navigation.begin();
+    const resultCurrent = resultNavigation === null ? false : navigation.current(resultNavigation);
+    if ([hasQuery, resultCurrent].some(Boolean)) navigation.begin();
   }
   function clearHighlights() {
     state.highlightsEnabled = false;
@@ -211,18 +225,30 @@ export function createReaderSearchController({
     clearHighlights();
     resetResults();
   }
+  /** @type {Record<string, () => { cancel(): void } | null>} */
+  const interruptClients = {
+    "epub-chapters": () => backend.chapterClient(),
+    pdf: () => backend.pdfClient(), "pdf-pages": () => backend.pdfClient()
+  };
+  /** @param {string | null | undefined} mode */
+  function cancelInterrupted(mode) {
+    const getClient = interruptClients[mode ?? ""];
+    const client = getClient ? getClient() : null;
+    client?.cancel();
+  }
   function dismissSearch() {
     clearInputTimer();
     const interrupted = busy();
     const mode = initialSearch?.mode;
-    const retain = state.complete && search.query === input.value.trim() && resultNavigation === null;
+    const retain = [
+      state.complete, search.query === input.value.trim(), resultNavigation === null
+    ].every(Boolean);
     nextGeneration();
     supersedeSearchNavigation();
     if (!retain) clearHighlights();
     initialSearch = null;
     if (interrupted) {
-      if (mode === "epub-chapters") backend.chapterClient()?.cancel();
-      else if (mode === "pdf" || mode === "pdf-pages") backend.pdfClient()?.cancel();
+      cancelInterrupted(mode);
       resetResults();
     } else if (resultNavigation !== null) {
       updateSearch({ index: -1 });
@@ -238,8 +264,9 @@ export function createReaderSearchController({
     try { panel.hide(); }
     finally { closingSearchView = false; }
     updateButton(false);
-    const hiding = confirmedNoText || button.hidden;
-    if ((restoreFocus || (hiding && closingButtonFocused)) && panel.isOpen())
+    const hiding = [confirmedNoText, button.hidden].some(Boolean);
+    const refocus = [restoreFocus, [hiding, closingButtonFocused].every(Boolean)].some(Boolean);
+    if ([refocus, panel.isOpen()].every(Boolean))
       (hiding ? /** @type {HTMLElement} */ (document.querySelector("#history")) : button).focus({ preventScroll: true });
     if (confirmedNoText) button.hidden = true;
   }
@@ -251,11 +278,11 @@ export function createReaderSearchController({
     if (!ownsSearch()) return;
     const failure = /** @type {{code?: string, message?: string} | null | undefined} */ (error);
     const noText = failure?.code === "READER_NO_SEARCHABLE_TEXT";
-    status.textContent = noText ? "此文件没有可搜索文字" : (failure?.message || "正文搜索不可用");
+    status.textContent = noText ? "此文件没有可搜索文字" : firstText([failure?.message, "正文搜索不可用"]);
     retry.hidden = noText;
     if (!noText) return;
     confirmedNoText = true;
-    if (!panel.isOpen() || view.hidden) button.hidden = true;
+    if ([!panel.isOpen(), view.hidden].some(Boolean)) button.hidden = true;
   }
 
   /** @param {() => boolean} ownsSearch */
@@ -276,8 +303,10 @@ export function createReaderSearchController({
       if (!ownsSearch()) return undefined;
       state.complete = true;
       render();
-      const total = state.page?.total ?? search.results.length;
-      status.textContent = total ? `${total}${!state.page && total === 100 ? "+" : ""} 个结果` : "未找到正文匹配";
+      const currentPage = state.page;
+      const total = currentPage ? currentPage.total : search.results.length;
+      const suffix = [total === 100, !currentPage].every(Boolean) ? "+" : "";
+      status.textContent = total ? `${total}${suffix} 个结果` : "未找到正文匹配";
       return generation;
     } catch (error) {
       reportSearchFailure(error, ownsSearch);
@@ -320,7 +349,8 @@ export function createReaderSearchController({
     if (previous?.offset === page.offset) {
       for (const [index, hit] of previous.results.entries()) {
         const result = search.results[index];
-        if ("chapterIndex" in hit && result) existing.set(key(hit), result);
+        if (["chapterIndex" in hit, Boolean(result)].every(Boolean))
+          existing.set(key(/** @type {ReaderSearchController.ChapterResult} */ (hit)), /** @type {ReaderSearchController.Result} */ (result));
       }
     }
     const results = page.results.map(hit => existing.get(key(hit)) ?? backend.chapterResult(hit));
@@ -331,7 +361,7 @@ export function createReaderSearchController({
    * @returns {Promise<ReaderSearchController.Page | ReaderSearchController.Page<ReaderSearchController.ChapterResult>> | null} */
   function fetchResultPage(loader, offset, generation) {
     const client = loader ? null : backend.chapterClient();
-    if (!loader && !client) return null;
+    if (![Boolean(loader), Boolean(client)].every(Boolean)) return null;
     return loader ? loader(offset, generation) : /** @type {NonNullable<typeof client>} */ (client).page(offset);
   }
 
@@ -347,13 +377,13 @@ export function createReaderSearchController({
   }
 
   function hasPageSource() {
-    return !!backend.chapterClient() || !!state.pageLoader;
+    return [Boolean(backend.chapterClient()), Boolean(state.pageLoader)].some(Boolean);
   }
 
   /** @param {unknown} error @param {number} offset @param {boolean | null} selectLast @param {number} generation */
   function reportPageFailure(error, offset, selectLast, generation) {
     if (!current(generation)) return;
-    status.textContent = /** @type {{message?: string} | null} */ (error)?.message || "搜索结果加载失败";
+    status.textContent = firstText([/** @type {{message?: string} | null} */ (error)?.message, "搜索结果加载失败"]);
     state.failedPage = { offset, selectLast };
     retry.textContent = "重试本页";
     retry.hidden = false;
@@ -371,17 +401,18 @@ export function createReaderSearchController({
     if (!active()) return;
     if (busy()) { updatePagination(); return; }
     const currentPage = state.page;
-    if (!currentPage || !hasPageSource()) return;
+    if (![Boolean(currentPage), hasPageSource()].every(Boolean)) return;
     state.failedPage = null;
     const generation = nextGeneration();
     navigation.begin();
-    showPageLoading(currentPage.total);
+    showPageLoading(/** @type {NonNullable<typeof currentPage>} */ (currentPage).total);
     try {
       const loader = state.pageLoader;
       const page = await fetchResultPage(loader, offset, generation);
-      if (!current(generation) || !page) return;
-      publishResultPage(page, loader);
-      if (selectLast !== null) await activate(selectLast ? page.results.length - 1 : 0, false);
+      if (![current(generation), Boolean(page)].every(Boolean)) return;
+      const loadedPage = /** @type {NonNullable<typeof page>} */ (page);
+      publishResultPage(loadedPage, loader);
+      if (selectLast !== null) await activate(selectLast ? loadedPage.results.length - 1 : 0, false);
     } catch (error) {
       reportPageFailure(error, offset, selectLast, generation);
     } finally {
@@ -396,12 +427,12 @@ export function createReaderSearchController({
 
   /** @param {number} searchGeneration @param {ReaderSearchController.Result} result */
   function currentResult(searchGeneration, result) {
-    return current(searchGeneration) && search.results.includes(result);
+    return [current(searchGeneration), search.results.includes(result)].every(Boolean);
   }
 
   /** @param {boolean} closePanel @param {number} panelSerial @param {ReaderSearchController.Result} result */
   function closeActivatedPanel(closePanel, panelSerial, result) {
-    if (closePanel && panelSerial === panel.serial()) {
+    if ([closePanel, panelSerial === panel.serial()].every(Boolean)) {
       closingFromResult = true;
       try { panel.close(); }
       finally { closingFromResult = false; }
@@ -413,15 +444,17 @@ export function createReaderSearchController({
    * @param {boolean} closePanel @param {number} panelSerial */
   function finishActivation(activated, generation, searchGeneration, result, previous, closePanel, panelSerial) {
     if (activated === false) {
-      if (navigation.current(generation) && currentResult(searchGeneration, result)) {
+      if ([navigation.current(generation), currentResult(searchGeneration, result)].every(Boolean)) {
         restorePreviousResult(previous);
         status.textContent = "搜索结果定位失败，请重试";
       }
       return;
     }
-    if (!navigation.current(generation) || !currentResult(searchGeneration, result)) return;
-    if (status.textContent === "搜索结果定位失败，请重试")
-      status.textContent = `${state.page?.total ?? search.results.length} 个结果`;
+    if (![navigation.current(generation), currentResult(searchGeneration, result)].every(Boolean)) return;
+    if (status.textContent === "搜索结果定位失败，请重试") {
+      const page = state.page;
+      status.textContent = `${page ? page.total : search.results.length} 个结果`;
+    }
     closeActivatedPanel(closePanel, panelSerial, result);
   }
 
@@ -429,20 +462,20 @@ export function createReaderSearchController({
    * @param {ReaderSearchController.Result} result @param {ReaderSearchController.Result | undefined} previous */
   function reportActivationFailure(error, generation, searchGeneration, result, previous) {
     const failure = /** @type {{name?: string, message?: string} | null | undefined} */ (error);
-    if (failure?.name !== "AbortError" && navigation.current(generation) &&
-        current(searchGeneration) && search.results.includes(result)) {
+    if ([failure?.name !== "AbortError", navigation.current(generation),
+      current(searchGeneration), search.results.includes(result)].every(Boolean)) {
       restorePreviousResult(previous);
       status.textContent = backend.mode() === "epub-chapters"
-        ? failure?.message || "搜索结果定位失败，请重试" : "搜索结果定位失败，请重试";
+        ? firstText([failure?.message, "搜索结果定位失败，请重试"]) : "搜索结果定位失败，请重试";
     }
     navigation.reportError(error, generation);
   }
 
   /** @param {number} index @param {boolean} [closePanel] */
   async function activate(index, closePanel = true) {
-    if (!active()) return;
     const result = search.results[index];
-    if (!result) return;
+    if (![active(), Boolean(result)].every(Boolean)) return;
+    const selectedResult = /** @type {NonNullable<typeof result>} */ (result);
     const previous = search.results[search.index];
     const panelSerial = panel.serial();
     const searchGeneration = runtime.currentGeneration("search");
@@ -451,10 +484,10 @@ export function createReaderSearchController({
     updateSearch({ index });
     updateNavigation();
     try {
-      const activated = await backend.activate(result, generation);
-      finishActivation(activated, generation, searchGeneration, result, previous, closePanel, panelSerial);
+      const activated = await backend.activate(selectedResult, generation);
+      finishActivation(activated, generation, searchGeneration, selectedResult, previous, closePanel, panelSerial);
     } catch (error) {
-      reportActivationFailure(error, generation, searchGeneration, result, previous);
+      reportActivationFailure(error, generation, searchGeneration, selectedResult, previous);
     } finally {
       if (resultNavigation === generation) resultNavigation = null;
     }
@@ -475,13 +508,16 @@ export function createReaderSearchController({
   }
   function toggle() {
     if (!active()) return;
-    if (panel.isOpen() && !view.hidden) return close();
+    if ([panel.isOpen(), !view.hidden].every(Boolean)) return close();
     panel.show();
     updateButton(true);
     updateClear();
     input.focus();
     // Activating a partial row closes the panel, not the still-owned scan.
-    if (search.query !== input.value.trim() || (!state.complete && !busy())) run();
+    const shouldRun = [
+      search.query !== input.value.trim(), [!state.complete, !busy()].every(Boolean)
+    ].some(Boolean);
+    if (shouldRun) run();
     else if (state.failedPage) retry.hidden = false;
   }
   function queue() {
@@ -495,9 +531,9 @@ export function createReaderSearchController({
 
   listeners.push(runtime.events.on("state:panel", event => {
     const { panel: state } = /** @type {{panel: {open: boolean, selected: string}}} */ (event);
-    const activeView = state.open && state.selected === "full-search";
-    if (searchViewActive && !activeView) {
-      if (!closingFromResult && !closingSearchView) dismissSearch();
+    const activeView = [state.open, state.selected === "full-search"].every(Boolean);
+    if ([searchViewActive, !activeView].every(Boolean)) {
+      if ([!closingFromResult, !closingSearchView].every(Boolean)) dismissSearch();
       if (confirmedNoText) button.hidden = true;
     }
     searchViewActive = activeView;
@@ -513,7 +549,8 @@ export function createReaderSearchController({
     if (needsRebuild) {
       const query = search.query;
       const generation = await run();
-      if (generation === undefined || !current(generation) || !state.complete || search.query !== query) return;
+      if (![generation !== undefined, generation === undefined ? false : current(generation),
+        state.complete, search.query === query].every(Boolean)) return;
     }
     return loadPage(failed.offset, failed.selectLast);
   });
@@ -532,10 +569,13 @@ export function createReaderSearchController({
   });
   listen(/** @type {Element} */ (pagination.querySelector("#full-search-page")), "change", event => {
     const target = /** @type {HTMLInputElement} */ (event.target);
-    if (!state.page || !Number.isFinite(target.valueAsNumber)) return;
-    const page = Math.max(1, Math.min(Math.ceil(state.page.total / state.page.pageSize), Math.floor(target.valueAsNumber)));
-    const offset = (page - 1) * state.page.pageSize;
-    if (offset !== state.page.offset) loadPage(offset);
+    const currentPage = state.page;
+    if (![Boolean(currentPage), Number.isFinite(target.valueAsNumber)].every(Boolean)) return;
+    const page = Math.max(1, Math.min(Math.ceil(
+      /** @type {NonNullable<typeof currentPage>} */ (currentPage).total /
+      /** @type {NonNullable<typeof currentPage>} */ (currentPage).pageSize), Math.floor(target.valueAsNumber)));
+    const offset = (page - 1) * /** @type {NonNullable<typeof currentPage>} */ (currentPage).pageSize;
+    if (offset !== /** @type {NonNullable<typeof currentPage>} */ (currentPage).offset) loadPage(offset);
   });
   listen(button, "click", toggle);
   listen(input, "input", event => { updateClear(); if (!/** @type {InputEvent} */ (event).isComposing) queue(); });

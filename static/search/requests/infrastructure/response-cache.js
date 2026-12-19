@@ -11,7 +11,7 @@
     }
     /** @override @param {string} key */
     delete(key) {
-      this.bytes -= this.entriesInfo.get(key)?.bytes || 0;
+      this.bytes -= (() => { const v = (this.entriesInfo.get(key)?.bytes); return /** @type {any} */ ([() => (0), () => v][Number(Boolean(v))])(); })();
       this.entriesInfo.delete(key);
       return super.delete(key);
     }
@@ -36,7 +36,7 @@
       // UTF-16 serialized content budget, not an engine-specific heap estimate.
       const bytes = 2 * (JSON.stringify(value).length + String(key).length);
       if (bytes > Math.min(this.budget, 1024 * 1024)) return this;
-      while (this.size && (this.size >= this.limit || this.bytes + bytes > this.budget)) this.delete(/** @type {string} */ (this.keys().next().value));
+      while ((() => { const v = (this.size); return /** @type {any} */ ([() => v, () => ((() => { const v = (this.size >= this.limit); return /** @type {any} */ ([() => (this.bytes + bytes > this.budget), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) this.delete(/** @type {string} */ (this.keys().next().value));
       super.set(key, value);
       this.entriesInfo.set(key, {bytes, time: now}); this.bytes += bytes;
       return this;

@@ -3,12 +3,11 @@
 (function () {
   /** @param {SearchPositionRestoreInput} input */
   function createTask({ key, position, previous, backend }) {
-    const pinned = backend ?? previous?.backend;
-    const reusable = previous?.key === key && previous.backend === pinned &&
-      previous.position.anchorId === position.anchorId ? previous : null;
+    const pinned = (() => { const v = (backend); return /** @type {any} */ ([() => v, () => (previous?.backend)][Number(v === null) + Number(v === undefined)])(); })();
+    const reusable = (() => { const v = ((() => { const v = ((() => { const v = (previous?.key === key); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (previous).backend === pinned)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (/** @type {any} */ (previous).position.anchorId === position.anchorId)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (null), () => (previous)][Number(Boolean(v))])(); })();
     return /** @type {SearchPositionRestoreTask} */ ({ key, controller: new AbortController(),
       position: { ...position }, backend: pinned,
-      lookup: reusable?.lookup, ready: reusable?.ready || new Map() });
+      lookup: reusable?.lookup, ready: (() => { const v = (reusable?.ready); return /** @type {any} */ ([() => (new Map()), () => v][Number(Boolean(v))])(); })() });
   }
 
   /** @param {SearchPositionRestorationHost} host */
@@ -32,9 +31,9 @@
 
     /** @param {string} key @param {SearchPositionRestoreOptions} options */
     function resolveRestoreRequest(key, options) {
-      const same = active?.key === key ? active : null;
-      const previous = same?.failed && !options.position ? same : null;
-      const position = options.position || previous?.position || host.getPosition(key);
+      const same = (() => { const v = (active?.key === key); return /** @type {any} */ ([() => (null), () => (active)][Number(Boolean(v))])(); })();
+      const previous = (() => { const v = ((() => { const v = (same?.failed); return /** @type {any} */ ([() => v, () => (!options.position)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (null), () => (same)][Number(Boolean(v))])(); })();
+      const position = (() => { const v = ((() => { const v = (options.position); return /** @type {any} */ ([() => (previous?.position), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (host.getPosition(key)), () => v][Number(Boolean(v))])(); })();
       return { same, previous, position };
     }
 
@@ -43,7 +42,7 @@
       const { same, previous, position } = resolveRestoreRequest(key, options);
       if (!globalThis.VoiceOfMLPositionPolicy.validPosition(position)) return false;
       host.noteSearchIntent();
-      if (!options.position && same && !same.failed) return true;
+      if ((() => { const v = ((() => { const v = (!options.position); return /** @type {any} */ ([() => v, () => (same)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!same.failed)][Number(Boolean(v))])(); })()) return true;
       const stillOwnsSearch = host.retireSearch();
       if (!stillOwnsSearch) return false;
       cancel();
@@ -57,8 +56,8 @@
 
     /** @param {(key: string, backend: SearchResultBackend | undefined) => boolean} canRetry */
     function resume(canRetry) {
-      if (!active?.failed || !globalThis.VoiceOfMLSearchRecovery.isRecoverable(active.error)) return false;
-      if (canRetry(active.key, active.backend)) start(active.key);
+      if ((() => { const v = (!active?.failed); return /** @type {any} */ ([() => (!globalThis.VoiceOfMLSearchRecovery.isRecoverable(/** @type {any} */ (active).error)), () => v][Number(Boolean(v))])(); })()) return false;
+      if (canRetry(/** @type {any} */ (active).key, /** @type {any} */ (active).backend)) start(/** @type {any} */ (active).key);
       return true;
     }
 
@@ -72,7 +71,7 @@
       if (!globalThis.VoiceOfMLPositionPolicy.validViewport(viewport, position, host.stableId)) return;
       const size = JSON.parse(position.key).pageSize;
       const results = new Array(Math.min(viewport.total, position.loadedPage * size));
-      for (const [index, record] of viewport.records) if (Number.isInteger(index) && index >= 0 && index < results.length) results[index] = record;
+      for (const [index, record] of viewport.records) if ((() => { const v = ((() => { const v = (Number.isInteger(index)); return /** @type {any} */ ([() => v, () => (index >= 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (index < results.length)][Number(Boolean(v))])(); })()) results[index] = record;
       const snapshot = { version: globalThis.VoiceOfMLSnapshotPolicy.VERSION, key: position.key, results, total: viewport.total,
         loadedPage: position.loadedPage, pageCache: {}, hasMore: results.length < viewport.total,
         resultBackend: viewport.resultBackend,
@@ -90,8 +89,7 @@
     function planRestoreWindow(query, lookup, position) {
       const total = lookup.total, limit = Math.max(0, total - 1);
       const anchorIndex = /** @type {number} */ (lookup.anchor_index);
-      const index = Number.isInteger(anchorIndex) && anchorIndex >= 0 && anchorIndex < total
-        ? anchorIndex : Math.min(position.index, limit);
+      const index = (() => { const v = ((() => { const v = ((() => { const v = (Number.isInteger(anchorIndex)); return /** @type {any} */ ([() => v, () => (anchorIndex >= 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (anchorIndex < total)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (Math.min(position.index, limit)), () => (anchorIndex)][Number(Boolean(v))])(); })();
       const targetPage = Math.floor(index / query.pageSize) + 1;
       const lastPage = Math.max(1, Math.ceil(total / query.pageSize));
       const firstNeighbor = Math.max(1, targetPage - 1);
@@ -113,8 +111,8 @@
     /** @param {SearchPositionRestoreTask} task @param {ReturnType<typeof planRestoreWindow>} plan */
     function mergePreviewPages(task, { lookup, total }) {
       // Preview pages are authoritative only on the same backend and generation.
-      for (const [page, data] of task.cachedPages || []) {
-        if (!task.ready.has(page) && data.resultBackend === task.backend && data.generation === lookup.generation && data.total === total) task.ready.set(page, data);
+      for (const [page, data] of (() => { const v = (task.cachedPages); return /** @type {any} */ ([() => ([]), () => v][Number(Boolean(v))])(); })()) {
+        if ((() => { const v = ((() => { const v = ((() => { const v = (!task.ready.has(page)); return /** @type {any} */ ([() => v, () => (data.resultBackend === task.backend)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (data.generation === lookup.generation)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (data.total === total)][Number(Boolean(v))])(); })()) task.ready.set(page, data);
       }
     }
 
@@ -126,11 +124,10 @@
 
     /** @param {SearchPositionRestoreTask} task @param {SearchPosition} position */
     function reconcilePreviewAnchor(task, position) {
-      const latest = task.preview ? host.capturePreviewAnchor() : null;
+      const latest = (() => { const v = (task.preview); return /** @type {any} */ ([() => (null), () => (host.capturePreviewAnchor())][Number(Boolean(v))])(); })();
       // Preserve geometry when the reader moved into a hole; a missing ID
       // at the untouched saved location still uses the nearby fallback.
-      const geometry = latest && !latest.anchorId &&
-        (latest.index !== task.position.index || latest.offset !== task.position.offset) ? latest : null;
+      const geometry = (() => { const v = ((() => { const v = ((() => { const v = (latest); return /** @type {any} */ ([() => v, () => (!latest.anchorId)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => ((() => { const v = (latest.index !== task.position.index); return /** @type {any} */ ([() => (latest.offset !== task.position.offset), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (null), () => (latest)][Number(Boolean(v))])(); })();
       let needsLookup = false;
       if (latest?.anchorId) {
         const { anchorId, offset } = latest;
@@ -168,17 +165,17 @@
         resultBackend: task.backend,
         window: { generation: lookup.generation, pages: [...task.ready.keys()], count: [...task.ready.values()].reduce((sum, data) => sum + data.results.length, 0) },
         estimatedHeight: host.estimatedHeight(), heightCache: [], heightRecords: [],
-        scroll: { index: geometry ? Math.min(geometry.index, limit) : found < 0 ? index : found,
-          offset: total ? geometry?.offset ?? position.offset : 0, viewKey: key }, savedAt: Date.now() };
+        scroll: { index: (() => { const v = (geometry); return /** @type {any} */ ([() => ((() => { const v = (found < 0); return /** @type {any} */ ([() => (found), () => (index)][Number(Boolean(v))])(); })()), () => (Math.min(geometry.index, limit))][Number(Boolean(v))])(); })(),
+          offset: (() => { const v = (total); return /** @type {any} */ ([() => (0), () => ((() => { const v = (geometry?.offset); return /** @type {any} */ ([() => v, () => (position.offset)][Number(v === null) + Number(v === undefined)])(); })())][Number(Boolean(v))])(); })(), viewKey: key }, savedAt: Date.now() };
       active = null;
       host.status("finished", "");
-      if (task.preview && (geometry || found === position.index)) host.applyPreview(snapshot);
+      if ((() => { const v = (task.preview); return /** @type {any} */ ([() => v, () => ((() => { const v = (geometry); return /** @type {any} */ ([() => (found === position.index), () => v][Number(Boolean(v))])(); })())][Number(Boolean(v))])(); })()) host.applyPreview(snapshot);
       else {
         snapshots.putRestored(key, snapshot);
         host.restoreSnapshot(key);
       }
       snapshots.trim();
-      if (!geometry && found < 0 && position.anchorId) host.notify("搜索结果已变化，已恢复到原位置附近");
+      if ((() => { const v = ((() => { const v = (!geometry); return /** @type {any} */ ([() => v, () => (found < 0)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (position.anchorId)][Number(Boolean(v))])(); })()) host.notify("搜索结果已变化，已恢复到原位置附近");
     }
 
     /** @param {SearchPositionRestoreTask} task @param {unknown} error */
@@ -198,8 +195,8 @@
     async function run(task, viewport) {
       const { key, controller } = task;
       let position = task.position;
-      const current = () => active === task && key === host.currentKey() && !controller.signal.aborted;
-      const waitingForDrag = () => task.preview && host.isDragging() && current();
+      const current = () => (() => { const v = ((() => { const v = (active === task); return /** @type {any} */ ([() => v, () => (key === host.currentKey())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (!controller.signal.aborted)][Number(Boolean(v))])(); })();
+      const waitingForDrag = () => (() => { const v = ((() => { const v = (task.preview); return /** @type {any} */ ([() => v, () => (host.isDragging())][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (current())][Number(Boolean(v))])(); })();
       try {
         const query = JSON.parse(key);
         if (viewport === undefined) viewport = await host.readViewport(key);

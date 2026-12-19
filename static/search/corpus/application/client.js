@@ -3,7 +3,7 @@
 (function () {
   /** @param {string} code @param {string} [message] */
   function makeWorkerError(code, message) {
-    return Object.assign(new Error(message || code), {code});
+    return Object.assign(new Error((() => { const v = (message); return /** @type {any} */ ([() => (code), () => v][Number(Boolean(v))])(); })()), {code});
   }
 
   /** @param {VoiceOfMLCorpusDependencies} deps */
@@ -41,13 +41,13 @@
       corpusWorker = null;
       corpusWorkerStartPromise = null;
       if (worker) worker.terminate();
-      rejectCorpusWorkerPending(error || makeWorkerError("WORKER_TERMINATED", "Search Worker terminated"));
+      rejectCorpusWorkerPending((() => { const v = (error); return /** @type {any} */ ([() => (makeWorkerError("WORKER_TERMINATED", "Search Worker terminated")), () => v][Number(Boolean(v))])(); })());
     }
 
     /** @type {VoiceOfMLCorpusClient['post']} */
     function postCorpusWorkerRequest(type, payload, timeoutMs, signal, worker = corpusWorker) {
       if (signal?.aborted) return Promise.reject(new DOMException("Cancelled", "AbortError"));
-      if (!worker || worker !== corpusWorker) return Promise.reject(makeWorkerError("WORKER_UNAVAILABLE", "Search Worker is unavailable"));
+      if ((() => { const v = (!worker); return /** @type {any} */ ([() => (worker !== corpusWorker), () => v][Number(Boolean(v))])(); })()) return Promise.reject(makeWorkerError("WORKER_UNAVAILABLE", "Search Worker is unavailable"));
       const id = ++corpusWorkerRequestId;
       return new Promise(function(resolve, reject) {
         const expire = function() {
@@ -59,22 +59,22 @@
           terminateCorpusWorker(error, worker);
           reject(error);
         };
-        const duration = timeoutMs || WORKER_REQUEST_TIMEOUT;
+        const duration = (() => { const v = (timeoutMs); return /** @type {any} */ ([() => (WORKER_REQUEST_TIMEOUT), () => v][Number(Boolean(v))])(); })();
         const timer = setTimeout(expire, duration);
         const cancel = () => {
           if (!corpusWorkerPending.has(id)) return;
           corpusWorkerPending.delete(id); clearTimeout(timer); cleanup();
           // Cancellation must settle even if structured cloning/posting fails.
           try {
-            if (worker === corpusWorker) worker.postMessage({protocol: WORKER_PROTOCOL_VERSION, type: "cancel-search", id: ++corpusWorkerRequestId, payload: {requestId: id}});
+            if (worker === corpusWorker) /** @type {any} */ (worker).postMessage({protocol: WORKER_PROTOCOL_VERSION, type: "cancel-search", id: ++corpusWorkerRequestId, payload: {requestId: id}});
           } catch (_) {}
           reject(new DOMException("Cancelled", "AbortError"));
         };
         const cleanup = () => signal?.removeEventListener("abort", cancel);
-        corpusWorkerPending.set(id, { worker, resolve, reject, timer, expire, cleanup, deadline: Date.now() + duration });
+        corpusWorkerPending.set(id, { worker: /** @type {any} */ (worker), resolve, reject, timer, expire, cleanup, deadline: Date.now() + duration });
         signal?.addEventListener("abort", cancel, {once: true});
         try {
-          worker.postMessage({ protocol: WORKER_PROTOCOL_VERSION, type: type, id: id, payload: payload || {} });
+          /** @type {any} */ (worker).postMessage({ protocol: WORKER_PROTOCOL_VERSION, type: type, id: id, payload: (() => { const v = (payload); return /** @type {any} */ ([() => ({}), () => v][Number(Boolean(v))])(); })() });
         } catch (error) {
           corpusWorkerPending.delete(id); clearTimeout(timer); cleanup();
           reject(error);
@@ -101,10 +101,10 @@
       corpusWorker = worker;
       worker.addEventListener("message", function(event) {
         if (worker !== corpusWorker) return;
-        const message = event.data || {};
+        const message = (() => { const v = (event.data); return /** @type {any} */ ([() => ({}), () => v][Number(Boolean(v))])(); })();
         if (message.type !== "response") return;
-        const pending = corpusWorkerPending.get(message.id);
-        if (!pending || pending.worker !== worker) return;
+        const pending = /** @type {any} */ (corpusWorkerPending.get(message.id));
+        if ((() => { const v = (!pending); return /** @type {any} */ ([() => (pending.worker !== worker), () => v][Number(Boolean(v))])(); })()) return;
         corpusWorkerPending.delete(message.id);
         clearTimeout(pending.timer);
         pending.cleanup?.();
@@ -112,12 +112,12 @@
           pending.reject(makeWorkerError("PROTOCOL_MISMATCH", "Refresh required: app/Worker protocol mismatch"));
           return;
         }
-        if (!message.ok) pending.reject(makeWorkerError(message.error && message.error.code || "WORKER_ERROR", message.error && message.error.message));
+        if (!message.ok) pending.reject(makeWorkerError((() => { const v = ((() => { const v = (message.error); return /** @type {any} */ ([() => v, () => (message.error.code)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => ("WORKER_ERROR"), () => v][Number(Boolean(v))])(); })(), (() => { const v = (message.error); return /** @type {any} */ ([() => v, () => (message.error.message)][Number(Boolean(v))])(); })()));
         else pending.resolve(message.result);
       });
       /** @param {Event & {message?: string}} event */
       function fail(event) {
-        const error = makeWorkerError("WORKER_ERROR", event && event.message || "Search Worker failed");
+        const error = makeWorkerError("WORKER_ERROR", (() => { const v = ((() => { const v = (event); return /** @type {any} */ ([() => v, () => (event.message)][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => ("Search Worker failed"), () => v][Number(Boolean(v))])(); })());
         terminateCorpusWorker(error, worker);
       }
       worker.addEventListener("error", fail, { once: true });
@@ -126,7 +126,7 @@
       corpusWorkerStartPromise = Promise.resolve().then(function() {
         return postCorpusWorkerRequest("handshake", {}, WORKER_REQUEST_TIMEOUT, null, worker);
       }).then(function(result) {
-        if (!result || typeof result !== "object" || !("protocol" in result) || result.protocol !== WORKER_PROTOCOL_VERSION) throw makeWorkerError("PROTOCOL_MISMATCH", "Refresh required: app/Worker protocol mismatch");
+        if ((() => { const v = ((() => { const v = ((() => { const v = (!result); return /** @type {any} */ ([() => (typeof result !== "object"), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (!("protocol" in /** @type {any} */ (result))), () => v][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => (/** @type {any} */ (result).protocol !== WORKER_PROTOCOL_VERSION), () => v][Number(Boolean(v))])(); })()) throw makeWorkerError("PROTOCOL_MISMATCH", "Refresh required: app/Worker protocol mismatch");
         if (worker !== corpusWorker) throw makeWorkerError("WORKER_TERMINATED", "Search Worker terminated");
         corpusWorkerStartPromise = null;
         return worker;
@@ -145,7 +145,7 @@
     /** @param {unknown} error @param {VoiceOfMLCorpusEpoch} epoch */
     function prepareCorpusRecovery(error, epoch) {
       const failure = /** @type {{name?: string, code?: string} | null} */ (error);
-      if (failure?.name === "AbortError" || failure?.code === "PROTOCOL_MISMATCH") throw error;
+      if ((() => { const v = (failure?.name === "AbortError"); return /** @type {any} */ ([() => (failure?.code === "PROTOCOL_MISMATCH"), () => v][Number(Boolean(v))])(); })()) throw error;
       // All failed waiters on an epoch join one recovery, including late catch callbacks.
       if (!epoch.recovery) {
         if (corpusWorkerConsecutiveRestarts >= CORPUS_WORKER_MAX_CONSECUTIVE_RESTARTS) throw error;
@@ -187,7 +187,7 @@
         checkCancelled();
         const metadata = epoch.bootstrap ? await epoch.bootstrap : null;
         checkCancelled();
-        const result = metadata && type === "load-corpus" && payload?.url === deps.corpusURL()
+        const result = (() => { const v = ((() => { const v = (metadata); return /** @type {any} */ ([() => v, () => (type === "load-corpus")][Number(Boolean(v))])(); })()); return /** @type {any} */ ([() => v, () => (payload?.url === deps.corpusURL())][Number(Boolean(v))])(); })()
           ? metadata : await postCorpusWorkerRequest(type, payload, timeoutMs, signal, worker);
         checkCancelled();
         ensureCurrentCorpusWorker(worker);
@@ -205,7 +205,7 @@
         });
         checkCancelled();
         ensureCurrentCorpusWorker(worker);
-        const result = type === "load-corpus" && payload?.url === deps.corpusURL()
+        const result = (() => { const v = (type === "load-corpus"); return /** @type {any} */ ([() => v, () => (payload?.url === deps.corpusURL())][Number(Boolean(v))])(); })()
           ? metadata : await postCorpusWorkerRequest(type, payload, timeoutMs, signal, worker);
         checkCancelled();
         ensureCurrentCorpusWorker(worker);

@@ -41,6 +41,11 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function isFile(file) { return fs.existsSync(file) && fs.statSync(file).isFile(); }
+function isNonEmptyDirectory(dir) {
+  return fs.existsSync(dir) && fs.statSync(dir).isDirectory() && fs.readdirSync(dir).length > 0;
+}
+
 function staticRoot(root, artifact) {
   if (!artifact) return path.join(root, "static");
   return fs.existsSync(path.join(artifact, "static")) ? path.join(artifact, "static") : artifact;
@@ -72,7 +77,7 @@ export function checkRuffleAssets(output) {
   assert(JSON.stringify(Object.keys(expected)) === JSON.stringify(resources.ruffleArchive.files), "Ruffle inventory mismatch");
   for (const [file, digest] of Object.entries(expected)) {
     const target = path.join(output, resources.ruffleArchive.directory, file);
-    assert(fs.existsSync(target) && fs.statSync(target).isFile() && hash(target) === digest,
+    assert(isFile(target) ? hash(target) === digest : false,
       `Ruffle asset missing or integrity mismatch: ${target}`);
   }
 }
@@ -112,7 +117,7 @@ function initialAssetFiles(output, hashed, project) {
 
 function checkAssetReference(output, file, url, hashed, files, project) {
   const ref = url.split(/[?#]/)[0];
-  if (!ref.startsWith("/") && !/\.(?:js|mjs|css|html)$/.test(ref)) return;
+  if ([!ref.startsWith("/"), !/\.(?:js|mjs|css|html)$/.test(ref)].every(Boolean)) return;
   const relative = ref.startsWith("/")
     ? ref.replace(/^\/(?:search\/)?static\//, "")
     : path.join(path.dirname(file), ref);
@@ -123,21 +128,17 @@ function checkAssetReference(output, file, url, hashed, files, project) {
   );
   assert(fs.existsSync(resolved), `unresolved Reader reference in ${file}: ${url}`);
   if (ref.endsWith("/")) {
-    assert(
-      fs.statSync(resolved).isDirectory() && fs.readdirSync(resolved).length > 0,
-      `empty or invalid Reader asset directory: ${url}`
-    );
+    assert(isNonEmptyDirectory(resolved), `empty or invalid Reader asset directory: ${url}`);
     return;
   }
-  if (hashed && resources.buildFiles(project).includes(relative)) {
-    throw new Error(`unversioned build dependency in ${file}: ${url}`);
-  }
+  assert(![hashed, resources.buildFiles(project).includes(relative)].every(Boolean),
+    `unversioned build dependency in ${file}: ${url}`);
   files.add(relative);
 }
 
 function checkAssetFile(output, file, hashed, files, project) {
   const target = path.join(output, file);
-  assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing Reader asset: ${file}`);
+  assert(isFile(target), `missing Reader asset: ${file}`);
   const shortHash = path.basename(file).match(/\.([0-9a-f]{12})\.(?:js|mjs|css)$/)?.[1];
   if (shortHash) {
     assert(hash(target).startsWith(shortHash), `Reader asset hash mismatch: ${file}`);
@@ -152,12 +153,7 @@ function checkAssetFile(output, file, hashed, files, project) {
 function checkVendorDirectories(output) {
   for (const directory of ["vendor/cmaps", "vendor/standard_fonts", "vendor/wasm"]) {
     const target = path.join(output, directory);
-    assert(
-      fs.existsSync(target) &&
-        fs.statSync(target).isDirectory() &&
-        fs.readdirSync(target).length > 0,
-      `missing or empty Reader vendor directory: ${directory}`
-    );
+    assert(isNonEmptyDirectory(target), `missing or empty Reader vendor directory: ${directory}`);
   }
 }
 
@@ -193,16 +189,13 @@ export function assertReaderShellWarmed(app, project, current = file => file) {
 function checkSourceFiles(source) {
   for (const file of sourceRequired) {
     const target = path.join(source, file);
-    assert(
-      fs.existsSync(target) && fs.statSync(target).isFile(),
-      `missing source Reader file: ${file}`
-    );
+    assert(isFile(target), `missing source Reader file: ${file}`);
   }
 }
 
 function isPublishedBundleName(name, basename, stem, extension) {
-  return name === basename || (name.startsWith(stem) && name.endsWith(extension) &&
-    /^[0-9a-f]{12}$/.test(name.slice(stem.length, -extension.length)));
+  return [name === basename, [name.startsWith(stem), name.endsWith(extension),
+    /^[0-9a-f]{12}$/.test(name.slice(stem.length, -extension.length))].every(Boolean)].some(Boolean);
 }
 
 function checkBundledScriptsNotPublished(output) {
@@ -228,8 +221,9 @@ function checkReaderModulePreload(readerEntry, readerBundle, readerShell, static
     return tag.match(/\bhref=(["'])([^"']+)\1/i)?.[2];
   });
   const expectedPreload = new Set([readerEntry, ...entryImports].map(file => staticBase + file));
-  assert(entryImports.length > 0 && preload.length === expectedPreload.size &&
-    new Set(preload).size === preload.length && preload.every(url => expectedPreload.has(url)),
+  assert([entryImports.length > 0, preload.length === expectedPreload.size,
+    new Set(preload).size === preload.length,
+    preload.every(url => expectedPreload.has(url))].every(Boolean),
     "Reader shell must preload exactly the hashed entry and its relative static imports");
 }
 
@@ -252,7 +246,7 @@ function verifyPrecachedModule(output, staticBase, precache, file, visited) {
   const text = fs.readFileSync(path.join(output, file), "utf8");
   for (const [, dep] of text.matchAll(/\b(?:from|import)[ \t]*"((?:\.\.?\/|\/(?:search\/)?static\/)[^"\s]+\.(?:js|mjs))"/g)) {
     const target = new URL(dep, "https://reader.invalid" + staticBase + file);
-    assert(target.origin === "https://reader.invalid" && target.pathname.startsWith(staticBase),
+    assert([target.origin === "https://reader.invalid", target.pathname.startsWith(staticBase)].every(Boolean),
       `Reader boot dependency escaped the local static graph: ${dep}`);
     verifyPrecachedModule(output, staticBase, precache, target.pathname.slice(staticBase.length), visited);
   }
@@ -263,7 +257,8 @@ function checkServiceWorker(output, staticBase, readerEntry, app) {
     ? path.join(output, "sw.js")
     : path.join(output, "../sw.js");
   const sw = fs.readFileSync(swPath, "utf8");
-  const precache = JSON.parse(sw.match(/\bREADER_SHELL_ASSETS\s*=\s*(\[[^\]]*\])/)?.[1] || "[]");
+  const match = sw.match(/\bREADER_SHELL_ASSETS\s*=\s*(\[[^\]]*\])/);
+  const precache = JSON.parse(match ? match[1] : "[]");
   verifyPrecachedModule(output, staticBase, precache, readerEntry, new Set());
   assert(
     !/VoiceOfMLReaderResources\.(?:shellAssets|engineAssets)\(/.test(app),
@@ -411,7 +406,7 @@ async function checkCompose(root, inventory, base) {
 function checkHostOnlyFiles(root, otherRoot, files, site) {
   for (const file of files) {
     const target = path.join(root, "static", file);
-    assert(fs.existsSync(target) && fs.statSync(target).isFile(), `missing ${site}-only source asset: ${file}`);
+    assert(isFile(target), `missing ${site}-only source asset: ${file}`);
     assert(!fs.existsSync(path.join(otherRoot, "static", file)), `unexpected ${site}-only source asset in ${path.basename(otherRoot)}: ${file}`);
   }
 }
@@ -479,7 +474,8 @@ async function crossCheck(githubRoot, hfRoot) {
   const chapterSource = root => fs.readFileSync(path.join(root, "static", chapterFormat), "utf8");
   const exportedHelper = "export function chapterOptionalText(value) {";
   const githubChapter = chapterSource(githubRoot), hfChapter = chapterSource(hfRoot);
-  assert(!githubChapter.includes(exportedHelper) && hfChapter.includes(exportedHelper), "HF-only chapter helper export mismatch");
+  assert([!githubChapter.includes(exportedHelper), hfChapter.includes(exportedHelper)].every(Boolean),
+    "HF-only chapter helper export mismatch");
   equal(githubChapter, hfChapter.replace(exportedHelper, "function chapterOptionalText(value) {"),
     `cross-project drift: ${chapterFormat}`);
 
