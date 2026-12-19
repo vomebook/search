@@ -110,14 +110,17 @@ class RecentSearchPageTests(unittest.TestCase):
         self.begin_restore()
 
         index = 75050  # Page 751, beyond the materialized span of the preview.
+        # Hold both the lookup and the demanded page so the handoff is checked
+        # while the row is still a hole.
+        self.page.evaluate('window.windowStalls=new Set([751])')
         self.fixture.jump(index)
+        self.page.wait_for_function('windowCalls.includes(751)')
         self.assertEqual(self.page.evaluate('''index=>({
           index:findVirtualIndex(getResultScrollTop()),total:STATE.total,
-          beyondSpan:index>=STATE.results.length,calls:[...windowCalls]
-        })''', index), dict(index=index, total=100000, beyondSpan=True, calls=[1]))
+          beyondSpan:index>=STATE.results.length,loaded:!!STATE.results[index],calls:[...windowCalls]
+        })''', index), dict(index=index, total=100000, beyondSpan=True, loaded=False, calls=[1, 751]))
 
-        # Hold the demanded page as well, so we check the handoff while the row is still a hole.
-        self.page.evaluate('windowStall=751;releaseWindow()')
+        self.page.evaluate('windowStall=0;window.windowStalls.clear();releaseStalls.get(1)()')
         self.page.wait_for_function('!positionRestoration.current')
         anchor = self.page.evaluate('''index=>({index:findVirtualIndex(getResultScrollTop()),
           offset:getResultScrollTop()-getVirtualOffset(index),loaded:!!STATE.results[index],
@@ -127,12 +130,10 @@ class RecentSearchPageTests(unittest.TestCase):
         self.assertFalse(anchor['loaded'])
         self.assertEqual(anchor['generation'], 'one')
 
-        self.page.wait_for_function('windowCalls.includes(751)')
-        self.page.evaluate('windowStall=0;releaseWindow()')
         self.fixture.wait_anchor(index)
         self.assertEqual(self.page.evaluate('STATE.results[75050].ID'), '75050')
         calls = self.page.evaluate('windowCalls')
-        self.assertEqual(calls.count(751), 1, calls)
+        self.assertEqual(calls.count(751), 2, calls)
         self.assertLessEqual(set(calls), {1, 498, 499, 500, *range(746, 757)})
 
     def test_corrupt_persisted_page_falls_back_to_api_after_preview_jump(self):
@@ -150,9 +151,10 @@ class RecentSearchPageTests(unittest.TestCase):
           positionPersistence.recentPages.clear();return id;
         }'''), '25050')
         self.fixture.jump(25050)
-        self.page.wait_for_function('resultWindows.current.pages.has(251) || resultWindows.current.missingPages?.has(251)')
-        self.assertFalse(self.page.evaluate('!!STATE.results[25050]'),
-                         'A corrupt disk record must not enter the preview')
+        self.page.wait_for_function('resultWindows.current.pages.has(251) && !!STATE.results[25050]')
+        self.assertEqual(self.page.evaluate('STATE.results[25050].Folder'), [],
+                         'A corrupt disk record must not enter the preview; the API page replaces it')
+        self.assertIn(251, self.page.evaluate('windowCalls'))
         self.page.evaluate('windowStall=0;releaseWindow()')
         self.page.wait_for_function('!positionRestoration.current')
         self.fixture.jump(25050)

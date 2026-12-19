@@ -1,12 +1,13 @@
 interface SearchPositionRestorePage extends VoiceOfMLSearchWindowPageData {
   anchor_index?: number | undefined;
+  resultBackend?: SearchResultBackend | null | undefined;
 }
 interface SearchPositionRestoreTask {
   key: string; controller: AbortController; position: SearchPosition;
   backend?: SearchResultBackend | undefined;
   lookup?: SearchPositionRestorePage | null | undefined;
   ready: Map<number, SearchPositionRestorePage>;
-  preview?: boolean; cachedPages?: Map<number, SearchRecentPage>;
+  preview?: boolean; cachedPages?: Map<number, SearchPositionRestorePage>;
   failed?: boolean; error?: Error;
 }
 interface SearchPositionRestoreOptions {
@@ -44,6 +45,6 @@ declare var VoiceOfMLPositionRestoration: {
     start(key: string, options?: SearchPositionRestoreOptions): boolean;
     cancel(): void;
     resume(canRetry: (key: string, backend: SearchResultBackend | undefined) => boolean): boolean;
-    rememberPreviewPage(page: number, data: SearchRecentPage): void;
+    rememberPreviewPage(page: number, data: SearchPositionRestorePage): void;
   };
 };

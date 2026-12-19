@@ -58,8 +58,8 @@
   }
 
   /** @param {VoiceOfMLWindowRequestDependencies} deps @param {VoiceOfMLResultWindow} window
-   * @param {number} page @param {boolean} prefetch */
-  function requestPage(deps, window, page, prefetch = false) {
+   * @param {number} page @param {boolean} prefetch @param {boolean} [skipRecent] */
+  function requestPage(deps, window, page, prefetch = false, skipRecent = false) {
     if (window.prefetched?.has(page)) return Promise.resolve(window.prefetched.get(page));
     const pending = window.pending.get(page);
     if (pending) return promotePendingRequest(pending, prefetch);
@@ -69,7 +69,7 @@
     window.controller.signal.addEventListener("abort", releaseDisk, { once: true });
     if (window.controller.signal.aborted) releaseDisk();
     const request = /** @type {VoiceOfMLWindowRequest} */ ((async () => {
-      const cached = await deps.readRecent(window.key, page, window, prefetch ? 150 : 25, diskWait.signal);
+      const cached = skipRecent ? null : await deps.readRecent(window.key, page, window, prefetch ? 150 : 25, diskWait.signal);
       if (!deps.isCurrent(window)) return null;
       return cached || deps.fetchPage(window.query, page, window.controller.signal, undefined, () => request.demanded);
     })().then(data => {
@@ -143,12 +143,13 @@
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page
-     * @param {unknown[]} records @param {VoiceOfMLCachedWindowPage} [preview] */
-    function acceptPage(owner, page, records, preview) {
+     * @param {unknown[]} records @param {VoiceOfMLCachedWindowPage} [preview]
+     * @param {VoiceOfMLSearchWindowPageData} [previewData] */
+    function acceptPage(owner, page, records, preview, previewData) {
       const { pageSize } = owner.query;
       const start = (page - 1) * pageSize;
       // Preview pages can fill holes in the displayed prefix, never replace it.
-      if (preview && start + records.length > owner.results.length) return;
+      if (preview && start + records.length > owner.results.length) return false;
       /** @type {number[]} */
       const indices = [];
       records.forEach((record, offset) => {
@@ -163,34 +164,47 @@
         owner.failures.delete(page);
       }
       owner.count += preview ? indices.length : records.length;
-      host.accepted({ page, indices, pageSize, ...(preview ? {preview} : {}) });
+      host.accepted({ page, indices, pageSize,
+        ...(preview ? {preview} : previewData ? {previewWindow: previewData} : {}) });
+      return true;
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page */
     function canPreviewPage(owner, page) {
-      return canRequest(owner, page) && owner.generation && !owner.pending.has(page) &&
-        owner.pending.size < MAX_PENDING && !owner.missingPages?.has(page);
+      return canRequest(owner, page) && owner.total > 0 && !owner.pending.has(page) &&
+        owner.pending.size < MAX_PENDING && !owner.missingPages?.has(page) && !owner.failures.has(page);
     }
 
-    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} first @param {number} last */
-    function loadPreviewRange(owner, first, last) {
-      for (let page = first; page <= last; page++) void loadPreview(owner, page);
+    /** @param {VoiceOfMLManagedResultWindow} owner */
+    function canFetchPreview(owner) {
+      return owner.total > 0 && (owner.query.resultBackend === "api" || owner.query.resultBackend === "local");
     }
 
-    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page */
-    async function loadPreview(owner, page) {
+    /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page @param {boolean} [allowFetch] */
+    async function loadPreview(owner, page, allowFetch = false) {
+      if (!canRequest(owner, page) || owner.failures.has(page)) return;
+      if (allowFetch && owner.prefetched?.has(page)) { void load(page, false, true); return; }
+      if (owner.pending.has(page) || owner.pending.size >= MAX_PENDING) return;
+      if (owner.missingPages?.has(page)) {
+        if (allowFetch && canFetchPreview(owner)) void load(page, false, true);
+        return;
+      }
       if (!canPreviewPage(owner, page)) return;
       const request = host.readRecent(owner.key, page, owner, 150, owner.controller.signal);
       owner.pending.set(page, request);
+      let fetchMissing = false;
       try {
         const data = await request;
         if (!canRequest(owner, page) || !host.isPreview() || host.isDragging()) return;
-        if (!data) { (owner.missingPages ||= new Set()).add(page); return; }
-        acceptPage(owner, page, data.results, data);
+        if (data && acceptPage(owner, page, data.results, data)) return;
+        fetchMissing = true;
       } finally {
-        owner.pending.delete(page);
+        if (owner.pending.get(page) === request) owner.pending.delete(page);
         if (isCurrent(owner)) host.scheduleRender();
       }
+      if (!fetchMissing) return;
+      (owner.missingPages ||= new Set()).add(page);
+      if (allowFetch && canFetchPreview(owner)) void load(page, false, true);
     }
 
     /** @param {VoiceOfMLManagedResultWindow} owner @param {number} page
@@ -217,14 +231,14 @@
       for (const oldest of prefetched.keys()) { if (prefetched.size <= 3) break; prefetched.delete(oldest); }
     }
 
-    /** @param {number} page @param {boolean} [prefetch] */
-    async function load(page, prefetch = false) {
+    /** @param {number} page @param {boolean} [prefetch] @param {boolean} [skipRecent] */
+    async function load(page, prefetch = false, skipRecent = false) {
       const owner = current;
-      if (!owner || host.isRestoring() || !canRequest(owner, page)) return false;
+      if (!owner || (host.isRestoring() && !owner.preview) || !canRequest(owner, page)) return false;
       /** @type {VoiceOfMLSearchWindowPageData | null | undefined} */
       let data;
       try {
-        data = await requestPage(requestHost, owner, page, prefetch);
+        data = await requestPage(requestHost, owner, page, prefetch, skipRecent);
       } catch (error) {
         if (!canRequest(owner, page)) return false;
         return recordLoadFailure(owner, page, error, prefetch);
@@ -234,7 +248,8 @@
         storePrefetchedPage(owner, page, data);
         return true;
       }
-      acceptPage(owner, page, data.results);
+      const previewData = owner.preview ? {...data, resultBackend: owner.query.resultBackend} : undefined;
+      acceptPage(owner, page, data.results, undefined, previewData);
       return true;
     }
 
@@ -244,29 +259,38 @@
       if (!owner || !isCurrent(owner) || host.isDragging()) return;
       const size = owner.query.pageSize;
       const first = Math.floor(start / size) + 1, last = Math.ceil(end / size);
-      if (host.isRestoring()) {
-        if (host.isPreview()) loadPreviewRange(owner, first, last);
-        return;
-      }
+      const preview = !!owner.preview;
       const visibleFirst = Math.floor(visibleStart / size) + 1;
       const visibleLast = Math.floor(visibleEnd / size) + 1;
       const pages = new Set();
       // Demand the viewport before directional lookahead and remaining overscan.
-      for (let page = visibleFirst; page <= visibleLast; page++) pages.add(page);
-      for (let distance = 1; distance <= 4; distance++) pages.add(direction >= 0 ? visibleLast + distance : visibleFirst - distance);
-      for (let page = first; page <= last; page++) pages.add(page);
+      if (preview) {
+        for (let page = Math.max(first, visibleFirst); page <= Math.min(last, visibleLast); page++) pages.add(page);
+        for (let page = first; page <= last; page++) pages.add(page);
+      } else {
+        for (let page = visibleFirst; page <= visibleLast; page++) pages.add(page);
+        for (let distance = 1; distance <= 4; distance++) pages.add(direction >= 0 ? visibleLast + distance : visibleFirst - distance);
+        for (let page = first; page <= last; page++) pages.add(page);
+      }
       for (const page of pages) {
         if (!isCurrent(owner)) break;
-        void load(page);
+        if (preview) void loadPreview(owner, page, page >= visibleFirst && page <= visibleLast);
+        else void load(page);
       }
     }
 
-    /** @param {number} index */
-    function prefetchAfter(index) {
+    /** @param {number} index @param {number} [direction] */
+    function prefetchAfter(index, direction = 1) {
       const owner = current;
       if (!owner) return;
       const page = Math.floor(index / owner.query.pageSize) + 1;
-      for (let next = page + 1; next <= page + 2 && isCurrent(owner) && owner.pending.size < 2; next++) void load(next, true);
+      const last = Math.ceil(owner.total / owner.query.pageSize);
+      for (let distance = 1; distance <= 2; distance++) {
+        const next = direction < 0 ? page - distance : page + distance;
+        if (next < 1 || next > last) continue;
+        if (!isCurrent(owner) || owner.pending.size >= 2) break;
+        void load(next, true);
+      }
     }
 
     /** @param {number} start @param {number} end */

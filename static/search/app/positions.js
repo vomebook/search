@@ -50,11 +50,26 @@ function prepareSearchPositionNavigation({ fromStart, restorePosition }) {
   return restoreSearchViewSnapshot(key);
 }
 
+/** @param {SearchResultSnapshot | undefined} snapshot @param {SearchPosition} position */
+function snapshotMatchesReturnTarget(snapshot, position) {
+  if (!snapshot || snapshot.version !== VoiceOfMLSnapshotPolicy.VERSION || snapshot.loadedPage < 1
+      || snapshot.window?.invalid || snapshot.key !== position.key) return false;
+  const scroll = snapshot.scroll;
+  return !!scroll && scroll.index === position.index && scroll.anchorId === position.anchorId
+    && Math.abs(scroll.offset - position.offset) <= 1;
+}
+
 function returnToSavedPosition() {
   const position = getReturnPositionTarget();
   if (!position) return false;
   // A queued filter must not restart the search while Return is waiting for I/O.
   searchInputController?.cancelPending(true);
+  // The view retained when leaving the position is the exact prior content and
+  // geometry; reuse it instead of rebuilding a sparse server window.
+  if (snapshotMatchesReturnTarget(resultSnapshots.snapshots.get(position.key), position)) {
+    setReturnPositionTarget();
+    return restoreSearchViewSnapshot(position.key, true, { preserveQueryDraft: true });
+  }
   return tryRestoreSearchPosition(position.key, { position });
 }
 
@@ -357,7 +372,7 @@ function presentResultWindowFailure(key, changed) {
 }
 
 /** @param {VoiceOfMLWindowPageAccepted} event */
-function presentResultWindowPage({page, indices, pageSize, preview}) {
+function presentResultWindowPage({page, indices, pageSize, preview, previewWindow}) {
   resultSnapshots.budget.invalidate(STATE.results);
   for (const index of indices) {
     VSCROLL.templateCache.delete(index);
@@ -366,6 +381,13 @@ function presentResultWindowPage({page, indices, pageSize, preview}) {
   VSCROLL.measuredWindowKey = ""; VSCROLL.renderStart = -1; VSCROLL.renderEnd = -1;
   if (preview) {
     positionRestoration.rememberPreviewPage(page, preview);
+    renderVisible(); updateLoadInfo();
+    return;
+  }
+  if (previewWindow) {
+    // Pages fetched on demand for a provisional preview stay provisional until
+    // the authoritative restore finishes and replaces the window.
+    positionRestoration.rememberPreviewPage(page, previewWindow);
     renderVisible(); updateLoadInfo();
     return;
   }

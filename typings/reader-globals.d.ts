@@ -78,7 +78,7 @@ interface VoiceOfMLManagedResultWindow extends VoiceOfMLResultWindow {
 }
 interface VoiceOfMLWindowSavedState {generation?: string | undefined; pages: number[]; count: number; invalid?: boolean; preview?: boolean}
 interface VoiceOfMLCachedWindowPage extends VoiceOfMLSearchWindowPageData {id: [string, number]; key: string; savedAt: number}
-interface VoiceOfMLWindowPageAccepted {page: number; indices: number[]; pageSize: number; preview?: VoiceOfMLCachedWindowPage}
+interface VoiceOfMLWindowPageAccepted {page: number; indices: number[]; pageSize: number; preview?: VoiceOfMLCachedWindowPage; previewWindow?: VoiceOfMLSearchWindowPageData & {resultBackend?: "api" | "local" | null | undefined}}
 interface VoiceOfMLResultWindowHost extends Omit<VoiceOfMLWindowRequestDependencies, "isCurrent" | "readRecent"> {
   currentKey(): string; results(): unknown[];
   isRestoring(): boolean; isPreview(): boolean; isDragging(): boolean;
@@ -93,7 +93,7 @@ interface VoiceOfMLResultWindows {
   open(saved: VoiceOfMLWindowSavedState, key: string, total: number, query: VoiceOfMLWindowQuery): boolean;
   load(page: number, prefetch?: boolean): Promise<boolean>;
   demandRange(start: number, end: number, visibleStart: number, visibleEnd: number, direction: number): void;
-  prefetchAfter(index: number): void;
+  prefetchAfter(index: number, direction?: number): void;
   clearRecoverable(start: number, end: number): boolean;
   retry(update: () => void): Promise<void> | undefined;
   retryPage(page: number): void;
@@ -102,7 +102,7 @@ declare var VoiceOfMLResultWindowLoader: {
   create(host: VoiceOfMLResultWindowHost): VoiceOfMLResultWindows;
   waitForRecovery(signal: AbortSignal, delay: number, local: boolean | number | undefined): Promise<void>;
   fetchWithRecovery(deps: VoiceOfMLWindowRecoveryDependencies, query: VoiceOfMLSearchViewProjection, page: number, signal: AbortSignal, anchorId: string | undefined, demanded?: () => boolean): Promise<VoiceOfMLSearchWindowPageData>;
-  requestPage(deps: VoiceOfMLWindowRequestDependencies, window: VoiceOfMLResultWindow, page: number, prefetch?: boolean): Promise<VoiceOfMLSearchWindowPageData | null | undefined> | undefined;
+  requestPage(deps: VoiceOfMLWindowRequestDependencies, window: VoiceOfMLResultWindow, page: number, prefetch?: boolean, skipRecent?: boolean): Promise<VoiceOfMLSearchWindowPageData | null | undefined> | undefined;
   retryFailed(window: VoiceOfMLResultWindow, current: () => boolean, load: (page: number) => Promise<boolean>, update: () => void): Promise<void>;
 };
 interface VoiceOfMLWindowStatusOptions {

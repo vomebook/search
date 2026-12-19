@@ -30,7 +30,8 @@ class PositionWindowTests(unittest.TestCase):
           window.realMaybeLoadNextPage=maybeLoadNextPage;maybeLoadNextPage=()=>{};
           fetchPositionPage=async(query,page,signal,anchorId)=>{
             windowCalls.push(page);
-            if(windowStall===page) await new Promise(resolve=>window.releaseWindow=resolve);
+            if(windowStall===page || window.windowStalls?.has(page)) await new Promise(resolve=>{
+              window.releaseWindow=resolve;(window.releaseStalls||=new Map()).set(page,resolve);});
             if(windowFailures.has(page)) throw new Error('offline');
             await new Promise(resolve=>setTimeout(resolve,10));
             const total=windowTotal;

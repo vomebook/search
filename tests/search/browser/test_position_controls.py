@@ -191,6 +191,86 @@ class PositionControlTests(unittest.TestCase):
         self.assertIsNone(self.page.evaluate('STATE.filterMinSize'))
         self.assertTrue(self.page.locator('#return-to-position-btn').is_hidden())
 
+    def test_returning_to_position_reuses_retained_snapshot_without_window_requests(self):
+        self.input_position(95001)
+        self.wait_position(95000)
+        before = self.page.evaluate('''() => ({
+          heights: VSCROLL.heights.length, results: STATE.results.length,
+          loaded: Object.keys(STATE.results).length,
+          scroll: getResultScrollTop()
+        })''')
+        self.page.evaluate('positionCalls.length=0')
+        self.page.locator('#restart-position-btn').click()
+        self.wait_position(0)
+        retained = self.page.evaluate('''() => {
+          const snapshot = resultSnapshots.snapshots.get(getSearchViewKey());
+          return {
+            results: snapshot.results.length,
+            loaded: Object.keys(snapshot.results).filter(index => snapshot.results[index]).length,
+            scroll: snapshot.scroll
+          };
+        }''')
+        self.page.evaluate('''() => {
+          prefetchNextPage = () => {};
+          scheduleBottomLoad = () => {};
+          positionCalls.length = 0;
+        }''')
+        self.page.locator('#return-to-position-btn').click()
+        self.wait_position(95000)
+        after = self.page.evaluate('''() => ({
+          heights: VSCROLL.heights.length, results: STATE.results.length,
+          loaded: Object.keys(STATE.results).length, scroll: getResultScrollTop(),
+          calls: [...positionCalls], placeholders: DOM.resultsList.querySelectorAll('.result-window-placeholder').length,
+          skeletons: DOM.resultsList.querySelectorAll('.result-skeleton-item').length,
+          restoring: !!positionRestoration.current, win: !!resultWindows.current
+        })''')
+        self.assertNotIn(1, after['calls'], 'return must not run a server position lookup')
+        self.assertGreaterEqual(after['loaded'], retained['loaded'])
+        self.assertLessEqual(after['results'], retained['results'] + 100)
+        self.assertEqual(after['placeholders'], 0)
+        self.assertEqual(after['skeletons'], 0)
+        self.assertFalse(after['restoring'])
+        self.assertTrue(after['win'])
+        self.assertAlmostEqual(after['scroll'], before['scroll'], delta=2)
+
+    def test_returning_to_scrolled_position_keeps_loaded_prefix_without_full_height(self):
+        self.page.evaluate('setResultScrollTop(getVirtualOffset(90)+3);renderVisible()')
+        self.page.wait_for_function('STATE.results.length>100 && !STATE.isLoading')
+        self.page.evaluate('saveSearchPosition();saveSearchViewSnapshot()')
+        before = self.page.evaluate('''() => {
+          const snapshot = resultSnapshots.snapshots.get(getSearchViewKey());
+          return {results: snapshot.results.length, heights: VSCROLL.heights.length,
+            scroll: getResultScrollTop(), window: snapshot.window};
+        }''')
+        self.assertIsNone(before['window'])
+        self.page.evaluate('positionCalls.length=0')
+        self.page.locator('#restart-position-btn').click()
+        self.wait_position(0)
+        self.page.evaluate('''() => {
+          prefetchNextPage = () => {};
+          scheduleBottomLoad = () => {};
+          positionCalls.length = 0;
+        }''')
+        self.page.locator('#return-to-position-btn').click()
+        self.page.wait_for_function('''() => !positionRestoration.current &&
+          findVirtualIndex(getResultScrollTop())===90 && !!STATE.results[90]''')
+        after = self.page.evaluate('''() => ({
+          heights: VSCROLL.heights.length, results: STATE.results.length,
+          loaded: Object.keys(STATE.results).filter(index => STATE.results[index]).length,
+          scroll: getResultScrollTop(), calls: [...positionCalls], win: !!resultWindows.current,
+          placeholders: DOM.resultsList.querySelectorAll('.result-window-placeholder').length,
+          skeletons: DOM.resultsList.querySelectorAll('.result-skeleton-item').length
+        })''')
+        self.assertEqual(after['calls'], [])
+        self.assertFalse(after['win'])
+        self.assertLess(after['heights'], self.page.evaluate('STATE.total'))
+        self.assertLessEqual(after['heights'], before['results'] + 100)
+        self.assertEqual(after['heights'], after['results'])
+        self.assertEqual(after['loaded'], after['results'])
+        self.assertEqual(after['placeholders'], 0)
+        self.assertEqual(after['skeletons'], 0)
+        self.assertAlmostEqual(after['scroll'], before['scroll'], delta=2)
+
     def test_normal_search_offers_fixed_position_and_scroll_dismisses_it(self):
         self.input_position(95001)
         self.wait_position(95000)
@@ -240,6 +320,7 @@ class PositionControlTests(unittest.TestCase):
         self.wait_position(0)
         self.page.evaluate('''()=>{
           readSearchViewport=async()=>null;
+          resultSnapshots.snapshots.clear();
           blockPosition=true;positionCalls=[];
           DOM.filterMinSize.value='7';
           DOM.filterMinSize.dispatchEvent(new Event('input',{bubbles:true}));

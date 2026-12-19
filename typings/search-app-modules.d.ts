@@ -561,6 +561,7 @@ declare function prepareSearchPositionNavigation({ fromStart, restorePosition }:
     fromStart: boolean;
     restorePosition: boolean;
 }): boolean;
+declare function snapshotMatchesReturnTarget(snapshot: SearchResultSnapshot | undefined, position: SearchPosition): boolean;
 declare function returnToSavedPosition(): boolean;
 declare function backToSearchTop(): void;
 /** @param {string} value */
@@ -653,7 +654,7 @@ declare function refreshResultWindowPlaceholders(): void;
 /** @param {string} key @param {boolean} changed */
 declare function presentResultWindowFailure(key: string, changed: boolean): void;
 /** @param {VoiceOfMLWindowPageAccepted} event */
-declare function presentResultWindowPage({ page, indices, pageSize, preview }: VoiceOfMLWindowPageAccepted): void;
+declare function presentResultWindowPage({ page, indices, pageSize, preview, previewWindow }: VoiceOfMLWindowPageAccepted): void;
 /** @param {number} start @param {number} end */
 declare function ensureResultWindowPages(start: number, end: number): void;
 /** @param {number} index */

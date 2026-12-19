@@ -1,6 +1,6 @@
 interface SearchSnapshotHeight { height: number; measurementKey: string }
 type SearchSnapshotHeightEntry = readonly [string, Readonly<SearchSnapshotHeight>];
-interface SearchSnapshotScroll { index: number; offset: number; viewKey?: string }
+interface SearchSnapshotScroll { index: number; offset: number; viewKey?: string; anchorId?: string | undefined }
 interface SearchSnapshotView {
   key: string; revision: number; results: unknown[]; total: number; loadedPage: number;
   pageCache: Record<string, unknown>; resultBackend?: SearchResultBackend | null | undefined;

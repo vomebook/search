@@ -227,6 +227,28 @@ test('preview disk requests deduplicate, fill holes only and cannot publish afte
   assert.equal(f.results[4], undefined); assert.equal(f.accepted.length, 1);
 });
 
+test('preview visible misses fetch provisionally even without a saved generation', async () => {
+  const calls = [];
+  const f = managedFixture({fetchPage: async (query, page) => {
+    calls.push(page); return {results: [{File: `p${page}a`}, {File: `p${page}b`}]};
+  }});
+  f.restore(true); f.results = new Array(6); f.open('', 2);
+  f.windows.current.query.resultBackend = 'api';
+  const range = (start, end, visibleStart, visibleEnd) => f.windows.demandRange(start, end, visibleStart, visibleEnd, 1);
+  range(2, 4, 2, 4); await flushWindow();
+  assert.deepEqual(calls, [2]);
+  assert.equal(f.results[2].File, 'p2a'); assert.equal(f.results[3].File, 'p2b');
+  assert.equal(f.accepted.length, 1); assert.equal(f.accepted[0].previewWindow?.results.length, 2);
+  assert.equal(f.windows.current.pages.has(2), true);
+  range(6, 8, 4, 5); await flushWindow();
+  assert.deepEqual(calls, [2]);
+  assert.equal(f.windows.current.missingPages?.has(4), true);
+  range(6, 8, 6, 7); await flushWindow();
+  assert.deepEqual(calls, [2, 4]);
+  assert.equal(f.results[6].File, 'p4a');
+  assert.equal(f.results[7].File, 'p4b');
+});
+
 test('joined foreground demand publishes a prefetched page only once', async () => {
   let calls = 0;
   const f = managedFixture({fetchPage: async () => {calls++; return {results: [{File: 'r2'}]};}});

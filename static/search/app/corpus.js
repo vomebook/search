@@ -285,7 +285,7 @@ function prefetchSearchPages(base, template) {
 function prefetchNextPage() {
   if (!ownsDisplayedSearchResults()) return Promise.resolve();
   if (resultWindows.current) {
-    resultWindows.prefetchAfter(findVirtualIndex(getResultScrollTop()));
+    resultWindows.prefetchAfter(findVirtualIndex(getResultScrollTop()), VSCROLL.scrollDirection || 1);
     return;
   }
   if (!STATE._loadedPage) return Promise.resolve();
