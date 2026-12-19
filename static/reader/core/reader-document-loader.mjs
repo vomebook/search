@@ -30,10 +30,7 @@
 const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
 /** @returns {string} */
 function apiOrigin() {
-  const host = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis);
-  const worker = typeof self !== "undefined"
-    ? /** @type {{VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (self) : null;
-  const resources = host.VoiceOfMLReaderResources || worker?.VoiceOfMLReaderResources;
+  const resources = /** @type {typeof globalThis & {VoiceOfMLReaderResources?: {apiOrigin?: () => string}}} */ (globalThis).VoiceOfMLReaderResources;
   if (resources && typeof resources.apiOrigin === "function") {
     try {
       const parsed = new URL(resources.apiOrigin());
