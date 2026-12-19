@@ -5,6 +5,10 @@
     const folderTreeCache = new Map();
     const sidebarInitialCache = new Map();
     const sidebarInitialPending = new Map();
+    /** @type {Map<string, object | null>} */
+    const sidebarBrowserCache = new Map();
+    /** @type {Map<string, Promise<object | null>>} */
+    const sidebarBrowserPending = new Map();
     /** @type {VoiceOfMLFilterCount[] | null} */
     let repoApiCache = null;
     /** @type {Promise<VoiceOfMLFilterCount[] | null> | null} */
@@ -72,6 +76,8 @@
 
     /** @param {string} repo @param {string} path */
     async function fetchFolderContents(repo, path) {
+      const local = browserContents(repo, path);
+      if (local) return local;
       if (!deps.apiAvailable()) return null;
       var cacheKey = repo + "|" + (path || "");
       if (browserApiCache.has(cacheKey)) return browserApiCache.get(cacheKey);
@@ -111,6 +117,69 @@
       return repo ? "/search/data/sidebar/repos/" + encodeURIComponent(repo) + ".json" : "/search/data/sidebar/global.json";
     }
 
+    /** @param {string} repo */
+    function sidebarBrowserUrlForRepo(repo) {
+      return "/search/data/sidebar-browser/" + encodeURIComponent(repo) + ".json";
+    }
+
+    /** @param {string} repo */
+    async function prefetchBrowser(repo) {
+      const key = repo || "";
+      if (!key) return null;
+      if (sidebarBrowserCache.has(key)) return sidebarBrowserCache.get(key) || null;
+      const active = sidebarBrowserPending.get(key);
+      if (active) return active;
+      const pending = deps.fetchJSON(sidebarBrowserUrlForRepo(key), 30000, false)
+        .then(function(raw) {
+          const value = raw && typeof raw === "object" ? /** @type {{entries?: unknown}} */ (raw) : null;
+          const entries = value && value.entries && typeof value.entries === "object" ? value.entries : null;
+          sidebarBrowserCache.set(key, entries);
+          return entries;
+        })
+        .catch(function() { sidebarBrowserCache.set(key, null); return null; })
+        .finally(function() { sidebarBrowserPending.delete(key); });
+      sidebarBrowserPending.set(key, pending);
+      return pending;
+    }
+
+    /** @param {string} repo @param {string} repoPath @param {Record<string, unknown>} entry */
+    function normalizeBrowserEntry(repo, repoPath, entry) {
+      if (Array.isArray(entry.d) || Array.isArray(entry.f)) {
+        return /** @type {VoiceOfMLSidebarEntries} */ (VoiceOfMLCatalogSidebarPayload.normalize({
+          repo: repo, path: repoPath, folders: entry.d || [], files: entry.f || [],
+        }));
+      }
+      const folders = /** @type {{name?: unknown; path?: unknown; count?: unknown}[]} */ (
+        Array.isArray(entry.folders) ? entry.folders : []);
+      const files = /** @type {{name?: unknown; ext?: unknown; size?: unknown}[]} */ (
+        Array.isArray(entry.files) ? entry.files : []);
+      return /** @type {VoiceOfMLSidebarEntries} */ ({
+        repo: repo,
+        path: repoPath,
+        folders: folders.map(item => {
+          const name = String(item.name || "");
+          return {name: name, path: String(item.path || (repoPath ? repoPath + "/" + name : name)),
+            count: Number(item.count || 0)};
+        }),
+        files: files.map(item => ({
+          name: String(item.name || ""), ext: String(item.ext || ""),
+          size: item.size === undefined ? "" : (typeof item.size === "number" ? item.size : String(item.size)),
+          link: "",
+        })),
+      });
+    }
+
+    /** @param {string} repo @param {string} path */
+    function browserContents(repo, path) {
+      const key = String(repo || "").split("/").pop() || "";
+      const entries = /** @type {Record<string, unknown> | null | undefined} */ (sidebarBrowserCache.get(key));
+      if (!entries) return null;
+      const repoPath = path || "";
+      const entry = Object.prototype.hasOwnProperty.call(entries, repoPath) ? entries[repoPath] : null;
+      if (!entry || typeof entry !== "object") return null;
+      return normalizeBrowserEntry(String(repo || ""), repoPath, /** @type {Record<string, unknown>} */ (entry));
+    }
+
     /** @param {string | null} repo */
     async function loadSidebarInitial(repo) {
       var key = repo || "__global__";
@@ -142,7 +211,8 @@
     }
 
     return { fetchRepos, fetchExtensions, fetchFolderTree, fetchFolderContents, loadSidebarInitial, getFolderContents,
-      folderTreeCache, browserApiPending,
+      prefetchBrowser, browserContents, folderTreeCache, browserApiPending,
+      sidebarBrowserCache, sidebarBrowserPending,
       folderContentsCache, extensionApiCache, extensionApiPending,
       get repoApiCache() { return repoApiCache; }, set repoApiCache(value) { repoApiCache = value; },
       get repoApiPending() { return repoApiPending; }, set repoApiPending(value) { repoApiPending = value; } };

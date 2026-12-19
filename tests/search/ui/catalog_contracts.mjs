@@ -127,6 +127,33 @@ test(label + ' contents waiters preserve URL, retry, cache TTL and lazy receiver
     assert.equal(await f.contents('owner/repo'), null);
   }
 });
+test(label + ' sidebar browser payloads prefetch and feed folder contents without another request', async () => {
+  if (baseline) return;
+  const f = fixture(false);
+  const start = () => space ? f.c.owner.prefetchBrowser('A') : f.c.catalog.prefetchBrowser('A');
+  const read = path => space ? f.c.owner.browserContents('VoiceOfML/A', path) : f.c.catalog.browserContents('VoiceOfML/A', path);
+  const pending = start();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].url, (space ? '' : '/search') + '/data/sidebar-browser/A.json');
+  f.reply(0, {repo: 'VoiceOfML/A', entries: {
+    '': {d: [{n: 'docs', c: 1}], f: []},
+    docs: {d: [], f: [{n: 'readme', e: 'txt', s: 10}]},
+    decoded: {folders: [{name: 'sub', path: 'decoded/sub', count: 2}], files: [{name: 'book', ext: 'pdf', size: 20}],
+      current_path: 'decoded'},
+  }});
+  await pending;
+  const preview = read('docs');
+  assert.deepEqual(plain(preview), {repo: 'VoiceOfML/A', path: 'docs', folders: [],
+    files: [{name: 'readme', ext: 'txt', size: 10, link: ''}]});
+  assert.deepEqual(plain(read('decoded')), {repo: 'VoiceOfML/A', path: 'decoded',
+    folders: [{name: 'sub', path: 'decoded/sub', count: 2}],
+    files: [{name: 'book', ext: 'pdf', size: 20, link: ''}]});
+  const before = f.calls.length;
+  assert.deepEqual(plain(await f.contents('VoiceOfML/A', 'docs')), plain(preview));
+  assert.equal(f.calls.length, before);
+  assert.equal(read('missing'), null);
+});
+
 test(label + ' extension empty inventory, copy and concurrent behavior remain site-specific', async () => {
   const f = fixture(baseline); f.settleBootstrap({extensions:[]});
   if (space) { assert.deepEqual(plain(await f.extensions(null)), []); assert.equal(f.calls.length, 0); }

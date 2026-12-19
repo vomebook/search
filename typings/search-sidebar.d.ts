@@ -24,7 +24,7 @@ interface VoiceOfMLFolderTreeDependencies {
 }
 interface VoiceOfMLFolderTree {
   render(): void; refresh(): void; updateControls(loading?: boolean): void;
-  initialize(nodes: VoiceOfMLFilterFolder[] | null | undefined): void;
+  initialize(nodes: VoiceOfMLFilterFolder[] | null | undefined, collapseAll?: boolean): void;
   setAllCollapsed(collapsed: boolean): void; persistSelection(subtrees: Set<string>, selfs: Set<string>): void;
   selectAll(): void; invertSelection(): void; retain(routeId: number): void; cancel(root?: HTMLElement | null): void;
   animate(children: VoiceOfMLFolderElement, toggle: HTMLElement, expanding: boolean): void; pending(): number;
@@ -97,6 +97,8 @@ interface VoiceOfMLSidebarDirectoryDependencies {
   initial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
   fetchRepos(): Promise<VoiceOfMLFilterCount[] | null>;
   fetchContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
+  prefetchBrowser(repo: string): Promise<object | null>;
+  browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
   localContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
   ensureLocal(force: boolean, silent: boolean): Promise<boolean>;
   cache: Map<string, VoiceOfMLSidebarEntries>;

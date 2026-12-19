@@ -138,6 +138,8 @@ function getSidebarDirectory() {
     renderRepos: repos => renderRepoListItems(repos), updateHeader: () => updateSidebarHeader(),
     initial: repo => loadSidebarInitial(repo), fetchRepos: () => fetchRepos(),
     fetchContents: (repo, path) => fetchFolderContents(repo, path),
+    prefetchBrowser: repo => catalog.prefetchBrowser(repo),
+    browserContents: (repo, path) => catalog.browserContents(repo, path),
     localContents: (repo, path) => getFolderContents(repo, path), ensureLocal: (force, silent) => ensureLocalDataLoaded(force, silent),
     cache: folderContentsCache,
     refreshAssets: refreshSidebarReaderAssets,

@@ -342,9 +342,13 @@ declare const catalog: {
     fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
     fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
     loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
+    prefetchBrowser(repo: string): Promise<object | null>;
+    browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
     getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
     folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
     folderContentsCache: BoundedResponseCache<VoiceOfMLSidebarEntries>;
+    sidebarBrowserCache: Map<string, object | null>;
+    sidebarBrowserPending: Map<string, Promise<object | null>>;
     browserApiPending: Map<string, Promise<VoiceOfMLSidebarEntries | null>>;
     extensionApiCache: Map<string, VoiceOfMLFilterCount[]>;
     extensionApiPending: Map<string, Promise<VoiceOfMLFilterCount[] | null>>;
@@ -357,9 +361,13 @@ declare const { folderContentsCache, browserApiPending }: {
     fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
     fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
     loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
+    prefetchBrowser(repo: string): Promise<object | null>;
+    browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
     getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
     folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
     folderContentsCache: BoundedResponseCache<VoiceOfMLSidebarEntries>;
+    sidebarBrowserCache: Map<string, object | null>;
+    sidebarBrowserPending: Map<string, Promise<object | null>>;
     browserApiPending: Map<string, Promise<VoiceOfMLSidebarEntries | null>>;
     extensionApiCache: Map<string, VoiceOfMLFilterCount[]>;
     extensionApiPending: Map<string, Promise<VoiceOfMLFilterCount[] | null>>;

@@ -19,6 +19,10 @@ declare var VoiceOfMLCatalogClient: {create(deps: PagesCatalogDependencies): {
   fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
   fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
   loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
+  prefetchBrowser(repo: string): Promise<object | null>;
+  browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
+  sidebarBrowserCache: Map<string, object | null>;
+  sidebarBrowserPending: Map<string, Promise<object | null>>;
   getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
   folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
   folderContentsCache: BoundedResponseCache<VoiceOfMLSidebarEntries>;

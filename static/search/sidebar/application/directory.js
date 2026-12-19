@@ -92,14 +92,16 @@ async function renderBrowser(path, routeId) {
   const view = deps.readView();
   if (!matchesRoute(routeId, view.routeId)) return;
   deps.scroll.activate(deps.scroll.keyFor(view.repoFull || view.repo, path));
+  if (view.repo) deps.prefetchBrowser?.(view.repo);
   const {list, currentRepo} = deps.view.begin(/** @type {string} */ (view.repo), path, () => deps.readView().repoFull || "");
   const isCurrentLocal = () => readBrowserRoute(path, routeId)?.repoFull === currentRepo;
-  let data;
+  /** @type {VoiceOfMLSidebarEntries | null | undefined} */
+  let data = deps.browserContents?.(currentRepo, path) || undefined;
   /** @type {VoiceOfMLSidebarEntries | null} */
   let displayedData = null;
   deps.refreshAssets(list, currentRepo, path, routeId, () => displayedData);
   const {useLocalMode, dataLoaded} = deps.readView();
-  if (useLocalMode && dataLoaded) {
+  if (!data && useLocalMode && dataLoaded) {
     try {
       data = await deps.localContents(currentRepo, path);
       if (!isCurrentLocal()) return;
