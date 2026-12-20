@@ -1097,7 +1097,9 @@ for (const [site, workerSource, prefix] of [
     assert.strictEqual((await dispatchFetch(instance, url)).body, 'complete');
     await Promise.all(instance.operations.lifetimes);
     assert.strictEqual(instance.stores.get(current).get(url).body, 'complete');
-    assert.deepStrictEqual(instance.operations.fetch, [url]);
+    // A reviewed HF revision may also fetch the same asset through the signed
+    // static CDN; no other path may be requested.
+    assert.deepStrictEqual(instance.operations.fetch.filter(entry => entry !== url + '?sw-cdn=1'), [url]);
   });
   test(`${site} immutable promotion does not block delivery and stays in the event lifetime`, async () => {
     const path = prefix + 'reader/unchanged.111111111111.mjs';
