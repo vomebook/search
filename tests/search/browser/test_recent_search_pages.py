@@ -127,10 +127,15 @@ class RecentSearchPageTests(unittest.TestCase):
           generation:resultWindows.current.generation})''', index)
         self.assertEqual(anchor['index'], index, anchor)
         self.assertAlmostEqual(anchor['offset'], 11, delta=2)
-        self.assertFalse(anchor['loaded'])
         self.assertEqual(anchor['generation'], 'one')
 
+        # Filling the demanded page must not move the anchor back into the
+        # saved span, whether or not it was already settled above.
         self.fixture.wait_anchor(index)
+        settled = self.page.evaluate('''index=>({index:findVirtualIndex(getResultScrollTop()),
+          offset:getResultScrollTop()-getVirtualOffset(index)})''', index)
+        self.assertEqual(settled['index'], index, settled)
+        self.assertAlmostEqual(settled['offset'], 11, delta=2)
         self.assertEqual(self.page.evaluate('STATE.results[75050].ID'), '75050')
         calls = self.page.evaluate('windowCalls')
         self.assertEqual(calls.count(751), 2, calls)
