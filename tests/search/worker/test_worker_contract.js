@@ -298,6 +298,45 @@ test("later exact CJK seeds preserve every term, full IDs, ties and cached ancho
   }
 });
 
+test("extension literal seeds preserve wildcard results across file folder repository and extension fields", async () => {
+  const input = [
+    {Repo:"Repo/A",File:"book",Extension:"pdf",Folder:[],Size:1},
+    {Repo:"Repo/A",File:"book.PDF",Extension:"txt",Folder:[],Size:2},
+    {Repo:"Repo/A",File:"plain",Extension:"PDF",Folder:[],Size:3},
+    {Repo:"Repo/A",File:"plain",Extension:"pdfx",Folder:[],Size:4},
+    {Repo:"Repo/A",File:"plain",Extension:"xpdf",Folder:[],Size:5},
+    {Repo:"Repo/B",File:"other",Extension:"txt",Folder:["dir.pdf"],Size:6},
+    {Repo:"Repo.pdf",File:"other",Extension:"txt",Folder:[],Size:7},
+    {Repo:"Repo/A",File:"song.pdf.txt",Extension:"md",Folder:[],Size:8},
+    {Repo:"Repo/A",File:"",Extension:"pdf",Folder:[],Size:9},
+    {Repo:"Repo/A",File:"pdfx",Extension:"txt",Folder:[],Size:10},
+    {Repo:"Repo/A",File:"line\n.pdf",Extension:"txt",Folder:[],Size:11},
+    {Repo:"Repo/A",File:".pdf",Extension:"",Folder:[],Size:12},
+  ];
+  const {worker} = await loaded(input);
+  vm.runInContext('buildFulltext(); globalThis.savedLiteralSeed = literalExtensionSeed;', worker.context);
+  for (const q of ["*.pdf", "?*.pdf", "*.PDF", "?.pdf"]) {
+    for (const searchFolders of [true, false]) for (const repos of [null, ["Repo/A"], ["Repo/A", "Repo.pdf"]]) {
+      for (const sort of ["relevance", "name"]) {
+        const params = {q, exact: true, searchFolders, repos, sort};
+        vm.runInContext('literalExtensionSeed = savedLiteralSeed; searchOrderCache.clear();', worker.context);
+        const accelerated = await worker.request("local-search", params);
+        vm.runInContext('literalExtensionSeed = () => null; searchOrderCache.clear();', worker.context);
+        const full = await worker.request("local-search", params);
+        assert.deepStrictEqual(accelerated, full, JSON.stringify(params));
+      }
+    }
+  }
+  vm.runInContext('literalExtensionSeed = savedLiteralSeed; searchOrderCache.clear();', worker.context);
+  const literal = await worker.request("local-search", {q:"*.pdf", exact:true, searchFolders:false, pageSize:100});
+  assert.deepStrictEqual(literal.records.map(record => record.Size), [1,2,3,4,8,9,11,12,7]);
+  const question = await worker.request("local-search", {q:"?*.pdf", exact:true, searchFolders:true, pageSize:100});
+  assert(!question.records.some(record => record.Size === 9 || record.Size === 11));
+  assert(question.records.some(record => record.Size === 6));
+  const filesOnlyQuestion = await worker.request("local-search", {q:"?*.pdf", exact:true, searchFolders:false, pageSize:100});
+  assert.strictEqual(filesOnlyQuestion.records.some(record => record.Size === 6), false);
+});
+
 test("exact AND lookahead bounds probes and keeps no-benefit dispatch paths unchanged", async () => {
   const count = 10000;
   const input = Array.from({length:count}, (_, i) => ({...records[0], Folder:[],

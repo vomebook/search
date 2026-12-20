@@ -45,6 +45,7 @@ function sparseSortedIntersection(lists, shortest) {
 }
 /** @param {(number[] | Uint32Array)[]} candidateLists */
 function intersectUnsortedPostings(candidateLists) {
+  if (candidateLists.length === 1) return /** @type {number[] | Uint32Array} */ (candidateLists[0]).slice();
   const ordered = /** @type {number[] | Uint32Array} */ (candidateLists[0]);
   let probe = ordered;
   for (const candidates of candidateLists) if (candidates.length < probe.length) probe = candidates;

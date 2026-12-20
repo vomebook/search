@@ -10,7 +10,7 @@ importScripts("./worker/domain/intersection.js");
 /** @typedef {number[] | Uint32Array} Posting */
 /** @typedef {Record<string, Posting>} PostingIndex */
 /** @typedef {{posting: Posting, repoMatches: CountEntry[]}} ExactSeed */
-/** @typedef {{test(text: string): boolean, literal?: string}} WildcardMatcher */
+/** @typedef {{test(text: string): boolean, literal?: string, testLower?: (text: string) => boolean, requiredLiteral?: string}} WildcardMatcher */
 /** @typedef {(index: number) => boolean} RecordFilter */
 /** @typedef {Map<number, string[]>} VocabularyByLength */
 /** @typedef {{keys: string[], next: number, byLength: VocabularyByLength}} VocabularyBuild */
@@ -61,6 +61,10 @@ let wordIndexFilesOnly = null;
 let vocabByLength = new Map();
 /** @type {VocabularyByLength} */
 let vocabByLengthFilesOnly = new Map();
+/** @type {WeakMap<VocabularyByLength, VocabularyByLength>} */
+const asciiVocabByLengthCache = new WeakMap();
+/** @type {WeakMap<VocabularyByLength, Map<number, string[]>>} */
+const chineseBigramIndexCache = new WeakMap();
 /** @type {Map<string, number[]>} */
 const searchOrderCache = new Map();
 const SEARCH_ORDER_CACHE_MAX = 8;
@@ -246,17 +250,17 @@ let fuzzyTokenSource = "";
 /** @type {string[]} */
 let fuzzyTokenChars = [];
 let fuzzyTokenLength = 0;
+let fuzzyTokenAscii = false;
+const fuzzyTokenCounts = new Int16Array(128);
+const fuzzyWordCounts = new Int16Array(128);
 
 /** @param {string} token @param {string} word @param {number} maxDist */
-function couldBeFuzzy(token, word, maxDist) {
-  // The caller already restricted the length (including Chinese bigrams).
-  if (token.length < 4) return true;
-  // Reuse the token's code-point list across candidate words instead of
-  // rebuilding a fresh multiset and key list for every word.
-  if (token !== fuzzyTokenSource) {
+function couldBeFuzzyUnicode(token, word, maxDist) {
+  if (token !== fuzzyTokenSource || fuzzyTokenAscii) {
     fuzzyTokenSource = token;
     fuzzyTokenChars = Array.from(token);
     fuzzyTokenLength = fuzzyTokenChars.length;
+    fuzzyTokenAscii = false;
   }
   const remaining = fuzzyTokenChars.slice();
   let diff = 0;
@@ -270,6 +274,49 @@ function couldBeFuzzy(token, word, maxDist) {
       matched += 1;
     }
   }
+  diff += fuzzyTokenLength - matched;
+  return diff <= 2 * maxDist;
+}
+
+/** @param {string} token @param {string} word @param {number} maxDist */
+function couldBeFuzzy(token, word, maxDist) {
+  // The caller already restricted the length (including Chinese bigrams).
+  if (token.length < 4) return true;
+  // Reuse the token's multiset across candidate words. ASCII vocabulary
+  // dominates ordinary queries; use fixed code-unit counts there and keep
+  // code-point behavior for the remaining Unicode tokens.
+  if (token !== fuzzyTokenSource) {
+    let ascii = true;
+    for (let i = 0; i < token.length; i++) {
+      if (token.charCodeAt(i) >= 128) { ascii = false; break; }
+    }
+    if (!ascii) return couldBeFuzzyUnicode(token, word, maxDist);
+    fuzzyTokenSource = token;
+    fuzzyTokenLength = token.length;
+    fuzzyTokenAscii = true;
+    fuzzyTokenCounts.fill(0);
+    for (let i = 0; i < token.length; i++) {
+      const code = token.charCodeAt(i);
+      fuzzyTokenCounts[code] = /** @type {number} */ (fuzzyTokenCounts[code]) + 1;
+    }
+  } else if (!fuzzyTokenAscii) {
+    return couldBeFuzzyUnicode(token, word, maxDist);
+  }
+  let diff = 0;
+  let matched = 0;
+  let index = 0;
+  for (; index < word.length; index++) {
+    const code = word.charCodeAt(index);
+    if (code >= 128) {
+      for (let j = 0; j < index; j++) fuzzyWordCounts[word.charCodeAt(j)] = 0;
+      return couldBeFuzzyUnicode(token, word, maxDist);
+    }
+    const count = /** @type {number} */ (fuzzyWordCounts[code]) + 1;
+    fuzzyWordCounts[code] = count;
+    if (count <= /** @type {number} */ (fuzzyTokenCounts[code])) matched++;
+    else diff++;
+  }
+  for (let j = 0; j < index; j++) fuzzyWordCounts[word.charCodeAt(j)] = 0;
   diff += fuzzyTokenLength - matched;
   return diff <= 2 * maxDist;
 }
@@ -288,6 +335,52 @@ function compileFixedQuestionMatcher(pattern) {
   const pair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/;
   /** @type {RegExp | undefined} */
   let codepointFixed;
+  /** @type {((text: string) => boolean) | undefined} */
+  let testLower;
+  /** @type {string | undefined} */
+  let requiredLiteral;
+  let questionIndex = -1, questionCount = 0, asciiSafe = true;
+  for (let i = 0; i < tokens.length; i++) {
+    const char = /** @type {string} */ (tokens[i]);
+    if (char === "?") { questionIndex = i; questionCount++; continue; }
+    const code = char.charCodeAt(0);
+    if (!(code >= 0x20 && code <= 0x7e) || char.length !== 1) { asciiSafe = false; break; }
+  }
+  if (asciiSafe && questionCount === 1) {
+    const before = tokens.slice(0, questionIndex).join("").toLowerCase();
+    const after = tokens.slice(questionIndex + 1).join("").toLowerCase();
+    if (before.length >= 2 && before.startsWith(".") && /^[a-z0-9.]+$/.test(before)) requiredLiteral = before;
+    else if (after.length >= 2 && after.startsWith(".") && /^[a-z0-9.]+$/.test(after)) requiredLiteral = after;
+    /** @param {string} text */
+    testLower = text => {
+      if (!before) {
+        if (!after) {
+          for (let i = 0; i < text.length;) {
+            const code = text.codePointAt(i) ?? 0;
+            if (code !== 10 && code !== 13 && code !== 0x2028 && code !== 0x2029) return true;
+            i += code > 0xffff ? 2 : 1;
+          }
+          return false;
+        }
+        for (let pos = text.indexOf(after); pos !== -1; pos = text.indexOf(after, pos + 1)) {
+          if (pos > 0) {
+            const previous = text.charCodeAt(pos - 1);
+            if (previous !== 10 && previous !== 13 && previous !== 0x2028 && previous !== 0x2029) return true;
+          }
+        }
+        return false;
+      }
+      for (let pos = text.indexOf(before); pos !== -1; pos = text.indexOf(before, pos + 1)) {
+        const point = pos + before.length;
+        if (point >= text.length) continue;
+        const code = text.codePointAt(point) ?? 0;
+        if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029) continue;
+        if (!after) return true;
+        if (text.startsWith(after, point + (code > 0xffff ? 2 : 1))) return true;
+      }
+      return false;
+    };
+  }
   return {test(text) {
     if (text.length > 4096) for (const literal of required) if (!literal.test(text)) return false;
     if (!pair.test(text)) return fixed.test(text);
@@ -302,7 +395,7 @@ function compileFixedQuestionMatcher(pattern) {
       codepointFixed = new RegExp(boundary + source, "i");
     }
     return codepointFixed.test(text);
-  }};
+  }, ...(testLower ? {testLower} : {}), ...(requiredLiteral ? {requiredLiteral} : {})};
 }
 
 /** @param {string} pattern @returns {WildcardMatcher} */
@@ -554,12 +647,12 @@ async function corpusFingerprint(source) {
   return corpusFingerprintBytes(new TextEncoder().encode(source || ""));
 }
 
-/** @param {unknown} data @param {string | null} [fingerprint] @param {boolean} [fromJSON] */
-async function installCorpus(data, fingerprint, fromJSON = false) {
+/** @param {unknown} data @param {string | null} [fingerprint] */
+async function installCorpus(data, fingerprint) {
   if (fingerprint === undefined) fingerprint = canFingerprintCorpus() ? await corpusFingerprint(JSON.stringify(data)) : null;
   const nextRecords = decodeSearchPayload(data);
   data = null;
-  return replaceCorpus(nextRecords, fromJSON, fingerprint);
+  return replaceCorpus(nextRecords, fingerprint);
 }
 
 /** @param {string} url */
@@ -576,12 +669,6 @@ async function fetchGzipJSON(url) {
   expanded = null;
   const fingerprint = await pendingFingerprint;
   return { data: /** @type {unknown} */ (JSON.parse(source)), fingerprint };
-}
-
-/** @param {SearchRecord} record @param {number} occurrence */
-function stableRecordId(record, occurrence) {
-  const path = (record.Folder || []).concat([record.File || "", record.Extension || ""]).join("/");
-  return [record.Repo || "", path, String(occurrence)].join("\u001f");
 }
 
 /** @param {number} index */
@@ -678,25 +765,22 @@ function countCorpusExtension(totals, byRepo, repo, extension) {
   /** @type {Record<string, number>} */ (byRepo[repo])[extension] = (/** @type {Record<string, number>} */ (byRepo[repo])[extension] || 0) + 1;
 }
 
-/** @param {SearchRecord} record @param {string} repo @param {Record<string, number>} idOccurrences @param {boolean} fromJSON */
-function assignStableRecordId(record, repo, idOccurrences, fromJSON) {
-  const folders = record.Folder || [];
+/** @param {SearchRecord} record @param {string} repo @param {Record<string, number>} idOccurrences */
+function assignStableRecordId(record, repo, idOccurrences) {
+  const folders = /** @type {unknown[]} */ (record.Folder || []);
   const folderPath = folders.join("/");
   const file = record.File || "", extension = record.Extension || "";
   const base = repo + "\u001f" + folderPath + "\u001f" + file + "\u001f" + extension;
   const occurrence = idOccurrences[base] || 0;
   idOccurrences[base] = occurrence + 1;
-  if (fromJSON) {
-    // Parsed JSON arrays cannot shadow concat or its array-species constructor.
-    // Preserve empty segments (including a leading slash for [""]).
-    const path = (folders.length ? folderPath + "/" : "") + file + "/" + extension;
-    return repo + "\u001f" + path + "\u001f" + occurrence;
-  }
-  return stableRecordId(record, occurrence);
+  // Preserve empty segments (including a leading slash for [""]) without
+  // materializing the array that stableRecordId used.
+  const path = (folders.length ? folderPath + "/" : "") + file + "/" + extension;
+  return repo + "\u001f" + path + "\u001f" + occurrence;
 }
 
-/** @param {SearchRecord[]} nextRecords @param {boolean} fromJSON */
-function prepareCorpus(nextRecords, fromJSON) {
+/** @param {SearchRecord[]} nextRecords */
+function prepareCorpus(nextRecords) {
   // Build all fallible metadata off to the side. A rejected corpus must never
   // expose its records under the previous generation or damage old indexes.
   /** @type {Record<string, number>} */
@@ -730,20 +814,26 @@ function prepareCorpus(nextRecords, fromJSON) {
     // Bracket access performs the legacy property-key coercion, including errors.
     const repo = /** @type {string} */ (record.Repo || "");
     nextRecordIndices[i] = i;
-    appendIndexByKey(nextRepoRecordIndices, repo, i);
+    const repoBucket = nextRepoRecordIndices[repo];
+    if (repoBucket) repoBucket.push(i);
+    else nextRepoRecordIndices[repo] = [i];
     if (typeof record.Extension !== "string") nextExtensionSearchProofSafe = false;
     const extension = String(record.Extension || "").toLowerCase();
     repoCounts[repo] = (repoCounts[repo] || 0) + 1;
     if (extension) {
-      appendIndexByKey(nextExtensionRecordIndices, extension, i);
+      const extensionBucket = nextExtensionRecordIndices[extension];
+      if (extensionBucket) extensionBucket.push(i);
+      else nextExtensionRecordIndices[extension] = [i];
       countCorpusExtension(extensionCounts, extensionsByRepo, repo, extension);
     }
     if (NATIVE_READER_EXTENSIONS.has(extension)) {
       nextReaderRecordIndices.push(i);
       readerByRepo[repo] = (readerByRepo[repo] || 0) + 1;
-      appendIndexByKey(nextRepoReaderRecordIndices, repo, i);
+      const repoReaderBucket = nextRepoReaderRecordIndices[repo];
+      if (repoReaderBucket) repoReaderBucket.push(i);
+      else nextRepoReaderRecordIndices[repo] = [i];
     }
-    nextRecordIds[i] = assignStableRecordId(record, repo, idOccurrences, fromJSON);
+    nextRecordIds[i] = assignStableRecordId(record, repo, idOccurrences);
   }
   /** @type {SearchMetadata} */
   const nextMetadata = {
@@ -764,13 +854,13 @@ function prepareCorpus(nextRecords, fromJSON) {
   };
 }
 
-/** @param {SearchRecord[]} nextRecords @param {boolean} [fromJSON] @param {string | null} [fingerprint] */
-function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
+/** @param {SearchRecord[]} nextRecords @param {string | null} [fingerprint] */
+function replaceCorpus(nextRecords, fingerprint = null) {
   const {
     nextRecordIds, nextRecordIndices, nextRepoRecordIndices, nextExtensionRecordIndices,
     nextReaderRecordIndices, nextRepoReaderRecordIndices, nextMetadata,
     nextRepoWildcardProofSafe, nextExtensionSearchProofSafe,
-  } = prepareCorpus(nextRecords, fromJSON);
+  } = prepareCorpus(nextRecords);
   // Commit synchronously, in preparation-completion order. Neither the epoch
   // nor the snapshot stamp changes before all fallible corpus preparation ends.
   if (sortBuildTimer !== null && typeof clearTimeout === "function") clearTimeout(sortBuildTimer);
@@ -818,7 +908,8 @@ function replaceCorpus(nextRecords, fromJSON = false, fingerprint = null) {
 
 /** @param {PostingIndex} index @param {string[]} tokens @param {number} i */
 function appendPostingTokens(index, tokens, i) {
-  for (const token of tokens) {
+  for (let n = 0; n < tokens.length; n++) {
+    const token = /** @type {string} */ (tokens[n]);
     const posting = index[token];
     if (!posting) index[token] = [i];
     else if (posting[posting.length - 1] !== i) /** @type {number[]} */ (posting).push(i);
@@ -827,7 +918,8 @@ function appendPostingTokens(index, tokens, i) {
 
 /** @param {PostingIndex} all @param {PostingIndex} files @param {string[]} tokens @param {number} i */
 function appendFilePostingTokens(all, files, tokens, i) {
-  for (const token of tokens) {
+  for (let n = 0; n < tokens.length; n++) {
+    const token = /** @type {string} */ (tokens[n]);
     const allPosting = all[token];
     if (!allPosting) all[token] = [i];
     else if (allPosting[allPosting.length - 1] !== i) /** @type {number[]} */ (allPosting).push(i);
@@ -1199,6 +1291,60 @@ function exactSeedRepoSelection(input) {
   return new Set(repos);
 }
 
+/** @param {number[]} left @param {number[]} right @returns {number[]} */
+function mergeSortedIds(left, right) {
+  if (!left.length) return right;
+  if (!right.length) return left;
+  const merged = [];
+  let i = 0, j = 0;
+  while (i < left.length && j < right.length) {
+    const a = /** @type {number} */ (left[i]), b = /** @type {number} */ (right[j]);
+    if (a < b) { merged.push(a); i++; }
+    else if (b < a) { merged.push(b); j++; }
+    else { merged.push(a); i++; j++; }
+  }
+  while (i < left.length) merged.push(/** @type {number} */ (left[i++]));
+  while (j < right.length) merged.push(/** @type {number} */ (right[j++]));
+  return merged;
+}
+
+/** @param {string} required @param {boolean} searchFolders @param {number[]} scope @returns {number[] | null} */
+function literalExtensionSeed(required, searchFolders, scope) {
+  if (!wordIndex || !repoWildcardProofSafe || !extensionSearchProofSafe || !scope.length || scope !== recordIndices) return null;
+  if (required.length < 2 || !required.startsWith(".") || !/^[a-z0-9]+$/.test(required.slice(1))) return null;
+  const suffix = required.slice(1);
+  /** @type {number[] | null} */
+  let guaranteed = null;
+  for (const entry of metadata.extensions) {
+    if (!("." + entry.name).includes(required)) continue;
+    const ids = extensionRecordIndices[entry.name] || [];
+    if (!ids.length) continue;
+    guaranteed = guaranteed === null ? ids : mergeSortedIds(guaranteed, ids);
+  }
+  const extraIds = new Set();
+  const index = /** @type {PostingIndex} */ (searchFolders ? wordIndex : wordIndexFilesOnly);
+  for (const word of asciiVocabWords) {
+    if (!word.includes(suffix)) continue;
+    const posting = index[word];
+    if (posting) for (const id of posting) extraIds.add(id);
+  }
+  for (const repo of metadata.repos) {
+    if (!repo.name.toLowerCase().includes(suffix)) continue;
+    const ids = repoRecordIndices[repo.name];
+    if (ids) for (const id of ids) extraIds.add(id);
+  }
+  /** @type {number[]} */
+  const extras = [];
+  for (const id of extraIds) {
+    const fields = getIndexedRecordSearchFields(id);
+    if (fields.file.includes(required) || fields.repo.includes(required)
+        || (searchFolders && fields.folder.includes(required))) extras.push(id);
+  }
+  if (!extras.length) return guaranteed === null ? [] : guaranteed;
+  extras.sort((a, b) => a - b);
+  return guaranteed === null ? extras : mergeSortedIds(guaranteed, extras);
+}
+
 /** @param {string} term @param {PostingIndex} index @param {Set<unknown> | null} selected @param {number} limit */
 function chooseExactSeed(term, index, selected, limit) {
   /** @type {ExactSeed | null} */
@@ -1395,9 +1541,23 @@ function orderByRelevance(indices, tokens, searchFolders) {
   // Appending in match order keeps ties stable without allocating scored rows.
   if (indices.length >= 1024 && tokens.length <= 8) {
     const buckets = Array.from({length: tokens.length * 6 + 1}, () => /** @type {number[]} */ ([]));
-    for (const index of indices) {
-      const bucket = /** @type {number[]} */ (buckets[relevanceScore(index, tokens, searchFolders)]);
-      bucket.push(index);
+    if (tokens.length === 1) {
+      const token = /** @type {string} */ (tokens[0]);
+      const fieldCache = recordSearchFieldsByIndex;
+      for (const index of indices) {
+        let fields = fieldCache[index];
+        if (!fields) fields = getIndexedRecordSearchFields(index);
+        let score = 0;
+        if (fields.file.includes(token)) score += 3;
+        if (searchFolders && fields.folder.includes(token)) score += 2;
+        if (fields.repo.includes(token)) score += 1;
+        /** @type {number[]} */ (buckets[score]).push(index);
+      }
+    } else {
+      for (const index of indices) {
+        const bucket = /** @type {number[]} */ (buckets[relevanceScore(index, tokens, searchFolders)]);
+        bucket.push(index);
+      }
     }
     return /** @type {number[]} */ ([]).concat(...buckets.reverse());
   }
@@ -1414,6 +1574,10 @@ function matchesLiteralFields(fields, lower, searchFolders) {
 /** @param {ReturnType<typeof getRecordSearchFields>} fields @param {WildcardMatcher} pattern @param {boolean} searchFolders */
 function matchesWildcardFields(fields, pattern, searchFolders) {
   if (pattern.literal !== undefined) return matchesLiteralFields(fields, pattern.literal, searchFolders);
+  if (pattern.testLower) {
+    const test = pattern.testLower;
+    return test(fields.file) || test(fields.repo) || (searchFolders && test(fields.folder));
+  }
   return pattern.test(fields.file) || pattern.test(fields.repo) || (searchFolders && pattern.test(fields.folder));
 }
 
@@ -1440,16 +1604,29 @@ function exactSearchMatches(query, params, searchFolders) {
     const lower = term.toLowerCase();
     if (wildcard && term.replace(/\*/g, "") === "") continue;
     const pattern = wildcard ? compileWildcardMatcher(term) : null;
-    if (termIndex === 0) matched = seedExactSearch(term, terms, query, params, matched);
+    if (termIndex === 0) {
+      const seed = seedExactSearch(term, terms, query, params, matched, pattern, searchFolders);
+      matched = seed.ids;
+      if (seed.exact) {
+        if (!matched.length) break;
+        continue;
+      }
+    }
     // Avoid proving universal terms against all repos when nothing can match.
     if (!matched.length) break;
     if (isUniversalRepoWildcard(matched, term, pattern)) continue;
     if (pattern && pattern.literal === undefined) {
-      matched = matched.filter(index => matchesWildcardFields(getIndexedRecordSearchFields(index), pattern, searchFolders));
-    } else {
-      const literal = pattern ? /** @type {string} */ (pattern.literal) : lower;
+      const test = pattern.testLower || ((text) => pattern.test(text));
       matched = matched.filter(index => {
         const fields = getIndexedRecordSearchFields(index);
+        return test(fields.file) || test(fields.repo) || (searchFolders && test(fields.folder));
+      });
+    } else {
+      const literal = pattern ? /** @type {string} */ (pattern.literal) : lower;
+      const fieldCache = recordSearchFieldsByIndex;
+      matched = matched.filter(index => {
+        let fields = fieldCache[index];
+        if (!fields) fields = getIndexedRecordSearchFields(index);
         return fields.file.includes(literal) || fields.repo.includes(literal)
           || (searchFolders && fields.folder.includes(literal));
       });
@@ -1459,12 +1636,19 @@ function exactSearchMatches(query, params, searchFolders) {
   return matched;
 }
 
-/** @param {string} term @param {string[]} terms @param {string} query @param {SearchParams} params @param {number[]} scope */
-function seedExactSearch(term, terms, query, params, scope) {
+/** @param {string} term @param {string[]} terms @param {string} query @param {SearchParams} params @param {number[]} scope @param {WildcardMatcher | null} [pattern] @param {boolean} [searchFolders] @returns {{ids: number[], exact: boolean}} */
+function seedExactSearch(term, terms, query, params, scope, pattern = null, searchFolders = true) {
   const indexed = indexedExactCandidates(term, params, scope.length);
-  if (indexed !== null) return indexed;
+  if (indexed !== null) return {ids: indexed, exact: false};
+  if (pattern) {
+    const required = pattern.literal !== undefined ? pattern.literal : pattern.requiredLiteral;
+    if (required) {
+      const literalSeed = literalExtensionSeed(required, searchFolders, scope);
+      if (literalSeed !== null) return {ids: literalSeed, exact: pattern.literal === required};
+    }
+  }
   if (!wordIndex || !scope.length || terms.length <= 1
-      || terms.length > EXACT_INDEX_LOOKAHEAD_MAX_TERMS || /[*?]/.test(query)) return scope;
+      || terms.length > EXACT_INDEX_LOOKAHEAD_MAX_TERMS || /[*?]/.test(query)) return {ids: scope, exact: false};
   // A first term without a seed may still reject quickly, so cap the extra
   // probes. The first proven superset (even empty) retains source order.
   for (let i = 1; i < terms.length; i++) {
@@ -1472,9 +1656,9 @@ function seedExactSearch(term, terms, query, params, scope) {
     if (later.length > EXACT_INDEX_LOOKAHEAD_MAX_TERM_UNITS || terms.indexOf(later) !== i
         || !/[\u3400-\u4dbf\u4e00-\u9fff]{2}/.test(later)) continue;
     const seed = indexedExactCandidates(later, params, scope.length, EXACT_INDEX_LOOKAHEAD_MAX_INDICES);
-    if (seed !== null) return seed;
+    if (seed !== null) return {ids: seed, exact: false};
   }
-  return scope;
+  return {ids: scope, exact: false};
 }
 
 /** @param {number[]} scope @param {string} term @param {boolean} searchFolders @param {RecordFilter | null} inScope */
@@ -1493,6 +1677,47 @@ function addFuzzyPosting(fuzzy, index, word) {
   if (posting) for (const id of posting) fuzzy.add(id);
 }
 
+/** @param {VocabularyByLength} vocab @returns {VocabularyByLength} */
+function asciiVocabFor(vocab) {
+  let ascii = asciiVocabByLengthCache.get(vocab);
+  if (!ascii) {
+    /** @type {VocabularyByLength} */
+    const filtered = new Map();
+    for (const [length, words] of vocab) {
+      /** @type {string[]} */
+      const asciiWords = [];
+      for (const word of words) if (word.charCodeAt(0) < 128) asciiWords.push(word);
+      if (asciiWords.length) filtered.set(length, asciiWords);
+    }
+    ascii = filtered;
+    asciiVocabByLengthCache.set(vocab, ascii);
+  }
+  return ascii;
+}
+
+/** @param {VocabularyByLength} vocab @returns {Map<number, string[]>} */
+function chineseBigramIndexFor(vocab) {
+  let charIndex = chineseBigramIndexCache.get(vocab);
+  if (!charIndex) {
+    /** @type {Map<number, string[]>} */
+    const index = new Map();
+    for (const word of vocab.get(2) || []) {
+      const first = word.charCodeAt(0), second = word.charCodeAt(1);
+      let bucket = index.get(first);
+      if (!bucket) { bucket = []; index.set(first, bucket); }
+      bucket.push(word);
+      if (second !== first) {
+        bucket = index.get(second);
+        if (!bucket) { bucket = []; index.set(second, bucket); }
+        bucket.push(word);
+      }
+    }
+    charIndex = index;
+    chineseBigramIndexCache.set(vocab, charIndex);
+  }
+  return charIndex;
+}
+
 /** @param {string} token @param {PostingIndex} index @param {VocabularyByLength} vocab */
 function fuzzyTokenCandidates(token, index, vocab) {
   const maxDist = fuzzyDistanceBudget(token);
@@ -1506,15 +1731,22 @@ function fuzzyTokenCandidates(token, index, vocab) {
   // is exactly one shared UTF-16 code unit.
   if (maxDist === 1 && radius === 0 && token.length === 2) {
     const first = token.charCodeAt(0), second = token.charCodeAt(1);
-    for (const word of vocab.get(2) || []) {
-      if (word.charCodeAt(0) === first || word.charCodeAt(1) === second)
-        addFuzzyPosting(fuzzy, index, word);
-    }
+    const charIndex = chineseBigramIndexFor(vocab);
+    const consume = /** @param {string[] | undefined} bucket */ bucket => {
+      if (!bucket) return;
+      for (const word of bucket) {
+        if (word.charCodeAt(0) === first || word.charCodeAt(1) === second)
+          addFuzzyPosting(fuzzy, index, word);
+      }
+    };
+    consume(charIndex.get(first));
+    if (second !== first) consume(charIndex.get(second));
     return Array.from(fuzzy);
   }
+  const searchVocab = isChineseToken(token) ? vocab : asciiVocabFor(vocab);
   if (maxDist === 1) {
     for (let length = token.length - radius; length <= token.length + radius; length++) {
-      const words = vocab.get(length);
+      const words = searchVocab.get(length);
       if (!words) continue;
       for (const word of words) {
         if (editDistanceOne(token, word) <= 1) addFuzzyPosting(fuzzy, index, word);
@@ -1523,7 +1755,7 @@ function fuzzyTokenCandidates(token, index, vocab) {
     return Array.from(fuzzy);
   }
   for (let length = token.length - radius; length <= token.length + radius; length++) {
-    const words = vocab.get(length);
+    const words = searchVocab.get(length);
     if (!words) continue;
     for (const word of words) {
       if (couldBeFuzzy(token, word, maxDist) && editDistance(token, word, maxDist) <= maxDist)
@@ -1536,6 +1768,8 @@ function fuzzyTokenCandidates(token, index, vocab) {
 /** @param {string} term @param {PostingIndex} index @param {VocabularyByLength} vocab @param {RecordFilter | null} inScope @param {boolean} suppressFuzzy */
 function intersectTermPostings(term, index, vocab, inScope, suppressFuzzy) {
   const tokenCandidates = [];
+  /** @type {number[][]} */
+  const fuzzyCandidates = [];
   let sortedCandidates = true;
   for (const token of tokenize(term)) {
     let candidates = index[token] || [];
@@ -1545,12 +1779,19 @@ function intersectTermPostings(term, index, vocab, inScope, suppressFuzzy) {
     if (!(candidates.length && (!inScope || candidates.some(inScope))) && !suppressFuzzy) {
       sortedCandidates = false;
       candidates = fuzzyTokenCandidates(token, index, vocab);
+      if (candidates.length && Array.isArray(candidates)) fuzzyCandidates.push(candidates);
     }
     if (!candidates.length) {
       tokenCandidates.length = 0;
       break;
     }
     tokenCandidates.push(candidates);
+  }
+  if (fuzzyCandidates.length && tokenCandidates.length > 1) {
+    // A fuzzy token can be intersected with sorted exact postings using the
+    // faster sorted path once its vocabulary-order records are sorted.
+    for (const candidates of fuzzyCandidates) candidates.sort((a, b) => a - b);
+    return intersectCandidateLists(tokenCandidates, true);
   }
   return intersectCandidateLists(tokenCandidates, sortedCandidates);
 }
@@ -1851,7 +2092,7 @@ async function dispatch(type, input, job) {
   if (type === "cancel-search") return cancelSearch(payload.requestId);
   if (type === "load-corpus") {
     const {data, fingerprint} = await fetchGzipJSON(/** @type {string} */ (payload.url));
-    return installCorpus(data, fingerprint, true);
+    return installCorpus(data, fingerprint);
   }
   if (type === "replace-corpus") return installCorpus(payload.data);
   // A successfully installed compact corpus can contain zero records.
