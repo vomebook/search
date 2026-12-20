@@ -186,7 +186,7 @@ function getSearchExecution() {
     prefetch: () => prefetchNextPage(), warmConnection: () => warmConnection(), syncURL: () => syncStateToURL(),
     notify: message => showToast(message), updateStatus: () => updateStatusBar(),
     finishPaging: (ok, error) => finishPagingAttempt(ok, error), updatePaging: () => updatePagingStatus(),
-    retryPending: () => pagingController.readRecovery().failures < 2,
+    retryPending: () => typeof pagingController !== "undefined" && pagingController.readRecovery().failures < 2,
   });
 }
 
