@@ -393,7 +393,7 @@ class SidebarKeyboardTests(unittest.TestCase):
           catalog.fetchFolderTree('metadata-refactor').then(value=>metadataResults.push(value));
         }''')
         self.assertEqual(self.page.evaluate('metadataCalls'), 3)
-        self.page.clock.fast_forward(5001)
+        self.page.clock.fast_forward(15001)
         self.page.wait_for_timeout(20)
         self.assertEqual(self.page.evaluate('metadataResults'), [None] * 4)
         self.assertEqual(self.page.evaluate('[apiFailureCount,catalog.repoApiPending,catalog.extensionApiPending.size]'), [0, None, 0])

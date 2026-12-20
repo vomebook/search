@@ -426,6 +426,7 @@ for (const {name:project,root} of searchTestProjects()) {
         const f=fixture(source), c=f.context;
         Object.assign(c,{resultWindows:{current:null},apiAvailable:false,STATE:{...c.STATE,_resultBackend:"local",dataLoaded:true},
           getSearchApiBase:()=>"/api/search",buildCurrentSearchBody:()=>({}),buildLocalSearchParams:page=>({page,pageSize:100}),
+          searchStaticFolderResults:()=>null,
           doSearchLocal:params=>new Promise((resolve,reject)=>f.calls.push({page:params.page,resolve,reject,signal:params.signal})),
           searchId:1,renderSearchPage(){},syncStateToURL(){},updateStatusBar(){},updatePagingStatus(){},
           finishPagingAttempt(){},console:{error(){}},

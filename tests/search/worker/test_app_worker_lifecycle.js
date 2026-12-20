@@ -106,6 +106,7 @@ function callerHarness() {
     DOM.localModeToggle.addEventListener = (_type, listener) => { toggleChange = listener; };
     function prepareSearchPositionNavigation() { return restoring; }
     function buildLocalSearchParams() { return { folderMatchMode: null }; }
+    function searchStaticFolderResults() { return null; }
     function updatePagingStatus() {}
     function resetPagingRecovery() {}
     function canUseInitialSearchPayload() { return false; }
