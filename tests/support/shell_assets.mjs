@@ -62,12 +62,17 @@ export async function installPrecacheRequests(source, resources, staticBase) {
     }
   }
   const listeners = new Map(), requested = [];
-  const cache = {match: async () => undefined, async addAll(inputs) {
-    for (const input of inputs) requested.push(input instanceof Request ? input : new WorkerRequest(input));
+  const record = input => requested.push(input instanceof Request ? input : new WorkerRequest(input));
+  const cache = {match: async () => undefined, async put() {}, async addAll(inputs) {
+    for (const input of inputs) record(input);
   }};
+  // An install can precache through fetch() and cache.put() instead of
+  // cache.addAll(), and must still be able to drop a failed new cache.
   const context = vm.createContext({
-    URL, Request: WorkerRequest, location: workerUrl, importScripts() {}, VoiceOfMLReaderResources: resources,
-    caches: {keys: async () => [], open: async () => cache},
+    URL, Request: WorkerRequest, Response, Headers,
+    fetch: async input => { record(input); return new Response("", {status: 200}); },
+    location: workerUrl, importScripts() {}, VoiceOfMLReaderResources: resources,
+    caches: {keys: async () => [], open: async () => cache, delete: async () => true},
     self: {location: workerUrl, addEventListener(name, fn) { listeners.set(name, fn); }, async skipWaiting() {}},
   });
   vm.runInContext(source, context, {timeout: 1000});
