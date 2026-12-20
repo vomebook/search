@@ -1,6 +1,7 @@
 // Owns backend selection, fallback and completion. Intent/cancellation and
 // position navigation stay in the host before an attempt enters this module.
 (function () {
+  const LOCAL_STARTUP_API_FALLBACK_MS = 2500;
   /** @param {SearchExecutionDependencies} deps */
   function create(deps) {
     /** @param {number} id @param {number} intent */
@@ -129,11 +130,56 @@
         });
       }).finally(() => {
         if (current(id, intent)) {
+          const deferred = deps.readView()._deferredAppendWhileDragging;
           deps.update({ _pendingPage: 0, isLoading: false, resultsSkeletonActive: false });
+          if (!deferred && (pagingSucceeded || pagingError)) deps.finishPaging(pagingSucceeded, pagingError);
+          else deps.updatePaging();
+          // Keep the pending presentation across the automatic first-page retry
+          // gap; the retry replaces the request in place instead of flashing old
+          // results between two loading states.
+          if (!append && pagingError && deps.retryPending?.()) return;
           if (!append) deps.visualLoading(false);
           else deps.updateStatus();
-          if (!deps.readView()._deferredAppendWhileDragging && (pagingSucceeded || pagingError)) deps.finishPaging(pagingSucceeded, pagingError);
-          else deps.updatePaging();
+        }
+      });
+    }
+    /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {number} intent @param {boolean} allowFallback */
+    function waitForLocalCorpus(params, append, id, intent, allowFallback) {
+      if (!append) unavailable(true);
+      const view = deps.readView();
+      let apiFallbackStarted = false;
+      /** @type {number | null} */
+      let fallbackTimer = null;
+      const clearFallbackTimer = () => {
+        if (fallbackTimer === null) return;
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      };
+      const loadPromise = deps.loadLocal();
+      if (!append && allowFallback && view.apiAvailable &&
+          typeof setTimeout === "function" && typeof navigator !== "undefined" && navigator.onLine !== false) {
+        // Keep local mode as the preference, but do not make the first search
+        // wait indefinitely for a slow multi-megabyte corpus download.
+        fallbackTimer = setTimeout(() => {
+          fallbackTimer = null;
+          if (!current(id, intent) || apiFallbackStarted || deps.readView().dataLoaded) return;
+          apiFallbackStarted = true;
+          deps.update({ isLoading: true });
+          api(params, append, id, intent, true);
+        }, LOCAL_STARTUP_API_FALLBACK_MS);
+      }
+      loadPromise.then(ok => {
+        clearFallbackTimer();
+        if (!current(id, intent) || apiFallbackStarted) return;
+        deps.update({ isLoading: false });
+        if (ok) deps.retry(append, allowFallback);
+        else if (!append && allowFallback && deps.readView().apiAvailable) {
+          deps.setLocalMode(false);
+          deps.retry(undefined, false);
+        } else if (!append) unavailable(false);
+        else {
+          deps.update({ page: Math.max(1, deps.readView()._loadedPage) });
+          deps.finishPaging(false, new Error("LOCAL_UNAVAILABLE"));
         }
       });
     }
@@ -154,20 +200,7 @@
           void local({ ...params, signal: deps.signal(false) }, append, id, allowFallback, staticSearch);
           return;
         }
-        if (!append) unavailable(true);
-        deps.loadLocal().then(ok => {
-          if (!current(id, intent)) return;
-          deps.update({ isLoading: false });
-          if (ok) deps.retry(append, allowFallback);
-          else if (!append && allowFallback && deps.readView().apiAvailable) {
-            deps.setLocalMode(false);
-            deps.retry(undefined, false);
-          } else if (!append) unavailable(false);
-          else {
-            deps.update({ page: Math.max(1, deps.readView()._loadedPage) });
-            deps.finishPaging(false, new Error("LOCAL_UNAVAILABLE"));
-          }
-        });
+        waitForLocalCorpus(params, append, id, intent, allowFallback);
         return;
       }
       if (view._resultBackend !== "local") deps.clearPrefetch();

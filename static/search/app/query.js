@@ -345,6 +345,14 @@ function submitSearchQuery(query, { restore = false, record = false, refreshHist
     showToast("搜索内容不能超过 256 个字符");
     return;
   }
+  // Enter on the already pending query must not abort and replace its first
+  // page with a second connection. New queries and filter edits still submit.
+  if (!restore && STATE.query === query && STATE.isLoading && STATE._pendingPage === 1
+      && sizeFilterTimer === null && filterSearchTimer === null) {
+    searchInputController?.cancelPending();
+    if (blur) DOM.searchInput.blur();
+    return;
+  }
   applySubmittedQuery(query, { updateInput, clearResults, record, refreshHistory });
   // Publish the current route before the request settles. Reader return URLs
   // and browser session recovery must not capture the previous query.

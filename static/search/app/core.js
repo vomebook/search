@@ -15,6 +15,8 @@ const HF_DATASET_BASE = "https://huggingface.co/datasets";
 const WORKER_PROTOCOL_VERSION = 1;
 const WORKER_REQUEST_TIMEOUT = 10000;
 const WORKER_LOAD_TIMEOUT = 60000;
+const SEARCH_REQUEST_TIMEOUT = 10000;
+const SEARCH_HEADERS_TIMEOUT = 6000;
 const APPEND_REQUEST_TIMEOUT = 5000;
 const DOWNLOAD_CHECK_TIMEOUT = 8000;
 
@@ -167,4 +169,4 @@ function showToast(msg, dur) {
 }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { DATA_URL, API_BASE, MIRROR_HOST, readSearchPreference, writeSearchPreference, HF_DATASET_BASE, WORKER_PROTOCOL_VERSION, WORKER_REQUEST_TIMEOUT, WORKER_LOAD_TIMEOUT, APPEND_REQUEST_TIMEOUT, DOWNLOAD_CHECK_TIMEOUT, ORDERED_EXTENSIONS, FILE_ICON_MAP, ICONS, sidebarIconStyleSheet, ensureSidebarIconStyles, sidebarIconMarkup, extensionCounts, repoList, extensionList, readerMetadata, keepalivePending, lastKeepaliveAt, KEEPALIVE_INTERVAL_MS, KEEPALIVE_MIN_GAP_MS, setExactSearchSectionVisible, buildRecordLink, buildRecordPath, getRecordPath, openExternalWindow, fetchJsonWithTimeout, fetchWithTimeout, toastTimer, showToast };
+void { DATA_URL, API_BASE, MIRROR_HOST, readSearchPreference, writeSearchPreference, HF_DATASET_BASE, WORKER_PROTOCOL_VERSION, WORKER_REQUEST_TIMEOUT, WORKER_LOAD_TIMEOUT, SEARCH_REQUEST_TIMEOUT, SEARCH_HEADERS_TIMEOUT, APPEND_REQUEST_TIMEOUT, DOWNLOAD_CHECK_TIMEOUT, ORDERED_EXTENSIONS, FILE_ICON_MAP, ICONS, sidebarIconStyleSheet, ensureSidebarIconStyles, sidebarIconMarkup, extensionCounts, repoList, extensionList, readerMetadata, keepalivePending, lastKeepaliveAt, KEEPALIVE_INTERVAL_MS, KEEPALIVE_MIN_GAP_MS, setExactSearchSectionVisible, buildRecordLink, buildRecordPath, getRecordPath, openExternalWindow, fetchJsonWithTimeout, fetchWithTimeout, toastTimer, showToast };

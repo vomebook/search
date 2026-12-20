@@ -208,6 +208,7 @@ function getSearchTransport() {
   return searchTransport ||= VoiceOfMLSearchTransport.create({
     fetch: (url, options) => fetch(url, options),
     validate: (data, page, size) => isValidSearchResponse(data, page, size),
+    headersTimeout: typeof SEARCH_HEADERS_TIMEOUT === "number" ? SEARCH_HEADERS_TIMEOUT : undefined,
   });
 }
 
@@ -247,7 +248,7 @@ async function doSearchAPI(params, append, requestId) {
   if (!data) {
     const requestPage = () => {
       const opening = append ? null : takeStartupSearchPage(cacheKey, params.signal);
-      return opening || fetchSearchPage(cacheKey, base, body, params.signal, append ? APPEND_REQUEST_TIMEOUT : 10000);
+      return opening || fetchSearchPage(cacheKey, base, body, params.signal, append ? APPEND_REQUEST_TIMEOUT : SEARCH_REQUEST_TIMEOUT);
     };
     try {
       data = await requestPage();

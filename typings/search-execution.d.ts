@@ -29,6 +29,7 @@ interface SearchExecutionDependencies {
   renderPage(append: boolean | undefined): void; visualLoading(value: boolean): void;
   prefetch(): void; warmConnection(): void; syncURL(): void; notify(message: string): void;
   updateStatus(): void; finishPaging(ok: boolean, error: unknown): void; updatePaging(): void;
+  retryPending?(): boolean;
 }
 declare var VoiceOfMLSearchExecutionPolicy: {
   backend(view: SearchExecutionView, append: boolean | undefined): "api" | "local" | "unavailable" | "local-fallback";

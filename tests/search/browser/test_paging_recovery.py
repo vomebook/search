@@ -421,6 +421,72 @@ class PagingRecoveryTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('STATE.page'), 2)
         self.assertEqual(self.errors, [])
 
+    def test_enter_same_pending_query_does_not_restart_first_page(self):
+        self.page.evaluate(r'''() => {
+          const previous = window.fetch;
+          window.duplicatePendingRequests = [];
+          window.fetch = (input, options) => {
+            let body = {};
+            try { body = JSON.parse(options && options.body || '{}'); } catch (_) {}
+            if (!String(input).includes('/api/search') || body.q !== 'paging-same-pending')
+              return previous(input, options);
+            duplicatePendingRequests.push({q: body.q, page: body.page});
+            return new Promise(resolve => {
+              window.releaseDuplicatePending = () => resolve(new Response(JSON.stringify({
+                page: body.page, page_size: body.page_size, total: 1,
+                results: [{ID: body.q, Repo: 'VoiceOfML/Test', File: body.q,
+                  Extension: 'txt', Folder: [], Size: 1, HasTxt: false}]}),
+                {headers: {'Content-Type': 'application/json'}}));
+            });
+          };
+        }''')
+        self.page.evaluate("STATE.useLocalMode = false; apiAvailable = true")
+        self.page.locator('#search-input').fill('paging-same-pending')
+        self.page.locator('#search-input').press('Enter')
+        self.page.wait_for_function("typeof releaseDuplicatePending === 'function' && STATE.isLoading && STATE._pendingPage === 1")
+        self.page.locator('#search-input').press('Enter')
+        self.page.wait_for_timeout(150)
+        self.assertEqual(self.page.evaluate('duplicatePendingRequests'),
+                         [{'q': 'paging-same-pending', 'page': 1}])
+        self.assertTrue(self.page.evaluate('STATE.isLoading'))
+        self.page.evaluate('releaseDuplicatePending()')
+        self.page.wait_for_function("STATE.query === 'paging-same-pending' && STATE._loadedPage === 1 && !STATE.isLoading")
+        self.assertEqual(self.page.evaluate('STATE.results[0].File'), 'paging-same-pending')
+        self.assertEqual(self.errors, [])
+
+    def test_transport_headers_timeout_replaces_stalled_headers_and_keeps_slow_bodies(self):
+        result = self.page.evaluate(r'''async () => {
+          const deps = {
+            fetch: () => new Promise(() => {}), validate: () => true,
+            isHidden: () => false, headersTimeout: 6000
+          };
+          const started = Date.now();
+          const original = window.setTimeout;
+          window.setTimeout = (callback, delay) => original(callback, Math.min(delay, 20));
+          let stalledError = '';
+          try {
+            const stalled = VoiceOfMLSearchTransport.create(deps);
+            try {
+              await stalled.fetchPage('headers-stall', '/api/search/test', {page: 1, page_size: 1}, null, 10000);
+            } catch (error) { stalledError = error.message; }
+            if (stalled.pending.size) return {stalledError, cleaned: false};
+          } finally { window.setTimeout = original; }
+          const slowBody = VoiceOfMLSearchTransport.create(Object.assign({}, deps, {
+            fetch: () => Promise.resolve({ok: true, json: () => new Promise(resolve => setTimeout(() =>
+              resolve({page: 1, page_size: 1, total: 1, results: []}), 80))})
+          }));
+          const bodyStarted = Date.now();
+          const data = await slowBody.fetchPage('headers-body', '/api/search/body', {page: 1, page_size: 1}, null, 10000);
+          return {stalledError, elapsed: Date.now() - started, bodyMs: Date.now() - bodyStarted,
+            total: data.total, cleaned: !slowBody.pending.has('headers-body')};
+        }''')
+        self.assertEqual(result['stalledError'], 'API_TIMEOUT')
+        self.assertLess(result['elapsed'], 300)
+        self.assertEqual(result['total'], 1)
+        self.assertGreaterEqual(result['bodyMs'], 70)
+        self.assertTrue(result['cleaned'])
+        self.assertEqual(self.errors, [])
+
     def test_worker_pagination_tracks_last_successful_page(self):
         self.page.evaluate('''async () => {
           await ensureLocalDataLoaded(false, true);

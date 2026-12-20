@@ -10,6 +10,8 @@ declare const HF_DATASET_BASE = "https://huggingface.co/datasets";
 declare const WORKER_PROTOCOL_VERSION = 1;
 declare const WORKER_REQUEST_TIMEOUT = 10000;
 declare const WORKER_LOAD_TIMEOUT = 60000;
+declare const SEARCH_REQUEST_TIMEOUT = 10000;
+declare const SEARCH_HEADERS_TIMEOUT = 6000;
 declare const APPEND_REQUEST_TIMEOUT = 5000;
 declare const DOWNLOAD_CHECK_TIMEOUT = 8000;
 declare const ORDERED_EXTENSIONS: string[];

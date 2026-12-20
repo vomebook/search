@@ -10,7 +10,10 @@
       /** @type {VoiceOfMLSearchRequestEntry} */
       const entry = { controller, deadline: Date.now() + timeoutMs, listeners: new Map(), nextListenerId: 0,
         expire() {}, promise: Promise.resolve(undefined) };
+      const headersTimeout = typeof deps.headersTimeout === "number" && deps.headersTimeout > 0
+        && deps.headersTimeout < timeoutMs ? deps.headersTimeout : undefined;
       // Only the rejection side participates in the race.
+      let timer;
       const stopped = new Promise((...[, reject]) => {
         entry.expire = () => {
           reject(new Error("API_TIMEOUT"));
@@ -18,11 +21,16 @@
         };
         controller.signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), { once: true });
       });
-      const timer = setTimeout(entry.expire, timeoutMs);
+      timer = setTimeout(entry.expire, timeoutMs);
+      // A first page whose connection never opens must reach the bounded retry
+      // instead of holding the loading state for the whole body deadline.
+      const headersTimer = headersTimeout !== undefined && body.page === 1
+        ? setTimeout(entry.expire, headersTimeout) : undefined;
       const request = deps.fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body), signal: controller.signal,
       }).then(async response => {
+        clearTimeout(headersTimer);
         if (!response.ok) throw Object.assign(new Error("HTTP " + response.status), { status: response.status });
         const data = await response.json();
         if (!deps.validate(data, body.page, body.page_size)) throw new Error("INVALID_API_RESPONSE");
@@ -30,6 +38,7 @@
       });
       entry.promise = Promise.race([request, stopped]).finally(() => {
         clearTimeout(timer);
+        clearTimeout(headersTimer);
         entry.listeners.forEach(({ owner, cancel }) => { if (owner && cancel) owner.removeEventListener("abort", cancel); });
         entry.listeners.clear();
         // A late completion must never remove a replacement for this key.

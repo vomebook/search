@@ -20,6 +20,7 @@ interface VoiceOfMLSearchRequestEntry {
 interface VoiceOfMLSearchTransportDependencies {
   fetch(url: string, options: RequestInit): Promise<Response>;
   validate(data: unknown, page: number, size: number): unknown;
+  headersTimeout?: number | undefined;
 }
 interface VoiceOfMLSearchTransport {
   pending: Map<string, VoiceOfMLSearchRequestEntry>;

@@ -294,6 +294,22 @@ class ApiIntegrationTest(unittest.TestCase):
         self.assertEqual(self.page.evaluate("STATE.results.map(getResultStableId)"), expected[:6])
         self.assertFalse(any(item.get("q") == "手机" for item in self.search_requests))
 
+    def test_slow_local_corpus_first_search_uses_api_without_switching_mode(self):
+        with self.server_state.lock:
+            self.server_state.delays["/search/data/search_data.json.gz"] = 4.0
+        self.load("#/?q=slow-local")
+        self.page.locator("#results-list").get_by_text("slow-local result").wait_for(timeout=10000)
+        self.page.wait_for_function(
+            "STATE.query === 'slow-local' && !STATE.isLoading && STATE._resultBackend === 'api'", timeout=10000)
+        self.assertTrue(self.page.evaluate("STATE.useLocalMode"))
+        self.assertEqual([body.get("q") for body in self.search_requests], ["slow-local"])
+        # The background corpus load completing must not retry the query locally
+        # and replace the already rendered API page.
+        self.page.wait_for_function("STATE.dataLoaded === true && !STATE.isLoading", timeout=30000)
+        self.assertEqual(self.page.evaluate("STATE._resultBackend"), "api")
+        self.assertEqual(self.page.evaluate("STATE.results[0].File"), "slow-local result")
+        self.assertEqual([body.get("q") for body in self.search_requests], ["slow-local"])
+
     def test_api_pagination_stays_on_api_after_local_corpus_is_ready(self):
         self.search_response_override = {"page": 1, "page_size": 100, "total": 200,
                                          "results": [result(f"API-{i}") for i in range(100)]}
