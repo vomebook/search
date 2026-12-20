@@ -840,7 +840,7 @@ declare function resetReplacementSearchResults(recoveringFirstPage: boolean): vo
 /** @param {boolean | undefined} append @param {boolean} fromStart @param {boolean} restorePosition */
 declare function admitSearchPage(append: boolean | undefined, fromStart: boolean, restorePosition: boolean): boolean;
 /** @param {boolean} [append] @param {boolean} [fromStart] @param {boolean} [restorePosition] @param {boolean} [allowFallback] */
-declare function doSearch(append?: boolean, fromStart?: boolean, restorePosition?: boolean, allowFallback?: boolean): void;
+declare function doSearch(append?: boolean, fromStart?: boolean, restorePosition?: boolean, allowFallback?: boolean, interactive?: boolean): void;
 /** @type {ReturnType<typeof VoiceOfMLSearchExecution.create> | undefined} */
 declare var searchExecution: ReturnType<typeof VoiceOfMLSearchExecution.create> | undefined;
 declare function getSearchExecution(): {

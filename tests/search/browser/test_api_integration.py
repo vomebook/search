@@ -1,5 +1,6 @@
 import gzip
 import json
+import time
 import unittest
 
 from tests.support.browser_support import local_server
@@ -296,7 +297,7 @@ class ApiIntegrationTest(unittest.TestCase):
 
     def test_slow_local_corpus_first_search_uses_api_without_switching_mode(self):
         with self.server_state.lock:
-            self.server_state.delays["/search/data/search_data.json.gz"] = 4.0
+            self.server_state.delays["/search/data/search_data.json.gz"] = 6.0
         self.load("#/?q=slow-local")
         self.page.locator("#results-list").get_by_text("slow-local result").wait_for(timeout=10000)
         self.page.wait_for_function(
@@ -309,6 +310,29 @@ class ApiIntegrationTest(unittest.TestCase):
         self.assertEqual(self.page.evaluate("STATE._resultBackend"), "api")
         self.assertEqual(self.page.evaluate("STATE.results[0].File"), "slow-local result")
         self.assertEqual([body.get("q") for body in self.search_requests], ["slow-local"])
+
+    def test_typed_first_search_does_not_wait_for_slow_local_corpus(self):
+        with self.server_state.lock:
+            self.server_state.delays["/search/data/search_data.json.gz"] = 4.0
+        self.load()
+        self.page.locator("#search-input").fill("typed-slow")
+        started = time.monotonic()
+        self.page.keyboard.press("Enter")
+        self.page.locator("#results-list").get_by_text("typed-slow result").wait_for(timeout=10000)
+        elapsed = time.monotonic() - started
+        self.page.wait_for_function(
+            "STATE.query === 'typed-slow' && !STATE.isLoading && STATE._resultBackend === 'api'", timeout=10000)
+        self.assertLess(elapsed, 2.0, "typed search waited for the delayed local corpus")
+        self.assertTrue(self.page.evaluate("STATE.useLocalMode"))
+        self.assertEqual([body.get("q") for body in self.search_requests if body.get("q")], ["typed-slow"])
+        self.page.wait_for_function("STATE.dataLoaded === true && !STATE.isLoading", timeout=30000)
+        self.assertEqual(self.page.evaluate("STATE._resultBackend"), "api")
+        self.assertEqual(self.page.evaluate("STATE.results[0].File"), "typed-slow result")
+        self.assertEqual([body.get("q") for body in self.search_requests if body.get("q")], ["typed-slow"])
+        self.page.locator("#search-input").fill("typed-slo")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_function(
+            "STATE.query === 'typed-slo' && !STATE.isLoading && STATE._resultBackend === 'local'", timeout=10000)
 
     def test_api_pagination_stays_on_api_after_local_corpus_is_ready(self):
         self.search_response_override = {"page": 1, "page_size": 100, "total": 200,

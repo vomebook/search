@@ -357,7 +357,7 @@ function submitSearchQuery(query, { restore = false, record = false, refreshHist
   // Publish the current route before the request settles. Reader return URLs
   // and browser session recovery must not capture the previous query.
   syncStateToURL();
-  const result = doSearch(false, false, restore);
+  const result = doSearch(false, false, restore, true, true);
   if (blur) DOM.searchInput.blur();
   return result;
 }

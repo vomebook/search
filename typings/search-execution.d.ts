@@ -35,6 +35,6 @@ declare var VoiceOfMLSearchExecutionPolicy: {
   backend(view: SearchExecutionView, append: boolean | undefined): "api" | "local" | "unavailable" | "local-fallback";
 };
 declare var VoiceOfMLSearchExecution: { create(deps: SearchExecutionDependencies): {
-  execute(params: SearchExecutionParams, append: boolean | undefined, id: number, intent: number, allowFallback?: boolean): void;
+  execute(params: SearchExecutionParams, append: boolean | undefined, id: number, intent: number, allowFallback?: boolean, interactive?: boolean): void;
   local(params: SearchExecutionParams, append: boolean | undefined, id: number, allowFallback?: boolean): Promise<void>;
 }};

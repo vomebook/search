@@ -1,7 +1,11 @@
 // Owns backend selection, fallback and completion. Intent/cancellation and
 // position navigation stay in the host before an attempt enters this module.
 (function () {
-  const LOCAL_STARTUP_API_FALLBACK_MS = 2500;
+  const LOCAL_STARTUP_API_FALLBACK_MS = 4000;
+  // Interactive typing may fall back to the API quickly while the local corpus
+  // keeps loading in the background; restored URL searches keep the longer
+  // grace period so a quickly cached corpus still serves them locally.
+  const LOCAL_INTERACTIVE_API_FALLBACK_MS = 300;
   /** @param {SearchExecutionDependencies} deps */
   function create(deps) {
     /** @param {number} id @param {number} intent */
@@ -143,8 +147,8 @@
         }
       });
     }
-    /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {number} intent @param {boolean} allowFallback */
-    function waitForLocalCorpus(params, append, id, intent, allowFallback) {
+    /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {number} intent @param {boolean} allowFallback @param {boolean | undefined} interactive */
+    function waitForLocalCorpus(params, append, id, intent, allowFallback, interactive) {
       if (!append) unavailable(true);
       const view = deps.readView();
       let apiFallbackStarted = false;
@@ -166,7 +170,7 @@
           apiFallbackStarted = true;
           deps.update({ isLoading: true });
           api(params, append, id, intent, true);
-        }, LOCAL_STARTUP_API_FALLBACK_MS);
+        }, interactive ? LOCAL_INTERACTIVE_API_FALLBACK_MS : LOCAL_STARTUP_API_FALLBACK_MS);
       }
       loadPromise.then(ok => {
         clearFallbackTimer();
@@ -183,8 +187,8 @@
         }
       });
     }
-    /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {number} intent @param {boolean} [allowFallback] */
-    function execute(params, append, id, intent, allowFallback = true) {
+    /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {number} intent @param {boolean} [allowFallback] @param {boolean} [interactive] */
+    function execute(params, append, id, intent, allowFallback = true, interactive = false) {
       const view = deps.readView();
       const backend = globalThis.VoiceOfMLSearchExecutionPolicy.backend(view, append);
       if (backend === "api") { api(params, append, id, intent, allowFallback); return; }
@@ -200,7 +204,7 @@
           void local({ ...params, signal: deps.signal(false) }, append, id, allowFallback, staticSearch);
           return;
         }
-        waitForLocalCorpus(params, append, id, intent, allowFallback);
+        waitForLocalCorpus(params, append, id, intent, allowFallback, interactive);
         return;
       }
       if (view._resultBackend !== "local") deps.clearPrefetch();

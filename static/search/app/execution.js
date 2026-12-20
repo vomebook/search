@@ -127,8 +127,8 @@ function admitSearchPage(append, fromStart, restorePosition) {
   return true;
 }
 
-/** @param {boolean} [append] @param {boolean} [fromStart] @param {boolean} [restorePosition] @param {boolean} [allowFallback] */
-function doSearch(append, fromStart = false, restorePosition = false, allowFallback = true) {
+/** @param {boolean} [append] @param {boolean} [fromStart] @param {boolean} [restorePosition] @param {boolean} [allowFallback] @param {boolean} [interactive] */
+function doSearch(append, fromStart = false, restorePosition = false, allowFallback = true, interactive = false) {
   const kind = classifySearchPage(append);
   if (kind === null) return;
   const recoveringFirstPage = kind === "recover";
@@ -143,7 +143,7 @@ function doSearch(append, fromStart = false, restorePosition = false, allowFallb
   updatePagingStatus();
   setSearchVisualLoading(false);
   if (!append) resetReplacementSearchResults(recoveringFirstPage);
-  getSearchExecution().execute(params, append, id, intent, allowFallback);
+  getSearchExecution().execute(params, append, id, intent, allowFallback, interactive);
 }
 
 // Only execution fields and bounded effects cross this boundary. The host
