@@ -67,13 +67,13 @@
       if (append && (state.pagingSucceeded || state.pagingError)) deps.finishPaging(state.pagingSucceeded, state.pagingError);
       else deps.updatePaging();
     }
-    /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {boolean} [allowFallback] */
-    async function local(params, append, id, allowFallback = true) {
+    /** @param {SearchExecutionParams} params @param {boolean | undefined} append @param {number} id @param {boolean} [allowFallback] @param {Promise<VoiceOfMLSearchWindowPageData> | null} [initialSearch] */
+    async function local(params, append, id, allowFallback = true, initialSearch = null) {
       /** @type {{ pagingSucceeded: boolean, pagingError: Error | null }} */
       const state = { pagingSucceeded: false, pagingError: null };
       if (!currentLocal(id)) return;
       try {
-        const data = await (deps.pendingLocal(params.page, append) || deps.searchLocal(params));
+        const data = await (initialSearch || deps.pendingLocal(params.page, append) || deps.searchLocal(params));
         if (!currentLocal(id)) return;
         if (append && !data.results.length && deps.readView().resultCount < data.total) throw new Error("EMPTY_LOCAL_PAGE");
         if (!deps.applyPage(data, append)) return;
@@ -148,6 +148,12 @@
         return;
       }
       if (!view.dataLoaded) {
+        const staticSearch = deps.staticSearch?.(params) || null;
+        if (staticSearch) {
+          deps.update({ _resultBackend: "local" });
+          void local({ ...params, signal: deps.signal(false) }, append, id, allowFallback, staticSearch);
+          return;
+        }
         if (!append) unavailable(true);
         deps.loadLocal().then(ok => {
           if (!current(id, intent)) return;

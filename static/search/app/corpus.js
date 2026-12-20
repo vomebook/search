@@ -73,6 +73,130 @@ async function doSearchLocal(params) {
   });
 }
 
+/** @type {Map<string, {entries: Record<string, {f?: unknown[]}>, generation: string}>} */
+const staticFolderBundles = new Map();
+/** @type {Map<string, Promise<{entries: Record<string, {f?: unknown[]}>, generation: string} | null>>} */
+const staticFolderBundlePending = new Map();
+
+/** @param {string} short @param {string} top */
+function loadStaticFolderBundle(short, top) {
+  const key = short + "|" + top;
+  const cached = staticFolderBundles.get(key);
+  if (cached) return Promise.resolve(cached);
+  const active = staticFolderBundlePending.get(key);
+  if (active) return active;
+  const url = "/search/data/sidebar-browser/" + encodeURIComponent(short) + "/" + encodeURIComponent(top) + ".json";
+  const pending = fetchJsonWithTimeout(url, 15000).then(function(raw) {
+    const value = raw && typeof raw === "object"
+      ? /** @type {{entries?: unknown, generation?: unknown}} */ (raw) : null;
+    const entries = value && value.entries && typeof value.entries === "object" && !Array.isArray(value.entries)
+      ? /** @type {Record<string, {f?: unknown[]}>} */ (value.entries) : null;
+    if (!entries) return null;
+    const bundle = { entries, generation: value && typeof value.generation === "string" ? value.generation : "static" };
+    staticFolderBundles.set(key, bundle);
+    return bundle;
+  }).catch(function() { return null; }).finally(function() { staticFolderBundlePending.delete(key); });
+  staticFolderBundlePending.set(key, pending);
+  return pending;
+}
+
+/** @param {SearchExecutionParams} params */
+function canSearchStaticFolderResults(params) {
+  if (String(params.q || "").trim()) return false;
+  if (params.folderMatchMode !== "mixed") return false;
+  const selfs = Array.isArray(params.folderSelfs) ? params.folderSelfs : [];
+  const subtrees = Array.isArray(params.folderSubtrees) ? params.folderSubtrees : [];
+  if (!selfs.length && !subtrees.length) return false;
+  if ((params.sort || "relevance") !== "relevance") return false;
+  if (!Array.isArray(params.repos) || params.repos.length !== 1 || !params.repos[0]) return false;
+  if (params.anchorId !== undefined) return false;
+  for (const value of selfs.concat(subtrees)) if (String(value || "").split("/")[0]) return true;
+  return false;
+}
+
+/** @param {string} path @param {Set<string>} selfs @param {Set<string>} subtrees */
+function matchesStaticFolders(path, selfs, subtrees) {
+  if (selfs.has(path)) return true;
+  if (!subtrees.size) return !selfs.size;
+  if (!path) return false;
+  const parts = path.split("/");
+  for (let depth = 1; depth <= parts.length; depth++) {
+    if (subtrees.has(parts.slice(0, depth).join("/"))) return true;
+  }
+  return false;
+}
+
+/** @param {SearchExecutionParams} params @returns {Promise<VoiceOfMLSearchWindowPageData>} */
+async function runStaticFolderSearch(params) {
+  const repo = /** @type {string} */ (params.repos && params.repos[0]);
+  const short = String(repo).split("/").pop() || "";
+  /** @param {unknown} value @returns {string} */
+  const clean = value => String(value || "").replace(/^\/+|\/+$/g, "");
+  const selfs = new Set((params.folderSelfs || []).map(clean));
+  const subtrees = new Set((params.folderSubtrees || []).map(clean).filter(Boolean));
+  const tops = new Set();
+  for (const value of selfs) { const top = value.split("/")[0]; if (top) tops.add(top); }
+  for (const value of subtrees) { const top = value.split("/")[0]; if (top) tops.add(top); }
+  const fallback = async () => {
+    const ok = await ensureLocalDataLoaded(false, true);
+    if (!ok) throw new Error("Local search data unavailable");
+    return doSearchLocal(/** @type {PagesSearchParams} */ (params));
+  };
+  if (selfs.has("")) return fallback();
+  const bundles = await Promise.all(Array.from(tops).map(top => loadStaticFolderBundle(short, top)));
+  if (!bundles.length || bundles.some(bundle => !bundle)) return fallback();
+  /** @type {Map<string, {f?: unknown[]}>} */
+  const entries = new Map();
+  let generation = "static";
+  for (const bundle of bundles) {
+    if (!bundle) continue;
+    for (const [path, entry] of Object.entries(bundle.entries)) entries.set(path, entry);
+    if (bundle.generation && bundle.generation !== "static") generation = bundle.generation;
+  }
+  const extSet = Array.isArray(params.extensions) && params.extensions.length
+    ? new Set(params.extensions.map(item => String(item).toLowerCase())) : null;
+  const minSize = params.minSize;
+  const maxSize = params.maxSize;
+  /** @type {{order: number, record: unknown}[]} */
+  const matched = [];
+  let missingOrder = false;
+  for (const [path, entry] of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    if (!matchesStaticFolders(path, selfs, subtrees)) continue;
+    const folders = path ? path.split("/") : [];
+    for (const rawFile of Array.isArray(entry.f) ? entry.f : []) {
+      if (!rawFile || typeof rawFile !== "object") continue;
+      const file = /** @type {{n?: unknown, e?: unknown, t?: unknown, s?: unknown, o?: unknown}} */ (rawFile);
+      if (extSet && !extSet.has(String(file.e || "").toLowerCase())) continue;
+      if (typeof file.s === "number" && file.s >= 0) {
+        if (file.s < /** @type {number} */ (minSize)) continue;
+        if (maxSize !== null && file.s > /** @type {number} */ (maxSize)) continue;
+      }
+      if (typeof file.o !== "number") { missingOrder = true; break; }
+      matched.push({
+        order: file.o,
+        record: { Repo: repo, File: file.n || "", Extension: file.e || "",
+          Folder: folders, Size: file.s === undefined ? "" : file.s, HasTxt: !!file.t },
+      });
+    }
+    if (missingOrder) break;
+  }
+  if (missingOrder) return fallback();
+  matched.sort(function(a, b) { return a.order - b.order; });
+  const page = Math.max(1, Number(params.page) || 1);
+  const pageSize = Math.max(1, Math.min(500, Number(params.pageSize) || 100));
+  const start = (page - 1) * pageSize;
+  return cloneSearchData({
+    results: matched.slice(start, start + pageSize).map(item => item.record),
+    total: matched.length, page, page_size: pageSize, generation,
+  });
+}
+
+/** @param {SearchExecutionParams} params @returns {Promise<VoiceOfMLSearchWindowPageData> | null} */
+function searchStaticFolderResults(params) {
+  return canSearchStaticFolderResults(params) ? runStaticFolderSearch(params) : null;
+}
+
 /** @param {unknown} data @param {number} expectedPage @param {number} expectedPageSize */
 function isValidSearchResponse(data, expectedPage, expectedPageSize) {
   return VoiceOfMLSearchValidation.isValidSearchResponse(data, expectedPage, expectedPageSize);
@@ -307,7 +431,8 @@ function prefetchLocalSearchPage() {
   const current = () => searchPrefetchAbortController === controller && !controller.signal.aborted
     && STATE._resultBackend === "local" && key === getSearchViewKey();
   const task = (async () => {
-    const data = await doSearchLocal({ ...buildLocalSearchParams(page), signal: controller.signal });
+    const params = { ...buildLocalSearchParams(page), signal: controller.signal };
+    const data = await (searchStaticFolderResults(params) || doSearchLocal(params));
     if (!current()) throw new DOMException("Cancelled", "AbortError");
     const metadata = getSearchPageMetadata(STATE.results[0]);
     const expected = metadata?.generation ? { generation: metadata.generation, total: STATE.total,
@@ -459,4 +584,4 @@ function noteApiFailure() {
 }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { loadData, applyCorpusMetadata, corpusClient, getCorpusClient, corpusWorkerRequest, toMirrorURL, getCopyableLink, doSearchLocal, isValidSearchResponse, searchTransport, getSearchTransport, fetchSearchPage, expireSearchRequests, noteSearchApiFailure, doSearchAPI, appendSearchResults, deferSearchAppend, checkSearchPageAppend, recoverSearchPageAnchor, applySearchPage, consumeCachedAppendPage, cancelSearchPrefetch, cancelActiveSearch, searchPagePrefetch, prefetchSearchPages, prefetchNextPage, prefetchLocalSearchPage, localDataLoadTimer, localDataIdleCallback, scheduleBackgroundLocalDataLoad, catalog, folderContentsCache, browserApiPending, fetchRepos, fetchExtensions, fetchFolderContents, loadSidebarInitial, getFolderContents, warmConnection, apiAvailable, apiFailureCount, apiProbeTimer, apiProbeInFlight, API_FAILURE_THRESHOLD, API_RECOVERY_DELAY, noteApiSuccess, scheduleApiProbe, noteApiFailure };
+void { loadData, applyCorpusMetadata, corpusClient, getCorpusClient, corpusWorkerRequest, toMirrorURL, getCopyableLink, doSearchLocal, searchStaticFolderResults, canSearchStaticFolderResults, isValidSearchResponse, searchTransport, getSearchTransport, fetchSearchPage, expireSearchRequests, noteSearchApiFailure, doSearchAPI, appendSearchResults, deferSearchAppend, checkSearchPageAppend, recoverSearchPageAnchor, applySearchPage, consumeCachedAppendPage, cancelSearchPrefetch, cancelActiveSearch, searchPagePrefetch, prefetchSearchPages, prefetchNextPage, prefetchLocalSearchPage, localDataLoadTimer, localDataIdleCallback, scheduleBackgroundLocalDataLoad, catalog, folderContentsCache, browserApiPending, fetchRepos, fetchExtensions, fetchFolderContents, loadSidebarInitial, getFolderContents, warmConnection, apiAvailable, apiFailureCount, apiProbeTimer, apiProbeInFlight, API_FAILURE_THRESHOLD, API_RECOVERY_DELAY, noteApiSuccess, scheduleApiProbe, noteApiFailure };

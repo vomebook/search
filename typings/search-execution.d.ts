@@ -22,6 +22,7 @@ interface SearchExecutionDependencies {
   clearPrefetch(): void;
   pendingLocal(page: number, append: boolean | undefined): Promise<VoiceOfMLSearchWindowPageData> | false | undefined;
   loadLocal(): Promise<boolean>; searchLocal(params: SearchExecutionParams): Promise<VoiceOfMLSearchWindowPageData>;
+  staticSearch?(params: SearchExecutionParams): Promise<VoiceOfMLSearchWindowPageData> | null;
   searchAPI(params: SearchExecutionParams, append: boolean | undefined, requestId: number): Promise<boolean>;
   retry(append?: boolean, allowFallback?: boolean): void; applyPage(data: VoiceOfMLSearchWindowPageData, append: boolean | undefined): boolean;
   clearUnavailableResults(): void; renderUnavailable(waiting: boolean): void;

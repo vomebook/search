@@ -29,20 +29,30 @@
      * soon as the root metadata arrives; missing payloads leave the row as-is.
      * @param {VoiceOfMLFilterFolder[]} tree
      */
+    let rootTogglePrefetchGeneration = 0;
+    /** @param {VoiceOfMLFilterFolder[]} tree */
     function prefetchRepoRootToggles(tree) {
       const initial = deps.initial;
       if (!initial) return;
-      for (const node of tree) {
-        if (!node.isRepoNode || !node.repoShort || node.hasDirectFiles) continue;
+      const generation = ++rootTogglePrefetchGeneration;
+      const nodes = tree.filter(node => node.isRepoNode && node.repoShort && !node.hasDirectFiles);
+      let index = 0;
+      const next = () => {
+        if (generation !== rootTogglePrefetchGeneration || index >= nodes.length) return;
+        const node = nodes[index++];
+        if (!node) return;
+        if (node.hasDirectFiles) { next(); return; }
         const repoShort = node.repoShort;
+        if (!repoShort) { next(); return; }
         Promise.resolve().then(() => initial(repoShort)).then(data => {
           const root = Array.isArray(data?.tree) ? data.tree[0] : null;
           if (!root?.hasDirectFiles || node.hasDirectFiles) return;
           node.hasDirectFiles = true;
           node.showSelfToggle = Array.isArray(root.children) && root.children.length > 0;
           deps.tree?.updateNode?.(node);
-        }).catch(() => {});
-      }
+        }).catch(() => {}).finally(next);
+      };
+      next();
     }
 
     /** @param {VoiceOfMLFilterCount[]} repos */
@@ -50,13 +60,15 @@
       const key = repos.map(repo => repo.name + ":" + repo.count).join("|");
       if (folderTreeKey === key) {
         if (deps.tree) deps.tree.refresh();
+        const current = deps.readView().tree;
+        if (deps.readView().rightSidebarOpen && current) prefetchRepoRootToggles(current);
         return;
       }
       folderTreeKey = key;
       const tree = buildFolderTree(repos);
       deps.publishTree?.(tree);
       if (deps.tree) { deps.tree.initialize(tree); deps.tree.render(); }
-      prefetchRepoRootToggles(tree);
+      if (deps.readView().rightSidebarOpen) prefetchRepoRootToggles(tree);
     }
 
     /** @param {number} [routeId] */

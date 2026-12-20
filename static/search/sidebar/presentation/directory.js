@@ -2,6 +2,7 @@
 (function () {
   /** @param {VoiceOfMLSidebarDirectoryViewDependencies} deps */
   function create(deps) {
+const folderPrefetchBound = new WeakSet();
 /** @param {string | null} repo @param {string} path */
 function createSidebarBreadcrumb(repo, path) {
   const breadcrumb = document.createElement("div");
@@ -68,6 +69,18 @@ function renderRepoListItems(repos) {
 /** @param {HTMLElement} list @param {VoiceOfMLSidebarEntries} data @param {string} currentRepo @param {string} path */
 function renderBrowserListItems(list, data, currentRepo, path) {
   list.innerHTML = VoiceOfMLSearchSidebarRender.browserMarkup(data, currentRepo, path, deps.markup);
+  const prefetchFolder = deps.prefetchFolder;
+  if (prefetchFolder && !folderPrefetchBound.has(list)) {
+    folderPrefetchBound.add(list);
+    list.addEventListener("pointerover", function(event) {
+      const target = event.target;
+      if (!target || typeof /** @type {{closest?: unknown}} */ (target).closest !== "function") return;
+      const item = /** @type {Element} */ (target).closest('.browser-item[data-type="folder"]');
+      if (!item || !list.contains(item)) return;
+      const folderPath = item.getAttribute("data-path") || "";
+      if (folderPath) prefetchFolder(currentRepo, folderPath);
+    });
+  }
   deps.scroll.restore();
 }
 

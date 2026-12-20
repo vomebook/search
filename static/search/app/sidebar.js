@@ -118,6 +118,7 @@ function getSidebarDirectoryView() {
     escape: escapeHTML, updateHeader: () => updateSidebarHeader(),
     navigate: (repo, path) => repo ? ROUTER.navigate("repo", repo, path || "") : ROUTER.navigate("global"),
     setPath: path => { STATE.browserPath = String(path || ""); },
+    prefetchFolder: (repo, folderPath) => catalog.prefetchBrowser(repo, folderPath),
     markup: {
     icon: key => sidebarIconMarkup(/** @type {string} */ (key)),
     escape: value => escapeHTML(value),
@@ -138,7 +139,7 @@ function getSidebarDirectory() {
     renderRepos: repos => renderRepoListItems(repos), updateHeader: () => updateSidebarHeader(),
     initial: repo => loadSidebarInitial(repo), fetchRepos: () => fetchRepos(),
     fetchContents: (repo, path) => fetchFolderContents(repo, path),
-    prefetchBrowser: repo => catalog.prefetchBrowser(repo),
+    prefetchBrowser: (repo, path) => catalog.prefetchBrowser(repo, path),
     browserContents: (repo, path) => catalog.browserContents(repo, path),
     localContents: (repo, path) => getFolderContents(repo, path), ensureLocal: (force, silent) => ensureLocalDataLoaded(force, silent),
     cache: folderContentsCache,
@@ -249,7 +250,7 @@ async function loadFilterRepoTree(node) {
   if (!data?.length) {
     try { data = await catalog.fetchFolderTree(repoShort, /** @type {string} */ (node.repoFull)); } catch (e) {}
   }
-  if (!data?.length) {
+  if (!data?.length && STATE.useLocalMode) {
     await ensureLocalDataLoaded(false, true);
     if (STATE.dataLoaded) data = await loadLocalFilterTree(node.repoFull || "VoiceOfML/" + repoShort);
   }
@@ -318,7 +319,7 @@ function getSidebarFilters() {
     notify: showToast, escape: escapeHTML, selection: VoiceOfMLSearchFolderSelection,
   });
   sidebarFilters = VoiceOfMLSidebarFilters.create({
-    readView: () => ({ routeId: routeRenderId,
+    readView: () => ({ routeId: routeRenderId, rightSidebarOpen: STATE.rightSidebarOpen,
       repos: repoList || [], tree: STATE.folderTree || [],
       selectedExtensions: STATE.filterExtensions, apiAvailable: apiAvailable, dataLoaded: STATE.dataLoaded }),
     elements: {extList: DOM.filterExtList},

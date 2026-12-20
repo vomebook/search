@@ -35,7 +35,7 @@ interface VoiceOfMLFilterList {
 }
 interface VoiceOfMLFilterView {
   routeId: number; repos: VoiceOfMLFilterCount[]; tree?: VoiceOfMLFilterFolder[];
-  selectedExtensions: string[];
+  selectedExtensions: string[]; rightSidebarOpen?: boolean;
   apiAvailable: boolean; dataLoaded: boolean;
 }
 interface VoiceOfMLFilterDependencies {
@@ -79,6 +79,7 @@ interface VoiceOfMLSidebarDirectoryViewDependencies {
   content: HTMLElement; sidebar: HTMLElement; scroll: VoiceOfMLSidebarScrollController;
   escape(value: unknown): string | undefined;
   updateHeader(): void; navigate(repo: string | null, path?: string): void; setPath(path: string): void;
+  prefetchFolder?(repo: string, folderPath: string): void;
   markup: Parameters<typeof VoiceOfMLSearchSidebarRender.browserMarkup>[3];
 }
 interface VoiceOfMLSidebarDirectoryPresentation {
@@ -97,7 +98,7 @@ interface VoiceOfMLSidebarDirectoryDependencies {
   initial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
   fetchRepos(): Promise<VoiceOfMLFilterCount[] | null>;
   fetchContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
-  prefetchBrowser(repo: string): Promise<object | null>;
+  prefetchBrowser(repo: string, path?: string): Promise<object | null>;
   browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
   localContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
   ensureLocal(force: boolean, silent: boolean): Promise<boolean>;

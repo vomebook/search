@@ -69,7 +69,7 @@
     const browserApiPending = new Map();
     /** @param {string} url */
     async function fetchMetadataList(url) {
-      const data = await deps.fetchJSON(url, 5000, true);
+      const data = await deps.fetchJSON(url, 15000, true);
       if (!Array.isArray(data)) throw new Error("Invalid metadata response");
       return data;
     }
@@ -118,28 +118,50 @@
     }
 
     /** @param {string} repo */
-    function sidebarBrowserUrlForRepo(repo) {
-      return "/search/data/sidebar-browser/" + encodeURIComponent(repo) + ".json";
+    function sidebarBrowserShort(repo) {
+      return String(repo || "").split("/").pop() || "";
     }
 
-    /** @param {string} repo */
-    async function prefetchBrowser(repo) {
-      const key = repo || "";
-      if (!key) return null;
-      if (sidebarBrowserCache.has(key)) return sidebarBrowserCache.get(key) || null;
-      const active = sidebarBrowserPending.get(key);
+    /** @param {string} repo @param {string} path */
+    function sidebarBrowserUrlForRepo(repo, path) {
+      const short = sidebarBrowserShort(repo);
+      const top = String(path || "").split("/")[0] || "";
+      return "/search/data/sidebar-browser/" + encodeURIComponent(short) + "/" + encodeURIComponent(top) + ".json";
+    }
+
+    /** @param {string} repo @param {string} path */
+    async function loadBrowserEntries(repo, path) {
+      const key = sidebarBrowserShort(repo);
+      const top = String(path || "").split("/")[0] || "";
+      if (!key || !top) return null;
+      const bundleKey = key + "|" + top;
+      const existing = /** @type {Record<string, unknown> | null | undefined} */ (sidebarBrowserCache.get(key));
+      if (existing && typeof existing === "object" && Object.prototype.hasOwnProperty.call(existing, top)) {
+        return existing;
+      }
+      const active = sidebarBrowserPending.get(bundleKey);
       if (active) return active;
-      const pending = deps.fetchJSON(sidebarBrowserUrlForRepo(key), 30000, false)
+      const pending = deps.fetchJSON(sidebarBrowserUrlForRepo(key, top), 30000, false)
         .then(function(raw) {
           const value = raw && typeof raw === "object" ? /** @type {{entries?: unknown}} */ (raw) : null;
-          const entries = value && value.entries && typeof value.entries === "object" ? value.entries : null;
-          sidebarBrowserCache.set(key, entries);
-          return entries;
+          const entries = value && value.entries && typeof value.entries === "object"
+            ? /** @type {Record<string, unknown>} */ (value.entries) : null;
+          if (!entries) return null;
+          const current = /** @type {Record<string, unknown> | null | undefined} */ (sidebarBrowserCache.get(key));
+          const merged = Object.assign({}, current && typeof current === "object" ? current : null, entries);
+          sidebarBrowserCache.set(key, merged);
+          return merged;
         })
-        .catch(function() { sidebarBrowserCache.set(key, null); return null; })
-        .finally(function() { sidebarBrowserPending.delete(key); });
-      sidebarBrowserPending.set(key, pending);
+        .catch(function() { return null; })
+        .finally(function() { sidebarBrowserPending.delete(bundleKey); });
+      sidebarBrowserPending.set(bundleKey, pending);
       return pending;
+    }
+
+    /** @param {string} repo @param {string} [path] */
+    async function prefetchBrowser(repo, path) {
+      if (!path) return null;
+      return loadBrowserEntries(repo, path);
     }
 
     /** @param {string} repo @param {string} repoPath @param {Record<string, unknown>} entry */
@@ -147,7 +169,7 @@
       if (Array.isArray(entry.d) || Array.isArray(entry.f)) {
         return /** @type {VoiceOfMLSidebarEntries} */ (VoiceOfMLCatalogSidebarPayload.normalize({
           repo: repo, path: repoPath, folders: entry.d || [], files: entry.f || [],
-        }));
+        }, repoPath));
       }
       const folders = /** @type {{name?: unknown; path?: unknown; count?: unknown}[]} */ (
         Array.isArray(entry.folders) ? entry.folders : []);
@@ -185,7 +207,7 @@
       var key = repo || "__global__";
       if (sidebarInitialCache.has(key)) return sidebarInitialCache.get(key);
       if (sidebarInitialPending.has(key)) return sidebarInitialPending.get(key);
-      var pending = deps.fetchJSON(sidebarInitialUrlForRepo(repo), 4000)
+      var pending = deps.fetchJSON(sidebarInitialUrlForRepo(repo), 15000)
         .then(function(raw) {
           if (!raw) return null;
           var data = /** @type {VoiceOfMLSidebarEntries} */ (VoiceOfMLCatalogSidebarPayload.normalize(raw));
@@ -211,7 +233,7 @@
     }
 
     return { fetchRepos, fetchExtensions, fetchFolderTree, fetchFolderContents, loadSidebarInitial, getFolderContents,
-      prefetchBrowser, browserContents, folderTreeCache, browserApiPending,
+      prefetchBrowser, loadBrowserEntries, browserContents, folderTreeCache, browserApiPending,
       sidebarBrowserCache, sidebarBrowserPending,
       folderContentsCache, extensionApiCache, extensionApiPending,
       get repoApiCache() { return repoApiCache; }, set repoApiCache(value) { repoApiCache = value; },

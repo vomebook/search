@@ -127,30 +127,51 @@ test(label + ' contents waiters preserve URL, retry, cache TTL and lazy receiver
     assert.equal(await f.contents('owner/repo'), null);
   }
 });
-test(label + ' sidebar browser payloads prefetch and feed folder contents without another request', async () => {
+test(label + ' sidebar browser bundles prefetch and feed folder contents without another request', async () => {
   if (baseline) return;
   const f = fixture(false);
-  const start = () => space ? f.c.owner.prefetchBrowser('A') : f.c.catalog.prefetchBrowser('A');
+  const start = path => space ? f.c.owner.prefetchBrowser('VoiceOfML/A', path) : f.c.catalog.prefetchBrowser('VoiceOfML/A', path);
   const read = path => space ? f.c.owner.browserContents('VoiceOfML/A', path) : f.c.catalog.browserContents('VoiceOfML/A', path);
-  const pending = start();
+  assert.equal(await start(), null);
+  assert.equal(await start(''), null);
+  assert.equal(f.calls.length, 0);
+  const first = start('docs');
+  const duplicate = start('docs');
   assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].url, (space ? '' : '/search') + '/data/sidebar-browser/A.json');
-  f.reply(0, {repo: 'VoiceOfML/A', entries: {
-    '': {d: [{n: 'docs', c: 1}], f: []},
-    docs: {d: [], f: [{n: 'readme', e: 'txt', s: 10}]},
+  assert.equal(f.calls[0].url, (space ? '/data/sidebar/repos/A.__bundle.docs.json' : '/search/data/sidebar-browser/A/docs.json'));
+  f.reply(0, {repo: 'VoiceOfML/A', root: 'docs', generation: 'g1', entries: {
+    docs: {d: [{n: 'sub', c: 2}], f: [{n: 'readme', e: 'txt', s: 10, o: 5}]},
+    'docs/sub': {d: [], f: [{n: 'book', e: 'pdf', s: 20, o: 7}]},
+  }});
+  await first;
+  await duplicate;
+  const preview = read('docs');
+  assert.deepEqual(plain(preview), {repo: 'VoiceOfML/A', path: 'docs', folders: [{name: 'sub', path: 'docs/sub', count: 2}],
+    files: [{name: 'readme', ext: 'txt', size: 10, link: ''}]});
+  assert.deepEqual(plain(read('docs/sub')), {repo: 'VoiceOfML/A', path: 'docs/sub', folders: [],
+    files: [{name: 'book', ext: 'pdf', size: 20, link: ''}]});
+  const second = start('decoded');
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1].url, (space ? '/data/sidebar/repos/A.__bundle.decoded.json' : '/search/data/sidebar-browser/A/decoded.json'));
+  f.reply(1, {repo: 'VoiceOfML/A', root: 'decoded', generation: 'g1', entries: {
     decoded: {folders: [{name: 'sub', path: 'decoded/sub', count: 2}], files: [{name: 'book', ext: 'pdf', size: 20}],
       current_path: 'decoded'},
   }});
-  await pending;
-  const preview = read('docs');
-  assert.deepEqual(plain(preview), {repo: 'VoiceOfML/A', path: 'docs', folders: [],
-    files: [{name: 'readme', ext: 'txt', size: 10, link: ''}]});
+  await second;
   assert.deepEqual(plain(read('decoded')), {repo: 'VoiceOfML/A', path: 'decoded',
     folders: [{name: 'sub', path: 'decoded/sub', count: 2}],
     files: [{name: 'book', ext: 'pdf', size: 20, link: ''}]});
+  await start('decoded');
+  assert.equal(f.calls.length, 2);
   const before = f.calls.length;
   assert.deepEqual(plain(await f.contents('VoiceOfML/A', 'docs')), plain(preview));
   assert.equal(f.calls.length, before);
+  assert.equal(read('missing'), null);
+  const missing = start('missing');
+  await turn();
+  assert.equal(f.calls.length, before + 1);
+  f.reply(f.calls.length - 1, null);
+  assert.equal(await missing, null);
   assert.equal(read('missing'), null);
 });
 

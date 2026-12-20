@@ -176,6 +176,7 @@ function getSearchExecution() {
     },
     loadLocal: () => ensureLocalDataLoaded(false, true),
     searchLocal: params => doSearchLocal(params),
+    staticSearch: params => searchStaticFolderResults(params),
     searchAPI: (params, append, requestId) => doSearchAPI(params, append, requestId),
     retry: (append, allowFallback) => doSearch(append, false, false, allowFallback),
     applyPage: (data, append) => applySearchPage(data, append),

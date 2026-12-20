@@ -141,6 +141,7 @@ test('prefetches repository root metadata and reveals direct-file toggles before
   const f = fixture(initial);
   f.view.repos = [{name: 'VoiceOfML/A', count: 3}, {name: 'VoiceOfML/B', count: 2}];
   f.view.apiAvailable = false;
+  f.view.rightSidebarOpen = true;
   await f.controller.renderRepos(1);
   await turn();
   await turn();

@@ -293,6 +293,8 @@ declare function doSearchLocal(params: PagesSearchParams): Promise<{
     anchor_index: number | undefined;
 }>;
 /** @param {unknown} data @param {number} expectedPage @param {number} expectedPageSize */
+declare function canSearchStaticFolderResults(params: SearchExecutionParams): boolean;
+declare function searchStaticFolderResults(params: SearchExecutionParams): Promise<VoiceOfMLSearchWindowPageData> | null;
 declare function isValidSearchResponse(data: unknown, expectedPage: number, expectedPageSize: number): unknown;
 /** @type {VoiceOfMLSearchTransport | undefined} */
 declare var searchTransport: VoiceOfMLSearchTransport | undefined;
@@ -342,7 +344,8 @@ declare const catalog: {
     fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
     fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
     loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
-    prefetchBrowser(repo: string): Promise<object | null>;
+    prefetchBrowser(repo: string, path?: string): Promise<object | null>;
+    loadBrowserEntries(repo: string, path: string): Promise<object | null>;
     browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
     getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
     folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
@@ -361,7 +364,8 @@ declare const { folderContentsCache, browserApiPending }: {
     fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
     fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
     loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
-    prefetchBrowser(repo: string): Promise<object | null>;
+    prefetchBrowser(repo: string, path?: string): Promise<object | null>;
+    loadBrowserEntries(repo: string, path: string): Promise<object | null>;
     browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
     getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
     folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
