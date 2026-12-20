@@ -374,7 +374,7 @@ def deployed_receipt_proof(api, receipt, run, jobs, sha, search):
     return exact_full_proof(full, jobs_for(api, rid, attempt), legacy_push=True)
 
 
-def wait_for_public(public_raw, release, reader, manifest_sha256, *, sleep=time.sleep, attempts=12):
+def wait_for_public(public_raw, release, reader, manifest_sha256, *, sleep=time.sleep, attempts=36):
     """Allow propagation lag but never report success for a different release."""
     validate_receipt(release)
     for attempt in range(attempts):
