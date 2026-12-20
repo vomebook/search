@@ -24,6 +24,7 @@ class Facts(HTMLParser):
         super().__init__()
         self.canonicals = []
         self.links = []
+        self.stylesheets = []
         self.robots = []
         self.titles = []
         self.descriptions = []
@@ -37,6 +38,7 @@ class Facts(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "link" and attrs.get("rel") == "canonical": self.canonicals.append(attrs["href"])
+        if tag == "link" and attrs.get("rel") == "stylesheet": self.stylesheets.append(attrs["href"])
         if tag == "a" and attrs.get("href"): self.links.append(attrs["href"])
         if tag == "meta" and attrs.get("name") == "robots": self.robots.append(attrs["content"])
         if tag == "meta" and attrs.get("name") == "description": self.descriptions.append(attrs["content"])
@@ -108,6 +110,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(manifest["page_count"], 9)
         self.assertEqual(manifest["sitemap_files"], ["sitemap.xml"])
         self.assertEqual(len([p for p in result["files"] if p.startswith("book/")]), 4)
+        self.assertEqual(result["files"][seo.CATALOG_CSS_PATH], seo.CATALOG_CSS)
         folders = self.folder_pages(result)
         self.assertEqual(len(folders), 2)
         parent = next(body for path, body in folders.items() if "资料" in body and "子目录" in body)
@@ -129,13 +132,15 @@ class CatalogTests(unittest.TestCase):
             facts = Facts(body)
             self.assertEqual(facts.canonicals, [seo.PAGES + path.removesuffix("index.html")])
             self.assertEqual(facts.robots, [])
+            self.assertEqual(facts.stylesheets, [seo.SITE_PATH + seo.CATALOG_CSS_PATH])
+            self.assertNotIn("<style>", body)
             self.assertIn("<h1>", body)
             self.assertEqual(len(facts.titles), 1)
             self.assertIn(seo.BRAND, facts.titles[0])
             self.assertEqual(len(facts.descriptions), 1)
             self.assertTrue(facts.descriptions[0])
             if path.startswith("book/"):
-                self.assertEqual(set(facts.properties), {"og:type", "og:site_name", "og:title", "og:description", "og:url"})
+                self.assertEqual(set(facts.properties), {"og:type", "og:site_name", "og:title"})
                 self.assertEqual(facts.properties["og:type"], "article")
                 self.assertEqual(facts.properties["og:site_name"], seo.SITE_TITLE)
             else:
@@ -193,13 +198,14 @@ class CatalogTests(unittest.TestCase):
         for path, body in result["files"].items():
             if not path.endswith(".html") or path.startswith("book/"): continue
             links = Facts(body).links
-            linked.update(links)
+            linked.update(seo.PAGES + link.removeprefix(seo.SITE_PATH)
+                          if link.startswith(seo.SITE_PATH) else link for link in links)
             self.assertNotIn("<script src=", body)
         self.assertEqual(detail_urls, {url for url in detail_urls if url in linked})
         repo_facts = Facts(result["files"]["Alpha/index.html"])
-        self.assertIn(seo.PAGES + "#/Alpha", repo_facts.links)
+        self.assertIn(seo.SITE_PATH + "#/Alpha", repo_facts.links)
         folder_facts = Facts(next(body for body in self.folder_pages(result).values()))
-        self.assertTrue(any(link.startswith(seo.PAGES + "catalog/folders/") for link in folder_facts.links))
+        self.assertTrue(any(link.startswith(seo.SITE_PATH + "catalog/folders/") for link in folder_facts.links))
 
     def test_text_attributes_and_json_ld_are_escaped(self):
         result = self.build()
@@ -210,6 +216,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(json.loads(seo.json_script({"name": "</script>"}))["name"], "</script>")
         self.assertNotIn('"author"', body)
         self.assertNotIn('"isbn"', body)
+        self.assertNotIn("资料说明", body)
         facts = Facts(body)
         document = facts.jsonld[0]
         self.assertEqual(document["@type"], "DigitalDocument")
@@ -247,6 +254,7 @@ class CatalogTests(unittest.TestCase):
             with patch.object(sys, "argv", [*argv, "--output", str(fresh)]), patch("builtins.print"):
                 self.assertEqual(seo.main(), 0)
             self.assertTrue((fresh / "Alpha/index.html").is_file())
+            self.assertEqual((fresh / seo.CATALOG_CSS_PATH).read_text(encoding="utf-8"), seo.CATALOG_CSS)
             stale = root / "stale"
             (stale / "Alpha").mkdir(parents=True)
             (stale / "Alpha/index.html").write_text("old", encoding="utf-8")
@@ -349,6 +357,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.jsonld[0]["@graph"][0]["name"], seo.SITE_TITLE)
         self.assertEqual(catalog.jsonld[0]["@graph"][0]["potentialAction"]["@type"], "SearchAction")
         detail = next(Facts(body) for path, body in result["files"].items() if path.startswith("book/"))
+        self.assertNotIn("资料说明", next(body for path, body in result["files"].items() if path.startswith("book/")))
         self.assertIn(seo.BRAND, detail.titles[0])
         self.assertIn(seo.BRAND, detail.descriptions[0])
         self.assertEqual(detail.jsonld[0]["@type"], "DigitalDocument")
@@ -388,9 +397,9 @@ class CatalogTests(unittest.TestCase):
             self.assertIn(f"第 {number}/3 页", facts.titles[0])
             self.assertIn(f"第 {number}/3 页", result["files"][path])
             if number > 1:
-                self.assertIn(seo.PAGES + pages[number - 2].removesuffix("index.html"), facts.links)
+                self.assertIn(seo.SITE_PATH + pages[number - 2].removesuffix("index.html"), facts.links)
             if number < 3:
-                self.assertIn(seo.PAGES + pages[number].removesuffix("index.html"), facts.links)
+                self.assertIn(seo.SITE_PATH + pages[number].removesuffix("index.html"), facts.links)
         linked = {link for path in pages for link in Facts(result["files"][path]).links
                   if "/book/" in link}
         self.assertEqual(len(linked), 5)
