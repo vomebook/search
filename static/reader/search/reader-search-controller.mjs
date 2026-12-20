@@ -1,5 +1,7 @@
 /// <reference path="../../../typings/reader-search-controller-strict.d.ts" />
 
+const RESULT_POSITION_ERROR = "搜索结果定位失败，请重试";
+
 // Shared search presentation and task ownership; format matching stays in Reader.
 /** @param {ReaderSearchController.Options} options */
 export function createReaderSearchController({
@@ -132,27 +134,23 @@ export function createReaderSearchController({
     return node;
   }
   /** @param {number} offset */
-  function firstChangedResult(offset) {
+  function sharedResultPrefix(offset) {
     if (renderedOffset !== offset) return 0;
-    let firstChanged = 0;
     const sharedLength = Math.min(results.childElementCount, renderedResults.length, search.results.length);
+    let firstChanged = 0;
     while (firstChanged < sharedLength && renderedResults[firstChanged] === search.results[firstChanged]) firstChanged++;
     return firstChanged;
-  }
-  /** @param {number} offset */
-  function resultsAlreadyRendered(offset) {
-    return renderedOffset === offset && results.childElementCount === search.results.length &&
-      renderedResults.length === search.results.length &&
-      search.results.every((result, index) => result === renderedResults[index]);
   }
   function render() {
     updatePagination();
     updateNavigation();
     const offset = state.page?.offset || 0;
-    if (resultsAlreadyRendered(offset)) return;
+    if (renderedOffset === offset && results.childElementCount === search.results.length &&
+        renderedResults.length === search.results.length &&
+        search.results.every((result, index) => result === renderedResults[index])) return;
     // Progress appends rows. Leave the existing buttons attached so focus
     // and an in-flight activation survive a fresh Worker snapshot.
-    const firstChanged = firstChangedResult(offset);
+    const firstChanged = sharedResultPrefix(offset);
     while (results.childElementCount > firstChanged) results.lastElementChild?.remove();
     const fragment = document.createDocumentFragment();
     for (let index = firstChanged; index < search.results.length; index++) {
@@ -246,47 +244,23 @@ export function createReaderSearchController({
   function resetAvailability() {
     confirmedNoText = false;
   }
-  /** @param {unknown} error @param {() => boolean} ownsSearch */
-  function reportSearchFailure(error, ownsSearch) {
-    if (!ownsSearch()) return;
+  function completeSearch() {
+    state.complete = true;
+    render();
+    const total = state.page?.total ?? search.results.length;
+    status.textContent = total ? `${total}${!state.page && total === 100 ? "+" : ""} 个结果` : "未找到正文匹配";
+  }
+  /** @param {unknown} error */
+  function reportSearchFailure(error) {
     const failure = /** @type {{code?: string, message?: string} | null | undefined} */ (error);
     const noText = failure?.code === "READER_NO_SEARCHABLE_TEXT";
     status.textContent = noText ? "此文件没有可搜索文字" : (failure?.message || "正文搜索不可用");
     retry.hidden = noText;
-    if (!noText) return;
-    confirmedNoText = true;
-    if (!panel.isOpen() || view.hidden) button.hidden = true;
-  }
-
-  /** @param {() => boolean} ownsSearch */
-  function finishSearch(ownsSearch) {
-    if (!ownsSearch()) return;
-    initialSearch = null;
-    updatePagination();
-    cancel.hidden = true;
-    updateNavigation();
-  }
-
-  /** @param {string} query @param {number} generation @param {{generation: number, mode: string | null}} owner */
-  async function completeSearch(query, generation, owner) {
-    const ownsSearch = () => initialSearch === owner && current(generation);
-    status.textContent = "正在搜索正文…";
-    try {
-      await backend.search(query, generation);
-      if (!ownsSearch()) return undefined;
-      state.complete = true;
-      render();
-      const total = state.page?.total ?? search.results.length;
-      status.textContent = total ? `${total}${!state.page && total === 100 ? "+" : ""} 个结果` : "未找到正文匹配";
-      return generation;
-    } catch (error) {
-      reportSearchFailure(error, ownsSearch);
-      return undefined;
-    } finally {
-      finishSearch(ownsSearch);
+    if (noText) {
+      confirmedNoText = true;
+      if (!panel.isOpen() || view.hidden) button.hidden = true;
     }
   }
-
   async function run() {
     if (!active()) return;
     clearInputTimer();
@@ -307,7 +281,24 @@ export function createReaderSearchController({
     state.highlightsEnabled = true;
     const owner = { generation, mode: backend.mode() };
     initialSearch = owner;
-    return completeSearch(query, generation, owner);
+    const ownsSearch = () => initialSearch === owner && current(generation);
+    status.textContent = "正在搜索正文…";
+    try {
+      await backend.search(query, generation);
+      if (!ownsSearch()) return;
+      completeSearch();
+      return generation;
+    } catch (error) {
+      if (ownsSearch()) reportSearchFailure(error);
+    } finally {
+      if (ownsSearch()) {
+        initialSearch = null;
+        updatePagination();
+        cancel.hidden = true;
+        updateNavigation();
+      }
+    }
+    return undefined;
   }
   /** @param {ReaderSearchController.Page<ReaderSearchController.ChapterResult>} page */
   function applyChapterPage(page) {
@@ -327,117 +318,79 @@ export function createReaderSearchController({
     state.page = page;
     updateSearch({ results, index: selected ? results.indexOf(selected) : -1 });
   }
-  /** @param {ReaderSearchController.State["pageLoader"]} loader @param {number} offset @param {number} generation
-   * @returns {Promise<ReaderSearchController.Page | ReaderSearchController.Page<ReaderSearchController.ChapterResult>> | null} */
-  function fetchResultPage(loader, offset, generation) {
-    const client = loader ? null : backend.chapterClient();
-    if (!loader && !client) return null;
-    return loader ? loader(offset, generation) : /** @type {NonNullable<typeof client>} */ (client).page(offset);
+  function beginPageLoad() {
+    if (!state.page || (!backend.chapterClient() && !state.pageLoader)) return null;
+    state.failedPage = null;
+    const generation = nextGeneration();
+    navigation.begin();
+    if (backend.mode() !== "epub-chapters") cancel.hidden = false;
+    retry.hidden = true;
+    status.textContent = `${state.page.total} 个结果`;
+    return generation;
   }
-
-  /** @param {ReaderSearchController.Page | ReaderSearchController.Page<ReaderSearchController.ChapterResult>} page
-   * @param {ReaderSearchController.State["pageLoader"]} loader */
-  function publishResultPage(page, loader) {
-    if (loader) {
+  /** @param {number} offset @param {number} generation */
+  function requestResultPage(offset, generation) {
+    const loader = state.pageLoader;
+    if (loader) return { response: loader(offset, generation), chapter: false };
+    const client = backend.chapterClient();
+    return client ? { response: client.page(offset), chapter: true } : null;
+  }
+  /** @param {ReaderSearchController.Page<ReaderSearchController.Result | ReaderSearchController.ChapterResult>} page @param {boolean} chapter */
+  function displayLoadedPage(page, chapter) {
+    if (chapter) applyChapterPage(/** @type {ReaderSearchController.Page<ReaderSearchController.ChapterResult>} */ (page));
+    else {
       state.page = page;
       updateSearch({ results: /** @type {ReaderSearchController.Result[]} */ (page.results), index: -1 });
-    } else applyChapterPage(/** @type {ReaderSearchController.Page<ReaderSearchController.ChapterResult>} */ (page));
+    }
     render();
     status.textContent = `${page.total} 个结果`;
   }
-
-  function hasPageSource() {
-    return !!backend.chapterClient() || !!state.pageLoader;
-  }
-
-  /** @param {unknown} error @param {number} offset @param {boolean | null} selectLast @param {number} generation */
-  function reportPageFailure(error, offset, selectLast, generation) {
+  /** @param {unknown} error @param {number} generation @param {number} offset @param {boolean | null} selectLast */
+  function reportPageFailure(error, generation, offset, selectLast) {
     if (!current(generation)) return;
     status.textContent = /** @type {{message?: string} | null} */ (error)?.message || "搜索结果加载失败";
     state.failedPage = { offset, selectLast };
     retry.textContent = "重试本页";
     retry.hidden = false;
   }
-
-  /** @param {number} total */
-  function showPageLoading(total) {
-    if (backend.mode() !== "epub-chapters") cancel.hidden = false;
-    retry.hidden = true;
-    status.textContent = `${total} 个结果`;
-  }
-
   /** @param {number} offset @param {boolean | null} [selectLast] */
   async function loadPage(offset, selectLast = null) {
     if (!active()) return;
     if (busy()) { updatePagination(); return; }
-    const currentPage = state.page;
-    if (!currentPage || !hasPageSource()) return;
-    state.failedPage = null;
-    const generation = nextGeneration();
-    navigation.begin();
-    showPageLoading(currentPage.total);
+    const generation = beginPageLoad();
+    if (generation === null) return;
     try {
-      const loader = state.pageLoader;
-      const page = await fetchResultPage(loader, offset, generation);
-      if (!current(generation) || !page) return;
-      publishResultPage(page, loader);
+      const request = requestResultPage(offset, generation);
+      if (!request) return;
+      const page = await request.response;
+      if (!current(generation)) return;
+      displayLoadedPage(page, request.chapter);
       if (selectLast !== null) await activate(selectLast ? page.results.length - 1 : 0, false);
     } catch (error) {
-      reportPageFailure(error, offset, selectLast, generation);
+      reportPageFailure(error, generation, offset, selectLast);
     } finally {
       if (current(generation)) cancel.hidden = true;
     }
   }
   /** @param {ReaderSearchController.Result | undefined} previous */
-  function restorePreviousResult(previous) {
+  function restoreResultSelection(previous) {
     updateSearch({ index: previous ? search.results.indexOf(previous) : -1 });
     updateNavigation();
   }
-
-  /** @param {number} searchGeneration @param {ReaderSearchController.Result} result */
-  function currentResult(searchGeneration, result) {
-    return current(searchGeneration) && search.results.includes(result);
+  /** @param {{message?: string} | null | undefined} failure */
+  function resultFailureMessage(failure) {
+    return backend.mode() === "epub-chapters" ? failure?.message || RESULT_POSITION_ERROR : RESULT_POSITION_ERROR;
   }
-
-  /** @param {boolean} closePanel @param {number} panelSerial @param {ReaderSearchController.Result} result */
-  function closeActivatedPanel(closePanel, panelSerial, result) {
+  /** @param {ReaderSearchController.Result} result @param {boolean} closePanel @param {number} panelSerial */
+  function revealActivatedResult(result, closePanel, panelSerial) {
+    if (status.textContent === RESULT_POSITION_ERROR)
+      status.textContent = `${state.page?.total ?? search.results.length} 个结果`;
     if (closePanel && panelSerial === panel.serial()) {
       closingFromResult = true;
       try { panel.close(); }
       finally { closingFromResult = false; }
     } else if (!closePanel) results.children[search.results.indexOf(result)]?.scrollIntoView({ block: "nearest" });
   }
-
-  /** @param {boolean | void} activated @param {number} generation @param {number} searchGeneration
-   * @param {ReaderSearchController.Result} result @param {ReaderSearchController.Result | undefined} previous
-   * @param {boolean} closePanel @param {number} panelSerial */
-  function finishActivation(activated, generation, searchGeneration, result, previous, closePanel, panelSerial) {
-    if (activated === false) {
-      if (navigation.current(generation) && currentResult(searchGeneration, result)) {
-        restorePreviousResult(previous);
-        status.textContent = "搜索结果定位失败，请重试";
-      }
-      return;
-    }
-    if (!navigation.current(generation) || !currentResult(searchGeneration, result)) return;
-    if (status.textContent === "搜索结果定位失败，请重试")
-      status.textContent = `${state.page?.total ?? search.results.length} 个结果`;
-    closeActivatedPanel(closePanel, panelSerial, result);
-  }
-
-  /** @param {unknown} error @param {number} generation @param {number} searchGeneration
-   * @param {ReaderSearchController.Result} result @param {ReaderSearchController.Result | undefined} previous */
-  function reportActivationFailure(error, generation, searchGeneration, result, previous) {
-    const failure = /** @type {{name?: string, message?: string} | null | undefined} */ (error);
-    if (failure?.name !== "AbortError" && navigation.current(generation) &&
-        current(searchGeneration) && search.results.includes(result)) {
-      restorePreviousResult(previous);
-      status.textContent = backend.mode() === "epub-chapters"
-        ? failure?.message || "搜索结果定位失败，请重试" : "搜索结果定位失败，请重试";
-    }
-    navigation.reportError(error, generation);
-  }
-
   /** @param {number} index @param {boolean} [closePanel] */
   async function activate(index, closePanel = true) {
     if (!active()) return;
@@ -448,13 +401,25 @@ export function createReaderSearchController({
     const searchGeneration = runtime.currentGeneration("search");
     const generation = navigation.begin();
     resultNavigation = generation;
+    const ownsResult = () => navigation.current(generation) && current(searchGeneration) && search.results.includes(result);
     updateSearch({ index });
     updateNavigation();
     try {
       const activated = await backend.activate(result, generation);
-      finishActivation(activated, generation, searchGeneration, result, previous, closePanel, panelSerial);
+      if (!ownsResult()) return;
+      if (activated === false) {
+        restoreResultSelection(previous);
+        status.textContent = RESULT_POSITION_ERROR;
+        return;
+      }
+      revealActivatedResult(result, closePanel, panelSerial);
     } catch (error) {
-      reportActivationFailure(error, generation, searchGeneration, result, previous);
+      const failure = /** @type {{name?: string, message?: string} | null | undefined} */ (error);
+      if (failure?.name !== "AbortError" && ownsResult()) {
+        restoreResultSelection(previous);
+        status.textContent = resultFailureMessage(failure);
+      }
+      navigation.reportError(error, generation);
     } finally {
       if (resultNavigation === generation) resultNavigation = null;
     }

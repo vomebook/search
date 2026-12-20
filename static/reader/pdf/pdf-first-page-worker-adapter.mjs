@@ -437,48 +437,68 @@ export function makeFirstPageWorkerSource(source) {
 }
 
 /** @param {Response} response */
-function cancelWorkerResponse(response) {
-  return response.body?.cancel().catch(() => {});
-}
-
-/** @param {Response} response */
-function declaredWorkerSize(response) {
+function readFirstPageWorkerDeclaredSize(response) {
   const encoded = response.headers.get("Content-Encoding");
-  const declared = encoded && encoded !== "identity" ? 0 : Number(response.headers.get("Content-Length") || 0);
-  if (!Number.isSafeInteger(declared) || declared < 0 || declared > MAX_BYTES) return null;
-  return declared;
+  return encoded && encoded !== "identity" ? 0 : Number(response.headers.get("Content-Length") || 0);
 }
 
-/** @param {Uint8Array[]} chunks @param {number} size */
-function joinWorkerChunks(chunks, size) {
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  return bytes;
+/** @param {number} declared */
+function isValidFirstPageWorkerDeclaredSize(declared) {
+  return Number.isSafeInteger(declared) && declared >= 0 && declared <= MAX_BYTES;
 }
 
-/** @param {Response} response @param {number} declared @param {AbortSignal} active */
-async function readWorkerBytes(response, declared, active) {
+/** @param {{chunks: Uint8Array[], size: number}} stream @param {Uint8Array | undefined} value @param {number} maximum */
+function appendFirstPageWorkerChunk(stream, value, maximum) {
+  if (!value?.byteLength) return;
+  stream.size += value.byteLength;
+  if (stream.size > maximum) throw new Error("PDF_PREVIEW_WORKER_SIZE");
+  stream.chunks.push(value);
+}
+
+/** @param {Response} response @param {AbortSignal} active @param {number} declared */
+async function readFirstPageWorkerBytes(response, active, declared) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("PDF_PREVIEW_WORKER_STREAM");
-  const chunks = [];
-  let size = 0;
+  /** @type {{chunks: Uint8Array[], size: number}} */ const stream = {chunks: [], size: 0};
   try {
     while (true) {
       const {value, done} = await abortable(reader.read(), active);
       active.throwIfAborted();
       if (done) break;
-      if (!value?.byteLength) continue;
-      size += value.byteLength;
-      if (size > MAX_BYTES) throw new Error("PDF_PREVIEW_WORKER_SIZE");
-      chunks.push(value);
+      appendFirstPageWorkerChunk(stream, value, MAX_BYTES);
     }
   } catch (error) {
     await reader.cancel(error).catch(() => {});
     throw error;
   } finally { reader.releaseLock(); }
-  if (!size || (declared && declared !== size)) throw new Error("PDF_PREVIEW_WORKER_SIZE");
-  return joinWorkerChunks(chunks, size);
+  if (!stream.size || (declared && declared !== stream.size)) throw new Error("PDF_PREVIEW_WORKER_SIZE");
+  const bytes = new Uint8Array(stream.size);
+  let offset = 0;
+  for (const chunk of stream.chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
+
+/** @param {Response} response */
+async function rejectInvalidFirstPageWorkerSize(response) {
+  await response.body?.cancel().catch(() => {});
+  throw new Error("PDF_PREVIEW_WORKER_SIZE");
+}
+
+/** @param {Uint8Array<ArrayBuffer>} bytes @param {string} expectedDigest */
+async function verifyFirstPageWorkerDigest(bytes, expectedDigest) {
+  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+    .map(value => value.toString(16).padStart(2, "0")).join("");
+  if (!/^[0-9a-f]{64}$/.test(expectedDigest || "") || digest !== expectedDigest)
+    throw new Error("PDF_PREVIEW_WORKER_INTEGRITY");
+}
+
+/** @param {string} blob */
+async function importFirstPageWorker(blob) {
+  try {
+    const module = await import(blob);
+    if (!module.WorkerMessageHandler) throw new Error("PDF_PREVIEW_WORKER_UNAVAILABLE");
+    return module.WorkerMessageHandler;
+  } finally { URL.revokeObjectURL(blob); }
 }
 
 /** @param {RequestInfo | URL} url @param {string} expectedDigest @param {{signal?: AbortSignal | undefined, response?: Promise<Response> | undefined}} [options] */
@@ -490,25 +510,15 @@ export async function installFirstPageWorker(url, expectedDigest, options = {}) 
     active.throwIfAborted();
     const response = await abortable(pendingResponse ||
       fetch(url, {signal:active, credentials:"same-origin", cache:"force-cache"}), active);
-    if (active.aborted) { await cancelWorkerResponse(response); throw active.reason; }
-    if (!response.ok) { await cancelWorkerResponse(response); throw new Error(`PDF_PREVIEW_WORKER_HTTP_${response.status}`); }
-    const declared = declaredWorkerSize(response);
-    if (declared === null) {
-      await cancelWorkerResponse(response);
-      throw new Error("PDF_PREVIEW_WORKER_SIZE");
-    }
-    const bytes = await readWorkerBytes(response, declared, active);
-    const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
-      .map(value => value.toString(16).padStart(2, "0")).join("");
-    if (!/^[0-9a-f]{64}$/.test(expectedDigest || "") || digest !== expectedDigest)
-      throw new Error("PDF_PREVIEW_WORKER_INTEGRITY");
+    if (active.aborted) { await response.body?.cancel().catch(() => {}); throw active.reason; }
+    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`PDF_PREVIEW_WORKER_HTTP_${response.status}`); }
+    const declared = readFirstPageWorkerDeclaredSize(response);
+    if (!isValidFirstPageWorkerDeclaredSize(declared)) await rejectInvalidFirstPageWorkerSize(response);
+    const bytes = await readFirstPageWorkerBytes(response, active, declared);
+    await verifyFirstPageWorkerDigest(bytes, expectedDigest);
     active.throwIfAborted();
     const source = makeFirstPageWorkerSource(new TextDecoder().decode(bytes));
     const blob = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
-    try {
-      const module = await import(blob);
-      if (!module.WorkerMessageHandler) throw new Error("PDF_PREVIEW_WORKER_UNAVAILABLE");
-      return module.WorkerMessageHandler;
-    } finally { URL.revokeObjectURL(blob); }
+    return await importFirstPageWorker(blob);
   } finally { clearTimeout(timer); }
 }

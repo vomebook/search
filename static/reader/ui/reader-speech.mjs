@@ -9,7 +9,6 @@
 import { isReaderVCard } from "../formats/reader-text-format.mjs";
 
 const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
-const SPEECH_INTENT_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " ", "Spacebar"]);
 // A standalone Reader left while reading aloud (← or browser back) records
 // where it was; search/reader-host/application/navigation.js resumes it in a background Reader
 // and passes the position through the frame name. Keep both keys in sync.
@@ -115,33 +114,26 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     return false;
   }
 
-  /** @returns {import('../../../typings/reader-speech-strict').SpeechSource} */
   function pdfSpeechSource() {
     /** @param {number} page */
-    const shell = (page) => /** @type {HTMLElement | null} */ (readerContext.content.querySelector(`.reader-page[data-page="${page}"]`));
+    const shell = page => /** @type {HTMLElement | null} */ (readerContext.content.querySelector(`.reader-page[data-page="${page}"]`));
     const ocr = !!(readerContext.ocrManifestUrl || readerContext.pdfOcrManifest);
     /** @param {number} page */
-    const root = (page) => {
+    const root = page => {
       const node = shell(page);
       return node?.dataset.textReady === "1" ? node.querySelector(".reader-pdf-text") : null;
     };
     return {
       units: pageCount() + 1, first: 1, root,
-      // Passive probes wait for the renderer. Only playback requests OCR
-      // ahead of it; native extraction may also pull the full page image.
       ready: (/** @type {number} */ page) => !!root(page) || !!readerContext.pdfTextContentCache?.has(page) ||
         !!readerContext.pdfTextContentPromises?.get(page)?.request?.demanded,
       load: (/** @type {number} */ page, /** @type {boolean} */ probing = false) => loadPdfSpeechPage(page, probing, root, ocr),
-      locate: (/** @type {number} */ page) => readerContext.goToPage(page),
-      page: true
+      locate: (/** @type {number} */ page) => readerContext.goToPage(page), page: true
     };
   }
 
-  /** @param {number} page @param {boolean} probing @param {(page: number) => Node | null} root @param {boolean} ocr
-   * @returns {Promise<string>} */
+  /** @param {number} page @param {boolean} probing @param {(page: number) => Node | null} root @param {boolean} ocr */
   async function loadPdfSpeechPage(page, probing, root, ocr) {
-    // The displayed layer owns selection and range offsets, including
-    // when it is already showing the native fallback.
     const layer = root(page), rendered = rootText(layer);
     if (rendered.trim() || (layer && !ocr)) return spokenPageText(rendered);
     if (ocr && !probing) {
@@ -150,15 +142,15 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     }
     const pdf = readerContext.pdfDocument;
     if (!pdf) return "";
-    const items = await readerContext.loadPdfTextContent(page, await pdf.getPage(page), null);
+    const content = await readerContext.loadPdfTextContent(page, await pdf.getPage(page), null);
     const current = rootText(root(page));
-    return spokenPageText(current.trim() ? current : readerContext.pdfTextContent(Array.isArray(items) ? items : items?.items || []));
+    return spokenPageText(current.trim() ? current : readerContext.pdfTextContent(Array.isArray(content) ? content : content?.items || []));
   }
 
   /** @param {import('../../../typings/reader-pdf-text-runtime-strict').OcrPayload} payload */
   function pdfOcrSpeechText(payload) {
-    return payload?.kind === "pdf-text-layer" ? payload.text :
-      (payload?.blocks || []).map(block => block.t).filter(Boolean).join("\n");
+    return payload.kind === "pdf-text-layer" ? payload.text :
+      (payload.blocks || []).map(block => block.t).filter(Boolean).join("\n");
   }
 
   /** @param {string} rendered @param {string | undefined} ocrText */
@@ -177,8 +169,7 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
   async function loadPdfOcrSpeechPage(page, root) {
     try {
       const payload = await readerContext.loadPdfOcrPage(page, "low");
-      const text = pdfOcrSpeechText(payload);
-      return choosePdfSpeechText(rootText(root(page)), text);
+      return choosePdfSpeechText(rootText(root(page)), pdfOcrSpeechText(payload));
     } catch (error) { return recoverPdfOcrSpeech(page, root, error); }
   }
 
@@ -214,47 +205,47 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     return null;
   }
 
-  /** @param {DOMRect} rect @param {Document} doc @param {ScrollBehavior} behavior */
-  function scrollViewportToRange(rect, doc, behavior) {
-    const frame = doc.defaultView?.frameElement;
-    const box = readerContext.viewport.getBoundingClientRect();
-    readerContext.viewport.scrollBy({ top: rect.top + (frame ? frame.getBoundingClientRect().top : 0) - box.top - box.height / 3, behavior });
+  /** @param {Element} element */
+  function nearestScrollContainer(element) {
+    for (let current = /** @type {Element | null} */ (element); current;
+      current = current.parentElement || /** @type {ShadowRoot | undefined} */ (current.getRootNode?.())?.host || null) {
+      const overflow = /** @type {Window} */ (current.ownerDocument.defaultView).getComputedStyle(current).overflowY;
+      if (/auto|scroll/.test(overflow) && current.scrollHeight > current.clientHeight + 1) return current;
+    }
+    return null;
   }
 
-  // Scroll the sentence itself (not its parent block: a TXT block holds 32 KiB)
-  // to a third of the way down its nearest scroller, crossing shadow roots and frames.
+  /** @param {Range} range @param {Document} doc @param {ScrollBehavior} behavior */
+  function scrollNestedDocument(range, doc, behavior) {
+    const scroller = doc.scrollingElement;
+    if (doc === document || !scroller || scroller.scrollHeight <= scroller.clientHeight + 1) return false;
+    const win = /** @type {Window} */ (doc.defaultView);
+    win.scrollBy({top: range.getBoundingClientRect().top - win.innerHeight / 3, behavior});
+    return true;
+  }
+
+  // Scroll the sentence itself, crossing shadow roots and frames.
   /** @param {Range} range @param {ScrollBehavior} behavior */
   function scrollToRange(range, behavior) {
     const rect = range.getBoundingClientRect();
     if (!rect.height) return;
     const doc = /** @type {Document} */ (range.startContainer.ownerDocument);
-    for (let el = /** @type {Element | null} */ (range.startContainer.parentElement); el; el = el.parentElement || /** @type {ShadowRoot | undefined} */ (el.getRootNode?.())?.host || null) {
-      const overflow = /** @type {Window} */ (el.ownerDocument.defaultView).getComputedStyle(el).overflowY;
-      if (/auto|scroll/.test(overflow) && el.scrollHeight > el.clientHeight + 1) {
-        const box = el.getBoundingClientRect();
-        el.scrollBy({ top: rect.top - box.top - box.height / 3, behavior });
-        return;
-      }
-    }
-    const scroller = doc.scrollingElement;
-    if (doc !== document && scroller && scroller.scrollHeight > scroller.clientHeight + 1) {
-      /** @type {Window} */ (doc.defaultView).scrollBy({ top: rect.top - /** @type {Window} */ (doc.defaultView).innerHeight / 3, behavior });
+    const container = nearestScrollContainer(/** @type {Element} */ (range.startContainer.parentElement));
+    if (container) {
+      const box = container.getBoundingClientRect();
+      container.scrollBy({top: rect.top - box.top - box.height / 3, behavior});
       return;
     }
-    scrollViewportToRange(rect, doc, behavior);
+    if (scrollNestedDocument(range, doc, behavior)) return;
+    const frame = doc.defaultView?.frameElement, box = readerContext.viewport.getBoundingClientRect();
+    readerContext.viewport.scrollBy({top: rect.top + (frame ? frame.getBoundingClientRect().top : 0) - box.top - box.height / 3, behavior});
   }
 
-  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} sourceInfo
-   * @param {number} start @param {number} end
-   * @param {import('../../../typings/reader-speech-strict').SpeechAdapter} adapterValue */
+  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} sourceInfo @param {number} start @param {number} end @param {import('../../../typings/reader-speech-strict').SpeechAdapter} adapterValue */
   function adapterRange(sourceInfo, start, end, adapterValue) {
-    const part = adapterValue.partAt(start);
-    const root = part && sourceInfo.root(part.unit);
+    const part = adapterValue.partAt(start), root = part && sourceInfo.root(part.unit);
     if (!root) return null;
-    const nodes = textNodes(root);
-    const rendered = nodes.map((node) => node.data).join("");
-    // Only highlight when the rendered text is exactly what was read
-    // (PDF line breaks are compared with their spoken spaces).
+    const nodes = textNodes(root), rendered = nodes.map(node => node.data).join("");
     if (rendered.length !== part.raw.length || (sourceInfo.page ? spokenPageText(rendered) : rendered) !== part.raw) return null;
     const local = Math.max(0, start - part.start), limit = Math.min(part.raw.length, end - part.start);
     if (limit <= local) return null;
@@ -453,27 +444,44 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     return self;
   }
 
-  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info @param {number} boxTop */
-  function chapterSpeechUnit(info, boxTop) {
+  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info */
+  function chapterSpeechUnit(info) {
     const article = [...readerContext.content.querySelectorAll(".reader-epub-chapter[data-chapter]")]
-      .find((node) => node.getBoundingClientRect().bottom > boxTop + 8);
+      .find(node => node.getBoundingClientRect().bottom > readerContext.viewport.getBoundingClientRect().top + 8);
     const chapter = Number(/** @type {HTMLElement | undefined} */ (article)?.dataset.chapter);
     return Number.isInteger(chapter) && chapter >= 1 && chapter <= info.units ? chapter - 1 : 0;
   }
 
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info */
   function pageSpeechUnit(info) {
-    // The marker returns a page element; the saved page can lag behind it.
     const marker = Number(readerContext.pageAtMarker?.()?.dataset.page);
     const page = Number.isInteger(marker) && marker >= info.first && marker < info.units
       ? marker : Number(readerContext.documentState?.page) || info.first;
     return Math.max(info.first, Math.min(info.units - 1, page));
   }
 
-  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info @param {number} boxTop */
-  function speechUnitFromView(info, boxTop) {
-    if (mode() === "epub-chapters") return chapterSpeechUnit(info, boxTop);
+  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info */
+  function speechUnitFromView(info) {
+    if (mode() === "epub-chapters") return chapterSpeechUnit(info);
     return info.page ? pageSpeechUnit(info) : info.first;
+  }
+
+  /** @param {Node} root @param {number} unit @param {number} limit */
+  function textOffsetAtViewTop(root, unit, limit) {
+    const doc = root.ownerDocument || document, range = doc.createRange();
+    /** @param {Text} node @param {number} index */
+    const bottom = (node, index) => {
+      range.setStart(node, index); range.setEnd(node, Math.min(node.length, index + 1));
+      const rect = [...range.getClientRects()].find(item => item.height) || range.getBoundingClientRect();
+      return rect.height ? rect.bottom : null;
+    };
+    let total = 0;
+    for (const node of textNodes(root)) {
+      const last = bottom(node, Math.max(0, node.length - 1));
+      if (last !== null && last > limit) return {unit, offset: firstVisibleTextOffset(node, total, bottom, limit)};
+      total += node.length;
+    }
+    return {unit, offset: 0};
   }
 
   /** @param {Text} node @param {number} total @param {(node: Text, index: number) => number | null} bottom @param {number} limit */
@@ -486,35 +494,14 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     return total + low;
   }
 
-  /** @param {Node} root @param {number} unit @param {number} limit */
-  function textOffsetAtViewTop(root, unit, limit) {
-    const doc = root.ownerDocument || document, range = doc.createRange();
-    /** @param {Text} node @param {number} index */
-    const bottom = (node, index) => {
-      range.setStart(node, index); range.setEnd(node, Math.min(node.length, index + 1));
-      const rect = [...range.getClientRects()].find((item) => item.height) || range.getBoundingClientRect();
-      return rect.height ? rect.bottom : null;
-    };
-    let total = 0;
-    for (const node of textNodes(root)) {
-      const last = bottom(node, Math.max(0, node.length - 1));
-      if (last !== null && last > limit) return { unit, offset: firstVisibleTextOffset(node, total, bottom, limit) };
-      total += node.length;
-    }
-    return { unit, offset: 0 };
-  }
-
   // ---- Positions -------------------------------------------------------------
   function topPosition() {
     const info = adapter?.source || source();
     if (!info) return null;
-    const box = readerContext.viewport.getBoundingClientRect();
-    const unit = speechUnitFromView(info, box.top);
+    const unit = speechUnitFromView(info);
     const root = info.root(unit);
-    if (!root) return { unit, offset: 0 };
-    // First character whose line reaches below the viewport top. Rendered
-    // characters are in reading order, so a binary search over each text node
-    // is exact even for one 32 KiB TXT text node (no hit-testing guesswork).
+    if (!root) return {unit, offset: 0};
+    const box = readerContext.viewport.getBoundingClientRect();
     const shift = info.frame ? info.frame.getBoundingClientRect().top : 0;
     return textOffsetAtViewTop(root, unit, box.top + 4 - shift);
   }
@@ -536,8 +523,8 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
 
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info @param {Node} node */
   function speechNodeUnit(info, node) {
-    const element = node.nodeType === Node.ELEMENT_NODE ? /** @type {Element} */ (node) : node.parentElement;
     if (info.dom) return info.first;
+    const element = node.nodeType === Node.ELEMENT_NODE ? /** @type {Element} */ (node) : node.parentElement;
     if (info.page) return Number(element?.closest(".reader-page[data-page]")?.getAttribute("data-page"));
     return Number(element?.closest(".reader-epub-chapter[data-chapter]")?.getAttribute("data-chapter")) - 1;
   }
@@ -549,7 +536,7 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     const unit = speechNodeUnit(info, node);
     if (!Number.isInteger(unit) || unit < info.first || unit >= info.units) return null;
     const root = info.root(unit), local = root && textOffset(root, node, offset);
-    return local === null ? null : { unit, offset: local };
+    return local === null ? null : {unit, offset: local};
   }
 
   function selectionStart() {
@@ -580,12 +567,11 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
   // Unit-local position: adapter offsets depend on the unit the window started at.
   /** @param {PlaybackSettings | undefined} settings */
   function validSpeechSettings(settings) {
-    return !settings || !(
-      !Number.isFinite(settings.rate) || settings.rate < 0.5 || settings.rate > 2 ||
-      !["off", "clip", "5", "15", "30", "60"].includes(settings.timer) ||
-      !Number.isFinite(settings.deadline) || settings.deadline < 0 ||
-      (settings.timer === "off" || settings.timer === "clip" ? settings.deadline !== 0 : settings.deadline <= Date.now())
-    );
+    if (!settings) return true;
+    const validTimer = ["off", "clip", "5", "15", "30", "60"].includes(settings.timer);
+    const validDeadline = Number.isFinite(settings.deadline) && settings.deadline >= 0 &&
+      (settings.timer === "off" || settings.timer === "clip" ? settings.deadline === 0 : settings.deadline > Date.now());
+    return Number.isFinite(settings.rate) && settings.rate >= 0.5 && settings.rate <= 2 && validTimer && validDeadline;
   }
 
   /** @param {{pending?: boolean; unit?: number; offset?: number; settings?: PlaybackSettings} | null} value
@@ -593,13 +579,13 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
   function speechResumePosition(value) {
     const settings = value?.settings;
     if (!validSpeechSettings(settings)) return null;
-    if (value?.pending === true) return settings ? { pending: true, settings } : { pending: true };
-    return Number.isInteger(value?.unit) && Number.isInteger(value?.offset) ? /** @type {SpeechPosition & {settings?: PlaybackSettings}} */ (value) : null;
+    if (value?.pending === true) return settings ? {pending: true, settings} : {pending: true};
+    return Number.isInteger(value?.unit) && Number.isInteger(value?.offset)
+      ? /** @type {SpeechPosition & {settings?: PlaybackSettings}} */ (value) : null;
   }
 
   function readSpeechResume() {
     try {
-      // An explicitly captured empty payload must not read window.name again.
       const raw = handoffPayload === undefined ? VoiceOfMLReader.speechHandoff.takeFramePayload(window) : handoffPayload;
       return raw ? speechResumePosition(JSON.parse(raw)) : null;
     } catch (_) { return null; }
@@ -609,39 +595,36 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
   let resume = readSpeechResume();
 
   /** @typedef {NonNullable<ReturnType<NonNullable<import('../../../typings/reader-speech-strict').SpeechPlayer['state']>>>} SpeechState */
+  /** @param {SpeechState} state */
+  function handoffSpeechTarget(state) {
+    if (state.pending) return {pending: true};
+    const owner = state.adapter;
+    if (!(state.playing || state.interrupted) || typeof owner?.partAt !== "function" || !Number.isInteger(state.position)) return null;
+    const position = /** @type {number} */ (state.position), part = owner.partAt(position);
+    return part ? {unit: part.unit, offset: Math.max(0, Math.min(part.raw.length, position - part.start))} : null;
+  }
+
   /** @param {string} key @param {string} value */
   function storeSpeechHandoff(key, value) {
     sessionStorage.setItem(key, value);
-    // A Reader opened as the first page later reaches a search document that
-    // was never loaded in this tab; sessionStorage is still shared there, but
-    // localStorage also covers a search page opened in a fresh tab.
     try { localStorage.setItem(key, value); } catch (_) {}
   }
 
-  /** @param {SpeechState | null | undefined} state @param {SpeechState["adapter"]} owner @param {URL} readerUrl */
-  function saveSpeechHandoff(state, owner, readerUrl) {
-    if (!state || (state.settings?.deadline && state.settings.deadline <= Date.now())) return;
-    let target;
-    if (state.pending) target = { pending: true };
-    else {
-      // Disposal may stop the player first; `interrupted` keeps that case.
-      if (!(state.playing || state.interrupted) || typeof owner?.partAt !== "function" || !Number.isInteger(state.position)) return;
-      const part = owner.partAt(/** @type {number} */ (state.position));
-      if (!part) return;
-      target = { unit: part.unit,
-        offset: Math.max(0, Math.min(part.raw.length, /** @type {number} */ (state.position) - part.start)) };
-    }
-    const value = JSON.stringify({ readerUrl: readerUrl.href, ...target, settings: state.settings, at: Date.now() });
+  /** @param {SpeechState} state */
+  function saveSpeechHandoff(state) {
+    if (state.settings?.deadline && state.settings.deadline <= Date.now()) return;
+    const target = handoffSpeechTarget(state);
+    if (!target) return;
+    const readerUrl = readerContext.currentReaderUrl?.() || new URL(location.href);
+    const value = JSON.stringify({readerUrl: readerUrl.href, ...target, settings: state.settings, at: Date.now()});
     storeSpeechHandoff(VoiceOfMLReader.speechHandoff.storageKey, value);
   }
 
   function handoff() {
     try {
-      if (readerContext.isReaderOverlayFrame?.()) return; // The search page keeps that one alive.
+      if (readerContext.isReaderOverlayFrame?.()) return;
       const state = speech()?.state?.();
-      const readerUrl = readerContext.currentReaderUrl?.() || new URL(location.href);
-      const owner = state?.adapter;
-      saveSpeechHandoff(state, owner, readerUrl);
+      if (state) saveSpeechHandoff(state);
     } catch (_) { /* Optional: without storage, leaving stops reading as before. */ }
   }
 
@@ -718,17 +701,15 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
 
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info @param {number} unit @param {number} owner */
   function startSpeechProbe(info, unit, owner) {
-    const text = Promise.resolve().then(() => owner === generation ? info.load(unit, true) : "").then((value) => String(value || ""));
+    const text = Promise.resolve().then(() => owner === generation ? info.load(unit, true) : "")
+      .then(value => String(value || ""));
     probeText.set(unit, text);
-    probeSeen.set(unit, text.then((value) => markSpeechProbeResult(info, unit, text, value)));
+    probeSeen.set(unit, text.then(value => markSpeechProbeResult(info, unit, text, value)));
   }
 
-  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info @param {number} unit
-   * @param {Promise<string>} text @param {string} value */
+  /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info @param {number} unit @param {Promise<string>} text @param {string} value */
   function markSpeechProbeResult(info, unit, text, value) {
     if (value.trim()) return true;
-    // A native probe can finish before the OCR renderer. Do not cache
-    // the blank result for playback or for the next text-ready mutation.
     if (info.page && (readerContext.ocrManifestUrl || readerContext.pdfOcrManifest) && probeText.get(unit) === text) {
       probeText.delete(unit);
       probeSeen.delete(unit);
@@ -738,14 +719,13 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
 
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info @param {number} unit @param {number} owner */
   async function probeSpeechUnit(info, unit, owner) {
-    // A page the renderer has not reached is skipped, not recorded: it is
-    // probed once its text is extracted (see attach).
     if (!probeSeen.has(unit) && info.ready && !info.ready(unit)) return false;
     if (!probeSeen.has(unit)) startSpeechProbe(info, unit, owner);
     try { return await probeSeen.get(unit); }
     catch (_) {
-      if (owner !== generation) return false;
-      probeSeen.delete(unit); probeText.delete(unit);
+      if (owner !== generation) return null;
+      probeSeen.delete(unit);
+      probeText.delete(unit);
       return false;
     }
   }
@@ -754,8 +734,9 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
   async function probe(info, owner) {
     const from = info.units > 1 ? (topPosition()?.unit ?? info.first) : info.first;
     for (let unit = Math.max(info.first, from - 1); unit < Math.min(info.units, from + 12); unit++) {
+      // Unrendered pages are probed after the renderer extracts their text.
       const found = await probeSpeechUnit(info, unit, owner);
-      if (owner !== generation) return null;
+      if (found === null || owner !== generation) return null;
       if (found) return from;
     }
     return null;
@@ -791,14 +772,13 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info */
   function attachSpeechAdapter(info) {
     if (resume && !("pending" in resume) && resume.unit >= info.first && resume.unit < info.units && resume.offset >= 0) {
-      // Unlike an ordinary passive probe, an explicit handoff already owns a
-      // text position. It may be far away from the currently visible page.
       publish(createAdapter(info, resume.unit));
       return;
     }
     if (resume && !("pending" in resume)) resume = null;
     if (needsProbe()) { offerSource = info; offer(info); return; }
-    publish(createAdapter(info, info.units > 1 ? Math.max(info.first, (topPosition()?.unit ?? info.first) - 1) : info.first));
+    const start = info.units > 1 ? Math.max(info.first, (topPosition()?.unit ?? info.first) - 1) : info.first;
+    publish(createAdapter(info, start));
   }
 
   /** @param {EventTarget | null | undefined} target @param {string} type @param {EventListener} handler @param {AddEventListenerOptions} [options] */
@@ -810,15 +790,13 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
 
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info */
   function observeSpeechReadiness(info) {
-    if (info.ready && offerSource && typeof MutationObserver === "function") {
-      // Pages are probed as the renderer extracts their text, never ahead of it.
-      const observer = new MutationObserver(() => {
-        if (adapter) observer.disconnect();
-        else if (offerSource) offer(offerSource);
-      });
-      observer.observe(readerContext.content, { subtree: true, attributes: true, attributeFilter: ["data-text-ready"] });
-      cleanup.push(() => observer.disconnect());
-    }
+    if (!info.ready || !offerSource || typeof MutationObserver !== "function") return;
+    const observer = new MutationObserver(() => {
+      if (adapter) observer.disconnect();
+      else if (offerSource) offer(offerSource);
+    });
+    observer.observe(readerContext.content, {subtree: true, attributes: true, attributeFilter: ["data-text-ready"]});
+    cleanup.push(() => observer.disconnect());
   }
 
   /** @param {{timer: number; settle: number}} timers */
@@ -829,13 +807,11 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     };
   }
 
-  // Reader-initiated movement stops auto-follow at once, including during one
-  // of our own smooth scrolls. Scroll events alone (layout shifts, lazy pages,
-  // our own follow) never do. The player panel's buttons are excluded.
   /** @param {Event} event */
   function handleSpeechScrollIntent(event) {
     if (!adapter || /** @type {Element | null} */ (event.target)?.closest?.("#speech-panel, .reader-actions")) return;
-    if (event.type === "keydown" && !SPEECH_INTENT_KEYS.has(/** @type {KeyboardEvent} */ (event).key)) return;
+    const keys = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " ", "Spacebar"]);
+    if (event.type === "keydown" && !keys.has(/** @type {KeyboardEvent} */ (event).key)) return;
     adapter.autoUntil = 0;
     adapter.userScrolled();
   }
@@ -845,16 +821,16 @@ export function createReaderSpeech(readerContext, loadPlayer, handoffPayload) {
     const targets = [document, info.frame?.contentDocument];
     for (const target of targets) {
       for (const type of ["wheel", "touchmove", "keydown", "pointerdown"])
-        listenSpeechTarget(target, type, handleSpeechScrollIntent, { passive: true, capture: true });
+        listenSpeechTarget(target, type, handleSpeechScrollIntent, {passive: true, capture: true});
     }
   }
 
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info */
   function installSpeechScrollListeners(info) {
-    const timers = { timer: 0, settle: 0 }, onScroll = speechScrollHandler(timers);
-    listenSpeechTarget(readerContext.viewport, "scroll", onScroll, { passive: true, capture: true });
-    if (info.frame?.contentWindow) listenSpeechTarget(info.frame.contentWindow, "scroll", onScroll, { passive: true });
-    cleanup.push(() => { clearTimeout(timers.timer); clearTimeout(timers.settle); });
+    const timers = {timer: 0, settle: 0}, onScroll = speechScrollHandler(timers);
+    listenSpeechTarget(readerContext.viewport, "scroll", onScroll, {passive: true, capture: true});
+    if (info.frame?.contentWindow) listenSpeechTarget(info.frame.contentWindow, "scroll", onScroll, {passive: true});
+    cleanup.push(() => {clearTimeout(timers.timer); clearTimeout(timers.settle);});
   }
 
   /** @param {import('../../../typings/reader-speech-strict').SpeechSource} info */

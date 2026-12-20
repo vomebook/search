@@ -35,16 +35,22 @@
     return valid.slice(0, limit);
   }
 
-  /** @param {IDBDatabase} db @param {IDBTransaction} transaction @param {string} name */
-  function upgradeStore(db, transaction, name) {
+  /** @param {IDBDatabase} db @param {IDBOpenDBRequest} request @param {string} name
+   * @returns {IDBObjectStore} */
+  function upgradeStore(db, request, name) {
     const keyPath = name === "recent-pages" ? "id" : "key";
-    let store = db.objectStoreNames.contains(name) ? transaction.objectStore(name) : null;
+    let store = db.objectStoreNames.contains(name) ? /** @type {IDBTransaction} */ (request.transaction).objectStore(name) : null;
     // An incompatible key ABI cannot safely be read or rewritten in place.
     if (store && (store.keyPath !== keyPath || store.autoIncrement)) {
       db.deleteObjectStore(name);
       store = null;
     }
     if (!store) store = db.createObjectStore(name, {keyPath});
+    return store;
+  }
+
+  /** @param {IDBObjectStore} store */
+  function ensureSavedAtIndex(store) {
     if (store.indexNames.contains("savedAt")) {
       const index = store.index("savedAt");
       if (index.keyPath !== "savedAt" || index.unique || index.multiEntry) store.deleteIndex("savedAt");
@@ -70,8 +76,9 @@
           const request = indexedDB.open("voice-search-positions", 5);
           request.onupgradeneeded = () => {
             const db = request.result;
-            const transaction = /** @type {IDBTransaction} */ (request.transaction);
-            for (const name of ["positions", "viewports", "recent-pages"]) upgradeStore(db, transaction, name);
+            for (const name of ["positions", "viewports", "recent-pages"]) {
+              ensureSavedAtIndex(upgradeStore(db, request, name));
+            }
           };
           request.onerror = request.onblocked = finish;
           request.onsuccess = () => {

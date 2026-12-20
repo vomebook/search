@@ -101,24 +101,26 @@
       return !!saved && saved.route === location.href && saved.viewKey === deps.getViewKey() &&
         Number.isInteger(saved.index) && !(saved.index < 0) && Number.isFinite(saved.offset) && Number.isFinite(saved.top);
     }
-
     /** @param {ReturnType<SearchReaderNavigationApi['createNavigation']>} navigation */
-    function restoreReaderSearchHandoff(navigation) {
-      /** @type {ReaderReturnPosition | null | undefined} */
-      let saved;
+    function readReaderSearchHandoff(navigation) {
       try {
         const handoff = JSON.parse(sessionStorage.getItem("reader-navigation-restore") || "null");
         sessionStorage.removeItem("reader-navigation-restore");
-        if (!handoff || handoff.returnUrl !== location.href) return;
+        if (!handoff || handoff.returnUrl !== location.href) return null;
         const current = /** @type {{readerUrl?: string; returnScroll?: ReaderReturnPosition} | null} */ (navigation.saved());
-        if (!current || current.readerUrl !== handoff.readerUrl) return;
+        if (!current || current.readerUrl !== handoff.readerUrl) return null;
         const url = navigation.parse(handoff.readerUrl);
         const token = url.searchParams.get("nav");
-        if (!token || sessionStorage.getItem("reader-return:" + token) !== location.href) return;
-        saved = current.returnScroll;
-        if (!validHandoffPosition(saved)) return;
-      } catch (_) { return; }
-      const position = saved;
+        if (!token || sessionStorage.getItem("reader-return:" + token) !== location.href) return null;
+        const saved = current.returnScroll;
+        return validHandoffPosition(saved) ? saved : null;
+      } catch (_) { return null; }
+    }
+
+    /** @param {ReturnType<SearchReaderNavigationApi['createNavigation']>} navigation */
+    function restoreReaderSearchHandoff(navigation) {
+      const position = readReaderSearchHandoff(navigation);
+      if (!position) return;
       const route = location.href;
       let cancelled = false;
       const cancel = () => { cancelled = true; cleanup(); };

@@ -1610,7 +1610,7 @@ export function createReaderHtmlFormat(readerContext) {
   function authorStylesConflict(doc) {
     // Every sheet except the final Reader prose stylesheet is authored. Inline
     // stylesheets without color/background/custom property declarations cannot
-    // override the neutral prose palette; linked or unreadable sheets fall back.
+    // override the neutral prose palette; comments/escapes or linked sheets fall back.
     for (const sheet of [...doc.styleSheets].slice(0, -1)) {
       const node = /** @type {Element} */ (sheet.ownerNode);
       if (node?.localName !== "style" || AUTHOR_CONTRAST_STYLE.test(String(node.textContent))) return true;

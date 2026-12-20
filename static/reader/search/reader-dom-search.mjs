@@ -6,123 +6,8 @@ const SEARCH_BLOCKS = new Set(("address article aside blockquote br caption cent
   "section summary table tbody td tfoot th thead tr ul").split(" "));
 const BLOCK_SEPARATOR = "\n";
 
-/** @typedef {DomSearch.TocEntry & {target: Element}} LocatedHeading */
+/** @typedef {DomSearch.TocEntry & {target: Element}} HeadingTarget */
 /** @typedef {{start: number, label: string}} HeadingBoundary */
-
-/** @param {number} index @param {{end: number}[]} parts */
-function locateSearchOffset(index, parts) {
-  let low = 0, high = parts.length - 1;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if ((parts[middle]?.end ?? Infinity) <= index) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-/** @param {number[]} breaks @param {number} offset */
-function firstSearchBreak(breaks, offset) {
-  let low = 0, high = breaks.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if ((breaks[middle] ?? Infinity) < offset) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-/** @param {Element} root @param {DomSearch.LiveOffset[]} offsets @param {LocatedHeading[]} headings */
-function findHeadingPositions(root, offsets, headings) {
-  const targets = new Set(headings.map(entry => entry.target));
-  /** @type {Map<Element, {index: number, order: number}>} */
-  const positions = new Map();
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-  let cursor = 0, order = 0;
-  if (targets.has(root)) positions.set(root, { index: 0, order: order++ });
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    if (node.nodeType === Node.ELEMENT_NODE && targets.has(/** @type {Element} */ (node)))
-      positions.set(/** @type {Element} */ (node), { index: cursor, order: order++ });
-    else if (offsets[cursor]?.node === node) cursor++;
-  }
-  return positions;
-}
-
-/** @param {Element} root @param {DomSearch.LiveOffset[]} offsets @param {LocatedHeading[]} headings */
-function walkHeadingBoundaries(root, offsets, headings) {
-  const positions = findHeadingPositions(root, offsets, headings);
-  /** @type {HeadingBoundary[]} */
-  const boundaries = [];
-  let previous = -1;
-  for (const entry of headings) {
-    const position = positions.get(entry.target);
-    if (position === undefined || position.order < previous) return null;
-    previous = position.order;
-    boundaries.push({ start: offsets[position.index]?.start ?? Infinity, label: entry.label });
-  }
-  return boundaries;
-}
-
-/** @param {Element} root @param {LocatedHeading[]} headings */
-function headingsFollowDocumentOrder(root, headings) {
-  let previous = null;
-  for (const entry of headings) {
-    const target = entry.target;
-    if (!target.isConnected || target.getRootNode() !== root.getRootNode() ||
-        (previous && previous !== target &&
-         !(previous.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))) return false;
-    previous = target;
-  }
-  return true;
-}
-
-/** @param {DomSearch.LiveOffset[]} offsets @param {LocatedHeading[]} headings */
-function compareHeadingBoundaries(offsets, headings) {
-  /** @type {HeadingBoundary[]} */
-  const boundaries = [];
-  const linear = headings.length * Math.ceil(Math.log2(offsets.length + 1)) > offsets.length;
-  let cursor = 0;
-  for (const entry of headings) {
-    const target = entry.target;
-    let low = 0, high = offsets.length;
-    if (linear) {
-      for (let entry; (entry = offsets[cursor]); cursor++) {
-        if (target.compareDocumentPosition(entry.node) & Node.DOCUMENT_POSITION_FOLLOWING) break;
-      }
-      low = cursor;
-    } else {
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        const entry = offsets[middle];
-        if (!entry || target.compareDocumentPosition(entry.node) & Node.DOCUMENT_POSITION_FOLLOWING) high = middle;
-        else low = middle + 1;
-      }
-    }
-    boundaries.push({ start: offsets[low]?.start ?? Infinity, label: entry.label });
-  }
-  return boundaries;
-}
-
-/** @param {DomSearch.SnapshotData | null} cached */
-function createDomSearchCollector(cached) {
-  /** @type {DomSearch.Offset[]} */
-  const offsets = cached ? cached.offsets : [];
-  /** @type {string[]} */
-  const chunks = [];
-  const breaks = cached ? cached.breaks : [];
-  let length = 0;
-  /** @param {Text} node @param {number} start @param {number} end */
-  function collect(node, start, end) {
-    if (start > length) {
-      breaks.push(length);
-      chunks.push(BLOCK_SEPARATOR);
-    }
-    offsets.push({ node, parent: /** @type {HTMLElement} */ (node.parentElement), start, end });
-    chunks.push(node.data);
-    length = end;
-  }
-  return {offsets, chunks, breaks, collect};
-}
 
 /** @param {Element} element */
 function isSearchBlock(element) {
@@ -326,7 +211,7 @@ export function createReaderDomSearch({
     if (checkpoint) walker.currentNode = checkpoint.target;
     let visited = 0, length = checkpoint?.start || 0, deadline = performance.now() + 8;
     /** @param {Text} node */
-    function collectText(node) {
+    function collectTextNode(node) {
       if (block && !block.contains(node)) {
         block = enclosingBlock(node.parentElement);
         boundary = true;
@@ -343,7 +228,7 @@ export function createReaderDomSearch({
     while (walker.nextNode()) {
       if (!isCurrent("search", generation)) return false;
       const node = /** @type {Text} */ (walker.currentNode);
-      if (node.data && collectText(node)) break;
+      if (node.data && collectTextNode(node)) break;
       if (++visited % 256 === 0 && performance.now() >= deadline) {
         await yieldTask();
         deadline = performance.now() + 8;
@@ -382,16 +267,81 @@ export function createReaderDomSearch({
     return typeof target === "object" && "nodeType" in target && target.nodeType === 1 &&
       "compareDocumentPosition" in target && typeof target.compareDocumentPosition === "function";
   }
+  /** @param {Element} root @param {DomSearch.LiveOffset[]} offsets @param {HeadingTarget[]} headings
+   * @returns {HeadingBoundary[] | null} */
+  function walkHeadingBoundaries(root, offsets, headings) {
+    const targets = new Set(headings.map(entry => entry.target));
+    /** @type {Map<Element, {index: number, order: number}>} */
+    const positions = new Map();
+    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let cursor = 0, order = 0;
+    if (targets.has(root)) positions.set(root, { index: 0, order: order++ });
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === Node.ELEMENT_NODE && targets.has(/** @type {Element} */ (node)))
+        positions.set(/** @type {Element} */ (node), { index: cursor, order: order++ });
+      else if (offsets[cursor]?.node === node) cursor++;
+    }
+    const boundaries = [];
+    let previous = -1;
+    for (const entry of headings) {
+      const position = positions.get(entry.target);
+      if (position === undefined || position.order < previous) return null;
+      previous = position.order;
+      boundaries.push({ start: offsets[position.index]?.start ?? Infinity, label: entry.label });
+    }
+    return boundaries;
+  }
+  /** @param {Element} root @param {HeadingTarget[]} headings */
+  function headingsInDocumentOrder(root, headings) {
+    let previous = null;
+    for (const { target } of headings) {
+      if (!target.isConnected || target.getRootNode() !== root.getRootNode() ||
+          (previous && previous !== target &&
+           !(previous.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))) return false;
+      previous = target;
+    }
+    return true;
+  }
+  /** @param {Element} target @param {DomSearch.LiveOffset[]} offsets */
+  function firstTextAfterHeading(target, offsets) {
+    let low = 0, high = offsets.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const entry = offsets[middle];
+      if (!entry || target.compareDocumentPosition(entry.node) & Node.DOCUMENT_POSITION_FOLLOWING) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  }
+  /** @param {Element} root @param {DomSearch.LiveOffset[]} offsets @param {HeadingTarget[]} headings
+   * @returns {HeadingBoundary[] | null} */
+  function findHeadingBoundaries(root, offsets, headings) {
+    // Repeated comparisons on distant siblings can dominate a large in-root TOC.
+    if (headings.length >= 256 && headings.every(entry => entry.target.isConnected &&
+        (entry.target === root || root.contains(entry.target))))
+      return walkHeadingBoundaries(root, offsets, headings);
+    if (!headingsInDocumentOrder(root, headings)) return null;
+    const boundaries = [];
+    const linear = headings.length * Math.ceil(Math.log2(offsets.length + 1)) > offsets.length;
+    let cursor = 0;
+    for (const entry of headings) {
+      const target = entry.target;
+      if (linear) {
+        for (let part; (part = offsets[cursor]); cursor++) {
+          if (target.compareDocumentPosition(part.node) & Node.DOCUMENT_POSITION_FOLLOWING) break;
+        }
+      }
+      const index = linear ? cursor : firstTextAfterHeading(target, offsets);
+      boundaries.push({ start: offsets[index]?.start ?? Infinity, label: entry.label });
+    }
+    return boundaries;
+  }
   /** @param {Element} root @param {DomSearch.LiveOffset[]} offsets @returns {DomSearch.HeadingLookup | null} */
   function createFullSearchHeadingLookup(root, offsets) {
     const entries = getTocEntries();
-    const headings = entries.filter(isTocEntry).filter(/** @returns {entry is LocatedHeading} */ (entry) => !!entry.target);
-    // For a large in-root TOC, walk the same DOM order once. Repeated
-    // compareDocumentPosition on distant siblings can otherwise dominate search.
-    const walkOnce = headings.length >= 256 && headings.every(entry => entry.target.isConnected &&
-      (entry.target === root || root.contains(entry.target)));
-    const boundaries = walkOnce ? walkHeadingBoundaries(root, offsets, headings) :
-      headingsFollowDocumentOrder(root, headings) ? compareHeadingBoundaries(offsets, headings) : null;
+    const headings = entries.filter(isTocEntry).filter(/** @returns {entry is HeadingTarget} */ (entry) => !!entry.target);
+    const boundaries = findHeadingBoundaries(root, offsets, headings);
     if (!boundaries) return null;
     return offset => {
       if (getTocEntries() !== entries) return null;
@@ -418,39 +368,80 @@ export function createReaderDomSearch({
     return `正文 ${Math.min(100, Math.floor(offset / Math.max(1, total) * 100))}%`;
   }
   /** @param {Element} root */
-  function selectDomSearchSnapshot(root) {
+  function selectSearchSnapshot(root) {
     const previousSnapshot = fullSearchDomSnapshot;
     const previousData = previousSnapshot?.root === root ? previousSnapshot.value : null;
     const cached = previousData?.toc === getTocEntries() ? previousData : null;
     const snapshot = cached && previousSnapshot ? previousSnapshot : createDomSearchSnapshot(root);
-    return {cached, snapshot};
+    return { cached, snapshot };
+  }
+  /** @param {DomSearch.SnapshotData | null} cached */
+  function createSearchTextCollector(cached) {
+    /** @type {DomSearch.Offset[]} */
+    const offsets = cached ? cached.offsets : [];
+    /** @type {string[]} */
+    const chunks = [];
+    const breaks = cached ? cached.breaks : [];
+    let length = 0;
+    /** @type {(node: Text, start: number, end: number) => void} */
+    const collect = (node, start, end) => {
+      if (start > length) {
+        breaks.push(length);
+        chunks.push(BLOCK_SEPARATOR);
+      }
+      offsets.push({ node, parent: /** @type {HTMLElement} */ (node.parentElement), start, end });
+      chunks.push(node.data);
+      length = end;
+    };
+    return { offsets, chunks, breaks, collect };
   }
   /** @param {Element} root @param {DomSearch.SnapshotData | null} cached @param {DomSearch.Snapshot} snapshot
-   * @param {DomSearch.Locator} locator @param {ReturnType<typeof createDomSearchCollector>} source */
-  function indexDomSearchText(root, cached, snapshot, locator, {offsets, chunks, breaks}) {
-    if (cached) {
-      locator.seed(cached.checkpoints);
-      return cached;
-    }
-    locator.build(offsets);
-    const headingLookup = createFullSearchHeadingLookup(root, /** @type {DomSearch.LiveOffset[]} */ (offsets));
-    const text = chunks.join("");
-    if (headingLookup || !getTocEntries().some(entry => isTocEntry(entry) && entry.target))
+   * @param {DomSearch.Locator} locator @param {ReturnType<typeof createSearchTextCollector>} collector */
+  function finishSearchText(root, cached, snapshot, locator, { offsets, chunks, breaks }) {
+    if (cached) locator.seed(cached.checkpoints);
+    else locator.build(offsets);
+    const headingLookup = cached ? cached.headingLookup : createFullSearchHeadingLookup(root, /** @type {DomSearch.LiveOffset[]} */ (offsets));
+    const text = cached ? cached.text : chunks.join("");
+    if (!cached && (headingLookup || !getTocEntries().some(entry => isTocEntry(entry) && entry.target)))
       snapshot.set({ text, offsets, breaks, headingLookup, checkpoints: locator.boundaries(), toc: getTocEntries() });
-    return {text, offsets, breaks, headingLookup};
+    return { headingLookup, text };
   }
-  /** @param {string} text @param {string} query @param {number[]} breaks @param {boolean} findLineBreaks
-   * @param {(match: DomSearch.Match) => DomSearch.Result} resultFor */
-  function createDomMatchScan(text, query, breaks, findLineBreaks, resultFor) {
-    /** @type {DomSearch.Group[]} */
-    const groups = [];
-    /** @type {DomSearch.Match[]} */
-    const firstHits = [];
+  /** @param {number} index @param {{start: number, end: number}[]} parts */
+  function locateIndex(index, parts) {
+    let low = 0, high = parts.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((parts[middle]?.end ?? Infinity) <= index) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+  /** @param {number} start @param {number} end @param {DomSearch.HighlightOffset[]} offsets */
+  function partsFor(start, end, offsets) {
+    const parts = [];
+    for (let index = locateIndex(start, offsets); index < offsets.length; index++) {
+      const entry = offsets[index];
+      if (!entry || entry.start >= end) break;
+      parts.push(entry);
+    }
+    return parts;
+  }
+  /** @param {number[]} breaks @param {number} start */
+  function firstSearchBreak(breaks, start) {
+    let low = 0, high = breaks.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((breaks[middle] ?? Infinity) < start) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+  /** @param {string} query @param {string} text @param {boolean} findLineBreaks @param {number[]} breaks */
+  function createSearchGroupMatcher(query, text, findLineBreaks, breaks) {
     const patternText = fullSearchEscape(query);
     const matchableBreaks = findLineBreaks ? breaks : [];
-    let nextStart = 0, total = 0;
     /** @param {DomSearch.Group} group */
-    const matchesIn = function* (group) {
+    return function* (group) {
       const re = new RegExp(patternText, "giu");
       const source = text.slice(group.start, group.end);
       re.lastIndex = group.skip;
@@ -475,55 +466,56 @@ export function createReaderDomSearch({
         yield { index, value: match[0] };
       }
     };
-    const pageSize = 50;
-    /** @type {DomSearch.Result[]} */
-    const firstPage = [];
-    /** @param {number} requestedOffset @returns {DomSearch.Page} */
-    const page = (requestedOffset) => {
-      const offset = fullSearchPageOffset(total, requestedOffset, pageSize);
-      if (offset === 0) return { total, offset, pageSize, results: firstPage.slice() };
-      const results = [];
-      let passed = 0;
-      for (const group of groups) {
-        if (passed + group.count <= offset) { passed += group.count; continue; }
-        for (const match of matchesIn(group)) {
-          if (passed++ < offset) continue;
-          results.push(resultFor(match));
-          if (results.length === pageSize) break;
-        }
-        if (results.length === pageSize) break;
-      }
-      return { total, offset, pageSize, results };
-    };
-    /** @param {number} start @param {number} deadline @returns {boolean} Whether to yield after this group. */
-    function scanGroup(start, deadline) {
-      const group = { start, end: start + 65536 + query.length - 1,
-        skip: Math.max(0, nextStart - start), count: 0 };
-      for (const match of matchesIn(group)) {
-        group.count++;
-        nextStart = match.index + match.value.length;
-        if (firstHits.length < 100) firstHits.push(match);
-        // Keep rows already published on the first page activatable as the
-        // scan grows, without rebuilding their snippets or activation closures.
-        if (firstPage.length < pageSize) firstPage.push(resultFor(match));
-      }
-      groups.push(group);
-      total += group.count;
-      if (start === 0 || (group.count && total <= pageSize) || groups.length % 8 === 0) {
-        publishPage(page(0), page, true);
-      }
-      // Keep bounded scan groups and exact progress, but avoid a clamped timer
-      // for every small group when scanning itself is much faster than a frame.
-      return start === 0 || performance.now() >= deadline;
-    }
-    return {firstHits, scanGroup, page};
   }
-  /** @param {Element} root @param {string} fallback @param {DomSearch.Locator} locator
-   * @param {Pick<DomSearch.SnapshotData, "text" | "offsets" | "headingLookup">} data */
-  function createDomResultFactory(root, fallback, locator, {text, offsets, headingLookup}) {
+  /** @param {DomSearch.SnapshotData | null} cached @param {DomSearch.Match[]} hits @param {number} navigationGeneration */
+  function cachedHighlightRange(cached, hits, navigationGeneration) {
+    const firstHit = hits[0], lastHit = hits.at(-1);
+    if (!cached || !firstHit || !lastHit || navigationGeneration !== runtime.currentGeneration("navigation")) return null;
+    return { start: firstHit.index, end: lastHit.index + lastHit.value.length };
+  }
+  /** @param {DomSearch.Match[]} hits @param {DomSearch.HighlightOffset[]} offsets @param {number} navigationGeneration */
+  function highlightFirstHits(hits, offsets, navigationGeneration) {
+    if (navigationGeneration !== runtime.currentGeneration("navigation")) return;
+    /** @type {DomSearch.TextPart[]} */
+    const allParts = [];
+    for (const match of hits) {
+      if (!match) continue;
+      const end = match.index + match.value.length;
+      for (const part of partsFor(match.index, end, offsets))
+        allParts.push({ node: part.node,
+          start: Math.max(match.index, part.start) - part.start,
+          end: Math.min(end, part.end) - part.start });
+    }
+    if (allParts.length) highlightTextParts(allParts);
+  }
+  /** @param {number} start @param {number} deadline */
+  function shouldYieldSearchScan(start, deadline) {
+    // Preserve the first progress yield. Subsequent groups share a time budget.
+    return start === 0 || performance.now() >= deadline;
+  }
+  /** @param {Element} root @param {string} fallback @param {string} query @param {number} generation
+   * @param {number} [navigationGeneration] @returns {Promise<DomSearch.Result[]>} */
+  async function fullSearchDomMatches(root, fallback, query, generation,
+                                      navigationGeneration = runtime.currentGeneration("navigation")) {
+    const { cached, snapshot } = selectSearchSnapshot(root);
+    const locator = createFullSearchDomLocator(root, generation);
+    const collector = createSearchTextCollector(cached);
+    const { offsets, breaks, collect } = collector;
+    const findLineBreaks = query.includes(BLOCK_SEPARATOR);
+    /** @param {boolean} collected */
+    const canUseCollectedText = collected => collected && isCurrent("search", generation);
+    const collected = !!cached || await fullSearchTextNodes(root, generation, Infinity, null, collect);
+    if (!canUseCollectedText(collected)) return [];
+    const { headingLookup, text } = finishSearchText(root, cached, snapshot, locator, collector);
+    const matchesIn = createSearchGroupMatcher(query, text, findLineBreaks, breaks);
+    /** @type {DomSearch.Group[]} */
+    const groups = [];
+    /** @type {DomSearch.Match[]} */
+    const firstHits = [];
+    let nextStart = 0, total = 0;
     /** @param {DomSearch.Match} match @returns {DomSearch.Result} */
-    return match => {
-      const part = offsets[locateSearchOffset(match.index, offsets)];
+    const resultFor = (match) => {
+      const part = offsets[locateIndex(match.index, offsets)];
       return {
         location: part ? fullSearchLocation(part.node || part.parent, match.index, text.length, headingLookup, part.parent) : fallback,
         snippet: fullSearchSnippet(text, match.index, match.value.length),
@@ -556,51 +548,48 @@ export function createReaderDomSearch({
         }
       };
     };
-  }
-  /** @param {DomSearch.SnapshotData | null} cached @param {DomSearch.Match[]} hits @param {number} navigationGeneration */
-  function cachedHighlightRange(cached, hits, navigationGeneration) {
-    const firstHit = hits[0], lastHit = hits.at(-1);
-    if (cached && firstHit && lastHit && navigationGeneration === runtime.currentGeneration("navigation"))
-      return {start: firstHit.index, end: lastHit.index + lastHit.value.length};
-    return null;
-  }
-  /** @param {DomSearch.Match[]} hits @param {DomSearch.HighlightOffset[]} offsets @param {number} navigationGeneration */
-  function highlightSearchMatches(hits, offsets, navigationGeneration) {
-    if (navigationGeneration !== runtime.currentGeneration("navigation")) return;
-    /** @type {DomSearch.TextPart[]} */
-    const allParts = [];
-    for (const match of hits) {
-      if (!match) continue;
-      const end = match.index + match.value.length;
-      for (let index = locateSearchOffset(match.index, offsets); index < offsets.length; index++) {
-        const part = offsets[index];
-        if (!part || part.start >= end) break;
-        allParts.push({ node: part.node,
-          start: Math.max(match.index, part.start) - part.start,
-          end: Math.min(end, part.end) - part.start });
+    const pageSize = 50;
+    /** @type {DomSearch.Result[]} */
+    const firstPage = [];
+    /** @param {number} requestedOffset @returns {DomSearch.Page} */
+    const page = (requestedOffset) => {
+      const offset = fullSearchPageOffset(total, requestedOffset, pageSize);
+      if (offset === 0) return { total, offset, pageSize, results: firstPage.slice() };
+      const results = [];
+      let passed = 0;
+      for (const group of groups) {
+        if (passed + group.count <= offset) { passed += group.count; continue; }
+        for (const match of matchesIn(group)) {
+          if (passed++ < offset) continue;
+          results.push(resultFor(match));
+          if (results.length === pageSize) break;
+        }
+        if (results.length === pageSize) break;
+      }
+      return { total, offset, pageSize, results };
+    };
+    /** @param {number} start */
+    function scanSearchGroup(start) {
+      const group = { start, end: start + 65536 + query.length - 1,
+        skip: Math.max(0, nextStart - start), count: 0 };
+      for (const match of matchesIn(group)) {
+        group.count++;
+        nextStart = match.index + match.value.length;
+        if (firstHits.length < 100) firstHits.push(match);
+        // Keep rows already published on the first page activatable as the
+        // scan grows, without rebuilding their snippets or activation closures.
+        if (firstPage.length < pageSize) firstPage.push(resultFor(match));
+      }
+      groups.push(group);
+      total += group.count;
+      if (start === 0 || (group.count && total <= pageSize) || groups.length % 8 === 0) {
+        publishPage(page(0), page, true);
       }
     }
-    if (allParts.length) highlightTextParts(allParts);
-  }
-  /** @param {Element} root @param {string} fallback @param {string} query @param {number} generation
-   * @param {number} [navigationGeneration] @returns {Promise<DomSearch.Result[]>} */
-  async function fullSearchDomMatches(root, fallback, query, generation,
-                                      navigationGeneration = runtime.currentGeneration("navigation")) {
-    const {cached, snapshot} = selectDomSearchSnapshot(root);
-    const locator = createFullSearchDomLocator(root, generation);
-    const source = createDomSearchCollector(cached);
-    const findLineBreaks = query.includes(BLOCK_SEPARATOR);
-    /** @param {boolean | DomSearch.SnapshotData} collected */
-    const walkIsCurrent = collected => collected && isCurrent("search", generation);
-    const collected = cached || await fullSearchTextNodes(root, generation, Infinity, null, source.collect);
-    if (!walkIsCurrent(collected)) return [];
-    const data = indexDomSearchText(root, cached, snapshot, locator, source);
-    const {text, breaks, offsets} = data;
-    const resultFor = createDomResultFactory(root, fallback, locator, data);
-    const {firstHits, scanGroup, page} = createDomMatchScan(text, query, breaks, findLineBreaks, resultFor);
     let scanDeadline = performance.now() + 8;
     for (let start = 0; start < text.length; start += 65536) {
-      if (scanGroup(start, scanDeadline)) {
+      scanSearchGroup(start);
+      if (shouldYieldSearchScan(start, scanDeadline)) {
         await yieldTask();
         scanDeadline = performance.now() + 8;
       }
@@ -617,11 +606,11 @@ export function createReaderDomSearch({
       highlightOffsets = [];
       const collected = await fullSearchTextNodes(root, generation, range.end, checkpoint,
         (node, start, end) => highlightOffsets.push({ node, start, end }));
-      if (!walkIsCurrent(collected)) return [];
+      if (!canUseCollectedText(collected)) return [];
       if (!snapshot.current())
         return fullSearchDomMatches(root, fallback, query, generation, navigationGeneration);
     }
-    highlightSearchMatches(firstHits, highlightOffsets, navigationGeneration);
+    highlightFirstHits(firstHits, highlightOffsets, navigationGeneration);
     return page(0).results;
   }
   function pruneMarks() {

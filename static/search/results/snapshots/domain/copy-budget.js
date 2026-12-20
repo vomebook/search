@@ -54,17 +54,25 @@
         Object.getPrototypeOf(Array.prototype) !== Object.prototype) return false;
     return ![Array.prototype, Object.prototype].some(proto => Object.getOwnPropertyNames(proto).some(key => isIndex(key, 0xffffffff)));
   }
-  /** @param {PropertyDescriptor | undefined} property @returns {property is PropertyDescriptor} */
-  function hasValueDescriptor(property) {
-    return !!property && Object.prototype.hasOwnProperty.call(property, "value");
-  }
-  /** @param {PropertyDescriptor | undefined} property @returns {property is PropertyDescriptor} */
-  function isPlainPropertyValue(property) {
-    return !!property && Object.prototype.hasOwnProperty.call(property, "value") && plainData(property.value);
-  }
-  /** @param {unknown} results @returns {results is unknown[]} */
-  function isRestoreResults(results) {
-    return Array.isArray(results) && Object.getPrototypeOf(results) === Array.prototype && !("toJSON" in results);
+  /** @param {SearchResultSnapshot} snapshot @returns {{envelope: Record<string, unknown>; results: unknown[]} | null} */
+  function prepareRestoreEnvelope(snapshot) {
+    /** @type {Record<string, unknown>} */
+    const envelope = Object.create(null);
+    /** @type {unknown} */
+    let results;
+    for (const key of Object.keys(snapshot)) {
+      const property = Object.getOwnPropertyDescriptor(snapshot, key);
+      if (!property || !Object.prototype.hasOwnProperty.call(property, "value")) return null;
+      if (key === "results") {
+        results = property.value;
+        envelope.results = [];
+      } else {
+        if (!plainData(property.value)) return null;
+        envelope[key] = property.value;
+      }
+    }
+    if (!Array.isArray(results) || Object.getPrototypeOf(results) !== Array.prototype || "toJSON" in results) return null;
+    return { envelope, results };
   }
   /** @param {SearchResultSnapshot} snapshot @returns {number | undefined} */
   function measureRestoreSnapshot(snapshot) {
@@ -72,22 +80,9 @@
     // or structured clone, but page validation alone doesn't narrow legacy fields.
     // Keep native whole-snapshot JSON for anything outside plain data.
     if (!canMeasureRestore(snapshot)) return;
-    /** @type {Record<string, unknown>} */
-    const envelope = Object.create(null);
-    /** @type {unknown} */
-    let results;
-    for (const key of Object.keys(snapshot)) {
-      const property = Object.getOwnPropertyDescriptor(snapshot, key);
-      if (!hasValueDescriptor(property)) return;
-      if (key === "results") {
-        results = property.value;
-        envelope.results = [];
-      } else {
-        if (!plainData(property.value)) return;
-        envelope[key] = property.value;
-      }
-    }
-    if (!isRestoreResults(results)) return;
+    const prepared = prepareRestoreEnvelope(snapshot);
+    if (!prepared) return;
+    const { envelope, results } = prepared;
     const encoder = new TextEncoder();
     let slots = 0, bytes = 0;
     /** @type {unknown[]} */
@@ -99,7 +94,7 @@
     for (const key of Object.getOwnPropertyNames(results)) {
       if (!isIndex(key, results.length)) continue;
       const property = Object.getOwnPropertyDescriptor(results, key);
-      if (!isPlainPropertyValue(property)) return;
+      if (!property || !Object.prototype.hasOwnProperty.call(property, "value") || !plainData(property.value)) return;
       slots++;
       batch.push(property.value);
       if (batch.length === 100) flush();

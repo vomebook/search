@@ -39,6 +39,13 @@ function apiOrigin() {
   }
   return LEGACY_API_ORIGIN;
 }
+/** @param {string} origin @returns {boolean} */
+function shouldNormalizeLegacy(origin) {
+  if (origin === LEGACY_API_ORIGIN) return false;
+  const locationOrigin = typeof location !== "undefined" && location ? location.origin : "";
+  if (!/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(locationOrigin)) return true;
+  return origin !== locationOrigin;
+}
 
 /** @param {ReaderDocumentLoaderContext} readerContext */
 export function createReaderDocumentLoader(readerContext) {
@@ -124,7 +131,7 @@ export function createReaderDocumentLoader(readerContext) {
       const proxyOrigin = new URL(readerContext.readerDownloadApiUrl("/api/reader-bucket-resource"), base).origin;
       if (isReaderBucketProxyTarget(target, proxyOrigin)) {
         const configuredOrigin = apiOrigin();
-        const normalized = target.origin === LEGACY_API_ORIGIN && configuredOrigin !== LEGACY_API_ORIGIN
+        const normalized = target.origin === LEGACY_API_ORIGIN && shouldNormalizeLegacy(configuredOrigin)
           ? new URL(target.pathname + target.search, configuredOrigin) : target;
         return { proxyUrl: /^https?:\/\//.test(rawUrl) ? normalized.href : proxyUrl, alreadyProxied: true };
       }

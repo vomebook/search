@@ -316,6 +316,54 @@ const hfHostFiles = [
   "search/downloads/presentation/intent-warming.js",
   "search/results/snapshots/application/geometry.js"
 ];
+const pagesAppFiles = [
+  "search/app/core.js",
+  "search/app/state.js",
+  "search/app/routing.js",
+  "search/app/reader.js",
+  "search/app/corpus.js",
+  "search/app/query.js",
+  "search/app/execution.js",
+  "search/app/snapshots.js",
+  "search/app/positions.js",
+  "search/app/results.js",
+  "search/app/virtual-results.js",
+  "search/app/status.js",
+  "search/app/sidebar.js",
+  "search/app/paging.js",
+  "search/app/shell.js",
+  "search/app/interactions.js"
+];
+const hfAppFiles = [
+  "search/app/snapshots.js",
+  "search/app/state.js",
+  "search/app/positions.js",
+  "search/app/requests.js",
+  "search/app/dom.js",
+  "search/app/status.js",
+  "search/app/reader.js",
+  "search/app/links.js",
+  "search/app/catalog.js",
+  "search/app/routing.js",
+  "search/app/sidebar.js",
+  "search/app/results-render.js",
+  "search/app/virtual-results.js",
+  "search/app/paging.js",
+  "search/app/filters.js",
+  "search/app/discovery.js",
+  "search/app/scroll-paging.js",
+  "search/app/shell.js",
+  "search/app/keyboard.js",
+  "search/app/result-interactions.js"
+];
+const pagesSiteFiles = [
+  ...pagesHostFiles,
+  ...pagesAppFiles
+];
+const hfSiteFiles = [
+  ...hfHostFiles,
+  ...hfAppFiles
+];
 const pagesWorkerFiles = [
   "search/worker/domain/text.js",
   "search/worker/domain/intersection.js",
@@ -354,11 +402,11 @@ function checkSiteInventory(github, hf) {
   const expectOnly = (files, only, message) => equal(files.filter(file => only.includes(file)).sort(),
     [...only].sort(), message);
 
-  expectOnly(github.searchHostFiles, pagesHostFiles, "Pages-only app host inventory mismatch");
-  expectOnly(hf.searchHostFiles, hfHostFiles, "HF-only app host inventory mismatch");
-  equal(without(github.searchHostFiles, pagesHostFiles), without(hf.searchHostFiles, hfHostFiles),
+  expectOnly(github.searchHostFiles, pagesSiteFiles, "Pages-only app host inventory mismatch");
+  expectOnly(hf.searchHostFiles, hfSiteFiles, "HF-only app host inventory mismatch");
+  equal(without(github.searchHostFiles, pagesSiteFiles), without(hf.searchHostFiles, hfSiteFiles),
     "cross-project drift: app host order or membership");
-  equal(without(github.bundleOnlyFiles, pagesHostFiles), without(hf.bundleOnlyFiles, hfHostFiles),
+  equal(without(github.bundleOnlyFiles, pagesSiteFiles), without(hf.bundleOnlyFiles, hfSiteFiles),
     "cross-project drift: bundle-only inventory");
   for (const key of ["readerFiles", "readerComponentFiles", "vendors", "pdfArchive", "ruffleArchive"]) {
     equal(hf[key], github[key], `cross-project drift: Reader resources ${key}`);
@@ -382,7 +430,7 @@ function checkSiteInventory(github, hf) {
   expectOnly(githubBuild, pagesWorkerFiles, "Pages-only Worker build inventory mismatch");
   expectOnly(githubRelease, pagesWorkerFiles, "Pages-only Worker release inventory mismatch");
   assert(pagesWorkerFiles.every(file => !github.searchHostFiles.includes(file)), "Pages Worker must stay outside the app bundle");
-  equal(without(hf.buildFiles("hf"), hfHostFiles), without(githubBuild, [...pagesHostFiles, ...pagesWorkerFiles]),
+  equal(without(hf.buildFiles("hf"), hfSiteFiles), without(githubBuild, [...pagesSiteFiles, ...pagesWorkerFiles]),
     "cross-project drift: build inventory outside site-only assets");
   equal(hf.releaseFiles("hf"), without(githubRelease, pagesWorkerFiles),
     "cross-project drift: release inventory outside Pages-only Worker assets");
@@ -484,7 +532,7 @@ async function crossCheck(githubRoot, hfRoot) {
   equal(githubChapter, hfChapter, `cross-project drift: ${chapterFormat}`);
 
   const sharedHostFiles = hf.searchHostFiles.filter(file => !siteVariants.has(file))
-    .filter(file => !hfHostFiles.includes(file));
+    .filter(file => !hfSiteFiles.includes(file) && !pagesSiteFiles.includes(file));
   const files = new Set([
     ...[...exact, ...sharedHostFiles].map(file => `static/${file}`),
     "scripts/build/copy_reader_vendor.mjs",

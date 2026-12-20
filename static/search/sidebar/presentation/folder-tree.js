@@ -4,18 +4,13 @@
   function create(deps) {
     /** @param {string[]} a @param {string[]} b */
     const sameValues = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
-    let lazyFolderLoadSequence = 0;
-
+    let inversionSequence = 0;
     /** @param {readonly unknown[] | null | undefined} children */
     function hasFolderChildren(children) { return !!children?.length; }
-    /** @param {VoiceOfMLFilterFolder} node */
-    function hasFolderBranches(node) { return !!node.lazy || hasFolderChildren(node.children); }
-    /** @param {VoiceOfMLFilterFolder} node */
-    function needsLazyFolderLoad(node) { return !!node.lazy && !hasFolderChildren(node.children); }
 
 /** @param {VoiceOfMLFilterFolder[]} tree @param {Record<string, boolean>} collapsed */
 function topFolderBranchState(tree, collapsed) {
-  const branches = (tree || []).filter(hasFolderBranches);
+  const branches = (tree || []).filter(node => node.lazy || node.children?.length);
   return { enabled: branches.length > 0, expanded: branches.some(node => !collapsed[node.path]) };
 }
 
@@ -127,7 +122,8 @@ function handleFolderTreeClick(event) {
     return;
   }
   if (target.closest('input[type="checkbox"]')) return;
-  /** @type {HTMLInputElement} */ (row.querySelector('input[type="checkbox"]')).click();
+  const checkbox = /** @type {HTMLInputElement | null} */ (row.querySelector('input[type="checkbox"]'));
+  checkbox?.click();
 }
 
 /** @param {VoiceOfMLFolderElement} row @param {VoiceOfMLFilterFolder} node @param {HTMLElement} toggle */
@@ -141,7 +137,7 @@ function toggleFolderBranch(row, node, toggle) {
   toggle.setAttribute('aria-label', (expanding ? '收起子文件夹：' : '展开子文件夹：') + label);
   toggle.title = expanding ? '收起' : '展开';
   if (!expanding) cancelFolderTreeRendering(children);
-  else if (needsLazyFolderLoad(node)) {
+  else if (node.lazy && !node.children?.length) {
     toggle.classList.toggle("expanded", expanding);
     children.style.display = "block";
     children.inert = false;
@@ -163,7 +159,7 @@ function folderLabel(node) {
 /** @param {VoiceOfMLFilterFolder} node @param {VoiceOfMLFolderElement} children @param {HTMLElement} toggle */
 async function loadLazyFolderBranch(node, children, toggle) {
   const tree = deps.readView().tree;
-  const token = (children._loadToken = ++lazyFolderLoadSequence);
+  const token = (children._loadToken = (children._loadToken || 0) + 1);
   folderSelectionMemo = null;
   let loaded = null;
   try { loaded = await deps.loadTree(node); } catch (e) {}
@@ -392,45 +388,50 @@ function retainCommittedSelectionLookup(memo, nextMemo, before, normalized) {
 
 /** @param {VoiceOfMLFilterFolder} node @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet */
 function lazyNodeHasPartialSelection(node, subtreeSet, selfSet) {
-  const prefix = node.path + "/";
-  const selected = [selfSet.has(node.path), ...[...subtreeSet, ...selfSet].map(path => path.startsWith(prefix))];
-  return [node.lazy, !hasFolderChildren(node.children), selected.some(Boolean)].every(Boolean);
+  if (!node.lazy || node.children?.length || subtreeSet.has(node.path)) return false;
+  for (const path of subtreeSet) if (path.startsWith(node.path + "/")) return true;
+  for (const path of selfSet) if (path === node.path || path.startsWith(node.path + "/")) return true;
+  return false;
 }
 
-/** @param {VoiceOfMLFilterFolder[]} tree @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {{tree: VoiceOfMLFilterFolder[], subtrees: string[], selfs: string[]}} snapshot */
-async function loadInversionBranches(tree, subtreeSet, selfSet, snapshot) {
+/** @param {VoiceOfMLFilterFolder[]} tree @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {number} sequence */
+async function loadInversionBranches(tree, subtreeSet, selfSet, sequence) {
   /** @type {{node: VoiceOfMLFilterFolder, loaded: VoiceOfMLFilterFolder[]}[]} */
   const loadedBranches = [];
   for (const node of tree) {
     if (!lazyNodeHasPartialSelection(node, subtreeSet, selfSet)) continue;
-    const loaded = await deps.loadTree(node).catch(() => null);
-    if (!Array.isArray(loaded)) return;
+    let loaded = null;
+    try { loaded = await deps.loadTree(node); } catch (e) {}
+    if (sequence !== inversionSequence || deps.readView().tree !== tree
+        || !sameValues(deps.readView().subtrees, Array.from(subtreeSet))
+        || !sameValues(deps.readView().selfs, Array.from(selfSet))) return false;
+    if (!Array.isArray(loaded)) return false;
     loadedBranches.push({node, loaded});
   }
-  const current = deps.readView();
-  if ([current.tree !== snapshot.tree, current.subtrees !== snapshot.subtrees,
-    current.selfs !== snapshot.selfs].some(Boolean)) return;
   for (const {node, loaded} of loadedBranches) {
     node.children = loaded;
     node.lazy = false;
     node.hasChildren = loaded.length > 0;
-    node.showSelfToggle = [node.hasDirectFiles, loaded.length > 0].every(Boolean);
+    node.showSelfToggle = !!node.hasDirectFiles && loaded.length > 0;
     initializeFolderTreeCollapsed(loaded, true);
   }
-  folderSelectionMemo = null;
+  if (loadedBranches.length) folderSelectionMemo = null;
   renderFilterFolderTree();
-  finishInvertSelection(tree, subtreeSet, selfSet);
+  return true;
 }
 
-/** @param {VoiceOfMLFilterFolder[]} nodes @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {Set<string>} inverted @param {Set<string>} invertedSubtrees */
-function collectInvertedSelfPaths(nodes, subtreeSet, selfSet, inverted, invertedSubtrees) {
-  for (const {path, hasDirectFiles, children, lazy} of nodes) {
-    if (lazy) {
-      if (!deps.selection.folderPathCovered(path, subtreeSet)) invertedSubtrees.add(path);
+/** @param {VoiceOfMLFilterFolder[]} nodes @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet @param {Set<string>} nextSubtrees @param {Set<string>} nextSelfs */
+function collectInvertedSelection(nodes, subtreeSet, selfSet, nextSubtrees, nextSelfs) {
+  for (const node of nodes) {
+    const {path, hasDirectFiles, children} = node;
+    if (node.lazy && !children?.length) {
+      if (deps.selection.folderPathCovered(path, subtreeSet)) continue;
+      if (!Array.from(subtreeSet).some(value => value.startsWith(path + "/"))
+          && !Array.from(selfSet).some(value => value === path || value.startsWith(path + "/"))) nextSubtrees.add(path);
       continue;
     }
-    if (hasDirectFiles && !selfSet.has(path) && !deps.selection.folderPathCovered(path, subtreeSet)) inverted.add(path);
-    if (children?.length) collectInvertedSelfPaths(children, subtreeSet, selfSet, inverted, invertedSubtrees);
+    if (hasDirectFiles && !selfSet.has(path) && !deps.selection.folderPathCovered(path, subtreeSet)) nextSelfs.add(path);
+    if (children?.length) collectInvertedSelection(children, subtreeSet, selfSet, nextSubtrees, nextSelfs);
   }
 }
 
@@ -440,6 +441,8 @@ let folderTreeControlId = 0;
 /** @type {ReturnType<typeof setTimeout> | null} */
 let folderTreeRenderTimer = null;
 let folderTreeRenderActive = false;
+let folderTreeRenderBatch = 32;
+let folderTreeRenderBudget = 4;
 
 /** @param {HTMLElement | null} [root] */
 function cancelFolderTreeRendering(root = null) {
@@ -479,7 +482,7 @@ function drainFolderTreeRendering() {
   const lookup = getFolderSelectionLookup(subtreeSet, selfSet);
   const started = performance.now();
   try {
-    for (let count = 0; folderTreeRenderQueue.length && count < 32 && performance.now() - started < 4; ) {
+    for (let count = 0; folderTreeRenderQueue.length && count < folderTreeRenderBatch && performance.now() - started < folderTreeRenderBudget; ) {
       const task = folderTreeRenderQueue[0];
       if (!task) break;
       if (retireFolderRenderTask(task)) continue;
@@ -490,7 +493,11 @@ function drainFolderTreeRendering() {
     }
     growExpandingFolderBranches(changed);
   } finally { folderTreeRenderActive = false; }
-  if (folderTreeRenderQueue.length) folderTreeRenderTimer = setTimeout(drainFolderTreeRendering, 0);
+  if (folderTreeRenderQueue.length) {
+    folderTreeRenderBatch = 128;
+    folderTreeRenderBudget = 8;
+    folderTreeRenderTimer = setTimeout(drainFolderTreeRendering, 0);
+  }
 }
 
 /** @param {VoiceOfMLFolderElement} container @param {VoiceOfMLFilterFolder[]} nodes @param {number} depth */
@@ -499,7 +506,11 @@ function renderFilterTreeNodes(container, nodes, depth) {
   container.replaceChildren(); container._childrenRendered = false;
   const task = { container, nodes, depth, index: 0, tree: deps.readView().tree, route: deps.readView().routeId };
   container._renderTask = task; folderTreeRenderQueue.push(task);
-  if (!folderTreeRenderActive) drainFolderTreeRendering();
+  if (!folderTreeRenderActive) {
+    folderTreeRenderBatch = 32;
+    folderTreeRenderBudget = 4;
+    drainFolderTreeRendering();
+  }
 }
 
 /** @param {VoiceOfMLFilterFolder} node @param {boolean | null | undefined} has @param {boolean} collapsed */
@@ -513,7 +524,7 @@ function folderRowMarkup(node, has, collapsed) {
 
 /** @param {VoiceOfMLFolderElement} container @param {VoiceOfMLFilterFolder} node @param {number} depth @param {Set<string>} subtreeSet @param {Set<string>} selfSet @param {Map<VoiceOfMLFolderSelectionNode, VoiceOfMLFolderSelectionState>} lookup */
 function appendFilterTreeNode(container, node, depth, subtreeSet, selfSet, lookup) {
-    const has = hasFolderBranches(node);
+    const has = !!(node.lazy || node.children?.length);
     const row = /** @type {VoiceOfMLFolderElement} */ (document.createElement("div"));
     row.className = "filter-folder-item";
     row.style.setProperty("--fdepth", String(depth));
@@ -544,7 +555,7 @@ function appendFolderChildContainer(container, node, depth, collapsed, toggle) {
     toggle?.setAttribute("aria-expanded", String(!collapsed));
     container.appendChild(childDiv);
     if (collapsed) return;
-    if (needsLazyFolderLoad(node)) {
+    if (node.lazy && !node.children?.length) {
       loadLazyFolderBranch(node, childDiv, /** @type {HTMLButtonElement} */ (toggle));
       return;
     }
@@ -585,25 +596,27 @@ function selectAll() {
     persistFolderSelection(subtreeSet, selfSet);
     refreshFilterFolderSelectionState();
 }
-/** @param {VoiceOfMLFilterFolder[]} tree @param {ReadonlySet<string>} subtreeSet @param {ReadonlySet<string>} selfSet */
-function finishInvertSelection(tree, subtreeSet, selfSet) {
+function finishInvertSelection() {
+    const { tree } = deps.readView();
+    if (!tree?.length) return;
     const nextSubtrees = new Set(/** @type {string[]} */ ([]));
     const nextSelfs = new Set(/** @type {string[]} */ ([]));
-    collectInvertedSelfPaths(tree, subtreeSet, selfSet, nextSelfs, nextSubtrees);
+    collectInvertedSelection(tree, getFolderSubtreeSet(), getFolderSelfSet(), nextSubtrees, nextSelfs);
     persistFolderSelection(nextSubtrees, nextSelfs);
     refreshFilterFolderSelectionState();
 }
 function invertSelection() {
-    const view = deps.readView();
-    const { tree } = view;
+    const { tree } = deps.readView();
     if (!tree?.length) return;
     const subtreeSet = getFolderSubtreeSet(), selfSet = getFolderSelfSet();
-    if (!tree.some(node => lazyNodeHasPartialSelection(node, subtreeSet, selfSet))) {
-      finishInvertSelection(tree, subtreeSet, selfSet);
+    const sequence = ++inversionSequence;
+    if (tree.some(node => lazyNodeHasPartialSelection(node, subtreeSet, selfSet))) {
+      loadInversionBranches(tree, subtreeSet, selfSet, sequence).then(done => {
+        if (done && sequence === inversionSequence) finishInvertSelection();
+      });
       return;
     }
-    const snapshot = {tree, subtrees: view.subtrees, selfs: view.selfs};
-    loadInversionBranches(tree, subtreeSet, selfSet, snapshot);
+    finishInvertSelection();
 }
 
 /** @param {number} routeId */
