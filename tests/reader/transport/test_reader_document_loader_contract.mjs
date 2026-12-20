@@ -388,6 +388,7 @@ test("script load releases timers, handlers and resources on success, error and 
 
 test("configured API origin normalizes legacy bucket links and rejects invalid overrides", {timeout: 10000}, async () => {
   const oldResources = globalThis.VoiceOfMLReaderResources;
+  const oldLocation = globalThis.location;
   try {
     for (const value of ["ftp://proxy.example", "not a url"]) {
       const h = fixture();
@@ -403,7 +404,21 @@ test("configured API origin normalizes legacy bucket links and rejects invalid o
       "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=x")).text(), "content");
     assert.equal(h.requests[0].url, "https://proxy.example/api/reader-bucket-resource?path=x");
     h.close();
+    globalThis.location = new URL("http://127.0.0.1:8000/static/reader.html");
+    const local = fixture();
+    globalThis.VoiceOfMLReaderResources = {apiOrigin: () => "http://127.0.0.1:8000"};
+    assert.equal(await (await local.loader.fetchReaderUrl(
+      "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=x")).text(), "content");
+    assert.equal(local.requests[0].url, "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=x");
+    local.close();
+    const override = fixture();
+    globalThis.VoiceOfMLReaderResources = {apiOrigin: () => "http://127.0.0.1:9000"};
+    assert.equal(await (await override.loader.fetchReaderUrl(
+      "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=x")).text(), "content");
+    assert.equal(override.requests[0].url, "http://127.0.0.1:9000/api/reader-bucket-resource?path=x");
+    override.close();
   } finally {
+    if (oldLocation === undefined) delete globalThis.location; else globalThis.location = oldLocation;
     if (oldResources === undefined) delete globalThis.VoiceOfMLReaderResources;
     else globalThis.VoiceOfMLReaderResources = oldResources;
   }
