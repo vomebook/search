@@ -9,7 +9,7 @@ const probes = [
   ['JSON path type', 'if (!ref || typeof ref.path !== "string" || !["vomebook/pdf-pages-v2"', 'if (!ref || !["vomebook/pdf-pages-v2"', 'resource paths use the real contract and reject JSON coercion', 'Missing expected exception (invalid).'],
   ['page-map null', '!p || p.page !== i + 1', 'p.page !== i + 1', 'page map null entry', "TypeError: Cannot read properties of null (reading 'page')"],
   ['partition null', '!part || !integer(part.start)', '!integer(part.start)', 'manifest preview null partition', "TypeError: Cannot read properties of null (reading 'start')"],
-  ['text layer entry null', '!entry || !layer || layer.version', '!layer || layer.version', 'text layer null entry', "TypeError: Cannot read properties of null (reading 'page')"],
+  ['text layer entry null', '!layer || layer.version', 'layer.version', 'text layer null entry', "TypeError: Cannot read properties of null (reading 'version')"],
   ['text index null', 'if (!value || value.version !== 1 || value.kind !== "pdf-text-layer-index"', 'if (value.version !== 1 || value.kind !== "pdf-text-layer-index"', 'text index root null', "TypeError: Cannot read properties of null (reading 'version')"],
   ['text partition null', 'if (!value || value.version !== 1 || value.kind !== "pdf-text-partition"', 'if (value.version !== 1 || value.kind !== "pdf-text-partition"', 'text partition root null', "TypeError: Cannot read properties of null (reading 'version')"],
   ['text partition entry null', '!p || p.page !== part.start + i', 'p.page !== part.start + i', 'text partition entry null', "TypeError: Cannot read properties of null (reading 'page')"]

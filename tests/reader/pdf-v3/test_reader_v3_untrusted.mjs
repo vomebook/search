@@ -165,6 +165,7 @@ test('text index, partition and layer positive chain', async () => {
 });
 test('text layer null entry', async () => {
   await assert.rejects(repository(index, {...partition, pages: [null]}, layer).textPage(json(indexRef), 1), invalid);
+  await assert.rejects(pageFor(null, entry), invalid);
 });
 for (const [name, root] of [
   ['root null', null], ['part null', { ...index, partitions: [null] }],

@@ -87,7 +87,7 @@ function validQuad(quad) {
 }
 /** @param {TextLayer} layer @param {TextEntry} entry @param {string} source */
 function validateTextLayerIdentity(layer, entry, source) {
-  if (!entry || !layer || layer.version !== 1 || layer.kind !== "pdf-text-layer" || layer.source_sha256 !== source ||
+  if (!layer || layer.version !== 1 || layer.kind !== "pdf-text-layer" || layer.source_sha256 !== source ||
       layer.page !== entry.page || !sha(layer.generation) || layer.generation !== entry.generation ||
       !sha(layer.raw_sha256) || !sha(layer.page_identity) || layer.page_identity !== entry.page_identity) invalid();
 }
