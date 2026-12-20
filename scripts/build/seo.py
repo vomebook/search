@@ -48,11 +48,13 @@ CATALOG_CSS_PATH = "catalog/catalog.css"
 FolderKey = tuple[str, tuple[str, ...]]
 Anchor = Callable[[str, str], str]
 Subtree = Mapping[FolderKey, int]
+DISCLAIMER = ("本页仅整理公开文件元数据，不代表已核实作者、出版或 OCR 准确性。"
+              "如资料信息或来源有误，请通过原始仓库反馈。")
 CATALOG_CSS = """body{font:16px/1.6 system-ui,sans-serif;margin:0;background:#fafafa;color:#222}
-main{max-width:900px;margin:auto;padding:20px 16px}a{color:#15b}nav,footer{margin:16px 0}
+main{max-width:900px;margin:auto;padding:20px 16px}a{color:#15b}nav{margin:16px 0}
 li{margin:6px 0}dl{display:grid;grid-template-columns:5em 1fr;gap:6px}dd{margin:0;overflow-wrap:anywhere}
-.muted{color:#666}.note{padding:10px;background:#edf3fa}.crumbs{overflow-wrap:anywhere}
-@media(prefers-color-scheme:dark){body{background:#181a1d;color:#ddd}a{color:#9cf}.note{background:#243040}}
+.muted{color:#666}.crumbs{overflow-wrap:anywhere}
+@media(prefers-color-scheme:dark){body{background:#181a1d;color:#ddd}a{color:#9cf}}
 """
 
 
@@ -65,15 +67,12 @@ def display_repo(repo: str) -> str:
 
 
 def metadata(title: str, description: str, url: str, *, compact: bool = False) -> str:
-    image = PAGES + "icons/icon-512.png"
     values = [f"<title>{escape(title)}</title>",
               f'<meta name="description" content="{escape(description, quote=True)}">',
               f'<link rel="canonical" href="{escape(url, quote=True)}">']
     if compact:
-        for key, value in [("og:type", "article"), ("og:site_name", SITE_TITLE),
-                           ("og:title", title)]:
-            values.append(f'<meta property="{key}" content="{escape(value, quote=True)}">')
         return "".join(values)
+    image = PAGES + "icons/icon-512.png"
     for key, value in [("og:type", "website"), ("og:site_name", SITE_TITLE),
                        ("og:title", title), ("og:description", description), ("og:url", url),
                        ("og:image", image), ("og:image:alt", f"{BRAND} 文库"), ("og:locale", "zh_CN")]:
@@ -136,6 +135,29 @@ def _source_url_for(repo: str, path: str, action: str = "resolve") -> str:
     return f'https://huggingface.co/datasets/{repo}/{action}/main/{quote(path, safe="/")}'
 
 
+_IRI_PATH_SAFE = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    "-._~!$'()*+,;=:@/"
+)
+
+
+def _iri_quote_path(path: str) -> str:
+    """Keep Unicode path text readable; quote only ASCII characters unsafe in an IRI."""
+    parts: list[str] = []
+    for char in path:
+        if char in _IRI_PATH_SAFE:
+            parts.append(char)
+        elif ord(char) < 128 or ord(char) < 160:
+            parts.extend(f'%{byte:02X}' for byte in char.encode('utf-8'))
+        else:
+            parts.append(char)
+    return ''.join(parts)
+
+
+def _iri_source_url_for(repo: str, path: str, action: str = "resolve") -> str:
+    return f'https://huggingface.co/datasets/{repo}/{action}/main/{_iri_quote_path(path)}'
+
+
 def source_url(record: CatalogRecord, action: str = "resolve") -> str:
     return _source_url_for(record["Repo"], relative_path(record), action)
 
@@ -173,8 +195,9 @@ def source_id(record: CatalogRecord) -> str:
 def _entry_fields(record: CatalogRecord) -> tuple[str, str, str, str]:
     repo = record["Repo"]
     path = relative_path(record)
-    source = _source_url_for(repo, path)
-    return repo, path, _source_digest(source), source
+    canonical = _source_url_for(repo, path)
+    source = _iri_source_url_for(repo, path)
+    return repo, path, _source_digest(canonical), source
 
 
 def _index_entries(records: list[CatalogRecord]) -> list[CatalogEntry]:
@@ -336,9 +359,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
                  '<meta name="viewport" content="width=device-width,initial-scale=1">')
     head_mid = '</script><link rel="stylesheet" href="' + escape(SITE_PATH + CATALOG_CSS_PATH, quote=True) + '"></head><body><main>'
     nav_html = '<nav aria-label="主导航">' + anchor("", "资料检索") + " · " + anchor(catalog, "文库目录") + '</nav>'
-    page_tail = ('<footer class="muted">本页仅整理公开文件元数据，不代表已核实作者、出版或 OCR 准确性。'
-                 '如资料信息或来源有误，请通过原始仓库反馈。</footer>'
-                 '</main></body></html>')
+    page_tail = '</main></body></html>'
 
     def search_link(repo: str, folder: str = "") -> str:
         short = quote(repo.split("/")[-1], safe="")
@@ -372,7 +393,8 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
             + f" — {len(by_repo[repo]):,} 条记录</li>" for repo in sorted(by_repo)) + "</ul>"
         body = ('<p>按来源仓库浏览公开资料。下列数量是文件元数据记录数，不是去重后的书籍数。</p>' + repo_links
                 + f'<p>全部 {len(entries):,} 条记录均已提供详情页，并按目录提供 {len(dirs) - len(by_repo):,} 个目录页。</p>'
-                + '<p>' + anchor("sitemap.xml", "站点地图") + '</p>')
+                + '<p>' + anchor("sitemap.xml", "站点地图") + '</p>'
+                + f'<p class="muted">{escape(DISCLAIMER)}</p>')
         page(catalog, f"{BRAND} 文库目录", DESCRIPTION, body,
              {"@type": "ItemList", "numberOfItems": len(by_repo)})
 
@@ -443,8 +465,8 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         description = (f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {display_repo(entry.repo)}（{label}）；查看路径、在线阅读与原始下载入口。'
                        if label else f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {display_repo(entry.repo)}；查看路径、在线阅读与原始下载入口。')
         page("book/" + entry.identifier + '/', title, description, body,
-             {"@type": "DigitalDocument", "name": record['File'], "encodingFormat": record['Extension'],
-              "isBasedOn": blob}, compact=True)
+             {"@type": "DigitalDocument", "name": record['File'], "encodingFormat": record['Extension']},
+             compact=True)
 
     render_catalog()
     for repo in sorted(by_repo):

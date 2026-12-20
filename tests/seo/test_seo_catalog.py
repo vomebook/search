@@ -134,17 +134,21 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(facts.robots, [])
             self.assertEqual(facts.stylesheets, [seo.SITE_PATH + seo.CATALOG_CSS_PATH])
             self.assertNotIn("<style>", body)
+            self.assertNotIn("<footer", body)
             self.assertIn("<h1>", body)
             self.assertEqual(len(facts.titles), 1)
             self.assertIn(seo.BRAND, facts.titles[0])
             self.assertEqual(len(facts.descriptions), 1)
             self.assertTrue(facts.descriptions[0])
             if path.startswith("book/"):
-                self.assertEqual(set(facts.properties), {"og:type", "og:site_name", "og:title"})
-                self.assertEqual(facts.properties["og:type"], "article")
-                self.assertEqual(facts.properties["og:site_name"], seo.SITE_TITLE)
+                self.assertEqual(facts.properties, {})
+                self.assertNotIn(seo.DISCLAIMER, body)
             else:
                 self.assertEqual(facts.properties.get("og:site_name"), seo.SITE_TITLE)
+                if path == "catalog/index.html":
+                    self.assertEqual(body.count(seo.DISCLAIMER), 1)
+                else:
+                    self.assertNotIn(seo.DISCLAIMER, body)
 
     def test_only_pages_project_is_supported(self):
         with self.assertRaisesRegex(ValueError, "Unknown project"):
@@ -221,8 +225,25 @@ class CatalogTests(unittest.TestCase):
         document = facts.jsonld[0]
         self.assertEqual(document["@type"], "DigitalDocument")
         self.assertEqual(document["name"], '坏&标题"<')
-        self.assertEqual(facts.properties["og:type"], "article")
-        self.assertEqual(facts.properties["og:title"], '坏&标题"< — 马列之声 资源详情')
+        self.assertEqual(set(document), {"@context", "url", "@type", "name", "encodingFormat"})
+        self.assertEqual(document["url"], facts.canonicals[0])
+        self.assertEqual(facts.properties, {})
+
+    def test_html_links_use_unicode_iris_while_detail_ids_stay_stable(self):
+        record = {**self.records[0], "Folder": ["目录 一"], "File": "a b&c#d%e", "Extension": "pdf"}
+        result = self.build(records=[record])
+        detail_path = next(path for path in result["files"] if path.startswith("book/"))
+        self.assertEqual(detail_path, f"book/{seo.source_id(record)}/index.html")
+        facts = Facts(result["files"][detail_path])
+        base = "https://huggingface.co/datasets/VoiceOfML/Alpha/"
+        escaped = "目录%20一/a%20b%26c%23d%25e.pdf"
+        self.assertEqual(
+            [link for link in facts.links if link.startswith("https://huggingface.co/")],
+            [base + "resolve/main/" + escaped, base + "blob/main/" + escaped],
+        )
+        self.assertNotIn("%E7%9B%AE%E5%BD%95", "".join(facts.links))
+        self.assertIn("%E7%9B%AE%E5%BD%95%20%E4%B8%80", seo.source_url(record))
+        self.assertNotIn("isBasedOn", facts.jsonld[0])
 
     def test_source_id_matches_fnv_reference_across_shared_prefixes(self):
         def reference(url):
