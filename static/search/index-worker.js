@@ -71,6 +71,9 @@ const SEARCH_ORDER_CACHE_MAX = 8;
 /** @type {Map<string, number[] | null>} */
 const asciiSeedCache = new Map();
 const ASCII_SEED_CACHE_MAX = 8;
+/** @type {Map<string, number[]>} */
+const literalSeedCache = new Map();
+const LITERAL_SEED_CACHE_MAX = 8;
 // Bound temporary membership allocation for dense-order reuse.
 const SORT_REUSE_MAX_INDICES = 65536;
 const EXACT_INDEX_MAX_INDICES = 65536;
@@ -882,6 +885,7 @@ function replaceCorpus(nextRecords, fingerprint = null) {
   repoRecordIndices = nextRepoRecordIndices;
   extensionRecordIndices = nextExtensionRecordIndices;
   asciiSeedCache.clear();
+  literalSeedCache.clear();
   readerRecordIndices = nextReaderRecordIndices;
   repoReaderRecordIndices = nextRepoReaderRecordIndices;
   metadata = nextMetadata;
@@ -1312,6 +1316,13 @@ function mergeSortedIds(left, right) {
 function literalExtensionSeed(required, searchFolders, scope) {
   if (!wordIndex || !repoWildcardProofSafe || !extensionSearchProofSafe || !scope.length || scope !== recordIndices) return null;
   if (required.length < 2 || !required.startsWith(".") || !/^[a-z0-9]+$/.test(required.slice(1))) return null;
+  const cacheKey = required + (searchFolders ? "\u0001" : "\u0000");
+  const cached = literalSeedCache.get(cacheKey);
+  if (cached) {
+    literalSeedCache.delete(cacheKey);
+    literalSeedCache.set(cacheKey, cached);
+    return cached;
+  }
   const suffix = required.slice(1);
   /** @type {number[] | null} */
   let guaranteed = null;
@@ -1340,9 +1351,15 @@ function literalExtensionSeed(required, searchFolders, scope) {
     if (fields.file.includes(required) || fields.repo.includes(required)
         || (searchFolders && fields.folder.includes(required))) extras.push(id);
   }
-  if (!extras.length) return guaranteed === null ? [] : guaranteed;
-  extras.sort((a, b) => a - b);
-  return guaranteed === null ? extras : mergeSortedIds(guaranteed, extras);
+  let result;
+  if (!extras.length) result = guaranteed === null ? [] : guaranteed;
+  else {
+    extras.sort((a, b) => a - b);
+    result = guaranteed === null ? extras : mergeSortedIds(guaranteed, extras);
+  }
+  if (literalSeedCache.size >= LITERAL_SEED_CACHE_MAX) literalSeedCache.delete(/** @type {string} */ (literalSeedCache.keys().next().value));
+  literalSeedCache.set(cacheKey, result);
+  return result;
 }
 
 /** @param {string} term @param {PostingIndex} index @param {Set<unknown> | null} selected @param {number} limit */
