@@ -113,63 +113,6 @@ export function createReaderSource(readerContext) {
   }
 
   let readerDownloadAttempt = 0;
-  const READER_DOWNLOAD_CHECK_TTL_MS = 30000;
-  const READER_DOWNLOAD_CHECK_WAIT_MS = 200;
-  /** @typedef {{link: string, expires: number, promise: Promise<void>}} ReaderDownloadCheck */
-  /** @type {ReaderDownloadCheck | null} */
-  let readerDownloadCheck = null;
-
-  /** @param {string} link @returns {Promise<void>} */
-  function checkReaderDownload(link) {
-    if (readerDownloadCheck && readerDownloadCheck.link === link &&
-        (!readerDownloadCheck.expires || readerDownloadCheck.expires > Date.now()))
-      return readerDownloadCheck.promise;
-    const checkUrl = readerContext.readerDownloadApiUrl(`/api/download/check?link=${encodeURIComponent(link)}`);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    /** @type {ReaderDownloadCheck} */
-    const entry = {link, expires: 0, promise: Promise.resolve()};
-    entry.promise = (async () => {
-      try {
-        const response = await fetch(checkUrl, { signal: controller.signal, cache: "no-store" });
-        /** @type {unknown} */
-        const result = await response.json().catch(() => null);
-        if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
-        assertDownloadApproved(response, result);
-        if (readerDownloadCheck === entry) entry.expires = Date.now() + READER_DOWNLOAD_CHECK_TTL_MS;
-      } catch (error) {
-        if (readerDownloadCheck === entry) readerDownloadCheck = null;
-        throw error;
-      } finally {
-        clearTimeout(timer);
-      }
-    })();
-    readerDownloadCheck = entry;
-    return entry.promise;
-  }
-
-  /** @param {string} link @returns {Promise<void>} */
-  async function waitForDownloadCheck(link) {
-    const check = checkReaderDownload(link);
-    /** @type {ReturnType<typeof setTimeout> | 0} */
-    let timer = 0;
-    try {
-      await Promise.race([
-        check,
-        new Promise(resolve => {
-          timer = setTimeout(() => resolve(undefined), READER_DOWNLOAD_CHECK_WAIT_MS);
-        })
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  function warmReaderDownload() {
-    const link = readerContext.downloadUrl;
-    if (!link || readerContext.readerLifecycle.disposed) return;
-    try { checkReaderDownload(link).catch(() => {}); } catch (_) {}
-  }
 
   /** @param {Event} event */
   async function startReaderDownload(event) {
@@ -178,20 +121,26 @@ export function createReaderSource(readerContext) {
     if (!(button instanceof Element) || button.hasAttribute("aria-busy")) return;
     const attempt = ++readerDownloadAttempt;
     readerContext.showDownloadFeedback("正在准备下载…", 0);
+    const controller = new AbortController();
+    let timer;
     button.setAttribute("aria-busy", "true");
     try {
       // ID-only links share the Reader's in-flight resolution, not its render phase.
       if (!readerContext.downloadUrl) await readerContext.readerSourcePromise;
       if (!readerContext.downloadUrl) throw new Error("无法获取原文件地址");
       const filename = readerContext.documentState.title || "file";
-      const link = readerContext.downloadUrl;
-      await waitForDownloadCheck(link);
+      const checkUrl = readerContext.readerDownloadApiUrl(`/api/download/check?link=${encodeURIComponent(readerContext.downloadUrl)}`);
+      timer = setTimeout(() => controller.abort(), 8000);
+      const response = await fetch(checkUrl, { signal: controller.signal, cache: "no-store" });
+      /** @type {unknown} */
+      const result = await response.json().catch(() => null);
+      assertDownloadApproved(response, result);
       if (readerContext.readerLifecycle.disposed) return;
       const frame = document.createElement("iframe");
       frame.hidden = true;
       frame.setAttribute("aria-hidden", "true");
       frame.setAttribute("sandbox", "allow-downloads");
-      frame.src = readerContext.readerDownloadUrl(filename, link);
+      frame.src = readerContext.readerDownloadUrl(filename, readerContext.downloadUrl);
       const cleanup = setTimeout(() => frame.remove(), 60000);
       // An attachment goes to the browser; a proxy error loads a document.
       // No DOM access to the (possibly cross-origin) response is needed.
@@ -209,6 +158,7 @@ export function createReaderSource(readerContext) {
         readerContext.showDownloadFeedback(errorField(error, "name") === "AbortError" ? "下载检查超时，请重试" : (errorField(error, "message") || "下载失败，请重试"));
       }
     } finally {
+      clearTimeout(timer);
       button.removeAttribute("aria-busy");
     }
   }
@@ -507,7 +457,6 @@ export function createReaderSource(readerContext) {
     readerDownloadApiUrl,
     readerDownloadUrl,
     startReaderDownload,
-    warmReaderDownload,
     normalizeSourceUrl,
     resolveReaderId,
     applyReaderMetadata,
