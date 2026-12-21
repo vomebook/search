@@ -114,6 +114,7 @@ export function createReaderSource(readerContext) {
 
   let readerDownloadAttempt = 0;
   const READER_DOWNLOAD_CHECK_TTL_MS = 30000;
+  const READER_DOWNLOAD_CHECK_WAIT_MS = 200;
   /** @typedef {{link: string, expires: number, promise: Promise<void>}} ReaderDownloadCheck */
   /** @type {ReaderDownloadCheck | null} */
   let readerDownloadCheck = null;
@@ -147,6 +148,23 @@ export function createReaderSource(readerContext) {
     return entry.promise;
   }
 
+  /** @param {string} link @returns {Promise<void>} */
+  async function waitForDownloadCheck(link) {
+    const check = checkReaderDownload(link);
+    /** @type {ReturnType<typeof setTimeout> | 0} */
+    let timer = 0;
+    try {
+      await Promise.race([
+        check,
+        new Promise(resolve => {
+          timer = setTimeout(() => resolve(undefined), READER_DOWNLOAD_CHECK_WAIT_MS);
+        })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   function warmReaderDownload() {
     const link = readerContext.downloadUrl;
     if (!link || readerContext.readerLifecycle.disposed) return;
@@ -167,7 +185,7 @@ export function createReaderSource(readerContext) {
       if (!readerContext.downloadUrl) throw new Error("无法获取原文件地址");
       const filename = readerContext.documentState.title || "file";
       const link = readerContext.downloadUrl;
-      await checkReaderDownload(link);
+      await waitForDownloadCheck(link);
       if (readerContext.readerLifecycle.disposed) return;
       const frame = document.createElement("iframe");
       frame.hidden = true;
