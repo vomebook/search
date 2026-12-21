@@ -50,7 +50,8 @@ class ReaderFormatPipelineTests(unittest.TestCase):
         self.assertEqual(event.value.suggested_filename, 'book.txt')
         self.assertEqual(event.value.path().read_bytes(), b'original')
         self.assertEqual(feedback.text_content(), '已发起下载')
-        self.assertEqual(requests, [('check', 'GET', 'fetch'), ('download', 'GET', 'document')] * 2)
+        self.assertEqual(requests, [('check', 'GET', 'fetch'), ('download', 'GET', 'document'),
+                                     ('download', 'GET', 'document')])
         self.assertEqual(self.page.url, url)
         self.assertEqual(self.page.locator('.reader-text').text_content(), 'Readable text')
 
