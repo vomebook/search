@@ -857,7 +857,7 @@ readerBindings.initializeGenerations();
 const viewport = /** @type {HTMLElement} */ (document.querySelector("#viewport"));
 const zoomInput = /** @type {HTMLInputElement} */ (document.querySelector("#zoom"));
 const pageInput = /** @type {HTMLInputElement} */ (document.querySelector("#page-number"));
-const readerPath = /** @type {HTMLButtonElement} */ (document.querySelector("#reader-path"));
+const readerPath = /** @type {HTMLElement} */ (document.querySelector("#reader-path"));
 const bookmarkRibbon = /** @type {HTMLButtonElement} */ (document.querySelector("#bookmark-ribbon"));
 const bookmarkPopover = /** @type {HTMLDivElement} */ (document.querySelector("#bookmark-popover"));
 

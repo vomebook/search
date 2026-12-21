@@ -1052,7 +1052,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertIn("local=0", self.page.evaluate("location.hash"))
         self.assertEqual(self.page_errors, [])
 
-    def test_reader_path_returns_to_normal_global_site(self):
+    def test_reader_path_is_not_clickable(self):
         self.load()
         reader_url = self.page.evaluate("""() => getReaderLink({
           Repo: "VoiceOfML/VOMEBOOK", File: "路径测试", Extension: "txt",
@@ -1069,18 +1069,13 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertLess(geometry["button"], geometry["heading"] - 40, geometry)
         self.assertLessEqual(geometry["button"], geometry["text"] + 2, geometry)
         self.assertTrue(self.page.locator("#status").is_hidden())
+        self.assertEqual(path.evaluate("node => node.tagName"), "SPAN")
+        self.assertEqual(path.evaluate("node => getComputedStyle(node).cursor"), "default")
+        before = self.page.url
         path.click()
-        self.wait_for_reader_folder_return()
-        target = self.page.evaluate("""() => ({
-          hash: location.hash,
-          path: new URLSearchParams(location.hash.split('?', 2)[1] || '').has('path'),
-          folders: new URLSearchParams(location.hash.split('?', 2)[1] || '').getAll('folder_self'),
-        })""")
-        self.assertTrue(target["hash"].startswith("#/"))
-        self.assertNotIn("VOMEBOOK", target["hash"])
-        self.assertFalse(target["path"])
-        self.assertEqual(target["folders"], [])
-        self.page.wait_for_function("!STATE.browserRepo && STATE.browserPath === ''")
+        self.page.wait_for_timeout(250)
+        self.assertEqual(self.page.url, before)
+        self.assertTrue(path.is_visible())
         self.assertEqual(self.page_errors, [])
 
     def test_reader_folder_return_waits_for_delayed_search_document(self):
@@ -1090,9 +1085,9 @@ class BrowserBehaviorTest(unittest.TestCase):
           Folder: ["一级目录", "二级目录"], HasTxt: true,
           Link: "https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/reader.txt",
         })""")
+        self.page.set_viewport_size({'width': 390, 'height': 844})
         self.page.goto(self.origin + reader_url, wait_until='domcontentloaded')
-        path = self.page.locator('#reader-path')
-        path.wait_for(state='visible')
+        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
         self.page.evaluate('''async () => {
           for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
           for (const key of await caches.keys()) await caches.delete(key);
@@ -1103,7 +1098,10 @@ class BrowserBehaviorTest(unittest.TestCase):
             self.server_state.delays['/search/static/app.js'] = 1
             self.server_state.requests['/search/static/app.js'] = 0
         self.addCleanup(self.clear_server_delay, '/search/static/app.js')
-        path.click()
+        self.page.locator('#history').click()
+        action = self.page.locator('#reader-panel-path')
+        action.wait_for(state='visible')
+        action.click()
         self.wait_for_reader_folder_return()
         self.page.wait_for_function("!STATE.browserRepo")
         self.assertGreaterEqual(self.server_state.count('/search/static/app.js'), 1)

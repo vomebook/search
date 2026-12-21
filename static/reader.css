@@ -69,13 +69,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
-}
-.reader-path:hover,
-.reader-path:focus-visible {
-  color: #d5d9dc;
-  text-decoration: underline;
-  outline: none;
+  cursor: default;
 }
 .reader-actions {
   position: relative;
@@ -1442,10 +1436,6 @@ body {
     .reader-loading-indicator
   ) {
   color: #5f666c;
-}
-:root[data-theme="light"] .reader-path:hover,
-:root[data-theme="light"] .reader-path:focus-visible {
-  color: #202124;
 }
 :root[data-theme="light"]
   :is(.full-search-location, .reader-progress-summary-value, .toc-current-mark),

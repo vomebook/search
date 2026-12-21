@@ -26,7 +26,7 @@
  * @property {string} readerPathLabel
  * @property {URL | null} folderNavigationTarget
  * @property {string} folderReturnUrl
- * @property {HTMLButtonElement} readerPath
+ * @property {HTMLElement} readerPath
  */
 const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
 /** @returns {string} */
@@ -316,8 +316,6 @@ export function createReaderSource(readerContext) {
     updateFolderNavigationTarget(data);
     readerContext.readerPath.textContent = value;
     readerContext.readerPath.hidden = !value;
-    readerContext.readerPath.disabled = !readerContext.folderNavigationTarget;
-    readerContext.readerPath.setAttribute("aria-label", `筛选文件夹：${value}`);
     updatePanelPath(value);
   }
 
