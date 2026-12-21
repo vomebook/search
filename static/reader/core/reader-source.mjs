@@ -166,13 +166,14 @@ export function createReaderSource(readerContext) {
       if (!readerContext.downloadUrl) await readerContext.readerSourcePromise;
       if (!readerContext.downloadUrl) throw new Error("无法获取原文件地址");
       const filename = readerContext.documentState.title || "file";
-      await checkReaderDownload(readerContext.downloadUrl);
+      const link = readerContext.downloadUrl;
+      await checkReaderDownload(link);
       if (readerContext.readerLifecycle.disposed) return;
       const frame = document.createElement("iframe");
       frame.hidden = true;
       frame.setAttribute("aria-hidden", "true");
       frame.setAttribute("sandbox", "allow-downloads");
-      frame.src = readerContext.readerDownloadUrl(filename, readerContext.downloadUrl);
+      frame.src = readerContext.readerDownloadUrl(filename, link);
       const cleanup = setTimeout(() => frame.remove(), 60000);
       // An attachment goes to the browser; a proxy error loads a document.
       // No DOM access to the (possibly cross-origin) response is needed.

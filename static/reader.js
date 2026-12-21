@@ -715,6 +715,9 @@ let downloadFeedbackTimer = 0;
 downloadButton.addEventListener("click", startReaderDownload);
 for (const type of ["pointerenter", "pointerdown", "focusin"])
   downloadButton.addEventListener(type, warmReaderDownload, { passive: true });
+readerRuntime.events.on("phase", (detail) => {
+  if (detail && typeof detail === "object" && "phase" in detail && detail.phase === "ready") warmReaderDownload();
+});
 const sourceName = (() => {
   try {
     const name = decodeURIComponent(
