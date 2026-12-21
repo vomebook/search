@@ -325,18 +325,6 @@ export function createReaderSource(readerContext) {
     }
   }
 
-  /** @param {string} value */
-  function updatePanelPath(value) {
-    const panelPath = /** @type {HTMLButtonElement | null} */ (document.querySelector("#reader-panel-path"));
-    if (panelPath) {
-      const folderLabel = value || "不可用";
-      /** @type {Element} */ (panelPath.querySelector(".reader-panel-folder")).textContent = `所在目录：${folderLabel}`;
-      panelPath.disabled = !value || !readerContext.folderNavigationTarget;
-      panelPath.setAttribute("aria-label", `${panelPath.disabled ? "所在目录" : "打开所在目录"}：${folderLabel}`);
-      panelPath.title = value;
-    }
-  }
-
   /** @param {unknown} input */
   function applyReaderPathMetadata(input) {
     const data = input == null ? null : parseMetadata(input);
@@ -347,7 +335,6 @@ export function createReaderSource(readerContext) {
     updateFolderNavigationTarget(data);
     readerContext.readerPath.textContent = value;
     readerContext.readerPath.hidden = !value;
-    updatePanelPath(value);
   }
 
   /** @param {URL} url */

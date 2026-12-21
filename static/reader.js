@@ -410,7 +410,6 @@ const readerContext = {
   get flushEpubSeek() { return flushEpubSeek; }, set flushEpubSeek(value) { flushEpubSeek = value; },
   get fullSearchController() { return fullSearchController; },
   get isReaderOverlayFrame() { return isReaderOverlayFrame; }, set isReaderOverlayFrame(value) { isReaderOverlayFrame = value; },
-  get navigateReaderFolder() { return navigateReaderFolder; }, set navigateReaderFolder(value) { navigateReaderFolder = value; },
   get normalizeReaderReturnUrl() { return normalizeReaderReturnUrl; }, set normalizeReaderReturnUrl(value) { normalizeReaderReturnUrl = value; },
   get notePdfScrollIntent() { return notePdfScrollIntent; }, set notePdfScrollIntent(value) { notePdfScrollIntent = value; },
   get openBookmarkPopover() { return openBookmarkPopover; }, set openBookmarkPopover(value) { openBookmarkPopover = value; },
@@ -508,7 +507,7 @@ let {
 } = createReaderPdfScheduler(readerContext);
 
 let {
-  beginReaderNavigation, clearReturnNavigation, isReaderOverlayFrame, navigateReaderFolder, turnViewport,
+  beginReaderNavigation, clearReturnNavigation, isReaderOverlayFrame, turnViewport,
   handleReaderKeydown, handleReaderOutsideClick, readerPageScrollTop, goToPage, handleReaderPositionChange,
   navigateReader, notePdfScrollIntent, installReaderTapSelectionClear
 } = createReaderNavigation(readerContext);

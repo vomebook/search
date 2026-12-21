@@ -32,19 +32,6 @@ export function createReaderNavigation(readerContext) {
     }
   }
 
-  function navigateReaderFolder() {
-    if (!readerContext.folderNavigationTarget) return;
-    if (isReaderOverlayFrame())
-      window.parent.postMessage(
-        { type: "voice-reader-navigate", url: readerContext.folderNavigationTarget.href },
-        location.origin
-      );
-    else {
-      readerContext.clearReturnNavigation();
-      location.assign(readerContext.folderNavigationTarget.href);
-    }
-  }
-
   /** @param {number} direction */
   function turnViewport(direction) {
     if (readerContext.pdfShellWindow?.opening) readerContext.pdfUserHasScrolled = true;
@@ -314,7 +301,6 @@ export function createReaderNavigation(readerContext) {
     beginReaderNavigation,
     clearReturnNavigation,
     isReaderOverlayFrame,
-    navigateReaderFolder,
     turnViewport,
     handleReaderKeydown,
     handleReaderOutsideClick,

@@ -86,13 +86,6 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.page.locator("#search-input").wait_for(state="visible")
 
-    def wait_for_reader_folder_return(self):
-        # Legacy single-repository folder links now land on the normal global route.
-        self.page.wait_for_url(lambda url: urlsplit(url).path == '/search/' and
-                               urlsplit(url).fragment.startswith('/'),
-                               wait_until='domcontentloaded', timeout=10000)
-        self.page.locator('#search-input').wait_for(state='visible', timeout=10000)
-
     def open_viewer(self, repo="VOMEBOOK", path=""):
         self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
         self.page.evaluate("([repo, path]) => ROUTER.navigate('repo', repo, path)", [repo, path])
@@ -1071,6 +1064,8 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertTrue(self.page.locator("#status").is_hidden())
         self.assertEqual(path.evaluate("node => node.tagName"), "SPAN")
         self.assertEqual(path.evaluate("node => getComputedStyle(node).cursor"), "default")
+        self.assertEqual(self.page.locator("#reader-panel-location").count(), 0)
+        self.assertEqual(self.page.locator("#reader-panel-path").count(), 0)
         before = self.page.url
         path.click()
         self.page.wait_for_timeout(250)
@@ -1078,36 +1073,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertTrue(path.is_visible())
         self.assertEqual(self.page_errors, [])
 
-    def test_reader_folder_return_waits_for_delayed_search_document(self):
-        self.load()
-        reader_url = self.page.evaluate("""() => getReaderLink({
-          Repo: "VoiceOfML/VOMEBOOK", File: "路径测试", Extension: "txt",
-          Folder: ["一级目录", "二级目录"], HasTxt: true,
-          Link: "https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/reader.txt",
-        })""")
-        self.page.set_viewport_size({'width': 390, 'height': 844})
-        self.page.goto(self.origin + reader_url, wait_until='domcontentloaded')
-        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
-        self.page.evaluate('''async () => {
-          for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
-          for (const key of await caches.keys()) await caches.delete(key);
-        }''')
-        session = self.context.new_cdp_session(self.page)
-        session.send('Network.setCacheDisabled', {'cacheDisabled': True})
-        with self.server_state.lock:
-            self.server_state.delays['/search/static/app.js'] = 1
-            self.server_state.requests['/search/static/app.js'] = 0
-        self.addCleanup(self.clear_server_delay, '/search/static/app.js')
-        self.page.locator('#history').click()
-        action = self.page.locator('#reader-panel-path')
-        action.wait_for(state='visible')
-        action.click()
-        self.wait_for_reader_folder_return()
-        self.page.wait_for_function("!STATE.browserRepo")
-        self.assertGreaterEqual(self.server_state.count('/search/static/app.js'), 1)
-        self.assertEqual(self.page_errors, [])
-
-    def test_mobile_reader_overlay_path_opens_matching_sidebar_and_survives_reload(self):
+    def test_mobile_reader_overlay_back_returns_to_search_and_survives_reload(self):
         self.page.set_viewport_size({'width': 390, 'height': 844})
         self.load('#/?q=目录&ext=txt&sort=name&sidebar=0')
         self.page.wait_for_function("STATE.query === '目录' && STATE.filterExtensions.includes('txt')")
@@ -1118,15 +1084,16 @@ class BrowserBehaviorTest(unittest.TestCase):
           navigateToReader(url);
         }''')
         reader = self.page.frame_locator('iframe.reader-overlay')
-        reader.locator('#reader-panel-path').wait_for(state='attached')
+        reader.locator('#back').wait_for(state='visible')
         reader.locator('html[data-reader-phase="ready"]').wait_for(state='attached')
+        self.assertEqual(reader.locator('#reader-panel-location').count(), 0)
+        self.assertEqual(reader.locator('#reader-panel-path').count(), 0)
         reader.locator('#history').click()
         reader.locator('#history-tab').click()
-        path = reader.locator('#reader-panel-path')
-        path.wait_for(state='visible')
-        self.assertEqual(path.locator('.reader-panel-folder').inner_text(), '所在目录：VOMEBOOK/一级目录/二级目录')
         self.assertIn('测试', reader.locator('#title').text_content())
-        path.click()
+        reader.locator('#history-close').click()
+        reader.locator('#history-panel').wait_for(state='hidden')
+        reader.locator('#back').click()
         self.page.locator('iframe.reader-overlay').wait_for(state='detached')
         self.page.wait_for_function("!STATE.browserRepo")
         self.assertEqual(self.page.evaluate('[STATE.query,STATE.filterExtensions,STATE.sort]'), ['目录', ['txt'], 'name'])

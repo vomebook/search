@@ -34,7 +34,7 @@ export interface ReaderBindingsContext {
   mediaTab: HTMLButtonElement; mediaPanel: HTMLElement; openBookmarkPopover(invoker?: HTMLElement): void;
   pageInverted: boolean; pageInvertToggle: HTMLElement; applyPageInversion(persist?: boolean): void;
   readerThemeToggle: HTMLElement; readerTheme: string; applyReaderTheme(theme: string, persist?: boolean, notify?: boolean): void;
-  readerPath: HTMLElement; navigateReaderFolder(event: Event): void; isReaderOverlayFrame(): boolean;
+  readerPath: HTMLElement; isReaderOverlayFrame(): boolean;
   captureProgressEntry(): (ProgressState & {closeTime?: number}) | null | undefined; lastSavedProgress: string; saveProgress(event?: Event): Promise<unknown>; clearReturnNavigation(): void; normalizeReaderReturnUrl(url: string): string;
   setZoom(value: string | number, persist?: boolean): void; zoomInput: HTMLInputElement; pageInput: HTMLInputElement; goToPage(value: string | number): Promise<boolean>;
   handleReaderKeydown(event: KeyboardEvent): void; turnViewport(direction: number): void;

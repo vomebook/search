@@ -244,66 +244,6 @@ body {
   font-size: 12px;
   white-space: nowrap;
 }
-.reader-panel-location,
-.reader-panel-path {
-  display: none;
-}
-@media (max-width: 600px) {
-  .reader-panel-location:not([hidden]) {
-    display: block;
-    flex: none;
-    max-height: min(35dvh, 220px);
-    overflow: auto;
-    overscroll-behavior: contain;
-    border-bottom: 1px solid #34383d;
-    color: #c7d9f6;
-    font-size: 12px;
-  }
-  .reader-panel-path:not([hidden]) {
-    display: block;
-    width: 100%;
-    min-height: 32px;
-    padding: 4px 10px 5px;
-    border: 0;
-    background: transparent;
-    color: #c7d9f6;
-    font: inherit;
-    font-size: 12px;
-    text-align: left;
-    line-height: 1.35;
-    cursor: pointer;
-  }
-  .reader-panel-folder {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .reader-panel-path:not([hidden]):hover,
-  .reader-panel-path:not([hidden]):focus-visible {
-    background: #292d31;
-    text-decoration: underline;
-  }
-  .reader-panel-path:not([hidden]):focus-visible {
-    outline: 2px solid var(--reader-focus-color);
-    outline-offset: -2px;
-  }
-  .reader-panel-path:disabled,
-  .reader-panel-path:disabled:hover {
-    cursor: default;
-    background: transparent;
-    text-decoration: none;
-  }
-  :root[data-theme="light"] .reader-panel-location:not([hidden]),
-  :root[data-theme="light"] .reader-panel-path:not([hidden]) {
-    color: #185abc;
-    border-bottom-color: #d5d9dc;
-  }
-  :root[data-theme="light"] .reader-panel-path:not([hidden]):hover,
-  :root[data-theme="light"] .reader-panel-path:not([hidden]):focus-visible {
-    background: #e7eaed;
-  }
-}
 #page-invert-toggle[hidden] {
   display: none;
 }

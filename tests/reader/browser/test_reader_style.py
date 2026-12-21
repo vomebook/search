@@ -447,11 +447,11 @@ class ReaderStyleTests(unittest.TestCase):
                 self.assertEqual(self.page.locator('.reader-toolbar').bounding_box()['height'], 36 if width <= 600 else 44)
                 self.assertEqual(self.page.locator('#reader-path').is_visible(), width > 600)
                 self.assertEqual(self.page.locator('#title').is_visible(), width > 600)
+                self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
+                self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
                 self.page.locator('#history').click()
                 self.page.wait_for_function("()=>document.querySelector('#history').getAttribute('aria-expanded') === 'true'")
-                info=self.page.locator('#reader-panel-location')
                 self.assertEqual(self.page.locator('#reader-location-toggle').count(), 0)
-                self.assertEqual(info.is_visible(), width <= 600)
                 if width <= 600:
                     header=self.page.locator('#history-panel > header')
                     self.page.evaluate("()=>document.querySelector('#page-invert-toggle').hidden=false")
@@ -463,7 +463,7 @@ class ReaderStyleTests(unittest.TestCase):
                         self.assertLessEqual(boxes[-1]['x']+boxes[-1]['width'],width)
                 self.page.locator('#history-close').click()
                 self.page.wait_for_function("()=>document.querySelector('#history').getAttribute('aria-expanded') === 'false'")
-                self.assertTrue(info.is_hidden())
+                self.assertTrue(self.page.locator('#history-panel').is_hidden())
                 self.page.evaluate("()=>document.querySelector('#page-invert-toggle').hidden=true")
 
     def test_mobile_title_and_controls_fit_all_formats(self):
@@ -578,45 +578,37 @@ class ReaderStyleTests(unittest.TestCase):
     def test_mobile_folder_action_has_contrast_and_stays_out_of_header(self):
         self.page.set_viewport_size({'width': 320, 'height': 568})
         self.page.emulate_media(reduced_motion='reduce')
-        # Exceed the panel width even with a narrow CI fallback font.
-        self.page.evaluate("()=>document.querySelector('.reader-panel-folder').textContent='所在目录：Test/'+ '一个非常长的目录/子目录/'.repeat(8)+'文件所在位置'")
         self.page.locator('#history').click()
-        action = self.page.locator('#reader-panel-path')
-        action.wait_for(state='visible')
+        self.page.wait_for_function("()=>document.querySelector('#history').getAttribute('aria-expanded') === 'true'")
         for theme in ('dark', 'light'):
             with self.subTest(theme=theme):
                 self.page.evaluate('theme=>document.documentElement.dataset.theme=theme', theme)
-                self.assert_contrast('#reader-panel-path')
-                action.hover()
-                self.assert_contrast('#reader-panel-path')
-                geometry = action.evaluate('''node=>{
-                  const a=node.getBoundingClientRect(),h=document.querySelector('#history-panel > header').getBoundingClientRect();
-                  const tabs=document.querySelector('.reader-panel-tabs').getBoundingClientRect();
-                  const text=node.querySelector('.reader-panel-folder');
-                  return {belowHeader:a.top>=h.bottom,aboveTabs:a.bottom<=tabs.top,ellipsized:text.scrollWidth>text.clientWidth};
-                }''')
-                self.assertTrue(all(geometry.values()), geometry)
+                self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
+                self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
+                header = self.page.locator('#history-panel > header').bounding_box()
+                tabs = self.page.locator('.reader-panel-tabs').bounding_box()
+                self.assertLessEqual(header['y'] + header['height'], tabs['y'] + 1)
 
     def test_mobile_file_info_works_without_a_folder_target(self):
         self.page.set_viewport_size({'width':320,'height':568})
         self.page.emulate_media(reduced_motion='reduce')
         self.page.locator('#history').click()
         self.assertEqual(self.page.get_by_role('button',name='文件信息',exact=True).count(), 0)
-        self.assertTrue(self.page.locator('#reader-panel-path').is_disabled())
         self.assertTrue(self.page.locator('#title').is_hidden())
-        self.assertTrue(self.page.locator('#reader-panel-location').is_visible())
+        self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
+        self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
         self.page.locator('#history-tab').click()
-        self.assertTrue(self.page.locator('#reader-panel-location').is_visible())
+        self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
+        self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
         self.page.locator('#history-close').click()
         self.page.wait_for_function("()=>document.querySelector('#history-panel').hidden")
-        self.assertTrue(self.page.locator('#reader-panel-location').is_hidden())
+        self.assertTrue(self.page.locator('#history-panel').is_hidden())
         self.page.locator('#history').click()
-        self.assertTrue(self.page.locator('#reader-panel-location').is_visible())
+        self.page.locator('#history-panel').wait_for(state='visible')
 
     def test_mobile_panel_is_compact_and_folder_scrolls_with_directory(self):
         self.page.emulate_media(reduced_motion='reduce')
         self.page.evaluate('''()=>{
-          document.querySelector('.reader-panel-folder').textContent='所在目录：Test/docs';
           document.querySelector('#toc-list').innerHTML=Array.from({length:40},(_,i)=>
             `<div class="panel-item toc-item"><div class="panel-item-main">${i===1?'长标题可以换行'.repeat(16):`目录第${i+1}项`}</div>${i===0?'<span class="toc-current-mark">✓</span>':''}</div>`).join('');
           document.querySelector('#history-list').innerHTML='<div class="panel-item"><button class="panel-item-main">历史</button></div>';
@@ -625,35 +617,35 @@ class ReaderStyleTests(unittest.TestCase):
             with self.subTest(width=width):
                 self.page.set_viewport_size({'width':width,'height':700})
                 self.page.locator('#history').click()
-                info=self.page.locator('#reader-panel-location')
-                self.assertTrue(info.is_visible())
+                self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
+                self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
                 self.page.evaluate('''()=>{if(!document.querySelector('#history-list .panel-item-main'))
                   document.querySelector('#history-list').innerHTML='<div class="panel-item"><button class="panel-item-main">历史</button></div>'}''')
                 metrics=self.page.evaluate('''()=>{const panel=document.querySelector('#history-panel'),
-                  toc=document.querySelector('#toc-panel'),path=document.querySelector('#reader-panel-location'),
+                  toc=document.querySelector('#toc-panel'),
                   a=document.querySelector('#toc-list .panel-item-main'),b=document.querySelector('#history-list .panel-item-main');
                   const row=a.parentElement.getBoundingClientRect(), text=document.createRange();
                   text.selectNodeContents(a);
                   const bounds=text.getBoundingClientRect();
                   text.selectNodeContents(a.parentElement.nextElementSibling.firstElementChild);
                   return {width:panel.getBoundingClientRect().width, tocFont:getComputedStyle(a).fontSize,
-                    historyFont:getComputedStyle(b).fontSize, pathInToc:toc.contains(path),
+                    historyFont:getComputedStyle(b).fontSize,
+                    locations:document.querySelectorAll('#reader-panel-location,#reader-panel-path').length,
                     rowHeight:row.height, topGap:bounds.top-row.top,
                     bottomGap:row.bottom-bounds.bottom, longLines:text.getClientRects().length};}''')
                 self.assertAlmostEqual(metrics['width'],width*.85,delta=1)
                 self.assertEqual(metrics['tocFont'],metrics['historyFont'])
                 self.assertEqual(metrics['tocFont'],'13px')
-                self.assertFalse(metrics['pathInToc'])
+                self.assertEqual(metrics['locations'],0)
                 self.assertLessEqual(metrics['rowHeight'],33,metrics)
                 self.assertAlmostEqual(metrics['topGap'],metrics['bottomGap'],delta=3)
                 self.assertGreater(metrics['longLines'],1,metrics)
                 for tab in ('bookmarks-tab','history-tab'):
                     self.page.locator('#'+tab).click()
-                    self.assertTrue(info.is_visible(),tab)
                     self.assertEqual(self.page.locator('#'+tab).get_attribute('aria-selected'),'true')
                 self.page.locator('#history-close').click()
                 self.page.wait_for_function("()=>document.querySelector('#history-panel').hidden")
-                self.assertTrue(info.is_hidden())
+                self.assertTrue(self.page.locator('#history-panel').is_hidden())
 
     def test_theme_transition_preserves_drawer_and_filter_motion(self):
         self.page.locator("#history").click()

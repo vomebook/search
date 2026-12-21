@@ -90,12 +90,6 @@ class ReaderRefactorTest(unittest.TestCase):
         self.page.goto(url)
         self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
 
-    def click_folder_action(self):
-        support.open_reader_panel(self.page)
-        action = self.page.locator("#reader-panel-path")
-        action.wait_for(state="visible")
-        action.click()
-
     def test_fetch_proxy_failure_and_manual_retry_for_txt_and_markdown(self):
         support.route_local_vendor_fallback(self.page)
         direct, requests = [], []
@@ -3570,14 +3564,12 @@ class ReaderRefactorTest(unittest.TestCase):
                 self.assertEqual(self.page.url, reader_url)
                 self.assertEqual(self.page.evaluate("history.length"), history_length)
 
-    def frame_host_reader(self, overlay=False, cross_origin=False, width=1000):
+    def frame_host_reader(self, overlay=False, cross_origin=False):
         # The Reader must decide by its real host whether parent messages are handled.
         reader = self.reader_url(name="framed", path="Test/docs")
         base = urllib.parse.urlsplit(reader)
         prefix = base.path[:-len("/static/reader.html")]
         home = self.origin + (prefix + "/" if prefix else "/")
-        folder = home + "#/"
-        reader += "&" + urllib.parse.urlencode({"folder_url": folder})
         host_origin = self.origin.replace("127.0.0.1", "localhost") if cross_origin else self.origin
         self.assertNotEqual(host_origin == self.origin, cross_origin)
         if cross_origin:  # localhost -> 127.0.0.1 is otherwise a blocked local-network frame
@@ -3585,7 +3577,7 @@ class ReaderRefactorTest(unittest.TestCase):
         frame_class = 'class="reader-overlay" ' if overlay else ""
         shell = ("<!doctype html><body><script>window.__messages=[];"
                  "addEventListener('message', event => __messages.push(event.data?.type));</script>"
-                 f'<iframe {frame_class}style="width:{width}px;height:700px" '
+                 f'<iframe {frame_class}style="width:1000px;height:700px" '
                  f"src={json.dumps(reader)}></iframe></body>")
         landing = {home}
         self.page.route(lambda url: url == host_origin + "/frame-host",
@@ -3596,30 +3588,21 @@ class ReaderRefactorTest(unittest.TestCase):
         self.page.goto(host_origin + "/frame-host")
         frame = next(item for item in self.page.frames if item.url.startswith(self.origin + base.path))
         frame.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
-        return frame, home, folder
+        return frame, home
 
     def test_non_overlay_frame_host_navigates_reader_in_place(self):
         for cross_origin in (False, True):
-            for action in ("back", "folder"):
-                with self.subTest(cross_origin=cross_origin, action=action):
-                    frame, home, folder = self.frame_host_reader(
-                        cross_origin=cross_origin, width=390 if action == "folder" else 1000)
-                    if action == "back":
-                        frame.locator("#back").click()
-                    else:
-                        frame.locator("#history").click()
-                        action_button = frame.locator("#reader-panel-path")
-                        action_button.wait_for(state="visible")
-                        action_button.click()
-                    expected = home if action == "back" else folder
-                    frame.wait_for_url(expected, timeout=4000)
-                    if not cross_origin:
-                        sent = self.page.evaluate("__messages")
-                        for message in ("voice-reader-close", "voice-reader-navigate", "voice-reader-open"):
-                            self.assertNotIn(message, sent)
+            with self.subTest(cross_origin=cross_origin):
+                frame, home = self.frame_host_reader(cross_origin=cross_origin)
+                frame.locator("#back").click()
+                frame.wait_for_url(home, timeout=4000)
+                if not cross_origin:
+                    sent = self.page.evaluate("__messages")
+                    for message in ("voice-reader-close", "voice-reader-navigate", "voice-reader-open"):
+                        self.assertNotIn(message, sent)
 
     def test_search_overlay_frame_still_receives_reader_messages(self):
-        frame, _home, _folder = self.frame_host_reader(overlay=True)
+        frame, _home = self.frame_host_reader(overlay=True)
         reader = frame.url
         frame.locator("#back").click()
         self.page.wait_for_function("() => __messages.includes('voice-reader-close')")
@@ -4435,23 +4418,6 @@ class ReaderRefactorTest(unittest.TestCase):
             route.abort()
         self.assertEqual(self.page.locator("html").get_attribute("data-reader-phase"), "disposed")
 
-    def test_folder_navigation_has_one_handler_and_normalizes_legacy_target(self):
-        self.page.set_viewport_size({"width": 390, "height": 844})
-        source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/folder.txt"
-        folder = self.origin + "/search/#/Test?folder_self=explicit&q=explicit&sort=size"
-        self.page.add_init_script("sessionStorage.setItem('reader-resolve:folder-id', " + json.dumps(json.dumps({
-            "url": source, "extension": "txt", "title": "Folder", "repo": "Test", "folder": ["metadata"]
-        })) + ")")
-        self.serve("Folder document")
-        self.page.goto(self.origin + "/search/static/reader.html?" + urllib.parse.urlencode({
-            "id": "folder-id", "ext": "txt", "path": "Test/explicit", "folder_url": folder
-        }))
-        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
-        self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
-        self.click_folder_action()
-        self.page.wait_for_url(self.origin + "/search/#/?q=explicit&sort=size")
-        self.assertEqual(self.page.url, self.origin + "/search/#/?q=explicit&sort=size")
-
     def test_chapter_manifest_restores_structured_history_and_bookmark(self):
         source = "https://voiceofml-search.hf.space/api/reader-bucket-resource?path=chapters/ebook/chm/" + "a" * 64 + "/1234567890abcdef/chapter-manifest.json"
         manifest = {"version": 1, "kind": "epub-chapters", "chapters": [
@@ -4513,39 +4479,7 @@ class ReaderRefactorTest(unittest.TestCase):
                 expected = self.origin + (target if target.startswith("/search/") else "/search/")
                 self.page.wait_for_url(expected)
 
-    def test_github_metadata_folder_return_uses_normalized_global_route(self):
-        self.page.set_viewport_size({"width": 390, "height": 844})
-        source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/folder.txt"
-        self.page.add_init_script("sessionStorage.setItem('reader-resolve:folder-id', " + json.dumps(json.dumps({
-            "url": source, "extension": "txt", "title": "Folder", "repo": "Test", "folder": ["books", "with spaces"]
-        })) + ")")
-        self.serve("Folder document")
-        self.open(self.origin + "/search/static/reader.html?id=folder-id&ext=txt")
-        self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
-        self.click_folder_action()
-        self.page.wait_for_url(self.origin + "/search/#/")
-
-    def test_folder_navigation_legacy_target_drops_path_and_keeps_search_query(self):
-        self.page.set_viewport_size({"width": 390, "height": 844})
-        source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/folder.txt"
-        folder_name = "a%2F &/#书?"
-        query = urllib.parse.urlencode({"folder_self": folder_name, "q": "查询", "sort": "size", "sidebar": "0", "path": "stale"})
-        folder = self.origin + "/search/#/Test?" + query
-        self.page.add_init_script("sessionStorage.setItem('reader-resolve:legacy-folder', " + json.dumps(json.dumps({
-            "url": source, "extension": "txt", "title": "Folder", "repo": "Test", "folder": ["different"]
-        })) + ")")
-        self.serve("Folder document")
-        self.page.goto(self.origin + "/search/static/reader.html?" + urllib.parse.urlencode({
-            "id": "legacy-folder", "ext": "txt", "folder_url": folder
-        }))
-        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
-        self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
-        self.click_folder_action()
-        self.page.wait_for_url("**/search/#/?**")
-        params = urllib.parse.parse_qs(urllib.parse.urlsplit(self.page.url).fragment.split('?', 1)[1])
-        self.assertEqual(params, {"q": ["查询"], "sort": ["size"], "sidebar": ["0"]})
-
-    def test_mobile_folder_action_is_keyboard_reachable_and_navigates(self):
+    def test_mobile_panel_has_no_folder_action_and_opens_by_keyboard(self):
         self.page.set_viewport_size({'width': 320, 'height': 700})
         self.page.emulate_media(reduced_motion='reduce')
         source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/folder.txt"
@@ -4556,55 +4490,17 @@ class ReaderRefactorTest(unittest.TestCase):
         self.open(self.origin + "/search/static/reader.html?id=mobile-folder&ext=txt")
         self.assertTrue(self.page.locator('#reader-path').is_hidden())
         self.assertEqual(self.page.locator('.reader-toolbar').bounding_box()['height'], 36)
+        self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
+        self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
         self.assertTrue(self.page.locator('#history-panel').evaluate('node=>node.inert'))
-        self.page.locator('#reader-panel-path').evaluate('node=>node.focus()')
-        self.assertNotEqual(self.page.evaluate('document.activeElement.id'), 'reader-panel-path')
         self.page.locator('#history').press('Enter')
+        self.page.wait_for_function("()=>document.querySelector('#history').getAttribute('aria-expanded') === 'true'")
         self.page.locator('#history-tab').click()
         self.assertEqual(self.page.get_by_role('button',name='文件信息',exact=True).count(), 0)
-        action = self.page.locator('#reader-panel-path')
-        action.wait_for(state='visible')
-        self.assertIn('打开所在目录：Test/docs/子', action.get_attribute('aria-label'))
         self.assertEqual(self.page.locator('#title').text_content(), '原件.txt.txt')
         self.assertEqual(self.page.title(), '原件.txt.txt')
-        self.page.keyboard.press('Tab')
-        action.focus()
-        self.assertNotEqual(action.evaluate('node=>getComputedStyle(node).outlineStyle'), 'none')
-        self.page.keyboard.press('Escape')
-        self.assertEqual(self.page.evaluate('document.activeElement.id'), 'history')
-        self.page.locator('#history').press('Enter')
-        self.assertTrue(action.is_visible())
-        self.page.route(self.origin + '/search/', lambda route: route.fulfill(content_type='text/html', body='Folder'))
-        action.press('Enter')
-        self.page.wait_for_url(self.origin + '/search/#/')
-
-    def test_reader_root_metadata_navigates_to_repository_root(self):
-        self.page.set_viewport_size({"width": 390, "height": 844})
-        source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/root.txt"
-        self.page.add_init_script("sessionStorage.setItem('reader-resolve:root-folder', " + json.dumps(json.dumps({
-            "url": source, "extension": "txt", "repo": "Test", "folder": []
-        })) + ")")
-        self.serve("Root document")
-        self.open(self.origin + "/search/static/reader.html?id=root-folder&ext=txt")
-        self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
-        self.click_folder_action()
-        self.page.wait_for_url(self.origin + "/search/#/")
-
-    def test_ambiguous_explicit_folder_targets_are_normalized(self):
-        self.page.set_viewport_size({"width": 390, "height": 844})
-        source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/mixed.txt"
-        self.page.add_init_script("sessionStorage.setItem('reader-resolve:mixed-folder', " + json.dumps(json.dumps({
-            "url": source, "extension": "txt", "repo": "Test", "folder": ["metadata"]
-        })) + ")")
-        folder = self.origin + "/search/#/Test?folder_self=one&folder_self=two&path=kept&q=keep"
-        self.serve("Mixed document")
-        self.page.goto(self.origin + "/search/static/reader.html?" + urllib.parse.urlencode({
-            "id": "mixed-folder", "ext": "txt", "folder_url": folder
-        }))
-        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
-        self.page.route(self.origin + "/search/", lambda route: route.fulfill(content_type="text/html", body="Folder"))
-        self.click_folder_action()
-        self.page.wait_for_url(self.origin + "/search/#/?q=keep")
+        self.page.locator('#history-close').click()
+        self.page.wait_for_function("()=>document.querySelector('#history').getAttribute('aria-expanded') === 'false'")
 
     def test_chapter_resources_allow_siblings_within_manifest_family_only(self):
         for extension in ("epub", "chm"):

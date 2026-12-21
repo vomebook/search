@@ -803,10 +803,9 @@ class TocNavigationTests(unittest.TestCase):
     def test_virtualized_directory_accounts_for_scrolling_folder_and_search(self):
         self.page.set_viewport_size({'width':390,'height':844})
         self.open_chapters(1200)
-        self.page.evaluate('''()=>{const p=document.querySelector('#reader-panel-path');
-          p.querySelector('.reader-panel-folder').textContent='所在目录：Test/books';
-          if(document.querySelector('#history').getAttribute('aria-expanded')!=='true')document.querySelector('#history').click();}''')
-        self.assertTrue(self.page.locator('#reader-panel-location').is_visible())
+        self.page.evaluate('''()=>{if(document.querySelector('#history').getAttribute('aria-expanded')!=='true')document.querySelector('#history').click();}''')
+        self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
+        self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
         self.page.locator('#toc-panel .panel-search-toggle').click()
         for index in (30, 400, 900, 1190):
             self.page.evaluate('''index=>{const s=__toc.state(),offset=s.list.getBoundingClientRect().top-

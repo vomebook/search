@@ -341,7 +341,6 @@ export function createReaderBindings(readerContext) {
   function restoreReaderThemeAndBindReturn() {
     readerContext.applyReaderTheme(activeReaderTheme(), false, false);
 
-    document.querySelector("#reader-panel-path")?.addEventListener("click", readerContext.navigateReaderFolder);
     let closing = false;
     window.addEventListener("pageshow", event => {
       if (!event.persisted) return;
