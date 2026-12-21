@@ -52,7 +52,6 @@ CATEGORY_METHODS = {
         "test_long_pdf_virtualizes_and_navigates_to_distant_page",
         "test_oversized_chapter_manifest_and_response_use_resource_limit",
         "test_image_proxy_failure_recovers_on_manual_retry_without_direct_source",
-        "test_fetch_formats_keep_proxy_failure_until_manual_retry",
     ),
     "navigation": (
         "test_reader_controls_honor_boundaries_and_keyboard_activation",

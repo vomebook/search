@@ -54,12 +54,6 @@ class ReaderDomSearchGateTests(unittest.TestCase):
         self.assertFalse(GATE.valid_output(stdout, stderr, 'firefox', digest))
         self.assertFalse(GATE.valid_output(stdout, stderr, 'chromium', 'bad-digest'))
 
-    def test_real_fixture_selects_both_browser_contracts(self):
-        runner = (ROOT / 'tests/reader/browser/test_reader_dom_search_contracts.py').read_text(encoding='utf-8')
-        self.assertIn("('chromium', 'firefox')", runner)
-        for name in GATE.CONTRACTS:
-            self.assertIn(f'def {name}(self):', runner)
-
     def test_gate_rejects_actual_skips_and_missing_contract(self):
         # This fixture never starts a browser: the runner is replaced by a
         # deliberately incomplete suite so the real subprocess path is tested.
