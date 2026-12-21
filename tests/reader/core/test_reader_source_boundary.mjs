@@ -246,3 +246,51 @@ test("lookup retries share the same delay and attempt budget after cleanup", asy
     assert.equal(window.__VOICE_READER_RESOLVE__, null);
   }
 });
+
+
+test("warmReaderDownload shares a successful check with the click handoff", async () => {
+  const f = fixture();
+  let checks = 0;
+  globalThis.fetch = async () => {
+    checks++;
+    await Promise.resolve();
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  f.source.warmReaderDownload();
+  f.source.warmReaderDownload();
+  await f.source.startReaderDownload(f.event);
+  assert.equal(checks, 1);
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.feedback.at(-1), "已发起下载");
+  f.frames[0].onLoad();
+});
+
+test("warmReaderDownload ignores unresolved and disposed readers", async () => {
+  const f = fixture();
+  let checks = 0;
+  globalThis.fetch = async () => { checks++; return { ok: true, json: async () => ({ ok: true }) }; };
+  f.context.downloadUrl = "";
+  f.source.warmReaderDownload();
+  f.context.downloadUrl = "https://example.test/book.pdf";
+  f.context.readerLifecycle.disposed = true;
+  f.source.warmReaderDownload();
+  await Promise.resolve();
+  assert.equal(checks, 0);
+});
+
+test("a failed warm check is retried by the click handoff", async () => {
+  const f = fixture();
+  let checks = 0;
+  globalThis.fetch = async () => {
+    checks++;
+    if (checks === 1) throw new DOMException("stalled", "AbortError");
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  f.source.warmReaderDownload();
+  await Promise.resolve();
+  await f.source.startReaderDownload(f.event);
+  assert.equal(checks, 2);
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.feedback.at(-1), "已发起下载");
+  f.frames[0].onLoad();
+});

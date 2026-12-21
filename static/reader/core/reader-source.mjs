@@ -113,6 +113,45 @@ export function createReaderSource(readerContext) {
   }
 
   let readerDownloadAttempt = 0;
+  const READER_DOWNLOAD_CHECK_TTL_MS = 30000;
+  /** @typedef {{link: string, expires: number, promise: Promise<void>}} ReaderDownloadCheck */
+  /** @type {ReaderDownloadCheck | null} */
+  let readerDownloadCheck = null;
+
+  /** @param {string} link @returns {Promise<void>} */
+  function checkReaderDownload(link) {
+    if (readerDownloadCheck && readerDownloadCheck.link === link &&
+        (!readerDownloadCheck.expires || readerDownloadCheck.expires > Date.now()))
+      return readerDownloadCheck.promise;
+    const checkUrl = readerContext.readerDownloadApiUrl(`/api/download/check?link=${encodeURIComponent(link)}`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    /** @type {ReaderDownloadCheck} */
+    const entry = {link, expires: 0, promise: Promise.resolve()};
+    entry.promise = (async () => {
+      try {
+        const response = await fetch(checkUrl, { signal: controller.signal, cache: "no-store" });
+        /** @type {unknown} */
+        const result = await response.json().catch(() => null);
+        if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+        assertDownloadApproved(response, result);
+        if (readerDownloadCheck === entry) entry.expires = Date.now() + READER_DOWNLOAD_CHECK_TTL_MS;
+      } catch (error) {
+        if (readerDownloadCheck === entry) readerDownloadCheck = null;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    readerDownloadCheck = entry;
+    return entry.promise;
+  }
+
+  function warmReaderDownload() {
+    const link = readerContext.downloadUrl;
+    if (!link || readerContext.readerLifecycle.disposed) return;
+    try { checkReaderDownload(link).catch(() => {}); } catch (_) {}
+  }
 
   /** @param {Event} event */
   async function startReaderDownload(event) {
@@ -121,20 +160,13 @@ export function createReaderSource(readerContext) {
     if (!(button instanceof Element) || button.hasAttribute("aria-busy")) return;
     const attempt = ++readerDownloadAttempt;
     readerContext.showDownloadFeedback("正在准备下载…", 0);
-    const controller = new AbortController();
-    let timer;
     button.setAttribute("aria-busy", "true");
     try {
       // ID-only links share the Reader's in-flight resolution, not its render phase.
       if (!readerContext.downloadUrl) await readerContext.readerSourcePromise;
       if (!readerContext.downloadUrl) throw new Error("无法获取原文件地址");
       const filename = readerContext.documentState.title || "file";
-      const checkUrl = readerContext.readerDownloadApiUrl(`/api/download/check?link=${encodeURIComponent(readerContext.downloadUrl)}`);
-      timer = setTimeout(() => controller.abort(), 8000);
-      const response = await fetch(checkUrl, { signal: controller.signal, cache: "no-store" });
-      /** @type {unknown} */
-      const result = await response.json().catch(() => null);
-      assertDownloadApproved(response, result);
+      await checkReaderDownload(readerContext.downloadUrl);
       if (readerContext.readerLifecycle.disposed) return;
       const frame = document.createElement("iframe");
       frame.hidden = true;
@@ -158,7 +190,6 @@ export function createReaderSource(readerContext) {
         readerContext.showDownloadFeedback(errorField(error, "name") === "AbortError" ? "下载检查超时，请重试" : (errorField(error, "message") || "下载失败，请重试"));
       }
     } finally {
-      clearTimeout(timer);
       button.removeAttribute("aria-busy");
     }
   }
@@ -470,6 +501,7 @@ export function createReaderSource(readerContext) {
     readerDownloadApiUrl,
     readerDownloadUrl,
     startReaderDownload,
+    warmReaderDownload,
     normalizeSourceUrl,
     resolveReaderId,
     applyReaderMetadata,

@@ -476,7 +476,7 @@ let {
 } = createReaderLifecycle(readerContext);
 
 let {
-  readerContentUrl, readerDownloadApiUrl, readerDownloadUrl, startReaderDownload,
+  readerContentUrl, readerDownloadApiUrl, readerDownloadUrl, startReaderDownload, warmReaderDownload,
   normalizeSourceUrl, resolveReaderId, applyReaderMetadata, normalizeReaderReturnUrl,
   validSource,
   trustedReaderAssetManifestUrl, trustedChapterUrl, trustedChapterReferenceUrl, trustedChapterResourceUrl
@@ -714,6 +714,8 @@ let readerHasHistory = false;
 let downloadFeedbackTimer = 0;
 
 downloadButton.addEventListener("click", startReaderDownload);
+for (const type of ["pointerenter", "pointerdown", "focusin"])
+  downloadButton.addEventListener(type, warmReaderDownload, { passive: true });
 const sourceName = (() => {
   try {
     const name = decodeURIComponent(
