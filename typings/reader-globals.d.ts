@@ -146,7 +146,7 @@ declare var VoiceOfMLSearchFolderSelection: {
     selfSet: ReadonlySet<string>, lookup?: Map<VoiceOfMLFolderSelectionNode, VoiceOfMLFolderSelectionState> | null): void;
 };
 interface VoiceOfMLSidebarFolder {name: string; path?: string; count?: number}
-interface VoiceOfMLSidebarFile {name: string; ext?: string; size?: number | string | null}
+interface VoiceOfMLSidebarFile {name: string; ext?: string; size?: number | string | null; storage?: string}
 interface VoiceOfMLSidebarEntries {folders?: VoiceOfMLSidebarFolder[] | null; files?: VoiceOfMLSidebarFile[] | null}
 interface VoiceOfMLSidebarPorts {
   escape(value: unknown): string | undefined;

@@ -42,7 +42,7 @@ if (existsSync(searchSource)) {
     if (!repo) continue;
     const folder = folders[item[3]];
     const folderPath = Array.isArray(folder) ? folder.join("/") : "";
-    const key = JSON.stringify([item[1], item[2], !!item[5], item[4]]);
+    const key = JSON.stringify([item[1], item[2], !!item[5], item[4], item[6] || ""]);
     let repoOrders = orders.get(repo);
     if (!repoOrders) orders.set(repo, repoOrders = new Map());
     let folderOrders = repoOrders.get(folderPath);
@@ -60,7 +60,7 @@ if (existsSync(searchSource)) {
       const folderOrders = repoOrders?.get(path);
       for (const file of files) {
         if (!file || typeof file !== "object") continue;
-        const key = JSON.stringify([file.n, file.e, !!file.t, file.s]);
+        const key = JSON.stringify([file.n, file.e, !!file.t, file.s, file.p || ""]);
         const queue = folderOrders?.get(key);
         if (queue && queue.length) file.o = queue.shift();
         else unmatched++;

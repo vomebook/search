@@ -173,7 +173,7 @@
       }
       const folders = /** @type {{name?: unknown; path?: unknown; count?: unknown}[]} */ (
         Array.isArray(entry.folders) ? entry.folders : []);
-      const files = /** @type {{name?: unknown; ext?: unknown; size?: unknown}[]} */ (
+      const files = /** @type {{name?: unknown; ext?: unknown; size?: unknown; storage?: unknown; p?: unknown}[]} */ (
         Array.isArray(entry.files) ? entry.files : []);
       return /** @type {VoiceOfMLSidebarEntries} */ ({
         repo: repo,
@@ -183,11 +183,15 @@
           return {name: name, path: String(item.path || (repoPath ? repoPath + "/" + name : name)),
             count: Number(item.count || 0)};
         }),
-        files: files.map(item => ({
-          name: String(item.name || ""), ext: String(item.ext || ""),
-          size: item.size === undefined ? "" : (typeof item.size === "number" ? item.size : String(item.size)),
-          link: "",
-        })),
+        files: files.map(item => {
+          const storage = item.storage || item.p || "";
+          return {
+            name: String(item.name || ""), ext: String(item.ext || ""),
+            size: item.size === undefined ? "" : (typeof item.size === "number" ? item.size : String(item.size)),
+            link: "",
+            ...(typeof storage === "string" && storage ? { storage: storage } : {}),
+          };
+        }),
       });
     }
 

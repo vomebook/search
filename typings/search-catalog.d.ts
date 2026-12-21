@@ -1,7 +1,7 @@
 interface CatalogSidebarPayload {
   repo?: string; path?: string; repos?: VoiceOfMLFilterCount[];
   folders?: {n?: string; c?: number}[];
-  files?: {n?: string; e?: string; t?: unknown; s?: string | number}[];
+  files?: {n?: string; e?: string; t?: unknown; s?: string | number; p?: string; storage?: string}[];
   tree?: VoiceOfMLFilterFolder[] | null;
 }
 interface PagesCatalogDependencies {

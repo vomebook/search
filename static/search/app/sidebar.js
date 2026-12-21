@@ -14,7 +14,8 @@ function getBrowserFileLink(repo, folderPath, file) {
   if (file && file.link) return file.link;
   if (!repo) return "";
   var fullName = getBrowserFileName(file);
-  var relativePath = folderPath ? folderPath + "/" + fullName : fullName;
+  var relativePath = file && typeof file.storage === "string" && file.storage
+    ? file.storage : (folderPath ? folderPath + "/" + fullName : fullName);
   return HF_DATASET_BASE + "/" + repo + "/resolve/main/" + relativePath.split("/").map(encodeURIComponent).join("/");
 }
 
@@ -181,7 +182,8 @@ function renderRepoListItems(repos) {
 function getBrowserReaderUrl(file, repo, path) {
   const name = getBrowserFileName(file);
   const link = getBrowserFileLink(repo, path || "", file);
-  const assetPath = path ? path + "/" + name : name;
+  const storage = file && typeof file.storage === "string" && file.storage ? file.storage : "";
+  const assetPath = storage || (path ? path + "/" + name : name);
   let record = { File: file.name, ...(file.ext === undefined ? {} : { Extension: file.ext }), Link: link };
   record = applyReaderAsset(record, repo, assetPath, link);
   return VoiceOfMLReader.readerUrl(record, "/search/static/reader.html");

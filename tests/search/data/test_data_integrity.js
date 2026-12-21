@@ -73,6 +73,13 @@ test("every compact record has valid table references and field types", () => {
     assert.ok(Number.isInteger(record[3]) && record[3] >= 0 && record[3] < searchData.fd.length, `record ${index}: folder reference`);
     assert.ok(typeof record[4] === "number" || typeof record[4] === "string", `record ${index}: size`);
     assert.ok(record[5] === 0 || record[5] === 1 || typeof record[5] === "boolean", `record ${index}: text flag`);
+    assert.ok(record.length <= 7, `record ${index}: compact shape`);
+    if (record.length === 7) {
+      assert.ok(typeof record[6] === "string" && record[6] && !record[6].startsWith("/") &&
+        !record[6].includes("\\") && !record[6].includes("\0") &&
+        record[6].split("/").every((part) => part && part !== "." && part !== ".."),
+      `record ${index}: storage path`);
+    }
   }
 });
 test("initial manifest exactly covers generated initial payloads", () => validateManifest("initial"));

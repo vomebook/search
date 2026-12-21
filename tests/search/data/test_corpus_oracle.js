@@ -17,6 +17,7 @@ const corpus = compact.rc.map((item) => ({
   Folder: compact.fd[item[3]].slice(),
   Size: item[4],
   HasTxt: !!item[5],
+  ...(typeof item[6] === "string" && item[6] ? {Storage: item[6]} : {}),
 }));
 const idOccurrences = {};
 const corpusIds = corpus.map((record) => {
@@ -158,6 +159,7 @@ test("independent decoder reconstructs corpus count and known first record", () 
   assert.deepStrictEqual(corpus[0], {
     Repo: compact.rp[compact.rc[0][0]], File: compact.rc[0][1], Extension: compact.rc[0][2],
     Folder: compact.fd[compact.rc[0][3]], Size: compact.rc[0][4], HasTxt: !!compact.rc[0][5],
+    ...(typeof compact.rc[0][6] === "string" && compact.rc[0][6] ? {Storage: compact.rc[0][6]} : {}),
   });
 });
 test("Kelvin boundary wildcard matches an independent Unicode scan", async () => {

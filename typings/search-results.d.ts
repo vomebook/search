@@ -1,6 +1,6 @@
 interface VoiceOfMLResultRecord {
   File?: string; Extension?: string; Repo?: string; Folder?: string[] | null;
-  Size?: number | string | null; ReaderExtension?: string;
+  Size?: number | string | null; ReaderExtension?: string; Storage?: string;
 }
 interface VoiceOfMLResultRowDependencies {
   readView(): {query: string; searchFolders: boolean; mode: string};

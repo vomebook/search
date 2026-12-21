@@ -11,7 +11,7 @@ from html import escape
 import json
 from pathlib import Path
 import re
-from typing import NamedTuple, TypedDict, cast
+from typing import NamedTuple, NotRequired, TypedDict, cast
 from urllib.parse import quote, urlencode, urlsplit
 
 
@@ -21,6 +21,7 @@ class CatalogRecord(TypedDict):
     Extension: str
     Folder: list[str]
     Size: object
+    Storage: NotRequired[str]
 
 
 class CatalogResult(TypedDict):
@@ -99,10 +100,16 @@ def _catalog_row_reference(raw_row: object, repos: list[object], folders: list[o
     if not isinstance(raw_row, list):
         raise ValueError("Invalid compact record reference")
     row = cast(list[object], raw_row)
-    if (len(row) < 6 or type(row[0]) is not int
+    if (len(row) not in (6, 7) or type(row[0]) is not int
             or not 0 <= row[0] < len(repos) or type(row[3]) is not int or not 0 <= row[3] < len(folders)):
         raise ValueError("Invalid compact record reference")
     return row
+
+
+def _valid_storage_path(value: object) -> bool:
+    return (isinstance(value, str) and bool(value) and not value.startswith("/")
+            and "\\" not in value and "\x00" not in value
+            and all(part not in {"", ".", ".."} for part in value.split("/")))
 
 
 def _catalog_record(row: list[object], repos: list[object], folders: list[object]) -> CatalogRecord:
@@ -114,8 +121,14 @@ def _catalog_record(row: list[object], repos: list[object], folders: list[object
             or not isinstance(folder, list)
             or not all(isinstance(part, str) for part in cast(list[object], folder))):
         raise ValueError("Invalid compact record fields")
-    return {"Repo": repo, "File": filename, "Extension": extension,
-            "Folder": cast(list[str], folder), "Size": row[4]}
+    record: CatalogRecord = {"Repo": repo, "File": filename, "Extension": extension,
+                             "Folder": cast(list[str], folder), "Size": row[4]}
+    if len(row) == 7:
+        storage = row[6]
+        if not _valid_storage_path(storage):
+            raise ValueError("Invalid compact record storage path")
+        record["Storage"] = cast(str, storage)
+    return record
 
 
 def decode_corpus(payload: object) -> list[CatalogRecord]:
@@ -123,12 +136,21 @@ def decode_corpus(payload: object) -> list[CatalogRecord]:
     return [_catalog_record(_catalog_row_reference(raw, repos, folders), repos, folders) for raw in rows]
 
 
-def relative_path(record: CatalogRecord) -> str:
+def display_path(record: CatalogRecord) -> str:
     name = record["File"] + ("." + record["Extension"] if record["Extension"] else "")
     path = "/".join([*record["Folder"], name])
     if "\x00" in path or "\\" in path or any(part in (".", "..") for part in path.split("/")):
         raise ValueError("Unsafe source path")
     return path
+
+
+def relative_path(record: CatalogRecord) -> str:
+    storage = record.get("Storage")
+    if isinstance(storage, str) and storage:
+        if not _valid_storage_path(storage):
+            raise ValueError("Unsafe source path")
+        return storage
+    return display_path(record)
 
 
 def _source_url_for(repo: str, path: str, action: str = "resolve") -> str:
@@ -212,7 +234,7 @@ def _index_entries(records: list[CatalogRecord]) -> list[CatalogEntry]:
         previous = seen.get(key)
         if previous is not None:
             if any(previous.record.get(field) != record.get(field)
-                   for field in ("File", "Extension", "Folder", "Size")):
+                   for field in ("File", "Extension", "Folder", "Size", "Storage")):
                 raise ValueError("Conflicting source identity")
             continue
         if identifier in ids:
@@ -454,7 +476,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         size = str(record.get('Size', '未知')) + (' bytes' if type(record.get('Size')) in (int, float) else '')
         folder_link = anchor(_folder_link_route("", entry.repo, folder), "/".join(folder) or display_repo(entry.repo))
         body = '<p>' + anchor("", "资料检索") + ' / ' + anchor(repo_route(entry.repo), display_repo(entry.repo)) + ' / ' + folder_link + '</p><dl>'
-        for field, value in [('文件名', record['File']), ('仓库', display_repo(entry.repo)), ('原始路径', entry.path),
+        for field, value in [('文件名', record['File']), ('仓库', display_repo(entry.repo)), ('原始路径', display_path(record)),
                              ('格式', record['Extension'].upper()), ('文件大小', size)]:
             body += '<dt>' + field + '</dt><dd>' + escape(value) + '</dd>'
         body += '</dl><p><a href="' + escape(SITE_PATH + 'static/reader.html?id=' + entry.identifier, quote=True) + '">在线阅读</a> · '

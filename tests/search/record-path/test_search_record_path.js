@@ -33,5 +33,12 @@ assert.equal(encodeRecordPath(null), "");
 assert.equal(buildRecordRelativePath({}), "");
 assert.equal(getBrowserFileLink("VoiceOfML/Test", "目录", {name:"a #", ext:"jpg"}),
   `${root}/resolve/main/%E7%9B%AE%E5%BD%95/a%20%23.jpg`);
+const mapped = {Repo:"VoiceOfML/Test", File:"显示名", Extension:"pdf", Folder:["中文目录"],
+  Storage:"0/1/000000.pdf"};
+assert.equal(buildRecordRelativePath(mapped), "0/1/000000.pdf");
+assert.equal(buildRecordLink(mapped), `${root}/resolve/main/0/1/000000.pdf`);
+assert.equal(buildRecordPath(mapped), `${root}/blob/main/0/1/000000.pdf`);
+assert.equal(getBrowserFileLink("VoiceOfML/Test", "中文目录",
+  {name:"显示名", ext:"pdf", storage:"0/1/000000.pdf"}), `${root}/resolve/main/0/1/000000.pdf`);
 assert.equal(getBrowserFileLink("VoiceOfML/Test", "", {link:"https://example.test/file"}), "https://example.test/file");
 console.log("search record paths preserve filenames, separators and URL encoding");

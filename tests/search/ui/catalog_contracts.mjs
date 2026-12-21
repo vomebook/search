@@ -205,6 +205,26 @@ test(label + ' sidebar bootstrap/static fallback coalesces and projects file met
   if (!space) f.reply(1, global);
   assert.equal(await pending, global); assert.equal(f.calls.length, space ? 1 : 2);
 });
+test(label + ' storage paths survive static and decoded browser payloads', async () => {
+  if (baseline) return;
+  const f = fixture(false); f.settleBootstrap();
+  const pending = f.invoke('loadSidebarInitial', 'owner/repo'); await turn();
+  f.reply(0, {repo:'owner/repo', path:'', folders:[{n:'中文目录',c:1}],
+    files:[{n:'第一篇文章',e:'txt',t:0,s:5,p:'0/7/000000.txt'}]});
+  const normalized = plain(await pending);
+  assert.equal(normalized.files[0].storage, '0/7/000000.txt');
+  const start = path => space ? f.c.owner.prefetchBrowser('VoiceOfML/A', path) : f.c.catalog.prefetchBrowser('VoiceOfML/A', path);
+  const read = path => space ? f.c.owner.browserContents('VoiceOfML/A', path) : f.c.catalog.browserContents('VoiceOfML/A', path);
+  const bundle = start('docs'); await turn();
+  f.reply(1, {repo:'VoiceOfML/A', root:'docs', entries:{docs:{d:[], f:[{n:'第一篇文章',e:'txt',s:5,p:'0/7/000000.txt'}]}}});
+  await bundle;
+  assert.equal(plain(read('docs')).files[0].storage, '0/7/000000.txt');
+  const decoded = start('decoded'); await turn();
+  f.reply(2, {repo:'VoiceOfML/A', root:'decoded', entries:{decoded:{folders:[], files:[
+    {name:'第一篇文章', ext:'txt', size:5, storage:'0/7/000000.txt'}]}}});
+  await decoded;
+  assert.equal(plain(read('decoded')).files[0].storage, '0/7/000000.txt');
+});
 test(label + ' malformed metadata is never cached and normalization failures permit retry', async () => {
   const f = fixture(baseline); f.settleBootstrap();
   const folder = f.folders('owner/repo'); f.reply(0, {error:'invalid'});

@@ -14,9 +14,11 @@
         return { name: name, path: path ? path + "/" + name : name, count: item.c || 0 };
       }),
       files: (data.files || []).map(function(item) {
+        const storage = item.p || item.storage || "";
         return {
           name: item.n || "", ext: item.e || "",
           size: item.s === undefined ? "" : item.s, link: "",
+          ...(typeof storage === "string" && storage ? { storage: storage } : {}),
         };
       }),
       ...(Array.isArray(data.tree) ? { tree: data.tree } : {}),

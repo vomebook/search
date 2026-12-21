@@ -150,6 +150,31 @@ class CatalogTests(unittest.TestCase):
                 else:
                     self.assertNotIn(seo.DISCLAIMER, body)
 
+    def test_storage_paths_drive_source_urls_and_ids_but_display_names_are_kept(self):
+        payload = {"v": 2, "rp": ["VoiceOfML/Alpha"], "fd": [["中文目录"]],
+                   "rc": [[0, "第一篇文章", "txt", 0, 12, 0, "0/7/000000.txt"]]}
+        records = seo.decode_corpus(payload)
+        self.assertEqual(records[0]["Storage"], "0/7/000000.txt")
+        self.assertEqual(seo.relative_path(records[0]), "0/7/000000.txt")
+        self.assertTrue(seo.source_url(records[0]).endswith("/resolve/main/0/7/000000.txt"))
+        result = self.build(records=records)
+        self.assertEqual(result["manifest"]["record_count"], 1)
+        detail = next(path for path, body in result["files"].items() if path.startswith("book/"))
+        facts = Facts(result["files"][detail])
+        self.assertIn("/search/catalog/folders/", "".join(facts.links))
+        self.assertTrue(any(link.endswith("/resolve/main/0/7/000000.txt") for link in facts.links))
+        self.assertTrue(any(link.endswith("/blob/main/0/7/000000.txt") for link in facts.links))
+        body = result["files"][detail]
+        self.assertIn("第一篇文章", body)
+        self.assertIn("中文目录", body)
+        self.assertIn("<dt>原始路径</dt><dd>中文目录/第一篇文章.txt</dd>", body)
+        self.assertEqual(seo.display_path(records[0]), "中文目录/第一篇文章.txt")
+        for bad in (6, [0, "a", "txt", 0, 1, 0, ""], [0, "a", "txt", 0, 1, 0, "../x"],
+                    [0, "a", "txt", 0, 1, 0, "a\\b"], [0, "a", "txt", 0, 1, 0, "/x"],
+                    [0, "a", "txt", 0, 1, 0, "a", "extra"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                seo.decode_corpus({**payload, "rc": [bad]})
+
     def test_only_pages_project_is_supported(self):
         with self.assertRaisesRegex(ValueError, "Unknown project"):
             self.build("hf")

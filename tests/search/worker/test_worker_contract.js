@@ -163,6 +163,19 @@ test("registers one versioned message protocol listener", () => {
   assert.strictEqual(typeof makeWorker().listeners.message, "function");
 });
 
+test("compact storage paths survive corpus decoding and folder contents", async () => {
+  const worker = makeWorker();
+  const data = {v: 2, rp: ["VoiceOfML/VOMEDIA"], fd: [["中文目录"]],
+    rc: [[0, "第一篇文章", "txt", 0, 12, 0, "0/7/000000.txt"], [0, "普通", "txt", 0, 1, 0]]};
+  await worker.request("replace-corpus", {data});
+  const result = await worker.request("local-search", {q: "", pageSize: 10});
+  assert.strictEqual(result.records[0].Storage, "0/7/000000.txt");
+  assert.strictEqual("Storage" in result.records[1], false);
+  const contents = await worker.request("folder-contents", {repo: "VoiceOfML/VOMEDIA", path: "中文目录"});
+  assert.strictEqual(contents.files.find(file => file.name === "第一篇文章").storage, "0/7/000000.txt");
+  assert.strictEqual("storage" in contents.files.find(file => file.name === "普通"), false);
+});
+
 test("repository-scoped literal scans skip other records and preserve source-order ties", async () => {
   const input = Array.from({length:12}, (_, i) => ({...records[0],
     Repo: i % 3 === 0 ? "Repo/B" : "Repo/A", File:"same " + i}));

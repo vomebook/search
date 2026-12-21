@@ -2,7 +2,7 @@
 importScripts("./worker/domain/text.js");
 importScripts("./worker/domain/intersection.js");
 
-/** Decoded values remain untrusted: compact corpora historically preserve unusual field values. @typedef {{Repo: unknown, File: unknown, Extension: unknown, Folder: unknown[], Size: unknown, HasTxt: boolean}} SearchRecord */
+/** Decoded values remain untrusted: compact corpora historically preserve unusual field values. @typedef {{Repo: unknown, File: unknown, Extension: unknown, Folder: unknown[], Size: unknown, HasTxt: boolean, Storage?: string}} SearchRecord */
 /** Raw request values are deliberately not validated by the legacy protocol. @typedef {{q?: unknown, exact?: unknown, searchFolders?: unknown, repos?: unknown, extensions?: unknown, folders?: unknown, folderSelfs?: unknown, folderSubtrees?: unknown, folderMatchMode?: unknown, minSize?: unknown, maxSize?: unknown, page?: unknown, pageSize?: unknown, anchorId?: unknown, sort?: unknown, repo?: unknown, path?: unknown, txtOnly?: unknown, readerOnly?: unknown, randomValue?: unknown}} SearchParams */
 /** @typedef {{generation: number, cancelled: boolean}} SearchJob */
 /** @typedef {{name: string, count: number}} CountEntry */
@@ -580,6 +580,7 @@ function decodeSearchPayload(input) {
       Folder: Number.isInteger(values[3]) && Array.isArray(folders[/** @type {number} */ (values[3])]) ? /** @type {unknown[]} */ (folders[/** @type {number} */ (values[3])]) : [],
       Size: values[4] === undefined ? "" : values[4],
       HasTxt: !!values[5],
+      ...(typeof values[6] === "string" && values[6] ? { Storage: values[6] } : {}),
     };
   });
 }
@@ -1977,7 +1978,10 @@ function folderContents(params) {
   const node = directory.nodes[path];
   const files = (directory.files[path] || []).map(index => {
     const record = /** @type {SearchRecord} */ (records[index]);
-    return { name: record.File || "", ext: record.Extension || "", size: record.Size || "" };
+    return {
+      name: record.File || "", ext: record.Extension || "", size: record.Size || "",
+      ...(typeof record.Storage === "string" && record.Storage ? { storage: record.Storage } : {}),
+    };
   });
   return {
     folders: (node ? node.children.slice() : []).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)

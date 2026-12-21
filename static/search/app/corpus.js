@@ -166,18 +166,17 @@ async function runStaticFolderSearch(params) {
     const folders = path ? path.split("/") : [];
     for (const rawFile of Array.isArray(entry.f) ? entry.f : []) {
       if (!rawFile || typeof rawFile !== "object") continue;
-      const file = /** @type {{n?: unknown, e?: unknown, t?: unknown, s?: unknown, o?: unknown}} */ (rawFile);
+      const file = /** @type {{n?: unknown, e?: unknown, t?: unknown, s?: unknown, o?: unknown, p?: unknown}} */ (rawFile);
       if (extSet && !extSet.has(String(file.e || "").toLowerCase())) continue;
       if (typeof file.s === "number" && file.s >= 0) {
         if (file.s < /** @type {number} */ (minSize)) continue;
         if (maxSize !== null && file.s > /** @type {number} */ (maxSize)) continue;
       }
       if (typeof file.o !== "number") { missingOrder = true; break; }
-      matched.push({
-        order: file.o,
-        record: { Repo: repo, File: file.n || "", Extension: file.e || "",
-          Folder: folders, Size: file.s === undefined ? "" : file.s, HasTxt: !!file.t },
-      });
+      const record = { Repo: repo, File: file.n || "", Extension: file.e || "",
+        Folder: folders, Size: file.s === undefined ? "" : file.s, HasTxt: !!file.t,
+        ...(typeof file.p === "string" && file.p ? { Storage: file.p } : {}) };
+      matched.push({ order: file.o, record });
     }
     if (missingOrder) break;
   }
