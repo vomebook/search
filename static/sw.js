@@ -261,8 +261,11 @@ readerWorkerScope.addEventListener("install", (event) => {
           const lowPriority = LOW_PRIORITY_PRECACHE.has(url);
           const request = revalidatedRequest(url, lowPriority);
           // Reader shell bytes warm the offline cache behind the first screen.
-          return lowPriority && typeof request === "string" && typeof Request === "function"
-            ? new Request(request, { priority: "low" }) : request;
+          if (lowPriority && typeof request === "string" && typeof Request === "function") {
+            try { return new Request(new URL(request, self.location.origin).href, { priority: "low" }); }
+            catch (_) { return request; }
+          }
+          return request;
         });
         if (SEARCH_SHELL_INTEGRITY !== "development")
           entries[PRECACHE_URLS.indexOf("/search/")] = new Request("/search/", { cache: "no-cache", integrity: SEARCH_SHELL_INTEGRITY });
