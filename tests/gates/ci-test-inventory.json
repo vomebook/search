@@ -834,6 +834,10 @@
       "kind": "helper",
       "source": "tests/search/ui/test_sidebar_directory.mjs"
     },
+    "tests/search/ui/test_sidebar_static_generator.mjs": {
+      "kind": "helper",
+      "source": "tests/search/ui/test_sidebar_directory.mjs"
+    },
     "tests/search/session/test_search_session_contract.js": {
       "kind": "direct",
       "source": ".github/workflows/reader-refactor.yml"
