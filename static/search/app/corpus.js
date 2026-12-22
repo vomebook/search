@@ -471,9 +471,13 @@ function prefetchLocalSearchPage() {
 let localDataLoadTimer = null;
 /** @type {number | null} */
 let localDataIdleCallback = null;
+/** @type {(() => void) | null} */
+let localDataIntentCleanup = null;
 function scheduleBackgroundLocalDataLoad() {
   if (localDataLoadTimer !== null) clearTimeout(localDataLoadTimer);
-  if (localDataIdleCallback !== null) window.cancelIdleCallback(localDataIdleCallback);
+  if (localDataIdleCallback !== null && typeof window.cancelIdleCallback === "function")
+    window.cancelIdleCallback(localDataIdleCallback);
+  if (localDataIntentCleanup) localDataIntentCleanup();
   localDataLoadTimer = null;
   localDataIdleCallback = null;
   // Only speculative warming is gated. A search that needs the corpus still
@@ -484,20 +488,63 @@ function scheduleBackgroundLocalDataLoad() {
       connection?.effectiveType !== "slow-2g" && connection?.effectiveType !== "2g";
   };
   if (!canWarm()) return;
-  localDataLoadTimer = setTimeout(function() {
+  const start = function() {
+    localDataIdleCallback = null;
     localDataLoadTimer = null;
+    if (localDataIntentCleanup) {
+      localDataIntentCleanup();
+      localDataIntentCleanup = null;
+    }
+    if (canWarm()) ensureLocalDataLoaded(false, true);
+  };
+  const scheduleIdle = function() {
     if (!canWarm()) return;
-    const start = function() {
-      localDataIdleCallback = null;
-      localDataLoadTimer = null;
-      if (canWarm()) ensureLocalDataLoaded(false, true);
-    };
     if (typeof window.requestIdleCallback === "function") {
       localDataIdleCallback = window.requestIdleCallback(start, { timeout: 2500 });
     } else {
       localDataLoadTimer = setTimeout(start, 1000);
     }
-  }, 100);
+  };
+  // The full corpus is several megabytes. Keep it off the first-screen path,
+  // but start immediately when the user shows intent to search or filter.
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function"
+      && typeof Element !== "undefined") {
+    const cleanup = () => {
+      for (const type of ["pointerdown", "focusin", "keydown", "touchstart"])
+        document.removeEventListener(type, onIntent, true);
+    };
+    /** @param {Event} event */
+    const onIntent = event => {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest(
+        "#search-input, #settings-btn, #filter-folder-tree, #filter-ext-list, #filter-min-size, #filter-max-size, #local-mode-toggle, #search-clear"
+      )) return;
+      cleanup();
+      localDataIntentCleanup = null;
+      if (localDataLoadTimer !== null) clearTimeout(localDataLoadTimer);
+      if (localDataIdleCallback !== null && typeof window.cancelIdleCallback === "function")
+        window.cancelIdleCallback(localDataIdleCallback);
+      localDataLoadTimer = null;
+      localDataIdleCallback = null;
+      start();
+    };
+    for (const type of ["pointerdown", "focusin", "keydown", "touchstart"])
+      document.addEventListener(type, onIntent, { capture: true, passive: type !== "keydown" });
+    localDataIntentCleanup = cleanup;
+  }
+  const armDelay = function() {
+    localDataLoadTimer = null;
+    if (!canWarm()) return;
+    scheduleIdle();
+  };
+  const armAfterLoad = function() {
+    if (!canWarm()) return;
+    if (localDataLoadTimer !== null) clearTimeout(localDataLoadTimer);
+    localDataLoadTimer = setTimeout(armDelay, 1200);
+  };
+  if (typeof window.addEventListener !== "function" || typeof document === "undefined"
+      || document.readyState === "complete") armAfterLoad();
+  else window.addEventListener("load", armAfterLoad, { once: true });
 }
 
 const catalog = VoiceOfMLCatalogClient.create({
@@ -581,4 +628,4 @@ function noteApiFailure() {
 }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { loadData, applyCorpusMetadata, corpusClient, getCorpusClient, corpusWorkerRequest, toMirrorURL, getCopyableLink, doSearchLocal, searchStaticFolderResults, canSearchStaticFolderResults, isValidSearchResponse, searchTransport, getSearchTransport, fetchSearchPage, expireSearchRequests, noteSearchApiFailure, doSearchAPI, appendSearchResults, deferSearchAppend, checkSearchPageAppend, recoverSearchPageAnchor, applySearchPage, consumeCachedAppendPage, cancelSearchPrefetch, cancelActiveSearch, searchPagePrefetch, prefetchSearchPages, prefetchNextPage, prefetchLocalSearchPage, localDataLoadTimer, localDataIdleCallback, scheduleBackgroundLocalDataLoad, catalog, folderContentsCache, browserApiPending, fetchRepos, fetchExtensions, fetchFolderContents, loadSidebarInitial, getFolderContents, warmConnection, apiAvailable, apiFailureCount, apiProbeTimer, apiProbeInFlight, API_FAILURE_THRESHOLD, API_RECOVERY_DELAY, noteApiSuccess, scheduleApiProbe, noteApiFailure };
+void { loadData, applyCorpusMetadata, corpusClient, getCorpusClient, corpusWorkerRequest, toMirrorURL, getCopyableLink, doSearchLocal, searchStaticFolderResults, canSearchStaticFolderResults, isValidSearchResponse, searchTransport, getSearchTransport, fetchSearchPage, expireSearchRequests, noteSearchApiFailure, doSearchAPI, appendSearchResults, deferSearchAppend, checkSearchPageAppend, recoverSearchPageAnchor, applySearchPage, consumeCachedAppendPage, cancelSearchPrefetch, cancelActiveSearch, searchPagePrefetch, prefetchSearchPages, prefetchNextPage, prefetchLocalSearchPage, localDataLoadTimer, localDataIdleCallback, localDataIntentCleanup, scheduleBackgroundLocalDataLoad, catalog, folderContentsCache, browserApiPending, fetchRepos, fetchExtensions, fetchFolderContents, loadSidebarInitial, getFolderContents, warmConnection, apiAvailable, apiFailureCount, apiProbeTimer, apiProbeInFlight, API_FAILURE_THRESHOLD, API_RECOVERY_DELAY, noteApiSuccess, scheduleApiProbe, noteApiFailure };

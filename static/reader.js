@@ -2,22 +2,18 @@ import { createReaderDomSearch, fullSearchEscape, fullSearchSnippet, fullSearchP
 import { createReaderSearchController } from "./reader/search/reader-search-controller.mjs";
 import { createReaderImageLoader } from "./reader/formats/reader-image-loader.mjs";
 import { chapterAnchorCandidates, createImageSettler } from "./reader/core/reader-shared-content.mjs";
-import "/search/static/reader-resources.js";
-import "/search/static/reader/core/reader-contract.js";
 import "/search/static/reader/core/reader-request-manager.js";
 import "/search/static/reader/formats/reader-chapter-repository.js";
 import "/search/static/reader/ui/reader-scroll-anchor.js";
 import "/search/static/reader/formats/reader-section-virtualizer.js";
 import "/search/static/reader/core/reader-runtime.js";
 import "/search/static/reader/formats/reader-format-adapters.js";
-import "/search/static/reader/core/reader-security.js";
 import { createPdfFetchPolicy, openPdfRangeTask, preparePdfInitialRange } from "./reader/pdf/reader-pdf-network.mjs";
 import { isFirstPageCandidate } from "./reader/pdf/reader-pdf-range-hints.mjs";
 import { createV3Repository, validateResource, validateReadingManifest, validatePageMap, datasetPrimaryUrl } from "./reader/pdf/reader-v3.mjs";
-import { populateIndependentTextLayer, independentTextCaret } from "./reader/pdf/reader-pdf-text.js";
 /** @type {ReturnType<typeof createPdfFetchPolicy> | null} */
 let pdfFetchPolicy = null;
-import { populatePdfTextLayer, populateOcrTextLayer, pdfTextContent, pdfSearchText, normalizePdfSearchText, pdfSourceOffset } from "/search/static/reader/pdf/reader-pdf-text.js";
+import { populatePdfTextLayer, populateOcrTextLayer, pdfTextContent, pdfSearchText, normalizePdfSearchText, pdfSourceOffset, populateIndependentTextLayer, independentTextCaret } from "./reader/pdf/reader-pdf-text.js";
 import {
   EPUB_HTML_TAGS,
   EPUB_HTML_VOID_TAGS,

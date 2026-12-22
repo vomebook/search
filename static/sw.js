@@ -177,19 +177,21 @@ function revalidatedWithInit(request, url, init) {
   }));
 }
 
-/** @param {Request | string} request @returns {Request | string} */
-function revalidatedRequest(request) {
+/** @param {Request | string} request @param {boolean} [lowPriority] @returns {Request | string} */
+function revalidatedRequest(request, lowPriority = false) {
   const url = typeof request === "string" ? request : request.url;
   const { pathname } = new URL(url, self.location.origin);
   if (isImmutableAssetPath(pathname) || typeof Request !== "function") return request;
+  /** @type {{priority?: RequestPriority}} */
+  const priority = lowPriority ? { priority: "low" } : {};
   // Pin both installation and background refresh: a concurrent deploy must
   // not put HTML that references a different graph into this generation.
   if (READER_SHELL_INTEGRITY !== "development" && pathname === "/search/static/reader.html") {
     const cache = typeof request !== "string" && request.cache !== "default" ? request.cache : "no-cache";
-    return revalidatedWithInit(request, url, { cache, integrity: READER_SHELL_INTEGRITY });
+    return revalidatedWithInit(request, url, { cache, integrity: READER_SHELL_INTEGRITY, ...priority });
   }
   if (typeof request !== "string" && request.cache && request.cache !== "default") return request;
-  try { return revalidatedWithInit(request, url, { cache: "no-cache" }); } catch (_) { return request; }
+  try { return revalidatedWithInit(request, url, { cache: "no-cache", ...priority }); } catch (_) { return request; }
 }
 
 /** @param {string} pathname @returns {boolean} */
@@ -221,6 +223,8 @@ const PRECACHE_URLS = [
 ];
 const READER_RUNTIME_PATHS = new Set(VoiceOfMLReaderResources.runtimePaths("/search/static/"));
 const READER_SHELL_ASSETS = VoiceOfMLReaderResources.shellAssets("/search/static/");
+/** @type {Set<string>} */
+const LOW_PRIORITY_PRECACHE = new Set();
 function addReaderPrecacheUrls() {
   if (READER_SHELL_INTEGRITY === "development") {
     // The production Search app bundles these classic scripts.
@@ -229,12 +233,17 @@ function addReaderPrecacheUrls() {
     READER_SHELL_ASSETS.push("/search/static/reader/reader-components.mjs",
       ...VoiceOfMLReaderResources.readerComponentFiles.map(file => "/search/static/" + file));
   }
-  for (const url of READER_SHELL_ASSETS) if (!PRECACHE_URLS.includes(url)) PRECACHE_URLS.push(url);
+  for (const url of READER_SHELL_ASSETS) {
+    LOW_PRIORITY_PRECACHE.add(url);
+    if (!PRECACHE_URLS.includes(url)) PRECACHE_URLS.push(url);
+  }
   // Keep the chapter search graph across updates without warming or importing
   // these lazy modules when a document opens.
   if (READER_SHELL_INTEGRITY !== "development") for (const url of READER_RUNTIME_PATHS) {
-    if (/\/reader\/search\/(?:workers\/)?reader-chapter-search(?:[.-]).*\.mjs$/.test(url) && !PRECACHE_URLS.includes(url))
-      PRECACHE_URLS.push(url);
+    if (/\/reader\/search\/(?:workers\/)?reader-chapter-search(?:[.-]).*\.mjs$/.test(url)) {
+      LOW_PRIORITY_PRECACHE.add(url);
+      if (!PRECACHE_URLS.includes(url)) PRECACHE_URLS.push(url);
+    }
   }
 }
 addReaderPrecacheUrls();
@@ -248,7 +257,13 @@ readerWorkerScope.addEventListener("install", (event) => {
       // Rollback to a retained cache still refreshes the complete core atomically.
       if (!existed || (state && state.active !== CACHE_NAME)) {
         const cache = await caches.open(CACHE_NAME);
-        const entries = PRECACHE_URLS.map(revalidatedRequest);
+        const entries = PRECACHE_URLS.map(url => {
+          const lowPriority = LOW_PRIORITY_PRECACHE.has(url);
+          const request = revalidatedRequest(url, lowPriority);
+          // Reader shell bytes warm the offline cache behind the first screen.
+          return lowPriority && typeof request === "string" && typeof Request === "function"
+            ? new Request(request, { priority: "low" }) : request;
+        });
         if (SEARCH_SHELL_INTEGRITY !== "development")
           entries[PRECACHE_URLS.indexOf("/search/")] = new Request("/search/", { cache: "no-cache", integrity: SEARCH_SHELL_INTEGRITY });
         await cache.addAll(entries);
