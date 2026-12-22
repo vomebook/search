@@ -14,6 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 from zipfile import ZipFile
 
+from scripts.ci import pages_artifact_proof as artifact_proof
 from scripts.ci import wait_pages_artifact as pages
 from scripts.ci.pages_artifact_proof import fingerprint, uploaded_fingerprint
 from scripts.ci.wait_pages_artifact import blob_url, download, seal, wait, write_tar
@@ -62,9 +63,11 @@ class PagesGenerationTests(unittest.TestCase):
         accepted = dict(workflow_run={'id': 5}, name='github-pages-5-1', id=7, expired=False,
                         size_in_bytes=877, digest='sha256:' + 'a' * 64)
         self.assertEqual(seal(accepted, 5, 'github-pages-5-1', 7), (877, accepted['digest']))
+        large = {**accepted, 'size_in_bytes': 1024 ** 3 + 1}
+        self.assertEqual(seal(large, 5, 'github-pages-5-1', 7), (large['size_in_bytes'], large['digest']))
         for changes in (dict(id=8), dict(workflow_run={'id': 6}), dict(name='github-pages-5-2'),
                         dict(expired=True), dict(digest='a' * 64), dict(size_in_bytes=0),
-                        dict(size_in_bytes=1024 ** 3 + 1)):
+                        dict(size_in_bytes='877'), dict(size_in_bytes=True)):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 seal({**accepted, **changes}, 5, 'github-pages-5-1', 7)
         good_url = 'https://upload.example.test/opaque?signature=fixture'
@@ -330,6 +333,30 @@ class PagesGenerationTests(unittest.TestCase):
             file.symlink_to(root / 'data/generation-manifest.json')
             with self.assertRaises(ValueError):
                 fingerprint(root, 'a' * 64)
+
+    def test_site_limit_measures_actual_file_bytes_not_tar_metadata(self):
+        generation = 'a' * 64
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'site'
+            (root / 'data').mkdir(parents=True)
+            manifest = json.dumps({'generation': generation}).encode()
+            (root / 'data/generation-manifest.json').write_bytes(manifest)
+            (root / 'data/member').write_bytes(b'x' * 123)
+            actual = len(manifest) + 123
+            expected = fingerprint(root, generation)
+            self.assertEqual(expected['bytes'], actual)
+            archive = Path(temp) / 'artifact.tar'
+            with tarfile.open(archive, 'w') as tar:
+                tar.add(root, arcname='.')
+            self.assertGreater(archive.stat().st_size, actual)
+            with patch.object(artifact_proof, 'SITE_LIMIT', actual):
+                self.assertEqual(fingerprint(root, generation), expected)
+                self.assertEqual(uploaded_fingerprint(archive, generation), expected)
+            with patch.object(artifact_proof, 'SITE_LIMIT', actual - 1):
+                with self.assertRaisesRegex(ValueError, 'exceeds 1 GiB'):
+                    fingerprint(root, generation)
+                with self.assertRaisesRegex(ValueError, 'exceeds 1 GiB'):
+                    uploaded_fingerprint(archive, generation)
 
     def test_official_pages_tar_readback_matches_only_complete_tested_bytes(self):
         generation = 'a' * 64

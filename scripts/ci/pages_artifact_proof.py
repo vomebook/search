@@ -8,27 +8,34 @@ import sys
 import tarfile
 
 MANIFEST = 'data/generation-manifest.json'
+SITE_LIMIT = 1024 ** 3
 
 
 def file_sha(stream):
     digest = hashlib.sha256()
+    size = 0
     for block in iter(lambda: stream.read(1024 * 1024), b''):
         digest.update(block)
-    return digest.digest()
+        size += len(block)
+    return digest.digest(), size
 
 
-def summarize(files, generation, manifest):
+def summarize(files, generation, manifest, total_bytes):
     if not re.fullmatch(r'[0-9a-f]{64}', generation) or generation == '0' * 64:
         raise ValueError('Invalid selected generation')
     if not manifest or json.loads(manifest).get('generation') != generation:
         raise ValueError('Candidate generation differs from selected generation')
+    if type(total_bytes) is not int or total_bytes <= 0:
+        raise ValueError('Invalid Pages site size')
+    if total_bytes > SITE_LIMIT:
+        raise ValueError('Pages site exceeds 1 GiB')
     digest = hashlib.sha256()
     for filename, file_hash in sorted(files.items()):
         name = filename.encode('utf-8')
         digest.update(len(name).to_bytes(8, 'big'))
         digest.update(name)
         digest.update(file_hash)
-    return {'generation': generation, 'files': len(files), 'sha256': digest.hexdigest()}
+    return {'generation': generation, 'files': len(files), 'bytes': total_bytes, 'sha256': digest.hexdigest()}
 
 
 def fingerprint(root, generation):
@@ -36,6 +43,7 @@ def fingerprint(root, generation):
     if not root.is_dir() or root.is_symlink():
         raise ValueError('Invalid artifact root')
     files = {}
+    total_bytes = 0
     for path in root.rglob('*'):
         if path.is_symlink():
             raise ValueError('Artifact symlinks are not allowed')
@@ -44,8 +52,10 @@ def fingerprint(root, generation):
         if not path.is_file():
             raise ValueError('Unexpected artifact entry')
         with path.open('rb') as stream:
-            files[path.relative_to(root).as_posix()] = file_sha(stream)
-    return summarize(files, generation, (root / MANIFEST).read_bytes())
+            digest, size = file_sha(stream)
+        files[path.relative_to(root).as_posix()] = digest
+        total_bytes += size
+    return summarize(files, generation, (root / MANIFEST).read_bytes(), total_bytes)
 
 
 def validate_member(member, path, seen):
@@ -58,6 +68,7 @@ def validate_member(member, path, seen):
 def uploaded_fingerprint(archive, generation):
     """Hash the official Pages artifact's actual files without extracting it."""
     files, seen, manifest = {}, set(), None
+    total_bytes = 0
     with tarfile.open(archive, 'r:') as tar:
         for member in tar:
             path = member.name.removeprefix('./')
@@ -73,9 +84,12 @@ def uploaded_fingerprint(archive, generation):
                     if len(manifest) > 1024 * 1024:
                         raise ValueError('Oversized uploaded Search manifest')
                     files[path] = hashlib.sha256(manifest).digest()
+                    total_bytes += len(manifest)
                 else:
-                    files[path] = file_sha(stream)
-    return summarize(files, generation, manifest)
+                    digest, size = file_sha(stream)
+                    files[path] = digest
+                    total_bytes += size
+    return summarize(files, generation, manifest, total_bytes)
 
 
 def main():

@@ -13,7 +13,6 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
-ARTIFACT_LIMIT = 1024 ** 3
 TRANSIENT = {404, 408, 429, 500, 502, 503, 504}
 # Stop starting ZIP requests after 85s; the workflow's 120s timeout remains authoritative.
 ARCHIVE_DEADLINE = 85
@@ -43,7 +42,7 @@ def seal(artifact, run, name, artifact_id):
         raise ValueError('Pages artifact does not match this upload')
     size = artifact['size_in_bytes']
     digest = artifact['digest']
-    if type(size) is not int or not 0 < size <= ARTIFACT_LIMIT or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+    if type(size) is not int or size <= 0 or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
         raise ValueError('Invalid Pages artifact digest or size')
     return size, digest
 
@@ -102,7 +101,7 @@ def write_tar(source, expected, destination):
             raise ValueError('Pages ZIP size or SHA-256 does not match the upload')
         with ZipFile(copy) as archive:
             [member] = archive.infolist()
-            if member.filename != 'artifact.tar' or not 0 < member.file_size <= ARTIFACT_LIMIT:
+            if member.filename != 'artifact.tar' or member.file_size <= 0:
                 raise ValueError('Unexpected Pages archive member')
             with archive.open(member) as tar, destination.open('xb') as out:
                 for block in iter(lambda: tar.read(1024 * 1024), b''):
