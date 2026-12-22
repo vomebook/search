@@ -1,5 +1,6 @@
 import './test_sidebar_filters.js';
 import './catalog_contracts.mjs';
+import './test_sidebar_static_generator.mjs';
 import './result_interactions_contracts.mjs';
 import './test_shift_selection_range.mjs';
 import './random_discovery_contracts.mjs';
@@ -86,6 +87,26 @@ test('browser payload renders a folder without another contents request', async 
   assert.equal(f.draws[0].data, data);
 });
 
+test('static directory payloads render without API or local worker fallback', async () => {
+  const data = {folders: [{name: 'static', path: 'static'}], files: [{name: 'book', ext: 'txt'}]};
+  let staticCalls = 0, localCalls = 0;
+  const f = fixture({
+    staticContents: async (repo, path) => {
+      staticCalls++;
+      assert.equal(repo, space ? 'VoiceOfML/A' : 'VoiceOfML/A');
+      assert.equal(path, 'docs');
+      return data;
+    },
+    localContents: async () => { localCalls++; return {files: [{name: 'local'}]}; },
+  });
+  Object.assign(f.view, {useLocalMode: true, dataLoaded: false});
+  await f.controller.browse('docs', 1);
+  assert.equal(staticCalls, 1);
+  assert.equal(localCalls, 0);
+  assert.equal(f.requests.length, 0);
+  assert.deepEqual(f.draws.map(draw => draw.data), [data]);
+});
+
 test('browser payload takes priority over local worker data', async () => {
   if (space) return;
   const data = {folders: [{name: 'docs', path: 'docs'}], files: []};
@@ -99,15 +120,15 @@ test('browser payload takes priority over local worker data', async () => {
   assert.deepEqual(f.draws.map(draw => draw.data), [data]);
 });
 
-test('folder navigation renders API contents without waiting for a subtree bundle', async () => {
-  let prefetchCalls = 0;
-  const f = fixture({prefetchBrowser: () => { prefetchCalls++; return new Promise(() => {}); }});
+test('folder navigation renders API contents after a static directory miss', async () => {
+  let staticCalls = 0;
+  const f = fixture({staticContents: async () => { staticCalls++; return null; }});
   const pending = f.controller.browse('docs', 1);
   await turn();
   const data = {folders: [], files: [{name: 'direct'}]};
   f.requests[0].resolve(data);
   await pending;
-  assert.equal(prefetchCalls, 0);
+  assert.equal(staticCalls, 1);
   assert.equal(f.requests.length, 1);
   assert.deepEqual(f.draws.map(draw => draw.data), [data]);
 });

@@ -73,33 +73,6 @@ async function doSearchLocal(params) {
   });
 }
 
-/** @type {Map<string, {entries: Record<string, {f?: unknown[]}>, generation: string}>} */
-const staticFolderBundles = new Map();
-/** @type {Map<string, Promise<{entries: Record<string, {f?: unknown[]}>, generation: string} | null>>} */
-const staticFolderBundlePending = new Map();
-
-/** @param {string} short @param {string} top */
-function loadStaticFolderBundle(short, top) {
-  const key = short + "|" + top;
-  const cached = staticFolderBundles.get(key);
-  if (cached) return Promise.resolve(cached);
-  const active = staticFolderBundlePending.get(key);
-  if (active) return active;
-  const url = "/search/data/sidebar-browser/" + encodeURIComponent(short) + "/" + encodeURIComponent(top) + ".json";
-  const pending = fetchJsonWithTimeout(url, 15000).then(function(raw) {
-    const value = raw && typeof raw === "object"
-      ? /** @type {{entries?: unknown, generation?: unknown}} */ (raw) : null;
-    const entries = value && value.entries && typeof value.entries === "object" && !Array.isArray(value.entries)
-      ? /** @type {Record<string, {f?: unknown[]}>} */ (value.entries) : null;
-    if (!entries) return null;
-    const bundle = { entries, generation: value && typeof value.generation === "string" ? value.generation : "static" };
-    staticFolderBundles.set(key, bundle);
-    return bundle;
-  }).catch(function() { return null; }).finally(function() { staticFolderBundlePending.delete(key); });
-  staticFolderBundlePending.set(key, pending);
-  return pending;
-}
-
 /** @param {SearchExecutionParams} params */
 function canSearchStaticFolderResults(params) {
   if (String(params.q || "").trim()) return false;
@@ -129,14 +102,10 @@ function matchesStaticFolders(path, selfs, subtrees) {
 /** @param {SearchExecutionParams} params @returns {Promise<VoiceOfMLSearchWindowPageData>} */
 async function runStaticFolderSearch(params) {
   const repo = /** @type {string} */ (params.repos && params.repos[0]);
-  const short = String(repo).split("/").pop() || "";
   /** @param {unknown} value @returns {string} */
   const clean = value => String(value || "").replace(/^\/+|\/+$/g, "");
   const selfs = new Set((params.folderSelfs || []).map(clean));
   const subtrees = new Set((params.folderSubtrees || []).map(clean).filter(Boolean));
-  const tops = new Set();
-  for (const value of selfs) { const top = value.split("/")[0]; if (top) tops.add(top); }
-  for (const value of subtrees) { const top = value.split("/")[0]; if (top) tops.add(top); }
   const fallback = async () => {
     const ok = await ensureLocalDataLoaded(false, true);
     if (!ok) throw new Error("Local search data unavailable");
@@ -144,15 +113,42 @@ async function runStaticFolderSearch(params) {
   };
   if (STATE.dataLoaded) return doSearchLocal(/** @type {PagesSearchParams} */ (params));
   if (selfs.has("")) return fallback();
-  const bundles = await Promise.all(Array.from(tops).map(top => loadStaticFolderBundle(short, top)));
-  if (!bundles.length || bundles.some(bundle => !bundle)) return fallback();
-  /** @type {Map<string, {f?: unknown[]}>} */
-  const entries = new Map();
+  /** @type {Map<string, CatalogSidebarDirectoryRecord>} */
+  const records = new Map();
+  /** @type {Map<string, Promise<CatalogSidebarDirectoryRecord | null>>} */
+  const recordRequests = new Map();
+  /** @param {string} path */
+  const loadRecord = path => {
+    const existing = recordRequests.get(path);
+    if (existing) return existing;
+    const request = catalog.loadStaticDirectory(repo, path);
+    recordRequests.set(path, request);
+    return request;
+  };
+  /** @param {string} path @returns {Promise<boolean>} */
+  const loadSubtree = async path => {
+    const record = await loadRecord(path);
+    if (!record) return false;
+    if (!records.has(path)) records.set(path, record);
+    for (const folder of record.folders) {
+      const name = typeof folder.n === "string" ? folder.n : "";
+      if (!name) continue;
+      if (!await loadSubtree(path ? path + "/" + name : name)) return false;
+    }
+    return true;
+  };
+  for (const path of selfs) {
+    const record = await loadRecord(path);
+    if (!record) return fallback();
+    if (!records.has(path)) records.set(path, record);
+  }
+  for (const path of subtrees) {
+    if (!await loadSubtree(path)) return fallback();
+  }
+  const entries = Array.from(records.entries());
   let generation = "static";
-  for (const bundle of bundles) {
-    if (!bundle) continue;
-    for (const [path, entry] of Object.entries(bundle.entries)) entries.set(path, entry);
-    if (bundle.generation && bundle.generation !== "static") generation = bundle.generation;
+  for (const [, entry] of entries) {
+    if (entry.generation && entry.generation !== "static") generation = entry.generation;
   }
   const extSet = Array.isArray(params.extensions) && params.extensions.length
     ? new Set(params.extensions.map(item => String(item).toLowerCase())) : null;
@@ -165,7 +161,7 @@ async function runStaticFolderSearch(params) {
     if (!entry || typeof entry !== "object") continue;
     if (!matchesStaticFolders(path, selfs, subtrees)) continue;
     const folders = path ? path.split("/") : [];
-    for (const rawFile of Array.isArray(entry.f) ? entry.f : []) {
+    for (const rawFile of Array.isArray(entry.files) ? entry.files : []) {
       if (!rawFile || typeof rawFile !== "object") continue;
       const file = /** @type {{n?: unknown, e?: unknown, t?: unknown, s?: unknown, o?: unknown, p?: unknown}} */ (rawFile);
       if (extSet && !extSet.has(String(file.e || "").toLowerCase())) continue;

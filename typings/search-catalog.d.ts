@@ -1,3 +1,15 @@
+interface CatalogSidebarFolderRaw { n?: string; c?: number }
+interface CatalogSidebarFileRaw { n?: string; e?: string; t?: unknown; s?: string | number; p?: string; storage?: string; o?: number }
+interface CatalogSidebarTreeNode {
+  isRoot?: boolean; name: string; path: string; count: number;
+  hasDirectFiles: boolean; hasChildren: boolean; showSelfToggle: boolean;
+  children: CatalogSidebarTreeNode[];
+}
+interface CatalogSidebarDirectoryRecord {
+  repo: string; path: string; generation: string;
+  folders: CatalogSidebarFolderRaw[]; files: CatalogSidebarFileRaw[];
+  entries: VoiceOfMLSidebarEntries; node: CatalogSidebarTreeNode | null;
+}
 interface CatalogSidebarPayload {
   repo?: string; path?: string; repos?: VoiceOfMLFilterCount[];
   folders?: {n?: string; c?: number}[];
@@ -12,6 +24,7 @@ interface PagesCatalogDependencies {
 }
 declare var VoiceOfMLCatalogSidebarPayload: {
   normalize(data: unknown, path?: string): unknown;
+  normalizeTree(data: unknown, fallbackPath?: string): CatalogSidebarTreeNode | null;
 };
 declare var VoiceOfMLCatalogClient: {create(deps: PagesCatalogDependencies): {
   fetchRepos(): Promise<VoiceOfMLFilterCount[] | null>;
@@ -19,11 +32,12 @@ declare var VoiceOfMLCatalogClient: {create(deps: PagesCatalogDependencies): {
   fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
   fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
   loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
-  prefetchBrowser(repo: string, path?: string): Promise<object | null>;
-  loadBrowserEntries(repo: string, path: string): Promise<object | null>;
+  loadStaticDirectory(repo: string, path: string): Promise<CatalogSidebarDirectoryRecord | null>;
+  loadStaticContents(repo: string, path: string): Promise<VoiceOfMLSidebarEntries | null>;
+  loadStaticTree(repo: string, path: string): Promise<CatalogSidebarTreeNode | null>;
   browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
-  sidebarBrowserCache: Map<string, object | null>;
-  sidebarBrowserPending: Map<string, Promise<object | null>>;
+  sidebarDirectoryCache: BoundedResponseCache<CatalogSidebarDirectoryRecord>;
+  sidebarDirectoryPending: Map<string, Promise<CatalogSidebarDirectoryRecord | null>>;
   getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
   folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
   folderContentsCache: BoundedResponseCache<VoiceOfMLSidebarEntries>;

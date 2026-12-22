@@ -9,6 +9,24 @@ const root = process.env.STATIC_OUTPUT_DIR || "_site";
 const replacements = new Map();
 const bundleOnlyFiles = new Set(resources.bundleOnlyFiles);
 const currentVendorAssets = new Set(Object.values(resources.vendors).map(vendor => "/search/static/" + vendor.path));
+function stampSearchDataGeneration(content) {
+  const marker = /<meta name="search-data-generation" content="development">/g;
+  const occurrences = content.match(marker) || [];
+  if (!occurrences.length) return content;
+  if (occurrences.length !== 1) throw new Error("Duplicate search data generation marker");
+  let generation = process.env.STATIC_SEARCH_DATA_GENERATION || "";
+  if (!generation) {
+    const manifest = join(root, "data/generation-manifest.json");
+    if (existsSync(manifest)) {
+      try {
+        const value = JSON.parse(readFileSync(manifest, "utf8"));
+        if (value && typeof value.generation === "string") generation = value.generation;
+      } catch (_) {}
+    }
+  }
+  if (!/^[a-f0-9]{64}$/.test(generation)) throw new Error("Missing verified search data generation");
+  return content.replace(marker, `<meta name="search-data-generation" content="${generation}">`);
+}
 const rewrite = (text, filename) => {
   text = text.replace(/(["'])(\.\.?\/[^"'\s]+)\1/g, (match, quote, url) => {
     const target = join(dirname(filename), url);
@@ -47,6 +65,7 @@ for (const filename of ["index.html", "static/reader.html", "sw.js"]) {
   let content = readFileSync(target, "utf8");
   if (filename === "index.html") content = stripBundledScripts(content);
   content = rewrite(content, filename === "static/reader.html" ? "reader.html" : filename);
+  if (filename === "index.html") content = stampSearchDataGeneration(content);
   if (filename === "sw.js") {
     content = content.replace(/CURRENT_HASHED_ASSETS\s*=\s*\[\]/,
       "CURRENT_HASHED_ASSETS=" + JSON.stringify([...replacements.values()].filter(url => url.startsWith("static/")).map(url => "/search/" + url).concat([...currentVendorAssets], resources.djvuDecoderAssets("/search/static/"), resources.ruffleAssets("/search/static/"))));

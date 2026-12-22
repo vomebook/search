@@ -1362,7 +1362,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.load()
         self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
         sidebar_bundles = []
-        self.page.route("**/search/data/sidebar-browser/**", lambda route: sidebar_bundles.append(route))
+        self.page.route("**/search/static/sidebar-static/**", lambda route: sidebar_bundles.append(route))
         self.page.evaluate("""() => {
           window.__localFilterTreeCalls = [];
           loadLocalFilterTree = async repo => {
@@ -1488,7 +1488,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.load()
         self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
         pending = []
-        self.page.evaluate("loadLocalFilterTree = async () => []")
+        self.page.evaluate("loadLocalFilterTree = async () => []; catalog.loadStaticTree = async () => null")
         self.page.route("https://voiceofml-search.hf.space/api/folders/VOMEBOOK",
             lambda route: pending.append(route))
         self.page.locator("#settings-btn").click()
@@ -1629,7 +1629,7 @@ class BrowserBehaviorTest(unittest.TestCase):
 
     def test_file_filter_toggle_all_expands_and_collapses_lazy_repositories(self):
         self.load()
-        self.page.wait_for_function("STATE.folderTree && STATE.folderTree.length > 0", timeout=10000)
+        self.page.wait_for_function("STATE.dataLoaded === true && STATE.folderTree && STATE.folderTree.length > 0", timeout=30000)
         self.page.evaluate("""() => {
           window.__localFilterTreeCalls = [];
           loadLocalFilterTree = async repo => {
@@ -1664,7 +1664,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
         held = []
         self.page.route("**/search/data/sidebar/repos/VOMEBOOK.json*", lambda route: held.append(route))
-        self.page.route("**/search/data/sidebar-browser/VOMEBOOK/**", lambda route: held.append(route))
+        self.page.route("**/search/static/sidebar-static/VOMEBOOK/**", lambda route: held.append(route))
         self.page.evaluate("ROUTER.navigate('repo', 'VOMEBOOK', '')")
         self.page.wait_for_function("STATE.browserRepo === 'VOMEBOOK' && STATE.browserPath === '' && !document.querySelector('.browser-list .sidebar-loading')", timeout=10000)
         folder = self.page.evaluate("""async () => {
@@ -1701,6 +1701,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
         held = []
         self.page.route("**/search/data/sidebar/repos/*.json", lambda route: held.append(route))
+        self.page.route("**/search/static/sidebar-static/**", lambda route: held.append(route))
         self.page.locator("#settings-btn").click()
         self.page.locator('#filter-folder-tree .filter-folder-item[data-repo]').first.wait_for(state="attached", timeout=10000)
         self.page.wait_for_timeout(100)

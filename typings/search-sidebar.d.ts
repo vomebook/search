@@ -98,7 +98,7 @@ interface VoiceOfMLSidebarDirectoryDependencies {
   initial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
   fetchRepos(): Promise<VoiceOfMLFilterCount[] | null>;
   fetchContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
-  prefetchBrowser(repo: string, path?: string): Promise<object | null>;
+  staticContents?(repo: string, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
   browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
   localContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
   ensureLocal(force: boolean, silent: boolean): Promise<boolean>;

@@ -24,5 +24,30 @@
       ...(Array.isArray(data.tree) ? { tree: data.tree } : {}),
     };
   }
-  globalThis.VoiceOfMLCatalogSidebarPayload = { normalize };
+
+  /** @param {unknown} value @param {string} [fallbackPath] @returns {CatalogSidebarTreeNode | null} */
+  function normalizeTree(value, fallbackPath = "") {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const data = /** @type {Record<string, unknown>} */ (value);
+    const name = typeof data.name === "string" ? data.name : "";
+    if (!name) return null;
+    const path = typeof data.path === "string" ? data.path : fallbackPath;
+    const rawChildren = Array.isArray(data.children) ? data.children : [];
+    const children = [];
+    for (const child of rawChildren) {
+      const normalized = normalizeTree(child, "");
+      if (normalized) children.push(normalized);
+    }
+    const count = typeof data.count === "number" && Number.isFinite(data.count) ? data.count : 0;
+    return {
+      ...(data.isRoot === true ? { isRoot: true } : {}),
+      name, path, count,
+      hasDirectFiles: data.hasDirectFiles === true,
+      hasChildren: data.hasChildren === true || children.length > 0,
+      showSelfToggle: data.showSelfToggle === true,
+      children,
+    };
+  }
+
+  globalThis.VoiceOfMLCatalogSidebarPayload = { normalize, normalizeTree };
 })();

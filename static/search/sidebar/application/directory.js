@@ -111,6 +111,13 @@ async function renderBrowser(path, routeId) {
   let displayedData = null;
   deps.refreshAssets(list, currentRepo, path, routeId, () => displayedData);
   const {useLocalMode, dataLoaded, apiAvailable, repo} = deps.readView();
+  if (!data && !(useLocalMode && dataLoaded) && deps.staticContents) {
+    try {
+      const staticData = await deps.staticContents(currentRepo, path);
+      if (!isCurrentLocal()) return;
+      if (isBrowserListing(staticData)) data = staticData;
+    } catch (e) {}
+  }
   if (!data && useLocalMode && dataLoaded) {
     try {
       data = await deps.localContents(currentRepo, path);

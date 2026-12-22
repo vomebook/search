@@ -127,48 +127,61 @@ test(label + ' contents waiters preserve URL, retry, cache TTL and lazy receiver
     assert.equal(await f.contents('owner/repo'), null);
   }
 });
-test(label + ' sidebar browser bundles prefetch and feed folder contents without another request', async () => {
+test(label + ' sidebar directory payloads are lazy per directory and feed browser cache', async () => {
   if (baseline) return;
   const f = fixture(false);
-  const start = path => space ? f.c.owner.prefetchBrowser('VoiceOfML/A', path) : f.c.catalog.prefetchBrowser('VoiceOfML/A', path);
+  const base = space ? '/static/sidebar-static/A/' : '/search/static/sidebar-static/A/';
+  const start = path => space ? f.c.owner.loadStaticContents('VoiceOfML/A', path) : f.c.catalog.loadStaticContents('VoiceOfML/A', path);
   const read = path => space ? f.c.owner.browserContents('VoiceOfML/A', path) : f.c.catalog.browserContents('VoiceOfML/A', path);
-  assert.equal(await start(), null);
-  assert.equal(await start(''), null);
+  const tree = path => space ? f.c.owner.loadStaticTree('VoiceOfML/A', path) : f.c.catalog.loadStaticTree('VoiceOfML/A', path);
+  assert.equal(await (space ? f.c.owner.loadStaticContents('', '') : f.c.catalog.loadStaticContents('', '')), null);
   assert.equal(f.calls.length, 0);
   const first = start('docs');
   const duplicate = start('docs');
   assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].url, (space ? '/data/sidebar/repos/A.__bundle.docs.json' : '/search/data/sidebar-browser/A/docs.json'));
-  f.reply(0, {repo: 'VoiceOfML/A', root: 'docs', generation: 'g1', entries: {
-    docs: {d: [{n: 'sub', c: 2}], f: [{n: 'readme', e: 'txt', s: 10, o: 5}]},
-    'docs/sub': {d: [], f: [{n: 'book', e: 'pdf', s: 20, o: 7}]},
-  }});
+  assert.equal(f.calls[0].url, base + 'p646f6373.json');
+  f.reply(0, {repo: 'VoiceOfML/A', path: 'docs', generation: 'g1',
+    folders: [{n: 'sub', c: 2}], files: [{n: 'readme', e: 'txt', s: 10, o: 5}],
+    node: {name: 'docs', path: 'docs', count: 5, hasDirectFiles: true, hasChildren: true,
+      showSelfToggle: true, children: [{name: 'sub', path: 'docs/sub', count: 2, hasDirectFiles: false,
+        hasChildren: true, showSelfToggle: true}]}});
   await first;
   await duplicate;
   const preview = read('docs');
   assert.deepEqual(plain(preview), {repo: 'VoiceOfML/A', path: 'docs', folders: [{name: 'sub', path: 'docs/sub', count: 2}],
     files: [{name: 'readme', ext: 'txt', size: 10, link: ''}]});
+  assert.equal(read('docs/sub'), null);
+  assert.equal(f.calls.length, 1);
+  const shallow = await tree('docs');
+  assert.deepEqual(plain(shallow), {name: 'docs', path: 'docs', count: 5, hasDirectFiles: true, hasChildren: true,
+    showSelfToggle: true, children: [{name: 'sub', path: 'docs/sub', count: 2, hasDirectFiles: false,
+      hasChildren: true, showSelfToggle: true, children: []}]});
+  const second = start('docs/sub');
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1].url, base + 'p646f63732f737562.json');
+  f.reply(1, {repo: 'VoiceOfML/A', path: 'docs/sub', generation: 'g1',
+    folders: [], files: [{n: 'book', e: 'pdf', s: 20}],
+    node: {name: 'sub', path: 'docs/sub', count: 1, hasDirectFiles: true, hasChildren: false,
+      showSelfToggle: true, children: []}});
+  await second;
   assert.deepEqual(plain(read('docs/sub')), {repo: 'VoiceOfML/A', path: 'docs/sub', folders: [],
     files: [{name: 'book', ext: 'pdf', size: 20, link: ''}]});
-  const second = start('decoded');
-  assert.equal(f.calls.length, 2);
-  assert.equal(f.calls[1].url, (space ? '/data/sidebar/repos/A.__bundle.decoded.json' : '/search/data/sidebar-browser/A/decoded.json'));
-  f.reply(1, {repo: 'VoiceOfML/A', root: 'decoded', generation: 'g1', entries: {
-    decoded: {folders: [{name: 'sub', path: 'decoded/sub', count: 2}], files: [{name: 'book', ext: 'pdf', size: 20}],
-      current_path: 'decoded'},
-  }});
-  await second;
+  const decoded = start('decoded'); await turn();
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls[2].url, base + 'p6465636f646564.json');
+  f.reply(2, {repo: 'VoiceOfML/A', path: 'decoded', generation: 'g1',
+    folders: [{n: 'sub', c: 2}], files: [{n: 'book', e: 'pdf', s: 20, p: '0/7/book.pdf'}],
+    node: {name: 'decoded', path: 'decoded', count: 2, hasDirectFiles: true, hasChildren: true,
+      showSelfToggle: true, children: []}});
+  await decoded;
   assert.deepEqual(plain(read('decoded')), {repo: 'VoiceOfML/A', path: 'decoded',
     folders: [{name: 'sub', path: 'decoded/sub', count: 2}],
-    files: [{name: 'book', ext: 'pdf', size: 20, link: ''}]});
-  await start('decoded');
-  assert.equal(f.calls.length, 2);
+    files: [{name: 'book', ext: 'pdf', size: 20, link: '', storage: '0/7/book.pdf'}]});
   const before = f.calls.length;
   assert.deepEqual(plain(await f.contents('VoiceOfML/A', 'docs')), plain(preview));
   assert.equal(f.calls.length, before);
   assert.equal(read('missing'), null);
-  const missing = start('missing');
-  await turn();
+  const missing = start('missing'); await turn();
   assert.equal(f.calls.length, before + 1);
   f.reply(f.calls.length - 1, null);
   assert.equal(await missing, null);
@@ -205,7 +218,7 @@ test(label + ' sidebar bootstrap/static fallback coalesces and projects file met
   if (!space) f.reply(1, global);
   assert.equal(await pending, global); assert.equal(f.calls.length, space ? 1 : 2);
 });
-test(label + ' storage paths survive static and decoded browser payloads', async () => {
+test(label + ' storage paths and lazy trees survive static directory payloads', async () => {
   if (baseline) return;
   const f = fixture(false); f.settleBootstrap();
   const pending = f.invoke('loadSidebarInitial', 'owner/repo'); await turn();
@@ -213,17 +226,25 @@ test(label + ' storage paths survive static and decoded browser payloads', async
     files:[{n:'第一篇文章',e:'txt',t:0,s:5,p:'0/7/000000.txt'}]});
   const normalized = plain(await pending);
   assert.equal(normalized.files[0].storage, '0/7/000000.txt');
-  const start = path => space ? f.c.owner.prefetchBrowser('VoiceOfML/A', path) : f.c.catalog.prefetchBrowser('VoiceOfML/A', path);
+  const start = path => space ? f.c.owner.loadStaticContents('VoiceOfML/A', path) : f.c.catalog.loadStaticContents('VoiceOfML/A', path);
   const read = path => space ? f.c.owner.browserContents('VoiceOfML/A', path) : f.c.catalog.browserContents('VoiceOfML/A', path);
-  const bundle = start('docs'); await turn();
-  f.reply(1, {repo:'VoiceOfML/A', root:'docs', entries:{docs:{d:[], f:[{n:'第一篇文章',e:'txt',s:5,p:'0/7/000000.txt'}]}}});
-  await bundle;
+  const base = space ? '/static/sidebar-static/A/' : '/search/static/sidebar-static/A/';
+  const docs = start('docs'); await turn();
+  assert.equal(f.calls[1].url, base + 'p646f6373.json');
+  f.reply(1, {repo:'VoiceOfML/A', path:'docs', generation:'g1', folders:[], files:[{n:'第一篇文章',e:'txt',s:5,p:'0/7/000000.txt'}],
+    node:{name:'docs', path:'docs', count:1, hasDirectFiles:true, hasChildren:false, showSelfToggle:true, children:[]}});
+  await docs;
   assert.equal(plain(read('docs')).files[0].storage, '0/7/000000.txt');
-  const decoded = start('decoded'); await turn();
-  f.reply(2, {repo:'VoiceOfML/A', root:'decoded', entries:{decoded:{folders:[], files:[
-    {name:'第一篇文章', ext:'txt', size:5, storage:'0/7/000000.txt'}]}}});
-  await decoded;
-  assert.equal(plain(read('decoded')).files[0].storage, '0/7/000000.txt');
+  const encodedRestart = start('docs');
+  assert.equal(f.calls.length, 2);
+  assert.equal(await encodedRestart !== null, true);
+  const nested = start('中文目录/第一篇文章'); await turn();
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls[2].url, base + 'pe4b8ade69687e79baee5bd952fe7acace4b880/pe7af87e69687e7aba0.json');
+  f.reply(2, {repo:'VoiceOfML/A', path:'中文目录/第一篇文章', generation:'g1', folders:[], files:[],
+    node:{name:'第一篇文章', path:'中文目录/第一篇文章', count:0, hasDirectFiles:false, hasChildren:false,
+      showSelfToggle:true, children:[]}});
+  assert.deepEqual(plain(await nested), {repo:'VoiceOfML/A', path:'中文目录/第一篇文章', folders:[], files:[]});
 });
 test(label + ' malformed metadata is never cached and normalization failures permit retry', async () => {
   const f = fixture(baseline); f.settleBootstrap();

@@ -1,6 +1,7 @@
 _site/
 /data/
 /data.candidate-*/
+static/sidebar-static/
 static/vendor/*
 !static/vendor/djvu-rs-reader/
 __pycache__/

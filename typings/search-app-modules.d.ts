@@ -346,14 +346,15 @@ declare const catalog: {
     fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
     fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
     loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
-    prefetchBrowser(repo: string, path?: string): Promise<object | null>;
-    loadBrowserEntries(repo: string, path: string): Promise<object | null>;
+    loadStaticDirectory(repo: string, path: string): Promise<CatalogSidebarDirectoryRecord | null>;
+    loadStaticContents(repo: string, path: string): Promise<VoiceOfMLSidebarEntries | null>;
+    loadStaticTree(repo: string, path: string): Promise<CatalogSidebarTreeNode | null>;
     browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
     getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
     folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
     folderContentsCache: BoundedResponseCache<VoiceOfMLSidebarEntries>;
-    sidebarBrowserCache: Map<string, object | null>;
-    sidebarBrowserPending: Map<string, Promise<object | null>>;
+    sidebarDirectoryCache: BoundedResponseCache<CatalogSidebarDirectoryRecord>;
+    sidebarDirectoryPending: Map<string, Promise<CatalogSidebarDirectoryRecord | null>>;
     browserApiPending: Map<string, Promise<VoiceOfMLSidebarEntries | null>>;
     extensionApiCache: Map<string, VoiceOfMLFilterCount[]>;
     extensionApiPending: Map<string, Promise<VoiceOfMLFilterCount[] | null>>;
@@ -366,14 +367,15 @@ declare const { folderContentsCache, browserApiPending }: {
     fetchFolderTree(repo: string | null, cacheKey?: string | null): Promise<VoiceOfMLFilterFolder[] | null>;
     fetchFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
     loadSidebarInitial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
-    prefetchBrowser(repo: string, path?: string): Promise<object | null>;
-    loadBrowserEntries(repo: string, path: string): Promise<object | null>;
+    loadStaticDirectory(repo: string, path: string): Promise<CatalogSidebarDirectoryRecord | null>;
+    loadStaticContents(repo: string, path: string): Promise<VoiceOfMLSidebarEntries | null>;
+    loadStaticTree(repo: string, path: string): Promise<CatalogSidebarTreeNode | null>;
     browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
     getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;
     folderTreeCache: Map<string, VoiceOfMLFilterFolder[]>;
     folderContentsCache: BoundedResponseCache<VoiceOfMLSidebarEntries>;
-    sidebarBrowserCache: Map<string, object | null>;
-    sidebarBrowserPending: Map<string, Promise<object | null>>;
+    sidebarDirectoryCache: BoundedResponseCache<CatalogSidebarDirectoryRecord>;
+    sidebarDirectoryPending: Map<string, Promise<CatalogSidebarDirectoryRecord | null>>;
     browserApiPending: Map<string, Promise<VoiceOfMLSidebarEntries | null>>;
     extensionApiCache: Map<string, VoiceOfMLFilterCount[]>;
     extensionApiPending: Map<string, Promise<VoiceOfMLFilterCount[] | null>>;
@@ -960,6 +962,9 @@ declare function decorateFilterFolderTree(nodes: VoiceOfMLFilterFolder[] | null 
 declare function loadLocalFilterTree(repoFull: string): Promise<VoiceOfMLFilterFolder[]>;
 /** @param {VoiceOfMLFilterFolder} node */
 declare function loadFilterRepoTree(node: VoiceOfMLFilterFolder): Promise<VoiceOfMLFilterFolder[] | null>;
+declare function decorateLazyFilterFolderTree(nodes: CatalogSidebarTreeNode[] | null | undefined, repoShort: string): VoiceOfMLFilterFolder[];
+declare function rawTreeChildrenAt(node: VoiceOfMLFilterFolder, relativePath: string): VoiceOfMLFilterFolder[] | null;
+declare function loadStaticFilterTree(repoFull: string, path: string): Promise<CatalogSidebarTreeNode | null>;
 /** @param {string | undefined} repoShort @param {string | undefined} folder */
 declare function selectFolderFromResult(repoShort: string | undefined, folder: string | undefined): void;
 /** @param {string | undefined} repoShort */

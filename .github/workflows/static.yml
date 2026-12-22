@@ -162,7 +162,7 @@ jobs:
           node --check _site/static/search/index-worker.js
           node --check _site/sw.js
           node scripts/build/build_static_assets.mjs
-          node "$GITHUB_WORKSPACE/scripts/build/build_sidebar_browser.mjs" _site/data
+          node "$GITHUB_WORKSPACE/scripts/build/build_sidebar_browser.mjs" _site/static _site/data
           python3 scripts/build/seo.py --project pages --corpus _site/data/search_data.json.gz --output _site
           node scripts/build/check_reader_release.mjs --project github --root "$PWD" --artifact-root "$PWD/_site"
           if [[ "$READER_REFRESH" == true ]]; then
