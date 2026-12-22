@@ -350,13 +350,23 @@ def _repo_counts(by_repo: dict[str, list[CatalogEntry]]) -> dict[str, int]:
 
 def _detail_labels(entries: list[CatalogEntry]) -> dict[str, str]:
     counts = Counter(entry.record["File"] for entry in entries)
-    labels: dict[str, str] = {}
+    grouped: defaultdict[tuple[str, str], list[tuple[str, CatalogEntry]]] = defaultdict(list)
     for entry in entries:
         if counts[entry.record["File"]] < 2:
             continue
         folder = "/".join(entry.record["Folder"]) or "根目录"
         extension = entry.record["Extension"].upper() or "无扩展名"
-        labels[entry.identifier] = f"{entry.repo.split('/')[-1]}/{folder} [{extension}]"
+        base = f"{entry.repo.split('/')[-1]}/{folder} [{extension}]"
+        grouped[(base, entry.record["File"])].append((base, entry))
+    labels: dict[str, str] = {}
+    for group in grouped.values():
+        if len(group) == 1:
+            base, entry = group[0]
+            labels[entry.identifier] = base
+            continue
+        for index, (base, entry) in enumerate(
+                sorted(group, key=lambda item: item[1].path), 1):
+            labels[entry.identifier] = f"{base}（{index}/{len(group)}）"
     return labels
 
 

@@ -427,6 +427,37 @@ class CatalogTests(unittest.TestCase):
                             for title in titles if "unique" not in title))
         self.assertTrue(any("A [PDF]" in description or "Alpha/A [PDF]" in description for description in descriptions))
 
+    def test_same_folder_and_extension_duplicates_get_distinct_seo_labels(self):
+        records = [
+            {**self.records[0], "Folder": ["资料"], "File": "重复标题", "Extension": "txt",
+             "Size": 1, "Storage": "0/0/000000.txt"},
+            {**self.records[0], "Folder": ["资料"], "File": "重复标题", "Extension": "txt",
+             "Size": 2, "Storage": "0/0/000001.txt"},
+            {**self.records[0], "Folder": ["资料"], "File": "另一标题", "Extension": "txt",
+             "Size": 3, "Storage": "0/0/000002.txt"},
+        ]
+        for order in (records, list(reversed(records))):
+            result = self.build(records=order)
+            by_source = {}
+            for path, body in result["files"].items():
+                if not path.startswith("book/"):
+                    continue
+                facts = Facts(body)
+                source = next(link for link in facts.links if "/resolve/main/" in link)
+                by_source[source] = facts
+            self.assertEqual(len(by_source), 3)
+            duplicate_details = [facts for source, facts in by_source.items()
+                                 if source.endswith(("000000.txt", "000001.txt"))]
+            self.assertEqual(len(duplicate_details), 2)
+            self.assertEqual(len({facts.titles[0] for facts in duplicate_details}), 2)
+            self.assertEqual(len({facts.descriptions[0] for facts in duplicate_details}), 2)
+            labels = sorted(title.split(" — ")[1] for title in
+                            (facts.titles[0] for facts in duplicate_details))
+            self.assertEqual(labels, ["Alpha/资料 [TXT]（1/2）", "Alpha/资料 [TXT]（2/2）"])
+            for facts in duplicate_details:
+                self.assertIn("重复标题", facts.titles[0])
+                self.assertIn("重复标题", facts.descriptions[0])
+
     def test_large_folder_listing_is_paginated_with_self_canonicals(self):
         records = [{**self.records[0], "Folder": ["大批"], "File": f"root{i}", "Extension": "txt"} for i in range(5)]
         with patch.object(seo, "FOLDER_PAGE_SIZE", 2):
