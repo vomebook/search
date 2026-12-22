@@ -938,6 +938,7 @@ declare function renderSidebar(routeId?: number): void | Promise<void>;
 declare function renderRepoListItems(repos: VoiceOfMLFilterCount[]): void;
 /** @param {PagesSidebarFile} file @param {string} repo @param {string} path */
 declare function getBrowserReaderUrl(file: PagesSidebarFile, repo: string, path: string): string;
+declare function cacheBrowserReaderMetadata(rawUrl: string): void;
 /** @param {string} path @param {number} [routeId] */
 declare function renderBrowser(path: string, routeId?: number): Promise<void>;
 /** @type {VoiceOfMLFilterController | undefined} */

@@ -36,6 +36,7 @@ interface VoiceOfMLResultInteractionDependencies {
   retryWindowPage(page: number): boolean;
   recordForRow(row: Element | null): VoiceOfMLResultRecord | undefined;
   freshReaderLink(record: VoiceOfMLResultRecord): string;
+  prepareBrowserReader?(url: string): void;
   downloadFile(filename: string, link: string, options?: {button: HTMLElement}): Promise<boolean>;
   navigateToReader(url: string | undefined, fromSidebar?: boolean): void;
   navigateRepo(repo: string | null | undefined, path?: string | undefined): void;

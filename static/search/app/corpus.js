@@ -142,6 +142,7 @@ async function runStaticFolderSearch(params) {
     if (!ok) throw new Error("Local search data unavailable");
     return doSearchLocal(/** @type {PagesSearchParams} */ (params));
   };
+  if (STATE.dataLoaded) return doSearchLocal(/** @type {PagesSearchParams} */ (params));
   if (selfs.has("")) return fallback();
   const bundles = await Promise.all(Array.from(tops).map(top => loadStaticFolderBundle(short, top)));
   if (!bundles.length || bundles.some(bundle => !bundle)) return fallback();

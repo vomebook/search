@@ -99,10 +99,57 @@ test('browser payload takes priority over local worker data', async () => {
   assert.deepEqual(f.draws.map(draw => draw.data), [data]);
 });
 
+test('folder navigation renders API contents without waiting for a subtree bundle', async () => {
+  let prefetchCalls = 0;
+  const f = fixture({prefetchBrowser: () => { prefetchCalls++; return new Promise(() => {}); }});
+  const pending = f.controller.browse('docs', 1);
+  await turn();
+  const data = {folders: [], files: [{name: 'direct'}]};
+  f.requests[0].resolve(data);
+  await pending;
+  assert.equal(prefetchCalls, 0);
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.draws.map(draw => draw.data), [data]);
+});
+
+test('Pages root navigation races loading local contents instead of waiting only for the static payload', async () => {
+  if (space) return;
+  const local = {folders: [{name: 'local-root', path: 'local-root'}], files: []};
+  let initialCalls = 0;
+  const f = fixture({
+    initial: async () => { initialCalls++; return null; },
+    ensureLocal: async () => true,
+    localContents: async (repo, path) => {
+      assert.equal(repo, 'VoiceOfML/A'); assert.equal(path, ''); return local;
+    },
+  });
+  Object.assign(f.view, {useLocalMode: true, dataLoaded: false});
+  const pending = f.controller.browse('', 1);
+  await turn();
+  f.requests[0].resolve(null);
+  await pending;
+  assert.deepEqual(f.draws.map(draw => draw.data), [local]);
+  assert.equal(initialCalls, 0);
+});
+
+test('Pages root listing prefers small API contents in API mode', async () => {
+  if (space) return;
+  const direct = {folders: [{name: 'docs', path: 'docs'}], files: []};
+  let initialCalls = 0;
+  const f = fixture({
+    initial: async () => { initialCalls++; return null; },
+    fetchContents: async (repo, path) => { assert.equal(repo, 'A'); assert.equal(path, ''); return direct; },
+  });
+  await f.controller.browse('', 1);
+  assert.equal(initialCalls, 0);
+  assert.deepEqual(f.draws.map(draw => draw.data), [direct]);
+  assert.equal(f.timers.length, 0);
+});
+
 test('Pages renders an accepted initial repository root exactly once', async () => {
   if (space) return; // Space legitimately follows its initial snapshot with API data.
   const initial = {folders: [{name: 'docs', path: 'docs'}], files: [{name: 'book', ext: 'txt'}]};
-  const f = fixture({initial: async () => initial});
+  const f = fixture({fetchContents: async () => { throw Error('offline'); }, initial: async () => initial});
   await f.controller.browse('', 1);
   assert.equal(f.requests.length, 0);
   assert.equal(f.timers.length, 0);
@@ -113,12 +160,14 @@ test('Pages renders an accepted initial repository root exactly once', async () 
 
 test('late root initial payload cannot draw over a changed route', async () => {
   let resolveInitial;
-  const f = fixture({initial: () => new Promise(resolve => { resolveInitial = resolve; })});
+  const f = fixture({
+    fetchContents: async () => { throw Error('offline'); },
+    initial: () => new Promise(resolve => { resolveInitial = resolve; }),
+  });
   const pending = f.controller.browse('', 1);
+  await turn();
   Object.assign(f.view, {repo: 'B', repoFull: 'VoiceOfML/B', routeId: 2});
   resolveInitial({folders: [{name: 'old', path: 'old'}]});
-  await turn();
-  if (f.requests.length) f.requests[0].resolve({files: []});
   await pending;
   assert.equal(f.draws.length, 0);
 });
@@ -174,6 +223,7 @@ test('Pages reads the local cache once after a held initial listing misses', asy
   const entries = new Map();
   const lookups = [];
   const f = fixture({
+    fetchContents: async () => null,
     initial: () => new Promise(resolve => { releaseInitial = resolve; }),
     cache: {
       get(key) { lookups.push(key); return entries.get(key); },
@@ -181,6 +231,7 @@ test('Pages reads the local cache once after a held initial listing misses', asy
     },
   });
   const pending = f.controller.browse('', 1);
+  await turn();
   assert.deepEqual(lookups, []);
   const data = {files: [{name: 'cached root'}]};
   entries.set('VoiceOfML/A|', data);

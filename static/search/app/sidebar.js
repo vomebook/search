@@ -19,6 +19,32 @@ function getBrowserFileLink(repo, folderPath, file) {
   return HF_DATASET_BASE + "/" + repo + "/resolve/main/" + relativePath.split("/").map(encodeURIComponent).join("/");
 }
 
+/** @type {Map<string, PagesSearchRecord & {Link: string}>} */
+const browserReaderMetadataRecords = new Map();
+/** @param {string} url @param {PagesSearchRecord & {Link: string}} record */
+function rememberBrowserReaderMetadata(url, record) {
+  try {
+    const id = new URL(url, location.origin).searchParams.get("id");
+    if (!id) return;
+    browserReaderMetadataRecords.delete(id);
+    browserReaderMetadataRecords.set(id, record);
+    while (browserReaderMetadataRecords.size > 256) {
+      const oldest = browserReaderMetadataRecords.keys().next().value;
+      if (oldest === undefined) break;
+      browserReaderMetadataRecords.delete(oldest);
+    }
+  } catch (_) {}
+}
+
+/** @param {string} rawUrl */
+function cacheBrowserReaderMetadata(rawUrl) {
+  try {
+    const id = new URL(rawUrl, location.origin).searchParams.get("id");
+    const record = id ? browserReaderMetadataRecords.get(id) : null;
+    if (id && record) cacheReaderMetadata(id, buildReaderSourceMetadata(record), true);
+  } catch (_) {}
+}
+
 var EXT_FILTER_STORAGE_KEY = "voml_ext_filter:global";
 const searchHistoryStore = VoiceOfMLSearchHistoryStore.create(() => sessionStorage);
 /** @type {ReturnType<typeof VoiceOfMLSearchHistory.create> | undefined} */
@@ -119,7 +145,16 @@ function getSidebarDirectoryView() {
     escape: escapeHTML, updateHeader: () => updateSidebarHeader(),
     navigate: (repo, path) => repo ? ROUTER.navigate("repo", repo, path || "") : ROUTER.navigate("global"),
     setPath: path => { STATE.browserPath = String(path || ""); },
-    prefetchFolder: (repo, folderPath) => catalog.prefetchBrowser(repo, folderPath),
+    prefetchFolder: (repo, folderPath) => {
+      if (!folderPath || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+      const short = String(repo || "").split("/").pop() || "";
+      if (!short) return;
+      if (STATE.useLocalMode && STATE.dataLoaded) {
+        getFolderContents(String(repo).includes("/") ? String(repo) : "VoiceOfML/" + short, folderPath).catch(() => {});
+      } else if (apiAvailable) {
+        fetchFolderContents(short, folderPath).catch(() => {});
+      }
+    },
     markup: {
     icon: key => sidebarIconMarkup(/** @type {string} */ (key)),
     escape: value => escapeHTML(value),
@@ -184,9 +219,15 @@ function getBrowserReaderUrl(file, repo, path) {
   const link = getBrowserFileLink(repo, path || "", file);
   const storage = file && typeof file.storage === "string" && file.storage ? file.storage : "";
   const assetPath = storage || (path ? path + "/" + name : name);
-  let record = { File: file.name, ...(file.ext === undefined ? {} : { Extension: file.ext }), Link: link };
+  /** @type {PagesSearchRecord & {Link: string}} */
+  let record = {
+    File: file.name, ...(file.ext === undefined ? {} : { Extension: file.ext }),
+    Repo: repo, Folder: path ? path.split("/").filter(Boolean) : [], Link: link,
+  };
   record = applyReaderAsset(record, repo, assetPath, link);
-  return VoiceOfMLReader.readerUrl(record, "/search/static/reader.html");
+  const readerUrl = VoiceOfMLReader.readerUrl(record, "/search/static/reader.html");
+  rememberBrowserReaderMetadata(readerUrl, record);
+  return readerUrl;
 }
 
 /** @param {string} path @param {number} [routeId] */
@@ -244,17 +285,23 @@ async function loadLocalFilterTree(repoFull) {
 /** @param {VoiceOfMLFilterFolder} node */
 async function loadFilterRepoTree(node) {
   const repoShort = /** @type {string} */ (node.repoShort);
+  const repoFull = node.repoFull || fullRepoName(repoShort);
   let data = null;
-  try {
-    const initial = await loadSidebarInitial(repoShort);
-    if (initial && Array.isArray(initial.tree) && initial.tree.length) data = initial.tree;
-  } catch (e) {}
-  if (!data?.length) {
-    try { data = await catalog.fetchFolderTree(repoShort, /** @type {string} */ (node.repoFull)); } catch (e) {}
+  if (STATE.useLocalMode && STATE.dataLoaded) {
+    data = await loadLocalFilterTree(repoFull);
   }
-  if (!data?.length && STATE.useLocalMode) {
+  if (!data?.length) {
+    try { data = await catalog.fetchFolderTree(repoShort, repoFull); } catch (e) {}
+  }
+  if (!data?.length && STATE.useLocalMode && !STATE.dataLoaded) {
     await ensureLocalDataLoaded(false, true);
-    if (STATE.dataLoaded) data = await loadLocalFilterTree(node.repoFull || "VoiceOfML/" + repoShort);
+    if (STATE.dataLoaded) data = await loadLocalFilterTree(repoFull);
+  }
+  if (!data?.length) {
+    try {
+      const initial = await loadSidebarInitial(repoShort);
+      if (initial && Array.isArray(initial.tree) && initial.tree.length) data = initial.tree;
+    } catch (e) {}
   }
   if (!Array.isArray(data)) return null;
   const root = data[0];
@@ -430,4 +477,4 @@ function clearAllFilters() {
 }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { getBrowserFileName, getBrowserFileLink, EXT_FILTER_STORAGE_KEY, searchHistoryStore, searchHistory, getSearchHistoryController, saveHistory, rawFolderFilterPath, rawFolderFilterPaths, rawFolderSubtreePaths, mergeFolderFilters, loadStoredExtensionFilters, saveStoredExtensionFilters, addHistoryItem, hideSearchHistory, setupSearchHistory, sidebarScroll, getSidebarScroll, updateSidebarExpandButton, updateSidebarHeader, updateRandomTxtVisibility, sidebarDirectory, sidebarDirectoryView, getSidebarDirectoryView, getSidebarDirectory, refreshSidebarReaderAssets, renderSidebar, renderRepoListItems, getBrowserReaderUrl, renderBrowser, sidebarFilters, sidebarFilterLists, sidebarFolderTree, fullRepoName, folderFilterRepoShort, folderSubtreesForRepos, syncFolderFilterRepos, decorateFilterFolderTree, loadLocalFilterTree, loadFilterRepoTree, selectFolderFromResult, selectRepoFromResult, clearFolderFilters, getSidebarFilters, renderFilters, retainFilterRenderingForRoute, renderRepoFilter, renderExtensionFilter, setupExtensionBulkSelection, quotation, setupHitokoto, randomDiscovery, randomReaderRequestId, getRandomDiscovery, getRandomLocal, randomBook, fetchRandomReaderRecord, openReaderRecord, randomTxt, clearAllFilters };
+void { getBrowserFileName, getBrowserFileLink, EXT_FILTER_STORAGE_KEY, searchHistoryStore, searchHistory, getSearchHistoryController, saveHistory, rawFolderFilterPath, rawFolderFilterPaths, rawFolderSubtreePaths, mergeFolderFilters, loadStoredExtensionFilters, saveStoredExtensionFilters, addHistoryItem, hideSearchHistory, setupSearchHistory, sidebarScroll, getSidebarScroll, updateSidebarExpandButton, updateSidebarHeader, updateRandomTxtVisibility, sidebarDirectory, sidebarDirectoryView, getSidebarDirectoryView, getSidebarDirectory, refreshSidebarReaderAssets, renderSidebar, renderRepoListItems, getBrowserReaderUrl, cacheBrowserReaderMetadata, renderBrowser, sidebarFilters, sidebarFilterLists, sidebarFolderTree, fullRepoName, folderFilterRepoShort, folderSubtreesForRepos, syncFolderFilterRepos, decorateFilterFolderTree, loadLocalFilterTree, loadFilterRepoTree, selectFolderFromResult, selectRepoFromResult, clearFolderFilters, getSidebarFilters, renderFilters, retainFilterRenderingForRoute, renderRepoFilter, renderExtensionFilter, setupExtensionBulkSelection, quotation, setupHitokoto, randomDiscovery, randomReaderRequestId, getRandomDiscovery, getRandomLocal, randomBook, fetchRandomReaderRecord, openReaderRecord, randomTxt, clearAllFilters };

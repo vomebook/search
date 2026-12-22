@@ -61,6 +61,7 @@ function getResultInteractions() {
     },
     recordForRow: row => row ? resultRowRecords.get(row) : undefined,
     freshReaderLink: record => getResultReaderLink(getResultReaderAction(record), true),
+    prepareBrowserReader: url => { if (typeof cacheBrowserReaderMetadata === "function") cacheBrowserReaderMetadata(url); },
     downloadFile: (filename, link, options) => downloadFile(filename, link, options),
     navigateToReader: (url, fromSidebar) => { if (url) navigateToReader(url, undefined, fromSidebar); },
     navigateRepo: (repo, ...path) => {

@@ -134,21 +134,20 @@ test('repository count changes rebuild the path tree', async () => {
   assert.equal(f.tree.rendered, 2);
 });
 
-test('prefetches repository root metadata and reveals direct-file toggles before expansion', async () => {
-  const initial = async repo => repo === 'A'
-    ? {tree: [{hasDirectFiles: true, children: [{path: 'docs'}]}]}
-    : {tree: [{hasDirectFiles: false, children: [{path: 'other'}]}]};
-  const f = fixture(initial);
+test('opening the path filter leaves lazy repository rows without eager tree fetches', async () => {
+  let initialCalls = 0;
+  const f = fixture(async () => {
+    initialCalls++;
+    return {tree: [{hasDirectFiles: true, children: [{path: 'docs'}]}]};
+  });
   f.view.repos = [{name: 'VoiceOfML/A', count: 3}, {name: 'VoiceOfML/B', count: 2}];
   f.view.apiAvailable = false;
   f.view.rightSidebarOpen = true;
   await f.controller.renderRepos(1);
   await turn();
   await turn();
-  const byRepo = Object.fromEntries(Array.from(f.rendered().publishedTree).map(node => [node.repoShort, node]));
-  assert.equal(byRepo.A.hasDirectFiles, true);
-  assert.equal(byRepo.A.showSelfToggle, true);
-  assert.equal(byRepo.B.hasDirectFiles, false);
-  assert.equal(byRepo.B.showSelfToggle, false);
-  assert.deepEqual(Array.from(f.tree.updated), [byRepo.A]);
+  const nodes = Array.from(f.rendered().publishedTree);
+  assert.equal(initialCalls, 0);
+  assert.equal(nodes.every(node => node.lazy && !node.hasDirectFiles && !node.showSelfToggle), true);
+  assert.equal(f.tree.updated.length, 0);
 });

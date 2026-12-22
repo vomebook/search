@@ -21,6 +21,13 @@ function browserKey(repo, path) {
   return repo + "|" + (path || "");
 }
 
+/** @param {unknown} value */
+function isBrowserListing(value) {
+  if (!value || typeof value !== "object") return false;
+  const listing = /** @type {{folders?: unknown, files?: unknown}} */ (value);
+  return Array.isArray(listing.folders) || Array.isArray(listing.files);
+}
+
 /** @param {number} [routeId] */
 function renderSidebar(routeId) {
   const view = deps.readView();
@@ -80,7 +87,11 @@ function raceBrowserContents(currentRepo, path) {
   const local = deps.ensureLocal(false, true)
     .then(ok => ok ? deps.localContents(currentRepo, path) : null).catch(() => null);
   const {apiAvailable, repo} = deps.readView();
-  const remote = apiAvailable ? deps.fetchContents(repo, path) : Promise.resolve(null);
+  let remote;
+  if (apiAvailable) {
+    try { remote = Promise.resolve(deps.fetchContents(repo, path)).catch(() => null); }
+    catch (e) { remote = Promise.resolve(null); }
+  } else remote = Promise.resolve(null);
   return Promise.race([
     local.then(result => ({ result, fallback: remote })),
     remote.then(result => ({ result, fallback: local }))
@@ -92,31 +103,40 @@ async function renderBrowser(path, routeId) {
   const view = deps.readView();
   if (!matchesRoute(routeId, view.routeId)) return;
   deps.scroll.activate(deps.scroll.keyFor(view.repoFull || view.repo, path));
-  const bundlePending = path && view.repo ? deps.prefetchBrowser?.(view.repo, path) : null;
   const {list, currentRepo} = deps.view.begin(/** @type {string} */ (view.repo), path, () => deps.readView().repoFull || "");
   const isCurrentLocal = () => readBrowserRoute(path, routeId)?.repoFull === currentRepo;
   /** @type {VoiceOfMLSidebarEntries | null | undefined} */
   let data = deps.browserContents?.(currentRepo, path) || undefined;
-  if (!data && bundlePending) {
-    try { await bundlePending; } catch (e) {}
-    if (!isCurrentLocal()) return;
-    data = deps.browserContents?.(currentRepo, path) || undefined;
-  }
   /** @type {VoiceOfMLSidebarEntries | null} */
   let displayedData = null;
   deps.refreshAssets(list, currentRepo, path, routeId, () => displayedData);
-  const {useLocalMode, dataLoaded} = deps.readView();
+  const {useLocalMode, dataLoaded, apiAvailable, repo} = deps.readView();
   if (!data && useLocalMode && dataLoaded) {
     try {
       data = await deps.localContents(currentRepo, path);
       if (!isCurrentLocal()) return;
     } catch (e) {}
   }
+  if (!data && !path && !useLocalMode && apiAvailable) {
+    try {
+      const direct = await deps.fetchContents(repo || currentRepo, path);
+      if (!isCurrentLocal()) return;
+      if (isBrowserListing(direct)) data = direct;
+    } catch (e) {}
+  }
   if (!data && !path) {
-    const initial = await deps.initial(deps.readView().repo);
-    if (initial && readBrowserRoute(path, routeId)?.repo === currentRepo.split("/").pop()) {
-      deps.view.items(list, initial, currentRepo, path);
-      data = displayedData = initial;
+    if (useLocalMode && !dataLoaded) {
+      const first = await raceBrowserContents(currentRepo, path);
+      const raced = first.result || await first.fallback;
+      if (!isCurrentLocal()) return;
+      if (isBrowserListing(raced)) data = raced;
+    }
+    if (!data) {
+      const initial = await deps.initial(deps.readView().repo);
+      if (initial && readBrowserRoute(path, routeId)?.repo === currentRepo.split("/").pop()) {
+        deps.view.items(list, initial, currentRepo, path);
+        data = displayedData = initial;
+      }
     }
   }
   return completeBrowserListing(data);

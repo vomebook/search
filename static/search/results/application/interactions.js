@@ -142,6 +142,7 @@
         }
         const readerLink = browserItem.dataset.readerUrl;
         if (readerLink) {
+          deps.prepareBrowserReader?.(readerLink);
           deps.navigateToReader(readerLink, true);
           return;
         }
