@@ -4,8 +4,8 @@ interface PagesPrefetchGroup extends AbortController {
 }
 
 interface PagesSearchRecord extends VoiceOfMLResultRecord {
-  Link?: string; Path?: string; ReaderLink?: string; ReaderChapterManifest?: string;
-  ReaderPdfDocument?: string; ReaderOcrManifest?: string; ReaderOcrMode?: string; extension?: string;
+  Link?: string; ReaderLink?: string; ReaderChapterManifest?: string;
+  ReaderPdfDocument?: string; ReaderOcrManifest?: string; ReaderOcrMode?: string;
 }
 interface PagesSidebarFile extends VoiceOfMLSidebarFile { link?: string }
 

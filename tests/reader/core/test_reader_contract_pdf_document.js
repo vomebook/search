@@ -49,7 +49,7 @@ assert.deepStrictEqual({...assetFields(both, base, 'epub')}, {...ocrFields, Read
 const original = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/book.epub';
 const record = {Link:'https://example.test/book.epub', File:'书', Extension:'epub', ReaderExtension:'pdf',
   ReaderLink:link, DownloadLink:original, ReaderPdfDocument:link, ...ocrFields,
-  ChapterManifest:'/chapter', ReturnUrl:'/results', Repo:'VoiceOfML/Test', Folder:['A','B'], FolderUrl:'/folder'};
+  ReaderChapterManifest:'/chapter', ReturnUrl:'/results', Repo:'VoiceOfML/Test', Folder:['A','B'], FolderUrl:'/folder'};
 const params = (value) => [...new URL(readerUrl(value, '/reader.html'), 'https://example.test').searchParams];
 assert.deepStrictEqual(params(record), [['id',shortSourceId(original)],['title','书.epub'],['ext','pdf']]);
 assert.deepStrictEqual(params({...record, DownloadLink:record.Link}), [

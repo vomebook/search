@@ -114,7 +114,7 @@ function buildRecordPath(rec) {
 
 /** @param {PagesSearchRecord} rec */
 function getRecordPath(rec) {
-  return rec.Path || buildRecordPath(rec);
+  return buildRecordPath(rec);
 }
 
 /** @param {string} url */

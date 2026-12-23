@@ -28,23 +28,12 @@
       }
       return params;
     }
-    /** @param {URL} target */
-    function stripFolderHashParams(target) {
-      const split = target.hash.indexOf("?");
-      const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
-      query.delete("path"); query.delete("folder_self"); query.delete("folder_subtree"); query.delete("folder");
-      target.hash = "#/" + (query.size ? "?" + query.toString() : "");
-    }
     /** @param {string} rawUrl */
     function normalizeReaderReturnUrl(rawUrl) {
       try {
         const target = new URL(rawUrl || "/search/", location.origin);
         if (target.origin !== location.origin) return new URL("/search/", location.origin).href;
         if (target.pathname === "/") return new URL("/search/", location.origin).href;
-        if (deps.hashRoute && ["/search/", "/search/index.html"].includes(target.pathname) && target.hash.startsWith("#/")) {
-          stripFolderHashParams(target);
-          return target.href;
-        }
         return target.href;
       } catch (_) { return new URL("/search/", location.origin).href; }
     }
@@ -198,10 +187,7 @@
         const target = new URL(/** @type {string} */ (message.url), location.origin);
         const searchPaths = deps.hashRoute ? ["/search/", "/search/index.html"] : ["/"];
         if (target.origin !== location.origin || !searchPaths.includes(target.pathname)) return;
-        if (deps.hashRoute) {
-          if (!target.hash.startsWith("#/")) return;
-          stripFolderHashParams(target);
-        }
+        if (deps.hashRoute && !target.hash.startsWith("#/")) return;
         const prior = navigation.searchLocation();
         const params = openedSearchParams || (!prior ? deps.currentParams() : deps.hashRoute
           ? new URLSearchParams(prior.hash.split("?", 2)[1] || "") : prior.searchParams);

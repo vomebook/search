@@ -230,8 +230,8 @@ export function createReaderSource(readerContext) {
     // Reapplying committed metadata refreshes presentation without replacing the record.
     if (data && data !== readerContext.resolvedReaderData)
       readerContext.resolvedReaderData = { ...readerContext.resolvedReaderData, ...data };
-    if (data?.ReaderOcrManifest || data?.ocr_manifest)
-      readerContext.ocrManifestUrl = /** @type {string} */ (data.ReaderOcrManifest || data.ocr_manifest);
+    if (typeof data?.ocr_manifest === "string")
+      readerContext.ocrManifestUrl = data.ocr_manifest;
     readerContext.readerRuntime.update("source", { metadata: readerContext.resolvedReaderData });
     const value = readerDocumentTitle();
     readerContext.updateDocumentState({ title: value });
@@ -262,23 +262,11 @@ export function createReaderSource(readerContext) {
     }
   }
 
-  /** @param {URL} target */
-  function normalizeFolderTarget(target) {
-    if (target.origin !== location.origin || target.pathname !== "/search/" || !target.hash.startsWith("#/")) return false;
-    const split = target.hash.indexOf("?");
-    const query = new URLSearchParams(split < 0 ? "" : target.hash.slice(split + 1));
-    query.delete("path");
-    query.delete("folder_self");
-    query.delete("folder_subtree");
-    query.delete("folder");
-    target.hash = "#/" + (query.size ? "?" + query.toString() : "");
-    return true;
-  }
-
   function applyExplicitFolderTarget() {
     try {
       const target = new URL(readerContext.folderReturnUrl, location.origin);
-      if (!readerContext.folderReturnUrl || !normalizeFolderTarget(target)) return;
+      if (!readerContext.folderReturnUrl || target.origin !== location.origin ||
+          target.pathname !== "/search/" || !target.hash.startsWith("#/")) return;
       readerContext.folderNavigationTarget = target;
     } catch (_) {}
   }

@@ -107,20 +107,7 @@ export function createReaderFormatController(readerContext) {
     }
     readerContext.assertReaderActive();
     if (!resolved) throw new Error("Invalid reader metadata");
-    applyResolvedSource(normalizeLegacyDjvuSource(resolved));
-  }
-
-  /** @param {import('../../../typings/reader-controller-strict').ReaderMetadata} resolved */
-  function normalizeLegacyDjvuSource(resolved) {
-    if (typeof resolved.original_extension === "string" && resolved.original_extension.toLowerCase().replace(/^\./,'') === 'djvu' &&
-        typeof resolved.extension === "string" && resolved.extension.toLowerCase() === 'pdf-pages') {
-      // Links saved before the direct reader may still resolve to an old page
-      // stream. Use their original download URL, never the legacy page images.
-      if (typeof resolved.download !== "string" || !readerContext.validSource(resolved.download) || !/\.djvu$/i.test(new URL(resolved.download).pathname))
-        throw new Error('DJVU_ORIGINAL_SOURCE_REQUIRED');
-      return {...resolved,url:resolved.download,extension:'djvu'};
-    }
-    return resolved;
+    applyResolvedSource(resolved);
   }
 
   /** @param {import('../../../typings/reader-controller-strict').ReaderMetadata} resolved */

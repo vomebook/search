@@ -473,18 +473,18 @@
 
   /** @param {ReaderRecord} record */
   function readerDestination(record) {
-    const originalLink = record.Link || record.link;
-    const originalExtension = record.Extension || record.extension;
-    const source = record.ReaderLink || record.readerLink || originalLink;
-    const ext = record.ReaderExtension || record.readerExtension || originalExtension || "";
+    const originalLink = record.Link;
+    const originalExtension = record.Extension;
+    const source = record.ReaderLink || originalLink;
+    const ext = record.ReaderExtension || originalExtension || "";
     if (!source || capability(ext).readerMode === ReaderMode.UNSUPPORTED) return null;
     return { originalLink, originalExtension, source, ext };
   }
 
   /** @param {ReaderRecord} record */
   function readerFolderPath(record) {
-    const repo = String(record.Repo || record.repo || "").split("/").pop();
-    const folders = record.Folder || record.folder;
+    const repo = String(record.Repo || "").split("/").pop();
+    const folders = record.Folder;
     const folder = Array.isArray(folders) ? folders.join("/") : "";
     return repo && (folder ? `${repo}/${folder}` : repo);
   }
@@ -494,12 +494,12 @@
     const path = readerFolderPath(record);
     const extras = {
       download,
-      ocr_manifest: record.ReaderOcrManifest || record.readerOcrManifest,
+      ocr_manifest: record.ReaderOcrManifest,
       pdf_document: record.ReaderPdfDocument,
-      chapter_manifest: record.ReaderChapterManifest || record.readerChapterManifest || record.ChapterManifest || record.chapterManifest,
-      return: record.ReturnUrl || record.returnUrl,
+      chapter_manifest: record.ReaderChapterManifest,
+      return: record.ReturnUrl,
       path,
-      folder_url: record.FolderUrl || record.folderUrl
+      folder_url: record.FolderUrl
     };
     for (const [key, value] of Object.entries(extras)) {
       if (value) params.set(key, value);
@@ -512,9 +512,9 @@
     const destination = readerDestination(record);
     if (!destination) return "";
     const { originalLink, originalExtension, source, ext } = destination;
-    const download = record.DownloadLink || record.downloadLink;
+    const download = record.DownloadLink;
     const originalSource = download || originalLink || "";
-    const title = (record.File || record.name || "") + (originalExtension ? "." + originalExtension : "");
+    const title = (record.File || "") + (originalExtension ? "." + originalExtension : "");
     const base = basePath || "/search/static/reader.html";
     if (/^https:\/\/huggingface\.co\/datasets\/VoiceOfML\//.test(originalSource)) {
       return base + "?" + new URLSearchParams({ id: shortSourceId(originalSource), title, ext });

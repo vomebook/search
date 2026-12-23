@@ -193,13 +193,13 @@ test('quotation owns refresh, body timeout, single flight and stale response rej
   old.resolve({ok: true, json: async () => ({hitokoto: 'stale'})}); await turn(); assert.equal(f.el.textContent, 'previous');
   assert.deepEqual([...f.timers.values()].map(t => t.delay), [30000]);
   await f.fire(30000); c.matchMedia = () => ({matches: true});
-  f.requests[2].resolve({ok: true, json: async () => ({sentence: 'current'})}); await turn();
+  f.requests[2].resolve({ok: true, json: async () => ({hitokoto: 'current'})}); await turn();
   assert.equal(f.el.textContent, 'current'); assert.deepEqual([...f.timers.values()].map(t => t.delay), [30000]);
 });
 
 test('quotation animation uses Unicode characters, pauses without catchup, resumes and honors reduced motion', async () => {
   const f = quoteFixture(), {c} = f;
-  await f.fire(0); f.requests[0].resolve({ok: true, json: async () => ({text: '你🌟好'})}); await turn();
+  await f.fire(0); f.requests[0].resolve({ok: true, json: async () => ({hitokoto: '你🌟好'})}); await turn();
   await f.fire(60); assert.equal(f.el.textContent, '你');
   c.document.hidden = true; c.document.fire('visibilitychange'); assert.equal(f.timers.size, 0);
   assert.equal(f.el.textContent, '你'); c.document.hidden = false; c.document.fire('visibilitychange');

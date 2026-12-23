@@ -48,11 +48,11 @@ export interface AssetFields {
   ReaderOcrManifest?: string; ReaderOcrMode?: string; ReaderPdfDocument?: string;
 }
 export interface ReaderRecord {
-  ReaderLink?: string; readerLink?: string; Link?: string; link?: string;
-  ReaderExtension?: string; readerExtension?: string; Extension?: string; extension?: string;
-  DownloadLink?: string; downloadLink?: string; File?: string; name?: string;
-  ReaderOcrManifest?: string; readerOcrManifest?: string; ReaderPdfDocument?: string;
-  ReaderChapterManifest?: string; readerChapterManifest?: string; ChapterManifest?: string; chapterManifest?: string;
-  ReturnUrl?: string; returnUrl?: string; Repo?: string; repo?: string;
-  Folder?: string[]; folder?: string[]; FolderUrl?: string; folderUrl?: string;
+  ReaderLink?: string; Link?: string;
+  ReaderExtension?: string; Extension?: string;
+  DownloadLink?: string; File?: string;
+  ReaderOcrManifest?: string; ReaderPdfDocument?: string;
+  ReaderChapterManifest?: string;
+  ReturnUrl?: string; Repo?: string;
+  Folder?: string[]; FolderUrl?: string;
 }

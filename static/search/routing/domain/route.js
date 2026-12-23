@@ -1,4 +1,4 @@
-// Global search hash routes: legacy repo/path segments fall back to the normal site.
+// Global search hash routes: a first path segment selects its repository filter and viewer.
 (function () {
   /** @param {string} hash */
   function parse(hash) {
@@ -6,21 +6,21 @@
     const qIdx = hash.indexOf("?");
     const pathPart = qIdx >= 0 ? hash.substring(0, qIdx) : hash;
     const queryString = qIdx >= 0 ? hash.substring(qIdx + 1) : "";
-    const legacyRepo = pathPart.split("/").filter(Boolean)[0];
+    const pathRepo = pathPart.split("/").filter(Boolean)[0];
     /** @type {VoiceOfMLRouteParams} */
     const params = {};
     new URLSearchParams(queryString).forEach((value, key) => {
       if (key === "repo") {
         if (!params[key]) params[key] = [];
         /** @type {string[]} */ (params[key]).push(value);
-      } else if (key !== "path" && key !== "folder_self" && key !== "folder_subtree" && key !== "folder") {
+      } else {
         params[key] = value;
       }
     });
-    if (legacyRepo) {
+    if (pathRepo) {
       const existing = Array.isArray(params.repo) ? params.repo : [];
-      params.repo = [legacyRepo].concat(existing.filter(value => value !== legacyRepo));
-      if (!params.view) params.view = legacyRepo;
+      params.repo = [pathRepo].concat(existing.filter(value => value !== pathRepo));
+      if (!params.view) params.view = pathRepo;
     }
     return { mode: "global", repo: null, params };
   }

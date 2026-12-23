@@ -393,9 +393,9 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
     nav_html = '<nav aria-label="主导航">' + anchor("", "资料检索") + " · " + anchor(catalog, "文库目录") + '</nav>'
     page_tail = '</main></body></html>'
 
-    def search_link(repo: str, folder: str = "") -> str:
+    def search_link(repo: str) -> str:
         short = quote(repo.split("/")[-1], safe="")
-        return SITE_PATH + "#/" + short + ("?" + urlencode({"path": folder}) if folder else "")
+        return SITE_PATH + "#/" + short
 
     def page(route: str, title: str, description: str, body: str,
              entity: dict[str, object], *, compact: bool = False) -> None:

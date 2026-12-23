@@ -121,7 +121,7 @@ test('viewer navigation persists its location in the global URL without entering
   assert.equal(f.location.hash.startsWith('#/Test'),false);
 });
 
-test('parse and projection fall back to the global site for legacy paths and folders',()=>{
+test('parse and projection preserve repository path selection and ignore unknown folder params',()=>{
   const query='?q=first&repo=A&repo=Org%2FB&repo=&ext=pdf&ext=&sort=size&folder=old&folder_self=&folder_self=x&folder_subtree=&folder_subtree=y&exact=0&exact=&local=0&history=0&mirror=0&search_folders=false&sidebar=0&filters=1&wide=1';
   const f=fixture('Test'+query);
   const parsed=plain(f.c.router.parse());

@@ -53,14 +53,12 @@ test("explicit PDF and page-manifest modes follow the resolved extension", async
   }
 });
 
-test("resolution retains string and legacy DJVU semantics", async () => {
-  const f = fixture({ url: "https://example.test/pages", download: "https://example.test/book.djvu",
-    original_extension: ".DjVu", extension: "PDF-PAGES" });
+test("resolution keeps the resolved source and lowercases string extensions", async () => {
+  const f = fixture({ url: "https://example.test/book.djvu", download: "https://example.test/book.djvu",
+    original_extension: ".DjVu", extension: "DjVu" });
   await f.controller.resolveReaderSource();
   assert.equal(f.context.sourceUrl, "https://example.test/book.djvu");
   assert.equal(f.context.extension, "djvu");
-  const invalid = fixture({ url: "https://example.test/pages", original_extension: "djvu", extension: "pdf-pages" });
-  await assert.rejects(invalid.controller.resolveReaderSource(), /DJVU_ORIGINAL_SOURCE_REQUIRED/);
 });
 
 test("classification is narrowed at the fail boundary without coercion", async () => {

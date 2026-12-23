@@ -156,11 +156,9 @@ runTextLayerContract(true);
 }
 
 const assets = sandbox.self.VoiceOfMLReader
-const retiredLink = new URL(assets.readerUrl({ Link: 'https://example.test/book.pdf', Extension: 'pdf',
-  OcrUrl: 'https://voiceofml-search.hf.space/txt/book.txt',
+const ocrLink = new URL(assets.readerUrl({ Link: 'https://example.test/book.pdf', Extension: 'pdf',
   ReaderOcrManifest: 'https://voiceofml-search.hf.space/api/reader-bucket-resource?path=objects%2Ftext' }), 'https://site.test')
-assert.strictEqual(retiredLink.searchParams.has('ocr'), false)
-assert.strictEqual(retiredLink.searchParams.get('ocr_manifest'), 'https://voiceofml-search.hf.space/api/reader-bucket-resource?path=objects%2Ftext')
+assert.strictEqual(ocrLink.searchParams.get('ocr_manifest'), 'https://voiceofml-search.hf.space/api/reader-bucket-resource?path=objects%2Ftext')
 const vectors = require('../../support/reader-contract-vectors.json')
 for (const [value, expected] of vectors.ids) assert.strictEqual(assets.shortSourceId(value), expected)
 const idPrefix = 'https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/'
@@ -374,14 +372,12 @@ const convertedUrl = sandbox.self.VoiceOfMLReader.readerUrl({
   Link: 'https://download.example.test/books/book.mobi',
   File: '原始书名', Extension: 'mobi', ReaderExtension: 'epub-chapters',
   DownloadLink: 'https://download.example.test/books/book.mobi',
-  ReaderFallback: 'https://huggingface.co/datasets/vomebook/Reader-Assets/resolve/main/fallback.pdf',
   ReaderChapterManifest: 'https://huggingface.co/datasets/vomebook/Reader-Assets/resolve/main/chapters.json',
 }, '/static/reader.html')
 const convertedParams = new URL(`https://example.test${convertedUrl}`).searchParams
 assert.strictEqual(convertedParams.get('ext'), 'epub-chapters')
 assert.strictEqual(convertedParams.get('title'), '原始书名.mobi')
 assert.strictEqual(convertedParams.get('download'), 'https://download.example.test/books/book.mobi')
-assert.strictEqual(convertedParams.get('fallback'), null)
 assert.strictEqual(convertedParams.get('chapter_manifest'), 'https://huggingface.co/datasets/vomebook/Reader-Assets/resolve/main/chapters.json')
 const pageAssetUrl = sandbox.self.VoiceOfMLReader.readerUrl({
   ReaderLink: 'https://huggingface.co/datasets/vomebook/Reader-Assets/resolve/main/objects/aa/' + 'a'.repeat(64) + '/1234567890abcdef/page-manifest.json',

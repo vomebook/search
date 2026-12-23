@@ -20,7 +20,7 @@
 
     /** @param {any} data */
     function showHitokoto(data) {
-      const text = data.hitokoto || data.text || data.content || data.sentence || "";
+      const text = data.hitokoto || "";
       if (typeof text === "string" && text) typewriter(deps.element(), text);
     }
 

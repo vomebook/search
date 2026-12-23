@@ -159,7 +159,7 @@ test("optional nulls and mixed folders survive resolution and application", asyn
   const f = fixture();
   const data = { url: "https://example.test/a", download: null, extension: null, chapter_manifest: null,
     pdf_document: null, filename: null, title: null, original_extension: null,
-    ReaderOcrManifest: null, ocr_manifest: null, path: null, repo: "repo",
+    ocr_manifest: null, path: null, repo: "repo",
     folder: ["a", null, 1, false, { x: 1 }], extra: { nested: true } };
   f.context.readerRequestManager.requestBuffered = async () => ({ ok: true, json: async () => data });
   assert.deepEqual(await f.source.resolveReaderId("id"), data);
@@ -184,14 +184,14 @@ test("reapplying committed metadata preserves its identity and refreshes OCR pre
     published.push(patch.metadata);
   };
   f.context.params.set("ocr_manifest", "opening-manifest");
-  f.context.resolvedReaderData = { ReaderOcrManifest: "cached-manifest", extra: 42 };
+  f.context.resolvedReaderData = { ocr_manifest: "cached-manifest", extra: 42 };
   f.source.applyReaderMetadata({ title: "Resolved", ocr_manifest: "resolved-manifest" });
   const committed = f.context.resolvedReaderData;
   assert.equal(committed.extra, 42);
   assert.equal(f.context.ocrManifestUrl, "resolved-manifest");
   f.source.applyReaderMetadata(committed);
   assert.equal(f.context.resolvedReaderData, committed);
-  assert.equal(f.context.ocrManifestUrl, "cached-manifest");
+  assert.equal(f.context.ocrManifestUrl, "resolved-manifest");
   assert.equal(f.context.params.get("ocr_manifest"), "opening-manifest");
   assert.equal(f.heading.textContent, "Resolved.pdf");
   assert.equal(published.length, 2);

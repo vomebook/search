@@ -29,19 +29,19 @@ function loadReaderAssets(deferDecode) {
   return state.pending;
 }
 
-/** @param {VoiceOfMLResultRecord & {extension?: string}} record @param {unknown} asset @returns {Record<string, unknown> | null} */
+/** @param {VoiceOfMLResultRecord} record @param {unknown} asset @returns {Record<string, unknown> | null} */
 function readerAssetFields(record, asset) {
-  return VoiceOfMLReader.assetFields(asset, deps.bucketBase, String(record.Extension || record.extension || ""));
+  return VoiceOfMLReader.assetFields(asset, deps.bucketBase, String(record.Extension || ""));
 }
 
-/** @template {VoiceOfMLResultRecord & {extension?: string}} T @param {T} record @param {unknown} asset @param {string} originalLink @returns {T} */
+/** @template {VoiceOfMLResultRecord} T @param {T} record @param {unknown} asset @param {string} originalLink @returns {T} */
 function applyReaderAssetFields(record, asset, originalLink) {
   var fields = readerAssetFields(record, asset);
   var converted = fields ? Object.assign({}, record, fields, { DownloadLink: originalLink }) : record;
   return /** @type {T} */ (converted);
 }
 
-/** @template {VoiceOfMLResultRecord & {extension?: string}} T @param {T} record @param {string} repo @param {string} relativePath @param {string} originalLink @returns {T} */
+/** @template {VoiceOfMLResultRecord} T @param {T} record @param {string} repo @param {string} relativePath @param {string} originalLink @returns {T} */
 function applyReaderAsset(record, repo, relativePath, originalLink) {
   var asset = state.assets && state.assets[repo + "\0" + relativePath];
   return applyReaderAssetFields(record, asset, originalLink);

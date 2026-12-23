@@ -151,13 +151,13 @@ test('host release is synchronous and disposal reentry keeps the newer reader', 
   }
 });
 
-test('reader return state carries viewer url parameters and strips folder routes on index aliases', () => {
+test('reader return state preserves viewer url parameters and repository paths', () => {
   const location = new URL('https://example.test/search/');
   const c = context({location});
   const host = c.VoiceOfMLReaderHost.create({hashRoute: true, position: {},
     createNavigation: () => ({})});
   assert.ok(host.keys.includes('view'));
   assert.ok(host.keys.includes('view_path'));
-  assert.equal(host.normalizeReaderReturnUrl('/search/index.html#/Repo?path=legacy&view=Repo&view_path=docs'),
-    'https://example.test/search/index.html#/?view=Repo&view_path=docs');
+  assert.equal(host.normalizeReaderReturnUrl('/search/index.html#/Repo?view=Repo&view_path=docs'),
+    'https://example.test/search/index.html#/Repo?view=Repo&view_path=docs');
 });
