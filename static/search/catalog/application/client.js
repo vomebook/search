@@ -395,12 +395,7 @@
       if (!short) return false;
       const cleanPath = normalizeDirectoryPath(path);
       if (bundleDirectoryRecord(repo, short, cleanPath)) return true;
-      if (!cleanPath) return sidebarDirectoryCache.has(short + "|");
-      const top = cleanPath.split("/")[0] || "";
-      if (!top) return false;
-      const key = short + "|bundle|" + top;
-      return sidebarBundleCache.has(short + "|" + top) || sidebarBundlePending.has(short + "|" + top) ||
-        sidebarPrefetchQueued.has(key) || sidebarPrefetchDone.has(key);
+      return !cleanPath && sidebarDirectoryCache.has(short + "|");
     }
 
     function pumpSidebarPrefetch() {
