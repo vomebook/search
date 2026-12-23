@@ -188,6 +188,11 @@ UNITTEST_RUNS = unittest_recipe()
 
 def backend_selection(run):
     """Return the literal backend module list and its unchanged shell envelope."""
+    legacy_import = 'import backend.search_indexes as indexes\n'
+    canonical_import = 'import backend.search.corpus.infrastructure.indexes as indexes\n'
+    require(run.count(legacy_import) + run.count(canonical_import) == 2,
+            'unexpected backend indexes import')
+    run = run.replace(legacy_import, canonical_import)
     matches = list(re.finditer(r'^backend_tests=\(\n(.*?)^\)[ \t]*\n', run, re.M | re.S))
     require(len(matches) == 1, 'expected one backend test array')
     match = matches[0]
