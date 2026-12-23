@@ -6,6 +6,7 @@
 
     /** @type {string | null} */
     let folderTreeKey = null;
+    const rootToggleChecked = new WeakSet();
 
     /** @param {string} name */
     function repoShortName(name) {
@@ -22,17 +23,54 @@
       });
     }
 
+
+    /**
+     * Repository rows start as lazy placeholders. Reuse the already prefetched
+     * static root metadata to reveal the direct-file toggle without expanding
+     * the repository, checking repositories one at a time.
+     * @param {VoiceOfMLFilterFolder[]} tree
+     */
+    let rootTogglePrefetchGeneration = 0;
+    /** @param {VoiceOfMLFilterFolder[]} tree */
+    function prefetchRepoRootToggles(tree) {
+      const loadRoot = deps.loadRootTree;
+      if (!loadRoot) return;
+      const generation = ++rootTogglePrefetchGeneration;
+      const nodes = tree.filter(node => node.isRepoNode && node.repoShort && !node.hasDirectFiles &&
+        !rootToggleChecked.has(node));
+      let index = 0;
+      const next = () => {
+        if (generation !== rootTogglePrefetchGeneration || index >= nodes.length) return;
+        const node = nodes[index++];
+        if (!node || node.hasDirectFiles || rootToggleChecked.has(node)) { next(); return; }
+        rootToggleChecked.add(node);
+        const repoFull = node.repoFull || node.repoShort;
+        if (!repoFull) { next(); return; }
+        Promise.resolve().then(() => loadRoot(repoFull)).then(root => {
+          if (!root || !root.hasDirectFiles) return;
+          const hasChildren = root.hasChildren === true || (Array.isArray(root.children) && root.children.length > 0);
+          node.hasDirectFiles = true;
+          node.showSelfToggle = hasChildren;
+          deps.tree?.updateNode?.(node);
+        }).catch(() => {}).finally(next);
+      };
+      next();
+    }
+
     /** @param {VoiceOfMLFilterCount[]} repos */
     function ensureFolderTree(repos) {
       const key = repos.map(repo => repo.name + ":" + repo.count).join("|");
       if (folderTreeKey === key) {
         if (deps.tree) deps.tree.refresh();
+        const current = deps.readView().tree;
+        if (current) prefetchRepoRootToggles(current);
         return;
       }
       folderTreeKey = key;
       const tree = buildFolderTree(repos);
       deps.publishTree?.(tree);
       if (deps.tree) { deps.tree.initialize(tree); deps.tree.render(); }
+      prefetchRepoRootToggles(tree);
     }
 
     /** @param {number} [routeId] */

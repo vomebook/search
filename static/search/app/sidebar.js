@@ -428,7 +428,7 @@ function getSidebarFilters() {
     tree: sidebarFolderTree,
     publishTree: tree => { STATE.folderTree = tree; STATE.folderTreeCollapsed = STATE.folderTreeCollapsed || {}; },
     lists: sidebarFilterLists, orderedExtensions: ORDERED_EXTENSIONS,
-    initial: repo => loadSidebarInitial(repo), fetchRepos: () => fetchRepos(),
+    initial: repo => loadSidebarInitial(repo), loadRootTree: repo => catalog.loadStaticTree(repo, ""), fetchRepos: () => fetchRepos(),
     fetchExtensions: repo => fetchExtensions(repo),
     hasExtensionCounts: () => !!(extensionList && extensionList.length),
     extensionCounts: () => extensionCounts,

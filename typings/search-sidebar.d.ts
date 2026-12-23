@@ -45,6 +45,7 @@ interface VoiceOfMLFilterDependencies {
   publishTree?(nodes: VoiceOfMLFilterFolder[]): void;
   lists: VoiceOfMLFilterList; orderedExtensions: string[];
   initial(repo: string | null): Promise<VoiceOfMLSidebarEntries | null>;
+  loadRootTree?(repo: string): Promise<CatalogSidebarTreeNode | null> | CatalogSidebarTreeNode | null;
   fetchRepos(): Promise<VoiceOfMLFilterCount[] | null>;
   fetchExtensions(repo: string | null): Promise<VoiceOfMLFilterCount[] | null>;
   extensionCounts(repo: string | null): Record<string, number>;

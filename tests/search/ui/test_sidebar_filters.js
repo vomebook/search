@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const test = require('node:test');
 
-function fixture(initial = async () => ({repos: [{name: 'VoiceOfML/B', count: 4}, {name: 'VoiceOfML/A', count: 1}]})) {
+function fixture(initial = async () => ({repos: [{name: 'VoiceOfML/B', count: 4}, {name: 'VoiceOfML/A', count: 1}]}), loadRootTree = null) {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync('static/search/sidebar/application/filters.js', 'utf8'), context);
   const view = {routeId: 1, repos: [], selectedExtensions: [], apiAvailable: true, dataLoaded: true};
@@ -23,6 +23,7 @@ function fixture(initial = async () => ({repos: [{name: 'VoiceOfML/B', count: 4}
     },
     orderedExtensions: ['txt', 'pdf'],
     initial,
+    ...(loadRootTree ? { loadRootTree } : {}),
     fetchRepos: () => new Promise(resolve => pendingRepos.push(resolve)),
     fetchExtensions: repo => new Promise(resolve => pendingExtensions.push({repo, resolve})),
     hasExtensionCounts: () => false,
@@ -150,4 +151,32 @@ test('opening the path filter leaves lazy repository rows without eager tree fet
   assert.equal(initialCalls, 0);
   assert.equal(nodes.every(node => node.lazy && !node.hasDirectFiles && !node.showSelfToggle), true);
   assert.equal(f.tree.updated.length, 0);
+});
+
+test('prefetched static root metadata reveals repository direct-file toggles without expanding', async () => {
+  let initialCalls = 0;
+  const rootCalls = [];
+  const f = fixture(async () => { initialCalls++; return null; }, async repoFull => {
+    rootCalls.push(repoFull);
+    if (repoFull === 'VoiceOfML/A') return {name: 'A', path: '', count: 1, hasDirectFiles: true,
+      hasChildren: true, showSelfToggle: false, children: [{name: 'docs'}]};
+    return {name: 'B', path: '', count: 2, hasDirectFiles: false,
+      hasChildren: true, showSelfToggle: false, children: [{name: 'docs'}]};
+  });
+  f.view.repos = [{name: 'VoiceOfML/A', count: 1}, {name: 'VoiceOfML/B', count: 2}];
+  f.view.apiAvailable = false;
+  await f.controller.renderRepos(1);
+  for (let i = 0; i < 6; i++) await turn();
+  const nodes = Array.from(f.rendered().publishedTree);
+  const a = nodes.find(node => node.repoShort === 'A');
+  assert.equal(initialCalls, 0);
+  assert.deepEqual(rootCalls, ['VoiceOfML/A', 'VoiceOfML/B']);
+  assert.equal(a.hasDirectFiles, true);
+  assert.equal(a.showSelfToggle, true);
+  assert.equal(f.tree.updated.length, 1);
+  assert.equal(f.tree.updated[0], a);
+  await f.controller.renderRepos(1);
+  for (let i = 0; i < 4; i++) await turn();
+  assert.deepEqual(rootCalls, ['VoiceOfML/A', 'VoiceOfML/B']);
+  assert.equal(f.tree.updated.length, 1);
 });
