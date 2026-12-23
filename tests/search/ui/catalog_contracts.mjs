@@ -270,7 +270,41 @@ test(label + ' malformed metadata is never cached and normalization failures per
     f.c.clock=300000; assert.equal(cache.has('local100'),false);
   }
 });
+test(label + ' offline navigation still requests Service Worker cached static sidebar payload', async () => {
+  if (baseline) return;
+  const f = fixture(false);
+  f.c.navigator = {onLine: false};
+  const start = path => space ? f.c.owner.loadStaticContents('VoiceOfML/A', path) : f.c.catalog.loadStaticContents('VoiceOfML/A', path);
+  const pending = start('docs');
+  const base = space ? '/static/sidebar-static/A/' : '/search/static/sidebar-static/A/';
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].url, base + 'p646f6373.json');
+  f.reply(0, {repo: 'VoiceOfML/A', path: 'docs', generation: 'g1', folders: [],
+    files: [{n: 'cached', e: 'txt', s: 3}], node: {name: 'docs', path: 'docs', count: 1,
+      hasDirectFiles: true, hasChildren: false, showSelfToggle: true, children: []}});
+  const result = await pending;
+  assert.deepEqual(plain(result).files.map(file => file.name), ['cached']);
+});
 }
+
+test('production sidebar directory payloads require the exact data generation', async () => {
+  const f = fixture(false);
+  f.c.document = {querySelector: selector =>
+    selector === 'meta[name="search-data-generation"]' ? {getAttribute: () => 'g1'} : null};
+  const start = path => space ? f.c.owner.loadStaticContents('VoiceOfML/A', path) : f.c.catalog.loadStaticContents('VoiceOfML/A', path);
+  const payload = {repo: 'VoiceOfML/A', path: 'docs', folders: [], files: [],
+    node: {name: 'docs', path: 'docs', count: 0, hasDirectFiles: false, hasChildren: false,
+      showSelfToggle: true, children: []}};
+  const missing = start('docs'); await turn(); f.reply(0, payload);
+  assert.equal(await missing, null);
+  const wrong = start('docs'); await turn(); f.reply(1, {...payload, generation: 'g2'});
+  assert.equal(await wrong, null);
+  const exact = start('docs'); await turn(); f.reply(2, {...payload, generation: 'g1'});
+  assert.notEqual(await exact, null);
+  f.c.document = {querySelector: () => ({getAttribute: () => 'development'})};
+  const development = start('other'); await turn(); f.reply(3, payload);
+  assert.notEqual(await development, null);
+});
 
 test('catalog modules are composed before host without search or route ownership', () => {
   const html = fs.readFileSync('static/index.html','utf8');

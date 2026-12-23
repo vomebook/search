@@ -199,7 +199,7 @@
           !data.files.every(item => item && typeof item === "object" && !Array.isArray(item))) return null;
       const generation = typeof data.generation === "string" ? data.generation : "";
       const expected = staticDataGeneration();
-      if (expected && expected !== "development" && generation && generation !== expected) return null;
+      if (expected && expected !== "development" && generation !== expected) return null;
       const normalized = VoiceOfMLCatalogSidebarPayload.normalize({
         repo: typeof data.repo === "string" && data.repo ? data.repo : repo,
         path, folders: data.folders, files: data.files,
@@ -252,7 +252,6 @@
       if (sidebarDirectoryCache.has(key)) return sidebarDirectoryCache.get(key) || null;
       const active = sidebarDirectoryPending.get(key);
       if (active) return active;
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
       const url = sidebarDirectoryUrl(repo, path);
       if (!url) return null;
       const early = earlySidebarPrefetch(key);
