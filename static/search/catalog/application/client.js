@@ -404,7 +404,7 @@
     }
 
     function pumpSidebarPrefetch() {
-      while (sidebarPrefetchActive < 2 && sidebarPrefetchQueue.length) {
+      while (sidebarPrefetchActive < 8 && sidebarPrefetchQueue.length) {
         const item = /** @type {{key: string, repo: string, path: string, bundle?: boolean}} */ (sidebarPrefetchQueue.shift());
         sidebarPrefetchActive++;
         const task = item.bundle ? loadStaticBundle(item.repo, item.path) : loadDirectoryRecord(item.repo, item.path, item.key);
