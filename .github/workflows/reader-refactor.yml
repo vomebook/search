@@ -705,7 +705,7 @@ jobs:
           from pathlib import Path
           import sys
           import _search_index_native as native
-          import backend.search_indexes as indexes
+          import backend.search.corpus.infrastructure.indexes as indexes
           assert sys.version_info[:3] == (3, 15, 3)
           assert Path(native.__file__).resolve().parent == Path.cwd().resolve()
           assert indexes._native_decode_postings is native.decode_postings
@@ -724,7 +724,7 @@ jobs:
           from pathlib import Path
           import sys
           import _search_index_native as native
-          import backend.search_indexes as indexes
+          import backend.search.corpus.infrastructure.indexes as indexes
 
           assert sys.version_info[:3] == (3, 12, 16)
           assert Path(native.__file__).resolve().parent == Path(os.environ['PYTHONPATH']).resolve()
