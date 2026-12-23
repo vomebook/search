@@ -299,8 +299,31 @@ function setupReaderIntentWarming() {
       event.type === "pointerdown" || event.type === "focusin");
   };
   ["pointerover", "pointerdown", "focusin"].forEach(function(type) { document.addEventListener(type, warm, { passive: true }); });
+  var warmShellPending = false;
+  var shellWarmTimer = 0;
+  var warmShell = () => {
+    if (!warmShellPending || document.hidden) return;
+    warmShellPending = false;
+    if (navigator.connection?.saveData) return;
+    warmReaderIntent("/search/static/reader.html");
+  };
+  /** @param {number} delay */
+  var armShellWarm = delay => {
+    warmShellPending = true;
+    if (shellWarmTimer) clearTimeout(shellWarmTimer);
+    shellWarmTimer = setTimeout(() => { shellWarmTimer = 0; warmShell(); }, delay);
+  };
+  var scheduleShellWarm = () => {
+    if (document.readyState === "complete") armShellWarm(2000);
+    else window.addEventListener("load", () => armShellWarm(2000), { once: true });
+  };
   navigator.serviceWorker?.addEventListener("controllerchange", () => {
     for (const href of VoiceOfMLReaderResources.shellAssets("/search/static/")) warmedReaderAssets.delete(href);
+    armShellWarm(1500);
+  });
+  scheduleShellWarm();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && warmShellPending && !shellWarmTimer) warmShell();
   });
 }
 
