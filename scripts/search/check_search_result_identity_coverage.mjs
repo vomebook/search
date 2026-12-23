@@ -16,11 +16,11 @@ const rows = text.split(/\r?\n/).filter(line =>
   /^\s*#\s*result-identity\.js\s*\|\s*100(?:\.0+)?\s*\|\s*100(?:\.0+)?\s*\|\s*100(?:\.0+)?\s*\|/.test(line));
 const required = [
   "non-objects are empty while object fallbacks retain exact path spelling",
-  "truthy Id precedes id and both retain original String conversion",
-  "ID and path getter reads retain their original order and short-circuiting",
+  "Id and id metadata are ignored in favor of repository path identity",
+  "path getter reads ignore Id metadata and keep deterministic order",
   "dependency lookup and exceptional values propagate unchanged",
-  "deleted path binding preserves lazy lookup and ReferenceError",
-  "missing path binding and lookup-time ReferenceError retain lazy ordering",
+  "path binding is looked up after Repo conversion",
+  "missing path binding preserves lazy ordering and ReferenceError",
   "path lookup remains lazy through early returns and Repo conversion",
   "host binding forwards the original result and uncoerced return value"
 ].map(name => ({name}));
