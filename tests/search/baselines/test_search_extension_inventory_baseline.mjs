@@ -19,15 +19,15 @@ for (const pattern of [/^const ORDERED_EXTENSIONS = [^\n]+/m, /^const FILE_ICON_
 const evaluate = code => vm.runInContext(code, context);
 const local = value => JSON.parse(JSON.stringify(value));
 
-const extensions = ['pdf', 'djvu', 'txt', 'md', 'epub', 'mobi', 'azw', 'azw3', 'fb2', 'fbz', 'chm',
-  'doc', 'docx', 'odt', 'rtf', 'wps', 'caj', 'kdh', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'pps',
+const extensions = ['pdf', 'djvu', 'txt', 'md', 'epub', 'mobi', 'azw', 'azw3', 'fb2', 'fbz', 'chm', 'nh',
+  'doc', 'docx', 'odt', 'rtf', 'wps', 'caj', 'kdh', 'pdz', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'pps',
   'odp', 'ps', 'jpg', 'jpeg', 'png', 'gif', 'bmp', 'tif', 'tiff', 'webp', 'psd', 'html', 'htm', 'mht',
-  'mhtml', 'markdown', 'vcf', 'ini', 'mp3', 'wav', 'm4a', 'aac', 'flac', 'mpga', 'wma', 'ape', 'amr',
+  'mhtml', 'markdown', 'vcf', 'ini', 'mp3', 'wav', 'm4a', 'aac', 'flac', 'mpga', 'wma', 'asf', 'ape', 'amr',
   'mp4', 'mov', 'flv', 'f4v', 'rm', 'rmvb', 'mkv', 'avi', 'mpg', 'mpeg', 'mts', 'ts', 'wmv', 'asx', 'swf'];
 const expectedIcons = {
   pdf: 'pdf', txt: 'text', mht: 'text', epub: 'book', mobi: 'book', azw: 'book',
   azw3: 'book', fb2: 'book', fbz: 'book', djvu: 'pdf', djv: 'pdf', chm: 'book',
-  caj: 'book', kdh: 'book', ccrd: 'book', bha: 'book', doc: 'doc', docx: 'doc',
+  nh: 'book', caj: 'book', kdh: 'book', pdz: 'book', ccrd: 'book', bha: 'book', doc: 'doc', docx: 'doc',
   odt: 'doc', rtf: 'doc', wps: 'doc', ppt: 'ppt', pptx: 'ppt', pps: 'ppt',
   odp: 'ppt', xls: 'xls', xlsx: 'xls', ods: 'xls', csv: 'xls', jpg: 'image',
   jpeg: 'image', png: 'image', gif: 'image', tif: 'image', tiff: 'image', bmp: 'image',
@@ -36,7 +36,7 @@ const expectedIcons = {
   bat: 'code', mp4: 'video', mov: 'video', flv: 'video', swf: 'video', asx: 'video',
   rm: 'video', rmvb: 'video', wmv: 'video', mpg: 'video', mpeg: 'video', mkv: 'video',
   avi: 'video', mts: 'video', ts: 'video', f4v: 'video', mp3: 'audio', wav: 'audio',
-  wma: 'audio', ape: 'audio', m4a: 'audio', aac: 'audio', amr: 'audio', flac: 'audio',
+  wma: 'audio', asf: 'audio', ape: 'audio', m4a: 'audio', aac: 'audio', amr: 'audio', flac: 'audio',
   mpga: 'audio', iso: 'archive', msi: 'archive', dat: 'archive', zip: 'archive', rar: 'archive',
   '7z': 'archive', tar: 'archive', gz: 'archive', tgz: 'archive', bz2: 'archive', tbz: 'archive',
   tbz2: 'archive', xz: 'archive', txz: 'archive', zst: 'archive', lz: 'archive', lzma: 'archive',
@@ -47,16 +47,16 @@ const expectedIcons = {
   vcf: 'text', hhc: 'text', ps: 'pdf', md: 'markdown', markdown: 'markdown',
 };
 
-test('all 67 ordered filter extensions are pinned, including case-sensitive lookup', () => {
-  assert.equal(extensions.length, 67);
+test('all 70 ordered filter extensions are pinned, including case-sensitive lookup', () => {
+  assert.equal(extensions.length, 70);
   assert.deepEqual(local(evaluate('ORDERED_EXTENSIONS')), extensions);
   assert.equal(evaluate(`ORDERED_EXTENSIONS.indexOf('pdf')`), 0);
   assert.equal(evaluate(`ORDERED_EXTENSIONS.indexOf('PDF')`), -1);
   assert.equal(evaluate(`ORDERED_EXTENSIONS.indexOf('new-format')`), -1);
 });
 
-test('all 119 icon mappings and their case-insensitive lookup are pinned', () => {
-  assert.equal(Object.keys(expectedIcons).length, 119);
+test('all 122 icon mappings and their case-insensitive lookup are pinned', () => {
+  assert.equal(Object.keys(expectedIcons).length, 122);
   assert.deepEqual(local(evaluate('FILE_ICON_MAP')), expectedIcons);
   for (const [extension, icon] of Object.entries(expectedIcons)) {
     context.input = extension;
@@ -97,7 +97,7 @@ test('original lexical inventories cannot be reassigned or shadowed through glob
 
 test('const bindings retain their original mutable array and map contents', () => {
   evaluate("ORDERED_EXTENSIONS.push('probe-extension'); FILE_ICON_MAP['probe-extension'] = 'audio'");
-  assert.equal(evaluate("ORDERED_EXTENSIONS.indexOf('probe-extension')"), 67);
+  assert.equal(evaluate("ORDERED_EXTENSIONS.indexOf('probe-extension')"), 70);
   assert.equal(evaluate("getFileIconType('PROBE-EXTENSION')"), 'audio');
   evaluate("ORDERED_EXTENSIONS.pop(); delete FILE_ICON_MAP['probe-extension']");
 });
@@ -106,7 +106,7 @@ test('inventory data is isolated between script evaluations', () => {
   const other = vm.createContext({});
   vm.runInContext(fs.readFileSync(filename, 'utf8'), other, {filename});
   evaluate("ORDERED_EXTENSIONS.push('temporary'); FILE_ICON_MAP.temporary = 'audio'");
-  assert.equal(vm.runInContext('VoiceOfMLSearchFileTypes.orderedExtensions.length', other), 67);
+  assert.equal(vm.runInContext('VoiceOfMLSearchFileTypes.orderedExtensions.length', other), 70);
   assert.equal(vm.runInContext("Object.hasOwn(VoiceOfMLSearchFileTypes.fileIconMap, 'temporary')", other), false);
   evaluate("ORDERED_EXTENSIONS.pop(); delete FILE_ICON_MAP.temporary");
 });
