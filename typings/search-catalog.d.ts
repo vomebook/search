@@ -36,6 +36,10 @@ declare var VoiceOfMLCatalogClient: {create(deps: PagesCatalogDependencies): {
   loadStaticContents(repo: string, path: string): Promise<VoiceOfMLSidebarEntries | null>;
   loadStaticTree(repo: string, path: string): Promise<CatalogSidebarTreeNode | null>;
   browserContents(repo: string, path: string): VoiceOfMLSidebarEntries | null;
+  prefetchStaticDirectory(repo: string, path: string): void;
+  prefetchStaticChildren(repo: string, path: string, folders: unknown): void;
+  prefetchStaticRepositoryRoots(repos: unknown): void;
+  hasStaticDirectory(repo: string, path: string): boolean;
   sidebarDirectoryCache: BoundedResponseCache<CatalogSidebarDirectoryRecord>;
   sidebarDirectoryPending: Map<string, Promise<CatalogSidebarDirectoryRecord | null>>;
   getFolderContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | undefined>;

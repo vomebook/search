@@ -152,6 +152,9 @@ function getSidebarDirectoryView() {
       const repoFull = String(repo || "").includes("/") ? String(repo) : "VoiceOfML/" + short;
       catalog.loadStaticContents(repoFull, folderPath).catch(() => {});
     },
+    prefetchChildren: (repo, path, folders) => {
+      catalog.prefetchStaticChildren(repo, path, folders);
+    },
     markup: {
     icon: key => sidebarIconMarkup(/** @type {string} */ (key)),
     escape: value => escapeHTML(value),
@@ -176,6 +179,9 @@ function getSidebarDirectory() {
     browserContents: (repo, path) => catalog.browserContents(repo, path),
     localContents: (repo, path) => getFolderContents(repo, path), ensureLocal: (force, silent) => ensureLocalDataLoaded(force, silent),
     cache: folderContentsCache,
+    prefetchRepoRoots: repos => {
+      catalog.prefetchStaticRepositoryRoots(repos);
+    },
     refreshAssets: refreshSidebarReaderAssets,
   }));
 }

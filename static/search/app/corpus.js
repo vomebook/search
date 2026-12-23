@@ -488,9 +488,15 @@ function scheduleBackgroundLocalDataLoad() {
       connection?.effectiveType !== "slow-2g" && connection?.effectiveType !== "2g";
   };
   if (!canWarm()) return;
-  const start = function() {
+  let sidebarActiveUntil = 0;
+  /** @param {boolean} [urgent] */
+  const start = function(urgent = false) {
     localDataIdleCallback = null;
     localDataLoadTimer = null;
+    if (!urgent && Date.now() < sidebarActiveUntil) {
+      localDataLoadTimer = setTimeout(start, Math.min(Math.max(sidebarActiveUntil - Date.now(), 100), 2000));
+      return;
+    }
     if (localDataIntentCleanup) {
       localDataIntentCleanup();
       localDataIntentCleanup = null;
@@ -500,7 +506,7 @@ function scheduleBackgroundLocalDataLoad() {
   const scheduleIdle = function() {
     if (!canWarm()) return;
     if (typeof window.requestIdleCallback === "function") {
-      localDataIdleCallback = window.requestIdleCallback(start, { timeout: 2500 });
+      localDataIdleCallback = window.requestIdleCallback(() => start(), { timeout: 2500 });
     } else {
       localDataLoadTimer = setTimeout(start, 1000);
     }
@@ -509,9 +515,17 @@ function scheduleBackgroundLocalDataLoad() {
   // but start immediately when the user shows intent to search or filter.
   if (typeof document !== "undefined" && typeof document.addEventListener === "function"
       && typeof Element !== "undefined") {
+    /** @param {Event} event */
+    const onSidebarActivity = event => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("#left-sidebar"))
+        sidebarActiveUntil = Date.now() + 2500;
+    };
     const cleanup = () => {
       for (const type of ["pointerdown", "focusin", "keydown", "touchstart"])
         document.removeEventListener(type, onIntent, true);
+      for (const type of ["pointerdown", "keydown", "touchstart"])
+        document.removeEventListener(type, onSidebarActivity, true);
     };
     /** @param {Event} event */
     const onIntent = event => {
@@ -526,10 +540,12 @@ function scheduleBackgroundLocalDataLoad() {
         window.cancelIdleCallback(localDataIdleCallback);
       localDataLoadTimer = null;
       localDataIdleCallback = null;
-      start();
+      start(true);
     };
     for (const type of ["pointerdown", "focusin", "keydown", "touchstart"])
       document.addEventListener(type, onIntent, { capture: true, passive: type !== "keydown" });
+    for (const type of ["pointerdown", "keydown", "touchstart"])
+      document.addEventListener(type, onSidebarActivity, { capture: true, passive: type !== "keydown" });
     localDataIntentCleanup = cleanup;
   }
   const armDelay = function() {

@@ -69,6 +69,7 @@ function renderRepoListItems(repos) {
 /** @param {HTMLElement} list @param {VoiceOfMLSidebarEntries} data @param {string} currentRepo @param {string} path */
 function renderBrowserListItems(list, data, currentRepo, path) {
   list.innerHTML = VoiceOfMLSearchSidebarRender.browserMarkup(data, currentRepo, path, deps.markup);
+  deps.prefetchChildren?.(currentRepo, path, data.folders || []);
   const prefetchFolder = deps.prefetchFolder;
   if (prefetchFolder && !folderPrefetchBound.has(list)) {
     folderPrefetchBound.add(list);

@@ -299,18 +299,9 @@ function setupReaderIntentWarming() {
       event.type === "pointerdown" || event.type === "focusin");
   };
   ["pointerover", "pointerdown", "focusin"].forEach(function(type) { document.addEventListener(type, warm, { passive: true }); });
-  var warmShell = () => warmReaderIntent("/search/static/reader.html");
-  var shellWarmTimer = 0;
-  var scheduleShellWarm = () => {
-    if (shellWarmTimer) clearTimeout(shellWarmTimer);
-    shellWarmTimer = setTimeout(warmShell, 1500);
-  };
   navigator.serviceWorker?.addEventListener("controllerchange", () => {
     for (const href of VoiceOfMLReaderResources.shellAssets("/search/static/")) warmedReaderAssets.delete(href);
-    scheduleShellWarm();
   });
-  scheduleShellWarm();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) warmShell(); });
 }
 
 return {

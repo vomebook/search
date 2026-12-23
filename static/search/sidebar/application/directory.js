@@ -42,6 +42,7 @@ async function renderRepoList(routeId) {
     if (initial && Array.isArray(initial.repos) && initial.repos.length) {
       if (!matchesRoute(routeId, deps.readView().routeId)) return;
       deps.renderRepos(initial.repos);
+      deps.prefetchRepoRoots?.(initial.repos);
       repos = initial.repos;
     }
     if (deps.readView().apiAvailable) {
@@ -62,6 +63,7 @@ function showRepoListing(repos) {
     return;
   }
   deps.renderRepos(repos);
+  deps.prefetchRepoRoots?.(repos);
 }
 
 /** @param {HTMLElement} list @param {string} path @param {number | undefined} routeId */

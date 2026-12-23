@@ -139,7 +139,7 @@ function fixture(simd = true) {
   const sourceCalls=t.calls.filter(call=>call.options.method==='HEAD');
   assert.strictEqual(sourceCalls.length,9);assert.ok(sourceCalls.every(call=>call.options.method==='HEAD'));
   assert.strictEqual(t.run('warmedReaderSources.size'),8);
-  assert.strictEqual(t.timers.size,1,'the delayed shell warmup remains scheduled');
+  assert.strictEqual(t.timers.size,0,'startup does not schedule speculative shell warming');
   console.log('reader warming: cancellation, stale responses, invalid metadata and ninth HEAD warmup passed');
 
   // Exercise the actual delegated events, not only the helper. Hover is

@@ -80,6 +80,7 @@ interface VoiceOfMLSidebarDirectoryViewDependencies {
   escape(value: unknown): string | undefined;
   updateHeader(): void; navigate(repo: string | null, path?: string): void; setPath(path: string): void;
   prefetchFolder?(repo: string, folderPath: string): void;
+  prefetchChildren?(repo: string, path: string, folders: unknown): void;
   markup: Parameters<typeof VoiceOfMLSearchSidebarRender.browserMarkup>[3];
 }
 interface VoiceOfMLSidebarDirectoryPresentation {
@@ -103,6 +104,7 @@ interface VoiceOfMLSidebarDirectoryDependencies {
   localContents(repo: string | null, path: string): Promise<VoiceOfMLSidebarEntries | null | undefined>;
   ensureLocal(force: boolean, silent: boolean): Promise<boolean>;
   cache: Map<string, VoiceOfMLSidebarEntries>;
+  prefetchRepoRoots?(repos: VoiceOfMLFilterCount[]): void;
   refreshAssets(list: HTMLElement, repo: string, path: string, routeId: number | undefined,
     readDisplayed: () => VoiceOfMLSidebarEntries | null, isCurrent?: () => boolean): void;
 }

@@ -8,6 +8,30 @@
 <meta name="search-data-generation" content="development">
 <script>
 (() => {
+  if (!navigator.onLine || navigator.connection?.saveData) return;
+  const meta = document.querySelector('meta[name="search-data-generation"]');
+  const content = meta ? meta.getAttribute("content") || "" : "";
+  const generation = /^[A-Za-z0-9._-]+$/.test(content) ? content : "";
+  const query = generation ? "?v=" + encodeURIComponent(generation) : "";
+  const entries = new Map();
+  const global = fetch("/search/data/sidebar/global.json")
+    .then(response => response.ok ? response.json() : null).catch(() => null);
+  window.__voiceOfMLSidebarPrefetch = { global, entries };
+  global.then(data => {
+    const repos = data && Array.isArray(data.repos) ? data.repos : [];
+    for (const repo of repos) {
+      const short = String(repo && repo.name || "").split("/").pop();
+      if (!short) continue;
+      const key = short + "|";
+      if (entries.has(key)) continue;
+      entries.set(key, fetch("/search/static/sidebar-static/" + encodeURIComponent(short) + "/root.json" + query)
+        .then(response => response.ok ? response.json() : null).catch(() => null));
+    }
+  });
+})();
+</script>
+<script>
+(() => {
   const root = document.documentElement;
   root.dataset.theme = "dark";
   try {

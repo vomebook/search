@@ -9,6 +9,13 @@
     const sidebarDirectoryCache = new BoundedResponseCache(128, 5 * 60 * 1000);
     /** @type {Map<string, Promise<CatalogSidebarDirectoryRecord | null>>} */
     const sidebarDirectoryPending = new Map();
+    /** @type {Set<string>} */
+    const sidebarPrefetchQueued = new Set();
+    /** @type {Set<string>} */
+    const sidebarPrefetchDone = new Set();
+    /** @type {Array<{key: string, repo: string, path: string}>} */
+    const sidebarPrefetchQueue = [];
+    let sidebarPrefetchActive = 0;
     /** @type {VoiceOfMLFilterCount[] | null} */
     let repoApiCache = null;
     /** @type {Promise<VoiceOfMLFilterCount[] | null> | null} */
@@ -208,6 +215,38 @@
       };
     }
 
+    /** @returns {boolean} */
+    function prefetchEnvironmentBlocked() {
+      if (typeof navigator === "undefined") return false;
+      if (navigator.onLine === false) return true;
+      const connection = /** @type {typeof navigator & {connection?: {saveData?: boolean}}} */ (navigator).connection;
+      return Boolean(connection && connection.saveData);
+    }
+
+    /** @param {string} key @returns {Promise<unknown> | null} */
+    function earlySidebarPrefetch(key) {
+      try {
+        const prefetch = /** @type {{entries?: Map<string, Promise<unknown>>} | undefined} */ (
+          /** @type {Record<string, unknown>} */ (globalThis).__voiceOfMLSidebarPrefetch);
+        const entry = prefetch && prefetch.entries ? prefetch.entries.get(key) : undefined;
+        if (!entry || typeof entry.then !== "function") return null;
+        prefetch?.entries?.delete(key);
+        return entry;
+      } catch (_) { return null; }
+    }
+
+    /** @returns {Promise<unknown> | null} */
+    function earlySidebarGlobalPrefetch() {
+      try {
+        const prefetch = /** @type {{global?: Promise<unknown>} | undefined} */ (
+          /** @type {Record<string, unknown>} */ (globalThis).__voiceOfMLSidebarPrefetch);
+        const entry = prefetch && prefetch.global;
+        if (!entry || typeof entry.then !== "function") return null;
+        delete prefetch.global;
+        return entry;
+      } catch (_) { return null; }
+    }
+
     /** @param {string} repo @param {string} path @param {string} key @returns {Promise<CatalogSidebarDirectoryRecord | null>} */
     async function loadDirectoryRecord(repo, path, key) {
       if (sidebarDirectoryCache.has(key)) return sidebarDirectoryCache.get(key) || null;
@@ -216,9 +255,13 @@
       if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
       const url = sidebarDirectoryUrl(repo, path);
       if (!url) return null;
+      const early = earlySidebarPrefetch(key);
       /** @type {Promise<CatalogSidebarDirectoryRecord | null>} */
       let pending;
-      pending = deps.fetchJSON(url, 15000, false)
+      const request = early
+        ? early.then(function(raw) { return raw || deps.fetchJSON(url, 15000, false); }).catch(function() { return deps.fetchJSON(url, 15000, false); })
+        : deps.fetchJSON(url, 15000, false);
+      pending = request
         .then(function(raw) {
           const record = normalizeDirectoryRecord(raw, repo, path);
           if (!record) return null;
@@ -262,12 +305,90 @@
       return record ? record.entries : null;
     }
 
+    /** @param {string} repo @param {string} path */
+    function hasStaticDirectory(repo, path) {
+      const short = sidebarBrowserShort(repo);
+      if (!short) return false;
+      const key = short + "|" + normalizeDirectoryPath(path);
+      return sidebarDirectoryCache.has(key);
+    }
+
+    function pumpSidebarPrefetch() {
+      while (sidebarPrefetchActive < 8 && sidebarPrefetchQueue.length) {
+        const item = /** @type {{key: string, repo: string, path: string}} */ (sidebarPrefetchQueue.shift());
+        sidebarPrefetchActive++;
+        void loadDirectoryRecord(item.repo, item.path, item.key)
+          .catch(function() { return null; })
+          .then(function() {
+            sidebarPrefetchQueued.delete(item.key);
+            sidebarPrefetchDone.add(item.key);
+          })
+          .finally(function() {
+            sidebarPrefetchActive--;
+            pumpSidebarPrefetch();
+          });
+      }
+    }
+
+    /** @param {string} repo @param {string} path */
+    function prefetchStaticDirectory(repo, path) {
+      const short = sidebarBrowserShort(repo);
+      if (!short || prefetchEnvironmentBlocked()) return;
+      const cleanPath = normalizeDirectoryPath(path);
+      const key = short + "|" + cleanPath;
+      if (sidebarDirectoryCache.has(key) || sidebarDirectoryPending.has(key) ||
+          sidebarPrefetchQueued.has(key) || sidebarPrefetchDone.has(key)) return;
+      if (!sidebarDirectoryUrl(repo, cleanPath)) return;
+      sidebarPrefetchQueued.add(key);
+      sidebarPrefetchQueue.push({key, repo, path: cleanPath});
+      pumpSidebarPrefetch();
+    }
+
+    /** @param {string} repo @param {string} path @param {unknown} folders */
+    function prefetchStaticChildren(repo, path, folders) {
+      if (!Array.isArray(folders) || !folders.length || prefetchEnvironmentBlocked()) return;
+      const short = sidebarBrowserShort(repo);
+      if (!short) return;
+      const cleanPath = normalizeDirectoryPath(path);
+      if (!sidebarDirectoryCache.has(short + "|" + cleanPath)) return;
+      let count = 0;
+      for (const folder of folders) {
+        if (!folder || typeof folder !== "object") continue;
+        const item = /** @type {{path?: unknown, name?: unknown}} */ (folder);
+        let childPath = typeof item.path === "string" ? item.path : "";
+        if (!childPath) {
+          const name = typeof item.name === "string" ? item.name : "";
+          if (!name) continue;
+          childPath = cleanPath ? cleanPath + "/" + name : name;
+        }
+        childPath = normalizeDirectoryPath(childPath);
+        if (!childPath) continue;
+        prefetchStaticDirectory(repo, childPath);
+        if (++count >= 16) break;
+      }
+    }
+
+    /** @param {unknown} repos */
+    function prefetchStaticRepositoryRoots(repos) {
+      if (!Array.isArray(repos) || !repos.length || prefetchEnvironmentBlocked()) return;
+      for (const repo of repos) {
+        if (!repo || typeof repo !== "object") continue;
+        const item = /** @type {{name?: unknown}} */ (repo);
+        if (typeof item.name === "string" && item.name) prefetchStaticDirectory(item.name, "");
+      }
+    }
+
     /** @param {string | null} repo */
     async function loadSidebarInitial(repo) {
       var key = repo || "__global__";
       if (sidebarInitialCache.has(key)) return sidebarInitialCache.get(key);
       if (sidebarInitialPending.has(key)) return sidebarInitialPending.get(key);
-      var pending = deps.fetchJSON(sidebarInitialUrlForRepo(repo), 15000)
+      var early = repo ? null : earlySidebarGlobalPrefetch();
+      var request = early
+        ? early.then(function(raw) { return raw || deps.fetchJSON(sidebarInitialUrlForRepo(null), 15000); })
+          .catch(function() { return deps.fetchJSON(sidebarInitialUrlForRepo(null), 15000); })
+        : deps.fetchJSON(sidebarInitialUrlForRepo(repo), 15000);
+      var pending = request
         .then(function(raw) {
           if (!raw) return null;
           var data = /** @type {VoiceOfMLSidebarEntries} */ (VoiceOfMLCatalogSidebarPayload.normalize(raw));
@@ -294,6 +415,7 @@
 
     return { fetchRepos, fetchExtensions, fetchFolderTree, fetchFolderContents, loadSidebarInitial, getFolderContents,
       loadStaticDirectory, loadStaticContents, loadStaticTree, browserContents,
+      prefetchStaticDirectory, prefetchStaticChildren, prefetchStaticRepositoryRoots, hasStaticDirectory,
       folderTreeCache, browserApiPending,
       sidebarDirectoryCache, sidebarDirectoryPending,
       folderContentsCache, extensionApiCache, extensionApiPending,

@@ -181,7 +181,7 @@ function revalidatedWithInit(request, url, init) {
 function revalidatedRequest(request, lowPriority = false) {
   const url = typeof request === "string" ? request : request.url;
   const { pathname } = new URL(url, self.location.origin);
-  if (isImmutableAssetPath(pathname) || typeof Request !== "function") return request;
+  if (isImmutableAssetPath(pathname) || isGenerationScopedStaticPath(pathname) || typeof Request !== "function") return request;
   /** @type {{priority?: RequestPriority}} */
   const priority = lowPriority ? { priority: "low" } : {};
   // Pin both installation and background refresh: a concurrent deploy must
@@ -192,6 +192,11 @@ function revalidatedRequest(request, lowPriority = false) {
   }
   if (typeof request !== "string" && request.cache && request.cache !== "default") return request;
   try { return revalidatedWithInit(request, url, { cache: "no-cache", ...priority }); } catch (_) { return request; }
+}
+
+/** @param {string} pathname @returns {boolean} */
+function isGenerationScopedStaticPath(pathname) {
+  return pathname.startsWith("/search/static/sidebar-static/");
 }
 
 /** @param {string} pathname @returns {boolean} */
