@@ -54,26 +54,6 @@ def partition(cases, workers):
     return list(filter(None, groups))
 
 
-class WorkerResult(unittest.TextTestResult):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.started = Counter()
-        self.passed = Counter()
-        self.stopped = Counter()
-
-    def startTest(self, test):
-        super().startTest(test)
-        self.started[test.id()] += 1
-
-    def addSuccess(self, test):
-        super().addSuccess(test)
-        self.passed[test.id()] += 1
-
-    def stopTest(self, test):
-        super().stopTest(test)
-        self.stopped[test.id()] += 1
-
-
 def load_cases(test_ids):
     suite, discovered = suite_runner.discover(test_ids, [])
     cases = list(flat_cases(suite))
@@ -85,7 +65,7 @@ def load_cases(test_ids):
 def worker(test_ids_path, result_path):
     test_ids = json.loads(Path(test_ids_path).read_text(encoding='utf-8'))
     cases = load_cases(test_ids)
-    result = unittest.TextTestRunner(verbosity=2, resultclass=WorkerResult).run(unittest.TestSuite(cases))
+    result = unittest.TextTestRunner(verbosity=2, resultclass=suite_runner.RecordingResult).run(unittest.TestSuite(cases))
     data = {
         'testsRun': result.testsRun,
         'started': dict(result.started),
