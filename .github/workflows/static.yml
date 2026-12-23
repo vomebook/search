@@ -123,13 +123,18 @@ jobs:
         id: build
         working-directory: ${{ steps.intent.outputs.reader == 'true' && '.pages-code' || '.' }}
         env:
-          SEARCH_GENERATION: ${{ inputs.search_generation || vars.SEARCH_DATA_GENERATION }}
+          SEARCH_GENERATION: ${{ inputs.search_generation }}
           CODE_SHA: ${{ steps.intent.outputs.code_sha }}
           READER_REFRESH: ${{ steps.intent.outputs.reader }}
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$CODE_SHA" ]]
-          SEARCH_GENERATION="${SEARCH_GENERATION:-$(node -p 'require("./config/search-data.json").generation')}"
+          # Normal pushes and empty dispatches are data-neutral: they deploy
+          # the generation already live, never a repository variable or Git data.
+          if [[ -z "$SEARCH_GENERATION" ]]; then
+            [[ "$READER_REFRESH" != true ]]
+            SEARCH_GENERATION="$(python3 -B -m scripts.ci.pages_release resolve)"
+          fi
           if [[ -n "$SEARCH_INPUT_GENERATION" ]]; then
             [[ "$SEARCH_GENERATION" == "$SEARCH_INPUT_GENERATION" ]]
           fi

@@ -287,8 +287,23 @@ def validate_search_pointer(pointer):
     return pointer
 
 
-def check_search_promotion(bucket_raw, env, selected):
-    """Gate defaults on published intent; only actual dispatch inputs override it."""
+def live_search_generation(manifest):
+    """Resolve the immutable generation currently served by public Pages."""
+    if not isinstance(manifest, dict) or not hex_id(manifest.get('generation'), 64):
+        raise ValueError('Invalid live Pages Search manifest')
+    generation = manifest['generation']
+    check_search_manifest(manifest, generation)
+    return generation
+
+
+def check_search_promotion(bucket_raw, env, selected, live_generation=None):
+    """Bind ordinary deployments to the live generation; only explicit dispatch overrides it.
+
+    Repository pushes and empty dispatches are data-neutral: they deploy the
+    generation already live, never the published pointer or a repository
+    variable. Only a claimed Search transition run (or a privileged explicit
+    manual rollback dispatch) may change the live generation.
+    """
     explicit = env.get('SEARCH_INPUT_GENERATION')
     operation = env.get('SEARCH_TRANSITION')
     if explicit and explicit != selected:
@@ -298,6 +313,10 @@ def check_search_promotion(bucket_raw, env, selected):
         # not the implicit repository variable or an in-flight journal claim.
         return
     if not operation:
+        if live_generation is not None:
+            if live_generation != selected:
+                raise ValueError('Built Search differs from the live Pages generation')
+            return
         pointer = validate_search_pointer(json.loads(bucket_raw('published/current.json')))
         if pointer['desired'] != selected:
             raise ValueError('Built Search is stale against the published desired generation')
@@ -486,6 +505,9 @@ def main():
                 manifest_sha = sha256(stream.read()).hexdigest()
             output(release=read(RECEIPT), reader_receipt=read(READER_RECEIPT), search_manifest_sha=manifest_sha)
 
+    def resolve():
+        print(live_search_generation(public(SEARCH_MANIFEST)))
+
     def promote():
         candidate = json.loads(env['BUILT_RELEASE'])
         validate_receipt(candidate)
@@ -493,7 +515,9 @@ def main():
         if candidate != release_receipt(env, candidate['search_generation'], json.loads(env['BUILT_READER_RECEIPT']), proof):
             raise ValueError('Promotion proof differs from the tested candidate')
         if not reader:
-            check_search_promotion(bucket_raw, env, candidate['search_generation'])
+            live_generation = live_search_generation(public(SEARCH_MANIFEST))
+            check_search_promotion(bucket_raw, env, candidate['search_generation'],
+                                   live_generation=live_generation)
         print('Pages release receipt and promotion intent verified')
 
     def readback():
@@ -502,13 +526,13 @@ def main():
         print('Exact public Pages release, Reader receipt and Search generation are visible')
 
     handlers = {('intent', 0): show_intent, ('record', 1): record, ('export', 1): export,
-                ('promote', 0): promote, ('readback', 0): readback}
+                ('resolve', 0): resolve, ('promote', 0): promote, ('readback', 0): readback}
     if reader:
         handlers['prove', 0] = prove
     command, *args = sys.argv[1:]
     handler = handlers.get((command, len(args)))
     if handler is None:
-        raise ValueError('Expected intent | prove | record SITE | export TAR | promote | readback')
+        raise ValueError('Expected intent | prove | record SITE | export TAR | resolve | promote | readback')
     handler(*args)
 
 

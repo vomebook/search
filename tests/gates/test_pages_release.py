@@ -1,11 +1,12 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+from pathlib import Path
 import unittest
 
 from scripts.ci.pages_release import (
     READER_INPUTS, READER_RECEIPT, RECEIPT, SEARCH_MANIFEST,
-    check_search_promotion, intent, observe_live, release_receipt, wait_for_public,
+    check_search_promotion, intent, live_search_generation, observe_live, release_receipt, wait_for_public,
 )
 
 CODE = 'a' * 40
@@ -117,21 +118,48 @@ class PagesReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             intent({**normal, 'SEARCH_INPUT_GENERATION': 'Z' * 64})
 
-    def test_unpinned_push_and_dispatch_match_current_desired_but_manual_override_is_explicit(self):
+    def test_push_and_empty_dispatch_bind_live_generation_not_published_pointer(self):
+        def bucket(path):
+            self.assertEqual(path, 'published/current.json')
+            return json.dumps(pointer('4' * 64)).encode()
+
+        for event in ('push', 'workflow_dispatch'):
+            check_search_promotion(bucket, env(event=event), SEARCH, live_generation=SEARCH)
+            with self.assertRaisesRegex(ValueError, 'live Pages generation'):
+                check_search_promotion(bucket, env(event=event), SEARCH, live_generation='4' * 64)
+        # Existing callers without a live observation retain pointer validation.
         current = pointer()
 
-        def bucket(path):
+        def pointer_bucket(path):
             self.assertEqual(path, 'published/current.json')
             return json.dumps(current).encode()
 
         for event in ('push', 'workflow_dispatch'):
-            check_search_promotion(bucket, env(event=event), SEARCH)
+            check_search_promotion(pointer_bucket, env(event=event), SEARCH)
             with self.assertRaisesRegex(ValueError, 'stale against'):
-                check_search_promotion(bucket, env(event=event), '4' * 64)
+                check_search_promotion(pointer_bucket, env(event=event), '4' * 64)
         override = {**env(event='workflow_dispatch'), 'SEARCH_INPUT_GENERATION': '4' * 64}
         check_search_promotion(None, override, '4' * 64)
         with self.assertRaisesRegex(ValueError, 'explicit dispatch'):
             check_search_promotion(None, override, SEARCH)
+
+    def test_live_generation_requires_exact_manifest_identity(self):
+        self.assertEqual(live_search_generation(manifest()), SEARCH)
+        invalid = (None, [], {}, dict(version=1, kind='other', generation=SEARCH),
+                   dict(version=2, kind='search-snapshot-local', generation=SEARCH),
+                   dict(version=1, kind='search-snapshot-local', generation='Z' * 64),
+                   dict(version=1, kind='search-snapshot-local', generation='c' * 63))
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                live_search_generation(value)
+
+    def test_workflow_build_resolves_live_generation_without_repository_variables(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / '.github/workflows/static.yml').read_text()
+        self.assertIn('SEARCH_GENERATION: ${{ inputs.search_generation }}\n', workflow)
+        self.assertNotIn('vars.SEARCH_DATA_GENERATION', workflow)
+        self.assertNotIn('config/search-data.json', workflow)
+        self.assertIn('SEARCH_GENERATION="$(python3 -B -m scripts.ci.pages_release resolve)"', workflow)
 
     def test_search_apply_and_rollback_require_exact_active_digest_bound_journal_claim(self):
         transition = '3' * 32
