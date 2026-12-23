@@ -353,3 +353,31 @@ test('sidebar scroll bounds storage, restores after layout and flushes lifecycle
   events.get('visibilitychange').fn();
   assert.equal(JSON.parse(writes.at(-1).value)['repo:85'], 124);
 });
+
+test('sidebar does not link unconverted TIFF originals to the Reader but keeps converted assets', () => {
+  const app = readSearchAppSource(process.cwd());
+  const c = vm.createContext({URL, location: {origin: 'https://site.test', href: 'https://site.test/search/'},
+    HF_DATASET_BASE: 'https://huggingface.co/datasets', encodeURIComponent,
+    rememberBrowserReaderMetadata() {}, isReadableRecord: () => true, converted: false,
+    applyReaderAsset(record) {
+      return c.converted ? Object.assign({}, record, {ReaderLink: 'https://site.test/objects/aa/document.webp',
+        ReaderExtension: 'image'}) : record;
+    },
+    VoiceOfMLReader: {readerUrl: record => 'reader:' + (record.ReaderExtension || record.Extension)},
+  });
+  for (const name of ['getBrowserFileName', 'getBrowserFileLink', 'getBrowserReaderUrl']) {
+    const match = app.match(new RegExp('^function ' + name + '\\([^]*?^}', 'm'));
+    assert.ok(match, name);
+    vm.runInContext(match[0], c);
+  }
+  for (const extension of ['tif', 'tiff']) {
+    for (const converted of [false, true]) {
+      c.converted = converted;
+      const file = {name: 'scan', ext: extension, size: 10};
+      const url = c.getBrowserReaderUrl(file, 'VoiceOfML/A', 'docs');
+      assert.equal(url, converted ? 'reader:image' : '', `${extension} converted=${converted}`);
+    }
+    c.converted = false;
+    assert.equal(c.getBrowserReaderUrl({name: 'book', ext: 'pdf', size: 10}, 'VoiceOfML/A', 'docs'), 'reader:pdf');
+  }
+});

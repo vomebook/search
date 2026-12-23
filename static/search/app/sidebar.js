@@ -228,6 +228,8 @@ function getBrowserReaderUrl(file, repo, path) {
     Repo: repo, Folder: path ? path.split("/").filter(Boolean) : [], Link: link,
   };
   record = applyReaderAsset(record, repo, assetPath, link);
+  const converted = !!(record.ReaderLink && record.ReaderLink !== link);
+  if (["tif", "tiff"].includes(String(record.Extension || "").toLowerCase()) && !converted) return "";
   const readerUrl = VoiceOfMLReader.readerUrl(record, "/search/static/reader.html");
   rememberBrowserReaderMetadata(readerUrl, record);
   return readerUrl;
