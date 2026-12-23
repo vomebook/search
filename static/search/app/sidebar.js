@@ -467,7 +467,7 @@ var randomReaderRequestId = 0;
 /** @returns {ReturnType<typeof VoiceOfMLRandomDiscovery.create>} */
 function getRandomDiscovery() {
   return randomDiscovery || (randomDiscovery = VoiceOfMLRandomDiscovery.create({
-    readView: () => ({ dataLoaded: STATE.dataLoaded, repoFull: STATE.repoFull, repo: STATE.repo, mode: STATE.mode }),
+    readView: () => ({ dataLoaded: STATE.dataLoaded, useLocalMode: STATE.useLocalMode, repoFull: STATE.repoFull, repo: STATE.repo, mode: STATE.mode }),
     requests: { get id() { return randomReaderRequestId; }, set id(value) { randomReaderRequestId = value; } },
     button: () => DOM.randomTxtBtn,
     apiBase: API_BASE,

@@ -181,5 +181,10 @@ async function init() {
   };
   scheduleReaderAssetsLoad();
   setupHitokoto();
+  const startup = /** @type {Window & {__voiceOfMLSearchReady?: boolean; __voiceOfMLRandomStartup?: {take(): string}}} */ (window);
+  startup.__voiceOfMLSearchReady = true;
+  const pendingRandom = startup.__voiceOfMLRandomStartup ? startup.__voiceOfMLRandomStartup.take() : "";
+  if (pendingRandom === "randomBook") randomBook();
+  else if (pendingRandom === "randomTxt") randomTxt();
 }
 document.addEventListener("DOMContentLoaded", init);

@@ -94,6 +94,18 @@ class BrowserBehaviorTest(unittest.TestCase):
     def wait_for_local_results(self):
         self.page.locator("#results-list .result-item").first.wait_for(timeout=30000)
 
+    def test_early_random_click_queues_until_app_initializes(self):
+        held = []
+        self.page.route(self.origin + "/search/static/app.js", lambda route: held.append(route))
+        self.page.goto(self.origin + "/search/", wait_until="commit")
+        self.page.locator("#random-txt-btn").wait_for(state="visible", timeout=15000)
+        self.page.locator("#random-txt-btn").click()
+        self.page.locator("#toast").filter(has_text="页面正在加载，已记录随机请求...").wait_for(timeout=5000)
+        self.assertEqual(self.page.locator(".reader-overlay").count(), 0)
+        held.pop(0).continue_()
+        self.page.locator(".reader-overlay").first.wait_for(state="attached", timeout=30000)
+        self.assertEqual(self.page_errors, [])
+
     def test_desktop_loads_real_assets_and_local_initial_data(self):
         self.load()
         self.wait_for_local_results()

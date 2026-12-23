@@ -3,8 +3,10 @@
   /** @param {VoiceOfMLRandomDiscoveryDependencies} deps */
   function create(deps) {
     let statusId = 0;
+    /** @param {string} left @param {string} right */
+    const sameLocation = (left, right) => left === right || left.replace(/#\/?$/, "") === right.replace(/#\/?$/, "");
     /** @param {number} id @param {string} returnUrl */
-    const current = (id, returnUrl) => id === deps.requests.id && location.href === returnUrl;
+    const current = (id, returnUrl) => id === deps.requests.id && sameLocation(location.href, returnUrl);
 
     /** @param {{mode: string; repo: string | null}} view @returns {string} */
     function randomStatusUrl(view) {
@@ -12,18 +14,13 @@
       return repo ? deps.apiBase + "/api/random-reader/status?repo=" + encodeURIComponent(repo) : deps.apiBase + "/api/random-reader/status";
     }
 
-    /** @param {{available?: boolean} | null} data @returns {string} */
-    function randomStatusDisplay(data) {
-      return data && data.available ? "" : "none";
-    }
-
     async function updateRandomTxtVisibility() {
       const button = deps.button();
       if (!button) return;
       const id = ++statusId;
       const active = () => id === statusId && button === deps.button();
-      button.style.display = "none";
-      if (deps.readView().dataLoaded) {
+      const view = deps.readView();
+      if (view.dataLoaded) {
         const originalCount = deps.nativeCount();
         if (originalCount) {
           // Native availability must not wait for the converted sidecar.
@@ -38,13 +35,19 @@
         button.style.display = count > 0 ? "" : "none";
         return;
       }
-      const url = randomStatusUrl(deps.readView());
+      if (view.useLocalMode) {
+        // Local mode answers from the corpus; keep the action visible while
+        // background loading runs. Completion re-runs this check with counts.
+        button.style.display = "";
+        return;
+      }
+      const url = randomStatusUrl(view);
       try {
         const data = await deps.fetchStatus(url, 4000);
-        if (!active()) return;
-        button.style.display = randomStatusDisplay(data);
+        if (!active() || !data || typeof data.available !== "boolean") return;
+        button.style.display = data.available ? "" : "none";
       } catch (e) {
-        if (active()) button.style.display = "none";
+        // Keep the current state on transient status failures.
       }
     }
 
@@ -67,12 +70,21 @@
     async function randomBook() {
       const view = deps.readView();
       const clickUrl = location.href;
-      const onClickRoute = () => location.href === clickUrl && deps.readView().repoFull === view.repoFull;
-      deps.showToast("正在随机下载书籍...");
+      const onClickRoute = () => sameLocation(location.href, clickUrl) && deps.readView().repoFull === view.repoFull;
+      deps.showToast("正在随机下载书籍...", 12000);
       try {
         let rec;
         if (view.dataLoaded) {
           rec = await deps.getRandomLocal(false);
+        } else if (view.useLocalMode) {
+          const ok = await deps.ensureLocalDataLoaded();
+          if (!onClickRoute()) return;
+          if (ok) rec = await deps.getRandomLocal(false);
+          else {
+            const response = await fetch(randomBookUrl(view));
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            rec = await response.json();
+          }
         } else {
           const url = randomBookUrl(view);
           try {
@@ -123,7 +135,7 @@
     /** @param {VoiceOfMLDiscoveryRecord | null | undefined} rec @param {string} [returnUrl] */
     function openReaderRecord(rec, returnUrl) {
       returnUrl = returnUrl || location.href;
-      if (!rec || location.href !== returnUrl) return false;
+      if (!rec || !sameLocation(location.href, returnUrl)) return false;
       const url = deps.getReaderLink(rec, returnUrl);
       if (!url) return false;
       return deps.navigateToReader(url, returnUrl);
@@ -140,46 +152,55 @@
       finally { if (timer !== undefined) clearTimeout(timer); }
     }
 
+    /** @param {{repoFull: string | null; repo: string | null}} view @returns {string} */
+    function randomReaderUrl(view) {
+      return view.repoFull ? deps.apiBase + "/api/random-reader?repo=" + encodeURIComponent(String(view.repo)) : deps.apiBase + "/api/random-reader";
+    }
+
+    /** @param {number} requestId @param {string} returnUrl */
+    async function openLocalReader(requestId, returnUrl) {
+      const originalCount = deps.nativeCount();
+      await waitForReaderAssets(originalCount);
+      if (!current(requestId, returnUrl)) return;
+      const converted = await deps.getConvertedReaderRecords(deps.readView().repoFull || "");
+      if (!current(requestId, returnUrl)) return;
+      const useConverted = converted.length > 0 && Math.random() * (originalCount + converted.length) >= originalCount;
+      const rec = useConverted ? converted[Math.floor(Math.random() * converted.length)] : await deps.getRandomLocal(true);
+      if (!current(requestId, returnUrl)) return;
+      if (!deps.openReaderRecord(rec, returnUrl)) throw new Error("NO_READER");
+    }
+
     async function randomTxt() {
       const requestId = ++deps.requests.id;
       const returnUrl = location.href;
-      deps.showToast("正在随机打开书籍...");
-      if (deps.readView().dataLoaded) {
+      deps.showToast("正在随机打开书籍...", 12000);
+      const view = deps.readView();
+      if (view.dataLoaded || view.useLocalMode) {
         try {
-          const originalCount = deps.nativeCount();
-          await waitForReaderAssets(originalCount);
-          if (!current(requestId, returnUrl)) return;
-          const converted = await deps.getConvertedReaderRecords(deps.readView().repoFull || "");
-          if (!current(requestId, returnUrl)) return;
-          const useConverted = converted.length > 0 && Math.random() * (originalCount + converted.length) >= originalCount;
-          const rec = useConverted ? converted[Math.floor(Math.random() * converted.length)] : await deps.getRandomLocal(true);
-          if (!current(requestId, returnUrl)) return;
-          if (!deps.openReaderRecord(rec, returnUrl)) throw new Error("NO_READER");
+          if (!view.dataLoaded) {
+            const ok = await deps.ensureLocalDataLoaded();
+            if (!current(requestId, returnUrl)) return;
+            if (!ok) {
+              const rec = await deps.fetchRandomReaderRecord(randomReaderUrl(deps.readView()), requestId, returnUrl);
+              if (!current(requestId, returnUrl)) return;
+              if (!deps.openReaderRecord(rec, returnUrl)) throw new Error("NO_READER");
+              return;
+            }
+          }
+          await openLocalReader(requestId, returnUrl);
         } catch (e) {
           if (!current(requestId, returnUrl)) return;
           deps.showToast("暂无可读书籍");
         }
         return;
       }
-      const view = deps.readView();
-      const url = view.repoFull ? deps.apiBase + "/api/random-reader?repo=" + encodeURIComponent(String(view.repo)) : deps.apiBase + "/api/random-reader";
+      const url = randomReaderUrl(view);
       return deps.fetchRandomReaderRecord(url, requestId, returnUrl).then(function(rec) {
         if (!current(requestId, returnUrl)) return;
         if (!deps.openReaderRecord(rec, returnUrl)) throw new Error("NO_READER");
       }).catch(function() {
         if (!current(requestId, returnUrl)) return;
-        async function fallback() {
-          if (!current(requestId, returnUrl)) return;
-          const originalCount = deps.nativeCount();
-          await waitForReaderAssets(originalCount);
-          if (!current(requestId, returnUrl)) return;
-          const converted = await deps.getConvertedReaderRecords(deps.readView().repoFull || "");
-          if (!current(requestId, returnUrl)) return;
-          const useConverted = converted.length > 0 && Math.random() * (originalCount + converted.length) >= originalCount;
-          const rec = useConverted ? converted[Math.floor(Math.random() * converted.length)] : await deps.getRandomLocal(true);
-          if (!current(requestId, returnUrl)) return;
-          if (!deps.openReaderRecord(rec, returnUrl)) deps.showToast("暂无可读书籍");
-        }
+        const fallback = () => openLocalReader(requestId, returnUrl);
         if (deps.readView().dataLoaded) fallback().catch(function() {
           if (!current(requestId, returnUrl)) return;
           deps.showToast("暂无可读书籍");

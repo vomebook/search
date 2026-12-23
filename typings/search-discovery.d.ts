@@ -3,7 +3,7 @@ interface VoiceOfMLDiscoveryRecord {
   Link?: string; link?: string; ReaderExtension?: string;
 }
 interface VoiceOfMLRandomDiscoveryDependencies {
-  readView(): {dataLoaded: boolean; repoFull: string | null; repo: string | null; mode: string};
+  readView(): {dataLoaded: boolean; useLocalMode: boolean; repoFull: string | null; repo: string | null; mode: string};
   requests: {id: number};
   button(): HTMLElement | null | undefined;
   apiBase: string;
@@ -17,7 +17,7 @@ interface VoiceOfMLRandomDiscoveryDependencies {
   getReaderLink(rec: VoiceOfMLDiscoveryRecord, returnUrl: string): string;
   navigateToReader(url: string, returnUrl: string): boolean;
   downloadFile(filename: string, link: string, options: {skipCheck: boolean}): Promise<boolean>;
-  showToast(message: string): void;
+  showToast(message: string, duration?: number): void;
   getRandomLocal(readerOnly: boolean): Promise<VoiceOfMLDiscoveryRecord | null>;
   fetchRandomReaderRecord(url: string, id: number, returnUrl: string): Promise<VoiceOfMLDiscoveryRecord | null | undefined>;
   openReaderRecord(rec: VoiceOfMLDiscoveryRecord | null | undefined, returnUrl: string): boolean;

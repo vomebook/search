@@ -16,7 +16,7 @@ function fixture() {
   const opened = [], downloads = [], messages = [], requests = [], timers = new Set(), loads = [], localCalls = [];
   const c = vm.createContext({
     randomDiscovery: null, randomReaderRequestId: 0,
-    STATE: {repo: 'A & B', repoFull: 'VoiceOfML/A & B', mode: 'repo', dataLoaded: false},
+    STATE: {repo: 'A & B', repoFull: 'VoiceOfML/A & B', mode: 'repo', dataLoaded: false, useLocalMode: false},
     DOM: {randomTxtBtn: {style: {display: ''}, disabled: true}},
     API_BASE: 'https://api.test', WORKER_REQUEST_TIMEOUT: 1234,
     readerMetadata: {count: 3, byRepo: {'VoiceOfML/A & B': 3}}, readerAssetController: {state: {assets: {}}},
@@ -93,6 +93,12 @@ test('superseded reader success and failure, and navigation away, cannot open or
   pending.resolve({ok: true, json: async () => record}); await first;
   assert.equal(f.opened.length, 0);
   assert.equal(f.c.openReaderRecord(record, 'https://site.test/?q=book'), false);
+  const canonical = fixture(), held = deferred();
+  canonical.c.fetch = () => held.promise;
+  const initial = canonical.c.randomTxt();
+  canonical.c.location.href = 'https://site.test/?q=book#/';
+  held.resolve({ok: true, json: async () => record}); await initial; await turn();
+  assert.equal(canonical.opened.length, 1);
 });
 
 test('status generation and button identity reject old success/failure without touching disabled state', async () => {
@@ -112,8 +118,73 @@ test('status generation and button identity reject old success/failure without t
   const first = f.c.updateRandomTxtVisibility();
   f.c.DOM.randomTxtBtn = {style: {display: 'replacement'}, disabled: true};
   pending.resolve({available: true}); await first;
-  assert.equal(oldButton.style.display, 'none');
+  assert.equal(oldButton.style.display, '');
   assert.equal(f.c.DOM.randomTxtBtn.style.display, 'replacement');
+});
+
+test('reader status keeps the action visible while pending and after transient failures', async () => {
+  const pending = fixture(), status = deferred();
+  pending.c.fetchJsonWithTimeout = () => status.promise;
+  const call = pending.c.updateRandomTxtVisibility();
+  await turn();
+  assert.equal(pending.c.DOM.randomTxtBtn.style.display, '');
+  status.resolve({available: false});
+  await call;
+  assert.equal(pending.c.DOM.randomTxtBtn.style.display, 'none');
+
+  const failure = fixture();
+  failure.c.fetchJsonWithTimeout = async () => { throw new Error('offline'); };
+  await failure.c.updateRandomTxtVisibility();
+  assert.equal(failure.c.DOM.randomTxtBtn.style.display, '');
+
+  const restored = fixture();
+  restored.c.DOM.randomTxtBtn.style.display = 'none';
+  restored.c.fetchJsonWithTimeout = async () => ({available: true});
+  await restored.c.updateRandomTxtVisibility();
+  assert.equal(restored.c.DOM.randomTxtBtn.style.display, '');
+});
+
+test('Pages local mode avoids the remote status check and prefers local selection before load', async () => {
+  const f = fixture();
+  f.c.STATE.useLocalMode = true;
+  let statusCalls = 0;
+  f.c.fetchJsonWithTimeout = async () => { statusCalls++; return {available: false}; };
+  await f.c.updateRandomTxtVisibility();
+  assert.equal(statusCalls, 0);
+  assert.equal(f.c.DOM.randomTxtBtn.style.display, '');
+
+  f.c.fetch = async url => { throw new Error('remote must not be requested: ' + url); };
+  f.c.ensureLocalDataLoaded = async (...args) => { f.loads.push(args); f.c.STATE.dataLoaded = true;
+    f.c.location.href = 'https://site.test/?q=book#/'; return true; };
+  await f.c.randomTxt();
+  await turn();
+  assert.equal(f.opened.length, 1);
+  assert.equal(f.opened[0][0], 'reader:https://site.test/?q=book');
+  assert.deepEqual(JSON.parse(JSON.stringify(f.loads.find(Array.isArray))), [false, true]);
+  assert.equal(f.requests.length, 0);
+
+  const book = fixture();
+  book.c.STATE.useLocalMode = true;
+  book.c.fetch = async url => { throw new Error('remote must not be requested: ' + url); };
+  book.c.ensureLocalDataLoaded = async (...args) => {
+    book.loads.push(args); book.c.STATE.dataLoaded = true;
+    book.c.location.href = 'https://site.test/?q=book#/'; return true;
+  };
+  await book.c.randomBook();
+  await turn();
+  assert.equal(book.downloads.length, 1);
+  assert.equal(book.localCalls.at(-1)[1].readerOnly, false);
+  assert.equal(book.loads.some(value => Array.isArray(value)), true);
+});
+
+test('Pages local mode falls back to the API only when the local corpus is unavailable', async () => {
+  const f = fixture();
+  f.c.STATE.useLocalMode = true;
+  f.c.ensureLocalDataLoaded = async () => false;
+  await f.c.randomTxt();
+  await turn();
+  assert.equal(f.opened.length, 1);
+  assert.deepEqual(f.requests.map(item => item.url), ['https://api.test/api/random-reader?repo=A%20%26%20B']);
 });
 
 test('Reader transport retries only transient errors, cancels HTTP bodies, and clears every timeout', async () => {
@@ -151,6 +222,44 @@ test('invalid Reader records preserve site-specific errors and Pages fallback', 
   assert.equal(f.opened.length, 0);
   assert.equal(f.messages.at(-1), space ? '随机打开失败' : '暂无可读书籍');
   assert.equal(f.c.openReaderRecord({File: 'unreadable'}, f.c.location.href), false);
+});
+
+test('startup random click bridge queues clicks until app initialization completes', () => {
+  const html = fs.readFileSync('static/index.html', 'utf8');
+  const match = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].find(item => item[1].includes('__voiceOfMLRandomStartup'));
+  assert.ok(match);
+  assert.ok(match.index < html.indexOf('<script src='), 'bridge must run before external scripts');
+  const listeners = [], toast = {textContent: '', style: {display: 'none', animation: ''}, get offsetWidth() { return 1; }};
+  class Element { constructor(id) { this.id = id; } closest(selector) { return selector === 'button[id]' && this.id ? this : null; } }
+  const window = {};
+  const document = {
+    addEventListener(type, fn, capture) { if (type === 'click' && capture === true) listeners.push(fn); },
+    getElementById(id) { return id === 'toast' ? toast : null; },
+  };
+  vm.runInContext(match[1], vm.createContext({window, document, Element, Map}));
+  const click = id => {
+    const target = new Element(id);
+    const result = {prevented: false, stopped: false};
+    for (const fn of listeners) fn({target, preventDefault() { result.prevented = true; },
+      stopImmediatePropagation() { result.stopped = true; }});
+    return result;
+  };
+  const first = click('random-txt-btn');
+  assert.deepEqual(first, {prevented: true, stopped: true});
+  assert.equal(toast.textContent, '页面正在加载，已记录随机请求...');
+  assert.equal(toast.style.display, '');
+  assert.equal(window.__voiceOfMLRandomStartup.take(), 'randomTxt');
+  assert.equal(window.__voiceOfMLRandomStartup.take(), '');
+  assert.equal(click('random-book-btn').prevented, true);
+  assert.equal(window.__voiceOfMLRandomStartup.take(), 'randomBook');
+  assert.equal(click('empty-random-btn').prevented, true);
+  assert.equal(window.__voiceOfMLRandomStartup.take(), 'randomTxt');
+  window.__voiceOfMLSearchReady = true;
+  assert.deepEqual(click('random-txt-btn'), {prevented: false, stopped: false});
+  assert.equal(window.__voiceOfMLRandomStartup.take(), '');
+  const appText = fs.readFileSync('static/app.js', 'utf8');
+  assert.match(appText, /startup\.__voiceOfMLSearchReady = true;[\s\S]*startup\.__voiceOfMLRandomStartup\.take\(\)/);
+  assert.match(appText, /if \(pendingRandom === "randomBook"\) randomBook\(\);[\s\S]*else if \(pendingRandom === "randomTxt"\) randomTxt\(\);/);
 });
 
 if (!space) {

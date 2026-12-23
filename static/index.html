@@ -397,6 +397,40 @@ if (!document.hidden && navigator.onLine) {
 <div id="toast" class="toast" style="display:none"></div>
 
 <script>
+(() => {
+  const actions = new Map([
+    ["random-book-btn", "randomBook"],
+    ["random-txt-btn", "randomTxt"],
+    ["empty-random-btn", "randomTxt"],
+  ]);
+  let pending = "";
+  document.addEventListener("click", event => {
+    if (window.__voiceOfMLSearchReady) return;
+    const target = event.target instanceof Element ? event.target.closest("button[id]") : null;
+    const action = target ? actions.get(target.id) || "" : "";
+    if (!action) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    pending = action;
+    const toast = document.getElementById("toast");
+    if (!toast) return;
+    toast.textContent = "页面正在加载，已记录随机请求...";
+    toast.style.display = "";
+    toast.style.animation = "none";
+    void toast.offsetWidth;
+    toast.style.animation = "toast-in 0.2s ease";
+  }, true);
+  window.__voiceOfMLRandomStartup = {
+    take() {
+      const action = pending;
+      pending = "";
+      return action;
+    },
+  };
+})();
+</script>
+
+<script>
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/search/sw.js", { scope: "/search/" });
 }
