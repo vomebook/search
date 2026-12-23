@@ -573,7 +573,7 @@ declare var CCRDSpeechPlan: {
   partIndex(...args: any[]): number;
   previousSentence(...args: any[]): number;
 };
-declare function showToast(message: string): void;
+declare function showToast(message: string, duration?: number): void;
 
 interface Math { sumPrecise(values: Iterable<number>): number }
 interface Window {

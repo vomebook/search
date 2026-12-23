@@ -13,7 +13,7 @@ const turn = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return {promise, resolve, reject}; };
 const record = {File: 'book', Extension: 'txt', Link: 'https://example.test/book.txt'};
 function fixture() {
-  const opened = [], downloads = [], messages = [], requests = [], timers = new Set(), loads = [], localCalls = [];
+  const opened = [], downloads = [], messages = [], durations = [], requests = [], timers = new Set(), loads = [], localCalls = [];
   const c = vm.createContext({
     randomDiscovery: null, randomReaderRequestId: 0,
     STATE: {repo: 'A & B', repoFull: 'VoiceOfML/A & B', mode: 'repo', dataLoaded: false, useLocalMode: false},
@@ -34,7 +34,7 @@ function fixture() {
     getReaderLink: (rec, returnUrl) => rec.Link ? 'reader:' + returnUrl : '',
     navigateToReader: (...args) => { opened.push(args); return true; },
     downloadFile: async (...args) => { downloads.push(args); return true; },
-    showToast: message => messages.push(message),
+    showToast: (message, duration) => { messages.push(message); durations.push(duration); },
     API: {getRandom: async repo => { requests.push({repo}); return record; }},
   });
   vm.runInContext(fs.readFileSync('static/' + name, 'utf8'), c);
@@ -42,7 +42,7 @@ function fixture() {
     const match = app.match(new RegExp('^(?:async )?function ' + fn + '\\([^]*?^}', 'm'));
     assert.ok(match, fn); vm.runInContext(match[0], c);
   }
-  return {c, opened, downloads, messages, requests, timers, loads, localCalls};
+  return {c, opened, downloads, messages, durations, requests, timers, loads, localCalls};
 }
 
 test('discovery is registered once in source, composed bundle, resources, offline and strict projects', async () => {
@@ -185,6 +185,17 @@ test('Pages local mode falls back to the API only when the local corpus is unava
   await turn();
   assert.equal(f.opened.length, 1);
   assert.deepEqual(f.requests.map(item => item.url), ['https://api.test/api/random-reader?repo=A%20%26%20B']);
+});
+
+test('random actions pass a 12s toast duration through app deps', async () => {
+  for (const action of ['randomBook', 'randomTxt']) {
+    const f = fixture();
+    await f.c[action]();
+    await turn();
+    assert.equal(f.durations.at(-1), 12000);
+  }
+  const source = fs.readFileSync(space ? 'static/search/app/discovery.js' : 'static/search/app/sidebar.js', 'utf8');
+  assert.match(source, /showToast: \(message, duration\) => showToast\(message, duration\)/);
 });
 
 test('Reader transport retries only transient errors, cancels HTTP bodies, and clears every timeout', async () => {

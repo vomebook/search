@@ -484,7 +484,7 @@ function getRandomDiscovery() {
     getReaderLink: (rec, returnUrl) => getReaderLink(rec, returnUrl),
     navigateToReader: (url, returnUrl) => navigateToReader(url, returnUrl),
     downloadFile: (filename, link, options) => downloadFile(filename, link, options),
-    showToast: message => showToast(message),
+    showToast: (message, duration) => showToast(message, duration),
     getRandomLocal: readerOnly => getRandomLocal(readerOnly),
     fetchRandomReaderRecord: (url, id, returnUrl) => fetchRandomReaderRecord(url, id, returnUrl),
     openReaderRecord: (rec, returnUrl) => openReaderRecord(rec, returnUrl)
