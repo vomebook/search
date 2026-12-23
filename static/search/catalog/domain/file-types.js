@@ -5,8 +5,8 @@
   const orderedExtensions = [
     "pdf", "djvu",
     "txt", "md",
-    "epub", "mobi", "azw", "azw3", "fb2", "fbz", "chm", "nh",
-    "doc", "docx", "odt", "rtf", "wps", "caj", "kdh", "pdz",
+    "epub", "mobi", "azw", "azw3", "fb2", "fbz", "chm",
+    "doc", "docx", "odt", "rtf", "wps", "caj", "kdh", "nh", "pdz",
     "xls", "xlsx", "csv", "ods", "ppt", "pptx", "pps", "odp", "ps",
     "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "psd",
     "html", "htm", "mht", "mhtml", "markdown", "vcf", "ini",
@@ -15,7 +15,7 @@
   ];
   const fileIconMap = /** @type {Record<string, string | object>} */ ({
     pdf: "pdf", txt: "text", mht: "text",
-    epub: "book", mobi: "book", azw: "book", azw3: "book", fb2: "book", fbz: "book", djvu: "pdf", djv: "pdf", chm: "book", nh: "book", caj: "book", kdh: "book", pdz: "book", ccrd: "book", bha: "book",
+    epub: "book", mobi: "book", azw: "book", azw3: "book", fb2: "book", fbz: "book", djvu: "pdf", djv: "pdf", chm: "book", caj: "book", kdh: "book", nh: "book", pdz: "book", ccrd: "book", bha: "book",
     doc: "doc", docx: "doc", odt: "doc", rtf: "doc", wps: "doc",
     ppt: "ppt", pptx: "ppt", pps: "ppt", odp: "ppt",
     xls: "xls", xlsx: "xls", ods: "xls", csv: "xls",
