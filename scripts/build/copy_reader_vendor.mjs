@@ -105,7 +105,13 @@ function extractArchive(compressed, label, select) {
 
 async function main() {
   const vendors = Object.entries(resources.vendors);
-  const items = [resources.pdfArchive, ...vendors.map(([, value]) => value), resources.ruffleArchive];
+  const release = resources.djvuRelease;
+  const djvu = Object.entries(release.files).map(([file, sha256]) => ({
+    url: release.url + release.directory + "/" + file,
+    sha256,
+    target: release.directory.slice("vendor/".length) + "/" + file
+  }));
+  const items = [resources.pdfArchive, ...vendors.map(([, value]) => value), ...djvu, resources.ruffleArchive];
   const downloaded = new Array(items.length);
   let next = 0;
   const controller = new AbortController();
@@ -150,7 +156,8 @@ async function main() {
   const writes = [
     ...[...ruffle].map(([file, bytes]) => [join(ruffleOutput, file), bytes]),
     ...[...pdf].map(([file, bytes]) => [join(output, file), bytes]),
-    ...vendors.map(([, {path}], index) => [join(output, path.slice("vendor/".length)), downloaded[index + 1]])
+    ...vendors.map(([, {path}], index) => [join(output, path.slice("vendor/".length)), downloaded[index + 1]]),
+    ...djvu.map(({target}, index) => [join(output, target), downloaded[index + 1 + vendors.length]])
   ];
   for (const [target, bytes] of writes) {
     mkdirSync(dirname(target), { recursive: true });

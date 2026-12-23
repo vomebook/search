@@ -1,10 +1,10 @@
 // Isolated decoder worker: the main thread transfers a complete, checked source
 // and receives only strictly decoded, complete native pages.
 import '../../reader-resources.js';
-/** @typedef {typeof import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js')} DjvuEngine */
-/** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmDocument} DjvuDocument */
-/** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmLazyDocument} DjvuLazyDocument */
-/** @typedef {import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js').WasmPixmap} DjvuPixmap */
+/** @typedef {typeof import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js')} DjvuEngine */
+/** @typedef {import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js').WasmDocument} DjvuDocument */
+/** @typedef {import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js').WasmLazyDocument} DjvuLazyDocument */
+/** @typedef {import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js').WasmPixmap} DjvuPixmap */
 /** @typedef {'page' | 'geometry' | 'text'} PageOperation */
 /** @typedef {{width: number, height: number, dpi: number, rotation: number}} Geometry */
 /** @typedef {{bytes?: ArrayBuffer, total?: number, cacheBytes?: number, page?: number, targetDpi?: number, simd?: boolean}} WorkerData */
@@ -43,16 +43,16 @@ async function prepareEngine(requestedSimd) {
   // overlaps the glue import instead of waiting for both to finish.
   const controller = new AbortController();
   const wasmUrl = simd
-    ? new URL('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs_bg.wasm', import.meta.url)
-    : new URL('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/scalar/djvu_rs_bg.wasm', import.meta.url);
+    ? new URL('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs_bg.wasm', import.meta.url)
+    : new URL('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs_bg.wasm', import.meta.url);
   /** @type {DjvuEngine | undefined} */
   let candidate;
   /** @type {Response | undefined} */
   let response;
   try {
     const [module,compiled] = await Promise.all([
-      simd ? import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js')
-           : import('../../vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/scalar/djvu_rs.js'),
+      simd ? import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js')
+           : import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs.js'),
       fetch(wasmUrl, {signal:controller.signal}).then(value => {
         if (controller.signal.aborted) { value.body?.cancel().catch(() => {}); throw controller.signal.reason; }
         response = value;

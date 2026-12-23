@@ -239,10 +239,20 @@
     // are document-owned; do not speculate on cross-worker glue reuse.
     return djvuDecoderAssets(base).slice(offset + 1, offset + 2);
   };
+  // Downloaded into the static build from the public bucket; never committed.
+  const djvuRelease = Object.freeze({
+    url: "https://huggingface.co/buckets/vomebook/search-static/resolve/",
+    directory: "vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67",
+    files: Object.freeze({
+      "scalar/djvu_rs.js": "402148001e7d5ad9336eef18ddc4665b60748552375ef03bfd1ee5e8d2adf65d",
+      "scalar/djvu_rs_bg.wasm": "0df58f4a5abf6d47fe986c40f68e1a29c5190905606b45f11f5a50405dcd7846",
+      "simd128/djvu_rs.js": "402148001e7d5ad9336eef18ddc4665b60748552375ef03bfd1ee5e8d2adf65d",
+      "simd128/djvu_rs_bg.wasm": "0786239a8a671ded3a5e063602e9f2366727ece9949b6569e773d04ac2f6a2b7"
+    })
+  });
   /** @param {string} base */
-  const djvuDecoderAssets = (base) => ["scalar/djvu_rs.js", "scalar/djvu_rs_bg.wasm",
-    "simd128/djvu_rs.js", "simd128/djvu_rs_bg.wasm"].map(file =>
-      base + "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/" + file);
+  const djvuDecoderAssets = (base) => Object.keys(djvuRelease.files).map(file =>
+    base + djvuRelease.directory + "/" + file);
   /** @param {string} extension @param {string} base @param {string} [workerWrapper] @returns {string[]} */
   function engineAssets(extension, base, workerWrapper = base + "reader/pdf/pdf-worker-wrapper.mjs") {
     if (extension === "pdf")
@@ -373,6 +383,7 @@
     runtimePaths,
     shellAssets,
     pdfSupportAssets,
+    djvuRelease,
     djvuDecoderAssets,
     djvuSupportsSIMD,
     djvuSelectedAssets,

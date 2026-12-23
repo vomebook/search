@@ -118,7 +118,10 @@ test("environment proxy, bounded concurrent downloads, bypass and hash failure",
     writeFileSync(cert, TEST_CERT);
     const ruffleFiles = { "ruffle.js": "ruffle loader", "core.js": "ruffle core", "core.wasm": "wasm bytes", "LICENSE": "license" };
     const pdfFiles = { "cmaps/existing": "new pdf", "standard_fonts/font": "font", "wasm/decoder": "wasm" };
-    const bodies = { "/archive": tarGzip(pdfFiles), "/ruffle": tarGzip({ ...ruffleFiles, "ignored.txt": "ignored" }), "/a": Buffer.from("a"), "/b": Buffer.from("b"), "/c": Buffer.from("c"), "/d": Buffer.from("d") };
+    const djvuDirectory = "vendor/djvu-rs-reader/release-test";
+    const djvuFiles = { "scalar/djvu_rs.js": "djvu scalar js", "simd128/djvu_rs_bg.wasm": "djvu simd wasm" };
+    const djvuBodies = Object.fromEntries(Object.entries(djvuFiles).map(([file, content]) => ["/" + djvuDirectory + "/" + file, Buffer.from(content)]));
+    const bodies = { "/archive": tarGzip(pdfFiles), "/ruffle": tarGzip({ ...ruffleFiles, "ignored.txt": "ignored" }), "/a": Buffer.from("a"), "/b": Buffer.from("b"), "/c": Buffer.from("c"), "/d": Buffer.from("d"), ...djvuBodies };
     let active = 0, maxActive = 0, connects = 0, failureMode = false, limitMode = "";
     let limitRequests = 0, limitClosed = 0;
     const seen = [], blockedClosed = [];
@@ -169,7 +172,12 @@ test("environment proxy, bounded concurrent downloads, bypass and hash failure",
     const resources = (host) => {
       const url = (name) => `https://${host}:${server.address().port}/${name}`;
       const entry = (name) => ({ url: url(name), sha256: hash(bodies[`/${name}`]), file: `${name}.js`, path: `vendor/${name}.js` });
-      return { pdfArchive: entry("archive"), vendors: { a: entry("a"), b: entry("b"), c: entry("c"), d: entry("d") }, ruffleArchive: { ...entry("ruffle"), directory: "vendor/ruffle/release-test", files: Object.keys(ruffleFiles) } };
+      const djvuRelease = {
+        url: `https://${host}:${server.address().port}/`,
+        directory: djvuDirectory,
+        files: Object.fromEntries(Object.entries(djvuFiles).map(([file, content]) => [file, hash(Buffer.from(content))]))
+      };
+      return { pdfArchive: entry("archive"), vendors: { a: entry("a"), b: entry("b"), c: entry("c"), d: entry("d") }, djvuRelease, ruffleArchive: { ...entry("ruffle"), directory: "vendor/ruffle/release-test", files: Object.keys(ruffleFiles) } };
     };
     const save = (value) => writeFileSync(join(dir, "static/reader-resources.js"), `module.exports = ${JSON.stringify(value)};`);
     const env = { ...process.env, NODE_EXTRA_CA_CERTS: cert, HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, https_proxy: "", NO_PROXY: "", no_proxy: "", HTTP_PROXY: "", http_proxy: "" };
@@ -184,6 +192,9 @@ test("environment proxy, bounded concurrent downloads, bypass and hash failure",
     for (const [file, content] of Object.entries(ruffleFiles)) {
       assert.equal(readFileSync(join(dir, "out/ruffle/release-test", file), "utf8"), content);
     }
+    for (const [file, content] of Object.entries(djvuFiles)) {
+      assert.equal(readFileSync(join(dir, "out", djvuDirectory.slice("vendor/".length), file), "utf8"), content);
+    }
     assert.throws(() => readFileSync(join(dir, "out/ruffle/release-test/ignored.txt")), { code: "ENOENT" });
 
     const bad = resources("example.test");
@@ -196,6 +207,18 @@ test("environment proxy, bounded concurrent downloads, bypass and hash failure",
     assert.match(result.stderr, /SHA-256/);
     assert.equal(readFileSync(join(dir, "out/a.js"), "utf8"), "old");
     assert.equal(readFileSync(join(dir, "out/ruffle/release-test/ruffle.js"), "utf8"), "old ruffle");
+
+    const badDjvu = resources("example.test");
+    badDjvu.djvuRelease.files["simd128/djvu_rs_bg.wasm"] = "0".repeat(64);
+    save(badDjvu);
+    const djvuPath = join(dir, "out", djvuDirectory.slice("vendor/".length), "simd128/djvu_rs_bg.wasm");
+    writeFileSync(djvuPath, "old djvu");
+    writeFileSync(join(dir, "out/a.js"), "old");
+    result = await run(dir, env);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /SHA-256/);
+    assert.equal(readFileSync(djvuPath, "utf8"), "old djvu");
+    assert.equal(readFileSync(join(dir, "out/a.js"), "utf8"), "old");
 
     // The hash matches, but a later PDF tar entry is malformed after a valid file.
     const originalArchive = bodies["/archive"];

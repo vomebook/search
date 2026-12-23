@@ -78,22 +78,29 @@ export function checkRuffleAssets(output) {
 }
 
 function checkDjvuAssets(output) {
-  const djvuFiles = {
-    "release-06c82c74447d-03087b1edf0c/scalar/djvu_rs.js": "f22b6f8af4d4da24770fc27a3b1ffa6681bcb8479081729d8bd1bca816d9fee4",
-    "release-06c82c74447d-03087b1edf0c/scalar/djvu_rs_bg.wasm": "06c82c74447df20b4135312b50cbdef750f32095d790777e7f6fe439a1885b1e",
-    "release-06c82c74447d-03087b1edf0c/scalar/djvu_rs.d.ts": "6ad2d946725c97a56e52d0d6f011161ca37410f44c8374937ad995e4506b613c",
-    "release-06c82c74447d-03087b1edf0c/scalar/djvu_rs_bg.wasm.d.ts": "34d68557ba2c4a51c091439575279a6f9b7faee4451f5bdaa8bd6516eea69c4f",
-    "release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js": "f22b6f8af4d4da24770fc27a3b1ffa6681bcb8479081729d8bd1bca816d9fee4",
-    "release-06c82c74447d-03087b1edf0c/simd128/djvu_rs_bg.wasm": "03087b1edf0c3f61dc0e1f4b7284a87a1b6e7335d735afbec226b3b1e6e16c29",
-    "release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.d.ts": "6ad2d946725c97a56e52d0d6f011161ca37410f44c8374937ad995e4506b613c",
-    "release-06c82c74447d-03087b1edf0c/simd128/djvu_rs_bg.wasm.d.ts": "34d68557ba2c4a51c091439575279a6f9b7faee4451f5bdaa8bd6516eea69c4f",
-    "range-source-v0.46.0.zip": "8bbe1d43f04b83c1409e93724009592232e0c5389d8dc37aaa5432b53a1718a8",
-    "THIRD_PARTY_NOTICES-v0.46.0.txt": "02e8a6fc5b0deb56fccf670137cefb20882b98db505b47420aebe8ae31f87444",
+  const release = resources.djvuRelease;
+  for (const [file, digest] of Object.entries(release.files))
+    assert(hash(path.join(output, release.directory, file)) === digest,
+      `DjVu decoder integrity mismatch: ${release.directory}/${file}`);
+  const metadata = {
     "LICENSE.txt": "9b634d974fb7ccacccc877fa6b36016eb48884b09732485d7ad92b6294699163",
+    "THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt": "0c39a078075183d9a5706cc0cb7d0849658eaa1d37f961d4578c7f45aef968bd",
+    "release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs.d.ts": "e018b660bc21d4570d349d8616d21593295a71294042e953fb5ea01ff5dd0c45",
+    "release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs_bg.wasm.d.ts": "d6e009de429e1fac0f354d51d16e8380d19478318af452abbd6b24f7a0616c49",
+    "release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.d.ts": "e018b660bc21d4570d349d8616d21593295a71294042e953fb5ea01ff5dd0c45",
+    "release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs_bg.wasm.d.ts": "d6e009de429e1fac0f354d51d16e8380d19478318af452abbd6b24f7a0616c49"
   };
-  for (const [file, digest] of Object.entries(djvuFiles))
-    assert(hash(path.join(output, "vendor/djvu-rs-reader", file)) === digest, `DjVu decoder integrity mismatch: ${file}`);
-  assert(fs.statSync(path.join(output, "vendor/djvu-rs-reader/NOTICE.txt")).isFile(), "missing DjVu decoder notice");
+  for (const [file, digest] of Object.entries(metadata))
+    assert(hash(path.join(output, "vendor/djvu-rs-reader", file)) === digest,
+      `DjVu metadata integrity mismatch: ${file}`);
+  const noticePath = path.join(output, "vendor/djvu-rs-reader/NOTICE.txt");
+  assert(fs.statSync(noticePath).isFile(), "missing DjVu decoder notice");
+  const notice = fs.readFileSync(noticePath, "utf8");
+  for (const marker of ["djvu-rs 1.0.0-rc.3", "729069df443749be408571294273bcb629163e2e",
+    "range-source-v1.0.0-rc.3.zip", "THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt",
+    "6aef4182c54ec4d02eb54402ebfa6f682ea10f588fd07f6d6ceb2e0d9e86d1f2",
+    ...Object.values(release.files)])
+    assert(notice.includes(marker), `DjVu decoder notice missing marker: ${marker}`);
 }
 
 function checkVendorAssets(output) {
@@ -414,6 +421,7 @@ function checkSiteInventory(github, hf) {
   const resourceApi = (inventory, base) => ({
     runtime: inventory.runtimePaths(base), shell: inventory.shellAssets(base),
     ruffle: inventory.ruffleAssets(base), pdfSupport: inventory.pdfSupportAssets(base),
+    djvuRelease: inventory.djvuRelease,
     djvu: inventory.djvuDecoderAssets(base), selectedDjvu: inventory.djvuSelectedAssets(base),
     simd: inventory.djvuSupportsSIMD(),
     vendorUrls: Object.keys(inventory.vendors).map(name => inventory.vendorUrl(name, base)),
@@ -503,16 +511,11 @@ async function crossCheck(githubRoot, hfRoot) {
     "reader/pdf/reader-v3.mjs", "reader/pdf/reader-djvu-engine-worker.mjs", "reader/pdf/reader-djvu-worker.mjs", "reader/pdf/reader-djvu-scheduler.mjs",
     "reader/pdf/reader-djvu-adapter.mjs", "reader/pdf/reader-djvu-identity.mjs",
     "vendor/djvu-rs-reader/LICENSE.txt", "vendor/djvu-rs-reader/NOTICE.txt",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/scalar/djvu_rs.js",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/scalar/djvu_rs_bg.wasm",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/scalar/djvu_rs.d.ts",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/scalar/djvu_rs_bg.wasm.d.ts",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.js",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs_bg.wasm",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs.d.ts",
-    "vendor/djvu-rs-reader/release-06c82c74447d-03087b1edf0c/simd128/djvu_rs_bg.wasm.d.ts",
-    "vendor/djvu-rs-reader/range-source-v0.46.0.zip",
-    "vendor/djvu-rs-reader/THIRD_PARTY_NOTICES-v0.46.0.txt",
+    "vendor/djvu-rs-reader/THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt",
+    "vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs.d.ts",
+    "vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs_bg.wasm.d.ts",
+    "vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.d.ts",
+    "vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs_bg.wasm.d.ts",
     "reader/search/reader-search-controller.mjs",
     "reader/search/reader-dom-search.mjs",
     "reader/formats/reader-image-loader.mjs",

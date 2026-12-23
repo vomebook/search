@@ -96,6 +96,11 @@ export class WasmLazyDocument {
      */
     static open(total_len: number, fetch: Function, cache_bytes: number): Promise<WasmLazyDocument>;
     /**
+     * Fetch (or reuse) page `index` and return a handle with the tile
+     * and text methods.
+     */
+    page(index: number): Promise<WasmLazyPage>;
+    /**
      * Number of pages in the index.
      */
     page_count(): number;
@@ -208,6 +213,62 @@ export class WasmLazyIndirectDocument {
 }
 
 /**
+ * One page of a [`WasmLazyDocument`], already fetched and parsed.
+ *
+ * It has the tile and text methods of [`WasmPage`](super::WasmPage), so a
+ * viewer draws a lazily opened document the same way as one opened from
+ * bytes. Call `free()` to release the handle.
+ */
+export class WasmLazyPage {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Number of BG44 background chunks on this page; `0` for a
+     * bilevel-only page.
+     */
+    bg44_chunk_count(): number;
+    /**
+     * Native DPI stored in the INFO chunk.
+     */
+    dpi(): number;
+    /**
+     * Output height in pixels when rendered at `target_dpi` (after the
+     * page's INFO rotation).
+     */
+    height_at(target_dpi: number): number;
+    /**
+     * Render one full-quality tile; see
+     * [`WasmPage::render_tile`](super::WasmPage::render_tile).
+     */
+    render_tile(target_dpi: number, tile_size: number, col: number, row: number): WasmPixmap;
+    /**
+     * Render one tile at progressive quality step `chunk_n`; see
+     * [`WasmPage::render_tile_progressive`](super::WasmPage::render_tile_progressive).
+     */
+    render_tile_progressive(target_dpi: number, tile_size: number, col: number, row: number, chunk_n: number): WasmPixmap;
+    /**
+     * Text zones scaled to a render at `target_dpi`, in the JSON shape of
+     * [`WasmPage::text_zones_json`](super::WasmPage::text_zones_json).
+     * Returns `undefined` if the page has no text layer.
+     */
+    text_zones_json(target_dpi: number): string | undefined;
+    /**
+     * Number of tile columns at `target_dpi` for `tile_size`-pixel tiles.
+     */
+    tile_cols(target_dpi: number, tile_size: number): number;
+    /**
+     * Number of tile rows at `target_dpi` for `tile_size`-pixel tiles.
+     */
+    tile_rows(target_dpi: number, tile_size: number): number;
+    /**
+     * Output width in pixels when rendered at `target_dpi` (after the
+     * page's INFO rotation).
+     */
+    width_at(target_dpi: number): number;
+}
+
+/**
  * A single page within a [`WasmDocument`].
  */
 export class WasmPage {
@@ -217,8 +278,8 @@ export class WasmPage {
     /**
      * Number of BG44 background chunks on this page.
      *
-     * Determines how many refinement steps are available via
-     * [`render_progressive`](Self::render_progressive). Returns `0` for bilevel-only pages.
+     * Determines how many refinement steps a [`WasmRenderRequest`] can ask
+     * for with `set_step`. Returns `0` for bilevel-only pages.
      */
     bg44_chunk_count(): number;
     /**
@@ -245,51 +306,6 @@ export class WasmPage {
      * Throws on decode error.
      */
     render(target_dpi: number): Uint8ClampedArray;
-    /**
-     * Fast coarse render — decodes only the first BG44 chunk (~5 ms for a
-     * typical color page).
-     *
-     * @deprecated Use `render_request` with `set_coarse()`.
-     *
-     * Returns `undefined` for bilevel-only pages (no BG44 data); use
-     * [`render`](Self::render) for those.  For color pages the result is a blurry but
-     * instantly visible preview; call [`render_progressive`](Self::render_progressive) or [`render`](Self::render)
-     * on a Web Worker to produce the final image.
-     *
-     * Throws on decode error.
-     */
-    render_coarse(target_dpi: number): Uint8ClampedArray | undefined;
-    /**
-     * Render into a caller-owned [`WasmPixmap`], reusing its Rust-side
-     * allocation (#611).
-     *
-     * @deprecated Use `render_request(new WasmRenderRequest(target_dpi), out)`.
-     */
-    render_into_pixmap(target_dpi: number, out: WasmPixmap): void;
-    /**
-     * Progressive render — decodes BG44 chunks 0..=`chunk_n` plus all
-     * foreground layers (JB2 mask, text).
-     *
-     * @deprecated Use `render_request` with `set_step(chunk_n)`.
-     *
-     * `chunk_n = 0` is equivalent to [`render_coarse`](Self::render_coarse) but also composites
-     * the mask. Each subsequent call with `chunk_n += 1` adds one more
-     * wavelet refinement pass. After the last chunk the result is identical
-     * to [`render`](Self::render).
-     *
-     * Use [`bg44_chunk_count`](Self::bg44_chunk_count) to find the maximum valid `chunk_n`
-     * (`bg44_chunk_count() - 1`).
-     *
-     * Throws on decode error or if `chunk_n` is out of range.
-     */
-    render_progressive(target_dpi: number, chunk_n: number): Uint8ClampedArray;
-    /**
-     * Progressive render into a caller-owned [`WasmPixmap`] (#611): the same
-     * refinement semantics as [`render_progressive`](Self::render_progressive).
-     *
-     * @deprecated Use `render_request` with `set_step(chunk_n)`.
-     */
-    render_progressive_into_pixmap(target_dpi: number, chunk_n: number, out: WasmPixmap): void;
     /**
      * Render `request` into a caller-owned [`WasmPixmap`], reusing its
      * Rust-side allocation (#611): the page or a region of it, at full,
@@ -320,9 +336,9 @@ export class WasmPage {
     render_tile_into_pixmap(target_dpi: number, tile_size: number, col: number, row: number, out: WasmPixmap): void;
     /**
      * Render one tile at progressive quality step `chunk_n` (BG44 chunks
-     * `0..=chunk_n` only), byte-identical to the tile's rectangle of
-     * [`render_progressive`](Self::render_progressive) with the same
-     * `chunk_n`. Partial-quality tiles are never cached.
+     * `0..=chunk_n` only), byte-identical to the tile's rectangle of a
+     * [`render_request`](Self::render_request) with `set_step(chunk_n)`.
+     * Partial-quality tiles are never cached.
      *
      * On bilevel pages (no BG44 data) `chunk_n = 0` is the full render.
      * Throws on decode error, a grid violation, or `chunk_n` out of range.
@@ -383,8 +399,8 @@ export class WasmPage {
  *   — the Rust-side allocation is reused across frames (a progressive
  *   session allocates once instead of once per refinement pass).
  *
- * The existing copying `render*` methods are unchanged for callers that need
- * independently owned JS bytes.
+ * [`WasmPage::render`] and [`to_bytes`](WasmPixmap::to_bytes) stay for
+ * callers that need independently owned JS bytes.
  */
 export class WasmPixmap {
     free(): void;
@@ -476,24 +492,10 @@ export interface InitOutput {
     readonly __wbg_wasmdocument_free: (a: number, b: number) => void;
     readonly __wbg_wasmlazydocument_free: (a: number, b: number) => void;
     readonly __wbg_wasmlazyindirectdocument_free: (a: number, b: number) => void;
+    readonly __wbg_wasmlazypage_free: (a: number, b: number) => void;
     readonly __wbg_wasmpage_free: (a: number, b: number) => void;
     readonly __wbg_wasmpixmap_free: (a: number, b: number) => void;
     readonly __wbg_wasmrenderrequest_free: (a: number, b: number) => void;
-    readonly djvu_doc_free: (a: number) => void;
-    readonly djvu_doc_open: (a: number, b: number, c: number) => number;
-    readonly djvu_doc_page_count: (a: number) => number;
-    readonly djvu_error_free: (a: number) => void;
-    readonly djvu_page_dpi: (a: number, b: number, c: number) => number;
-    readonly djvu_page_height: (a: number, b: number, c: number) => number;
-    readonly djvu_page_render: (a: number, b: number, c: number, d: number) => number;
-    readonly djvu_page_text: (a: number, b: number, c: number) => number;
-    readonly djvu_page_width: (a: number, b: number, c: number) => number;
-    readonly djvu_pixmap_data: (a: number) => number;
-    readonly djvu_pixmap_data_len: (a: number) => number;
-    readonly djvu_pixmap_free: (a: number) => void;
-    readonly djvu_pixmap_height: (a: number) => number;
-    readonly djvu_pixmap_width: (a: number) => number;
-    readonly djvu_text_free: (a: number) => void;
     readonly wasmdocument_from_bytes: (a: number, b: number) => [number, number, number];
     readonly wasmdocument_page: (a: number, b: number) => [number, number, number];
     readonly wasmdocument_page_count: (a: number) => number;
@@ -504,6 +506,7 @@ export interface InitOutput {
     readonly wasmdocument_reader_trim_cache: (a: number, b: number) => number;
     readonly wasmdocument_render_pages_batch: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly wasmlazydocument_open: (a: number, b: any, c: number) => any;
+    readonly wasmlazydocument_page: (a: number, b: number) => any;
     readonly wasmlazydocument_page_count: (a: number) => number;
     readonly wasmlazydocument_page_info: (a: number, b: number) => any;
     readonly wasmlazydocument_reader_cache_stats: (a: number) => any;
@@ -522,16 +525,21 @@ export interface InitOutput {
     readonly wasmlazyindirectdocument_page_name: (a: number, b: number) => [number, number];
     readonly wasmlazyindirectdocument_render_page: (a: number, b: number, c: number) => any;
     readonly wasmlazyindirectdocument_render_page_progressive: (a: number, b: number, c: number, d: number) => any;
+    readonly wasmlazypage_bg44_chunk_count: (a: number) => number;
+    readonly wasmlazypage_dpi: (a: number) => number;
+    readonly wasmlazypage_height_at: (a: number, b: number) => number;
+    readonly wasmlazypage_render_tile: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly wasmlazypage_render_tile_progressive: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly wasmlazypage_text_zones_json: (a: number, b: number) => [number, number, number, number];
+    readonly wasmlazypage_tile_cols: (a: number, b: number, c: number) => [number, number, number];
+    readonly wasmlazypage_tile_rows: (a: number, b: number, c: number) => [number, number, number];
+    readonly wasmlazypage_width_at: (a: number, b: number) => number;
     readonly wasmpage_bg44_chunk_count: (a: number) => number;
     readonly wasmpage_dpi: (a: number) => number;
     readonly wasmpage_height_at: (a: number, b: number) => number;
     readonly wasmpage_reader_render_strict: (a: number) => [number, number, number];
     readonly wasmpage_reader_rotation: (a: number) => [number, number, number];
     readonly wasmpage_render: (a: number, b: number) => [number, number, number];
-    readonly wasmpage_render_coarse: (a: number, b: number) => [number, number, number];
-    readonly wasmpage_render_into_pixmap: (a: number, b: number, c: number) => [number, number];
-    readonly wasmpage_render_progressive: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmpage_render_progressive_into_pixmap: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmpage_render_request: (a: number, b: number, c: number) => [number, number];
     readonly wasmpage_render_tile: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly wasmpage_render_tile_into_pixmap: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
@@ -553,8 +561,8 @@ export interface InitOutput {
     readonly wasmrenderrequest_set_full: (a: number) => void;
     readonly wasmrenderrequest_set_region: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmrenderrequest_set_step: (a: number, b: number) => void;
-    readonly wasm_bindgen_de83182ede39dfe6___convert__closures_____invoke___js_sys_ff62395b4a713ba7___Function_fn_wasm_bindgen_de83182ede39dfe6___JsValue_____wasm_bindgen_de83182ede39dfe6___sys__Undefined___js_sys_ff62395b4a713ba7___Function_fn_wasm_bindgen_de83182ede39dfe6___JsValue_____wasm_bindgen_de83182ede39dfe6___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_de83182ede39dfe6___convert__closures_____invoke___wasm_bindgen_de83182ede39dfe6___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_de83182ede39dfe6___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_51784503e2fb4123___convert__closures_____invoke___js_sys_f9cefcc311d4a1fc___Function_fn_wasm_bindgen_51784503e2fb4123___JsValue_____wasm_bindgen_51784503e2fb4123___sys__Undefined___js_sys_f9cefcc311d4a1fc___Function_fn_wasm_bindgen_51784503e2fb4123___JsValue_____wasm_bindgen_51784503e2fb4123___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_51784503e2fb4123___convert__closures_____invoke___wasm_bindgen_51784503e2fb4123___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_51784503e2fb4123___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;
