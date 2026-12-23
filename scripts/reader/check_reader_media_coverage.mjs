@@ -10,6 +10,7 @@ const required = [
   'Flash loader overlaps the bounded body and engine without rendering early',
   'Flash renderer forwards the original data and reports unavailable engine',
   'media readiness waits for metadata and reports player timing',
+  'signed media target accelerates playback while proxy retry remains authoritative',
   'stalled proxy retries the proxy instead of the blocked dataset host',
   'media source retries only once and restores position on metadata',
   'resource cleanup rejects pending metadata and removes listeners',

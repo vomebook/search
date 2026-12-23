@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from tests.support.browser_support import local_server
 from tests.support.browser_support import SearchHandler
-from tests.performance.test_reader_performance import PDF_MODULE, sync_playwright, PlaywrightError, minimal_pdf
+from tests.performance.test_reader_performance import PDF_MODULE, sync_playwright, PlaywrightError, minimal_pdf, minimal_wav
 
 MODULE = '**/static/vendor/pdf.min.*.mjs*'
 SOURCE = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/cold-retry.pdf'
@@ -758,6 +758,55 @@ class PdfLoadingTests(unittest.TestCase):
         for route in held: route.continue_()
         self.ready()
         self.assertEqual(len(lookups), 2)
+
+    def test_cached_media_resolution_refreshes_early_signed_target(self):
+        source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/audio.mp3'
+        cached = {'url': source, 'download': source, 'extension': 'mp3', 'original_extension': 'mp3',
+                  'title': 'Audio', 'filename': 'audio.mp3', 'repo': 'VOMEBOOK', 'folder': ['music']}
+        signed = 'https://us.aws.cdn.hf.co/signed/audio.wav?Expires=' + str(int(time.time()) + 3600)
+        self.page.add_init_script('sessionStorage.setItem("reader-resolve:aaaaaaaaaaaaa", ' +
+            json.dumps(json.dumps(cached)) + ');')
+        lookups = []
+        def resolve(route):
+            lookups.append(route.request.url)
+            route.fulfill(content_type='application/json', body=json.dumps({**cached, 'content_cdn': signed}),
+                          headers={'Access-Control-Allow-Origin': '*'})
+        self.page.route('**/api/reader-resolve?**', resolve)
+        self.page.route('https://us.aws.cdn.hf.co/**', lambda route: route.fulfill(
+            content_type='audio/wav', body=minimal_wav()))
+        self.page.goto(self.origin + '/search/static/reader.html?id=aaaaaaaaaaaaa&ext=mp3&title=Audio',
+                       wait_until='domcontentloaded')
+        audio = self.page.locator('.reader-audio')
+        audio.wait_for(state='attached')
+        self.page.wait_for_function("() => document.querySelector('.reader-audio')?.src.startsWith('https://us.aws.cdn.hf.co/')")
+        self.assertEqual(audio.evaluate("element => ({src: element.src, preload: element.preload})"),
+                         {'src': signed, 'preload': 'auto'})
+        self.assertEqual(len(lookups), 1)
+        self.assertEqual(self.documents, [])
+        self.assertEqual(self.errors, [])
+
+    def test_cached_media_signed_target_skips_early_network_lookup(self):
+        source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/audio.mp3'
+        signed = 'https://us.aws.cdn.hf.co/signed/audio.wav?Expires=' + str(int(time.time()) + 3600)
+        cached = {'url': source, 'download': source, 'extension': 'mp3', 'original_extension': 'mp3',
+                  'title': 'Audio', 'filename': 'audio.mp3', 'repo': 'VOMEBOOK', 'folder': ['music'],
+                  'content_cdn': signed}
+        self.page.add_init_script('sessionStorage.setItem("reader-resolve:aaaaaaaaaaaaa", ' +
+            json.dumps(json.dumps(cached)) + ');')
+        lookups = []
+        self.page.route('**/api/reader-resolve?**', lambda route: (lookups.append(route.request.url), route.abort()))
+        self.page.route('https://us.aws.cdn.hf.co/**', lambda route: route.fulfill(
+            content_type='audio/wav', body=minimal_wav()))
+        self.page.goto(self.origin + '/search/static/reader.html?id=aaaaaaaaaaaaa&ext=mp3&title=Audio',
+                       wait_until='domcontentloaded')
+        audio = self.page.locator('.reader-audio')
+        audio.wait_for(state='attached')
+        self.page.wait_for_function("() => document.querySelector('.reader-audio')?.src.startsWith('https://us.aws.cdn.hf.co/')")
+        self.assertEqual(audio.evaluate("element => ({src: element.src, preload: element.preload})"),
+                         {'src': signed, 'preload': 'auto'})
+        self.assertEqual(lookups, [])
+        self.assertEqual(self.documents, [])
+        self.assertEqual(self.errors, [])
 
     def test_demand_id_partial_body_stall_recovers_before_total_deadline(self):
         self.page.set_default_timeout(2500)

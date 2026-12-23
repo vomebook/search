@@ -46,7 +46,7 @@ function fixture() {
 test('media readiness waits for metadata and reports player timing', async () => {
   const f=fixture();try {
     let done=false;const promise=f.context.renderMedia('audio').then(()=>{done=true;});await tick();
-    assert.equal(done,false);assert.equal(f.media.src,f.proxyHref);assert.equal(f.media.preload,'metadata');
+    assert.equal(done,false);assert.equal(f.media.src,f.proxyHref);assert.equal(f.media.preload,'auto');
     f.media.readyState=1;f.media.dispatchEvent(new Event('loadedmetadata'));await promise;
     assert.equal(done,true);assert.equal(f.context.status.textContent,'音频');assert.equal(f.panel.textContent,'00:04 / 00:10');
     assert.ok(f.events.includes('ready'));assert.ok(f.events.includes('marker'));
@@ -54,6 +54,41 @@ test('media readiness waits for metadata and reports player timing', async () =>
     for(const event of ['pause','ended','seeked'])f.media.dispatchEvent(new Event(event));
     assert.equal(f.events.filter(value=>value==='save').length,before+3);
   } finally {f.restore();}
+});
+
+test('signed media target accelerates playback while proxy retry remains authoritative', async () => {
+  const expires = Math.floor(Date.now() / 1000) + 3600;
+  for (const target of [
+    `https://us.aws.cdn.hf.co/signed/audio.mp3?Expires=${expires}`,
+    `https://cdn-lfs-us-1.hf.co/path/audio.mp3?Expires=${expires}`
+  ]) {
+    const f=fixture();try {
+      f.context.resolvedReaderData={content_cdn:target};
+      const promise=f.context.renderMedia('audio');await tick();
+      assert.equal(f.media.src,new URL(target).href);assert.equal(f.media.preload,'auto');
+      f.media.currentTime=7;
+      f.media.dispatchEvent(new Event('error'));
+      assert.equal(f.media.src,f.proxyHref);assert.equal(f.media.loads,1);
+      f.media.readyState=1;f.media.dispatchEvent(new Event('loadedmetadata'));await promise;
+      assert.equal(f.media.currentTime,7);
+    } finally {f.restore();}
+  }
+  const expired = Math.floor(Date.now() / 1000) - 10;
+  const nearExpiry = Math.floor(Date.now() / 1000) + 30;
+  for (const value of [undefined, null, 42, '', 'not a url',
+    'http://us.aws.cdn.hf.co/a?Expires=9999999999',
+    'https://evil.test/a?Expires=9999999999',
+    'https://us.aws.cdn.hf.co/a',
+    'https://us.aws.cdn.hf.co/a?Expires=0',
+    `https://us.aws.cdn.hf.co/a?Expires=${expired}`,
+    `https://us.aws.cdn.hf.co/a?Expires=${nearExpiry}`]) {
+    const f=fixture();try {
+      f.context.resolvedReaderData={content_cdn:value};
+      const promise=f.context.renderMedia('audio');await tick();
+      assert.equal(f.media.src,f.proxyHref);
+      f.media.readyState=1;f.media.dispatchEvent(new Event('loadedmetadata'));await promise;
+    } finally {f.restore();}
+  }
 });
 
 test('stalled proxy retries the proxy instead of the blocked dataset host', async () => {

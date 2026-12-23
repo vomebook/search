@@ -13,7 +13,7 @@
  * @property {HTMLMediaElement | null} mediaElement
  * @property {() => Error} readerAbortError
  * @property {(message: string, code: string) => void} fail
- * @property {{original_extension?: unknown} | null} resolvedReaderData
+ * @property {{original_extension?: unknown, content_cdn?: unknown} | null} resolvedReaderData
  * @property {string} extension
  * @property {string} downloadUrl
  * @property {string} sourceUrl
@@ -49,6 +49,20 @@ export function createReaderMediaFormat(readerContext) {
     readerContext.status.textContent = "图片";
   }
 
+  function mediaSourceUrl() {
+    const candidate = readerContext.resolvedReaderData?.content_cdn;
+    if (typeof candidate !== "string" || !candidate) return readerContext.contentUrl;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".hf.co")) return readerContext.contentUrl;
+      const expires = Number(parsed.searchParams.get("Expires"));
+      if (!(expires > 0) || expires * 1000 <= Date.now() + 60000) return readerContext.contentUrl;
+      return parsed.href;
+    } catch (_) {
+      return readerContext.contentUrl;
+    }
+  }
+
   /** @param {string} mode */
   async function renderMedia(mode) {
     readerContext.assertReaderActive();
@@ -59,7 +73,7 @@ export function createReaderMediaFormat(readerContext) {
     media.controls = true;
     const mediaLabel = mode === "audio" ? "音频" : "视频";
     media.setAttribute("aria-label", `${readerContext.documentState.title} ${mediaLabel}`);
-    media.preload = "metadata";
+    media.preload = "auto";
     if (mode === "video") media.playsInline = true;
     const refresh = () => {
       if (readerContext.readerAbortController.signal.aborted || media._readerSourceRetry) return;
@@ -166,7 +180,7 @@ export function createReaderMediaFormat(readerContext) {
       media.removeEventListener("error", failed);
       finish(readerContext.readerAbortError());
     });
-    media.src = readerContext.contentUrl;
+    media.src = mediaSourceUrl();
     readerContext.content.appendChild(media);
     arm();
     await readerContext.awaitReader(metadata);

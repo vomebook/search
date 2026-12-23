@@ -30,9 +30,14 @@
       (() => {
         const params = new URLSearchParams(location.search), id = params.get("id");
         if (params.get("url") || !/^[a-z0-9]{13}$/.test(id || "")) return;
-        try {
-          if (JSON.parse(sessionStorage.getItem(`reader-resolve:${id}`) || "null")?.url) return;
-        } catch (_) {}
+        let cached = null;
+        try { cached = JSON.parse(sessionStorage.getItem(`reader-resolve:${id}`) || "null"); } catch (_) {}
+        const mediaExtension = /^(?:audio|video|mp3|wav|m4a|flac|mpga|wma|ape|amr|mp4|mov)$/i;
+        const extension = params.get("ext") ||
+          (cached && typeof cached.extension === "string" ? cached.extension : "") ||
+          (cached && typeof cached.original_extension === "string" ? cached.original_extension : "");
+        if (cached?.url && (!mediaExtension.test(extension) ||
+            (typeof cached.content_cdn === "string" && cached.content_cdn))) return;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(
           new DOMException("Reader ID lookup stalled", "TimeoutError")

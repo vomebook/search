@@ -27,6 +27,8 @@ const boundaryTests = [
   {file: "tests/reader/core/test_reader_format_controller_boundary.mjs", names: [
     "DjVu loader remains a separate module at the Pages runtime URL",
     "resolution ignores non-string extensions and preserves the existing extension",
+    "cached media metadata refreshes signed resolution and keeps cached fallback",
+    "uncached media resolution falls back to local metadata or reports the lookup error",
     "explicit PDF and page-manifest modes follow the resolved extension",
     "resolution keeps the resolved source and lowercases string extensions",
     "classification is narrowed at the fail boundary without coercion",

@@ -1,3 +1,5 @@
+const MEDIA_EXTENSIONS = /^(?:audio|video|mp3|wav|m4a|flac|mpga|wma|ape|amr|mp4|mov)$/i;
+
 /** @param {unknown} original */
 function originalImageFallbackExtension(original) {
   const extension = typeof original === "string" ? original.toLowerCase() : "";
@@ -96,13 +98,19 @@ export function createReaderFormatController(readerContext) {
     if (!readerContext.readerId || readerContext.sourceUrl) return;
     readerContext.setReaderStage("resolve");
     let resolved = readerContext.cachedReaderData;
-    if (!resolved?.url) {
+    const cachedExtension = resolved && (
+      typeof resolved.extension === "string" && resolved.extension ||
+      typeof resolved.original_extension === "string" && resolved.original_extension
+    );
+    const media = MEDIA_EXTENSIONS.test(readerContext.extension || cachedExtension || "");
+    const signedTarget = typeof resolved?.content_cdn === "string" && !!resolved.content_cdn;
+    if (!resolved?.url || (media && !signedTarget)) {
       try {
         resolved = await readerContext.resolveReaderId(readerContext.readerId);
       } catch (error) {
         readerContext.assertReaderActive();
-        if (!readerContext.localReaderData?.url) throw error;
-        resolved = readerContext.localReaderData;
+        if (!resolved?.url && !readerContext.localReaderData?.url) throw error;
+        if (!resolved?.url) resolved = readerContext.localReaderData;
       }
     }
     readerContext.assertReaderActive();

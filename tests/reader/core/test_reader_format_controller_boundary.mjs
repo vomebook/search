@@ -23,7 +23,9 @@ function fixture(metadata) {
     setReaderStage() {}, assertReaderActive() {}, validSource: () => true,
     normalizeSourceUrl: url => url, readerContentUrl: url => url,
     readerRuntime: { negotiate: capability => capability, update() {} },
-    pdfPrimarySource: () => false, applyReaderMetadata() {}
+    pdfPrimarySource: () => false, applyReaderMetadata() {},
+    localReaderData: null, resolvedReaderData: metadata,
+    resolveReaderId: async () => { throw new Error("unexpected resolution"); }
   };
   return { context, controller: createReaderFormatController(context) };
 }
@@ -40,6 +42,42 @@ test("resolution ignores non-string extensions and preserves the existing extens
   const f = fixture({ url: "https://example.test/book", original_extension: hostile, extension: "PDF-PAGES" });
   await f.controller.resolveReaderSource();
   assert.equal(f.context.extension, "pdf-pages");
+});
+
+test("cached media metadata refreshes signed resolution and keeps cached fallback", async () => {
+  const source = "https://example.test/audio.mp3";
+  const fresh = { url: source, download: source, extension: "mp3",
+    content_cdn: "https://us.aws.cdn.hf.co/signed/audio.mp3?Expires=9999999999" };
+  for (const [name, contextExtension, cached, result, resolves, expectedUrl] of [
+    ["refresh", "audio", { url: source, extension: "mp3" }, fresh, 1, source],
+    ["cached-extension", "", { url: source, original_extension: "MP4" }, fresh, 1, source],
+    ["signed-cache", "mp3", { url: source, extension: "mp3", content_cdn: fresh.content_cdn }, fresh, 0, source],
+    ["non-media-cache", "pdf", { url: "https://example.test/book.pdf", extension: "pdf" }, fresh, 0, "https://example.test/book.pdf"],
+    ["fallback", "wav", { url: "https://example.test/cached.wav", extension: "wav" }, new Error("offline"), 1, "https://example.test/cached.wav"]
+  ]) {
+    const f = fixture(cached);
+    f.context.extension = contextExtension;
+    let calls = 0, applied;
+    f.context.resolveReaderId = async () => { calls++; if (result instanceof Error) throw result; return result; };
+    f.context.applyReaderMetadata = data => { applied = data; };
+    await f.controller.resolveReaderSource();
+    assert.equal(calls, resolves, name);
+    assert.equal(f.context.sourceUrl, expectedUrl, name);
+    if (name === "refresh") assert.equal(applied.content_cdn, fresh.content_cdn);
+  }
+});
+
+test("uncached media resolution falls back to local metadata or reports the lookup error", async () => {
+  for (const local of [null, { url: "https://example.test/local.wav" }]) {
+    const f = fixture(null);
+    f.context.extension = "wav";
+    f.context.localReaderData = local;
+    f.context.resolveReaderId = async () => { throw new Error("offline"); };
+    if (local) {
+      await f.controller.resolveReaderSource();
+      assert.equal(f.context.sourceUrl, local.url);
+    } else await assert.rejects(f.controller.resolveReaderSource(), /offline/);
+  }
 });
 
 test("explicit PDF and page-manifest modes follow the resolved extension", async () => {
