@@ -33,6 +33,7 @@ const boundaryTests = [
     "resolution keeps the resolved source and lowercases string extensions",
     "classification is narrowed at the fail boundary without coercion",
     "dynamic lifecycle code remains uncoerced and is narrowed by the controller",
+    "early media placeholder is discarded unless its mode matches resolution",
     "image fallback only accepts a string original extension"]},
   {file: "tests/reader/core/test_reader_source_boundary.mjs", names: [
     "configured proxy origin normalizes legacy endpoints without widening bucket validation",

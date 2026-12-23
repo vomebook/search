@@ -1,4 +1,4 @@
-const MEDIA_EXTENSIONS = /^(?:audio|video|mp3|wav|m4a|flac|mpga|wma|ape|amr|mp4|mov)$/i;
+const SIGNED_TARGET_EXTENSIONS = /^(?:audio|video|mp3|wav|m4a|flac|mpga|wma|ape|amr|mp4|mov|image|jpg|jpeg|png|gif|bmp|tif|tiff|webp)$/i;
 
 /** @param {unknown} original */
 function originalImageFallbackExtension(original) {
@@ -35,6 +35,18 @@ export function createReaderFormatController(readerContext) {
     for (const image of readerContext.content.querySelectorAll(".reader-page img")) image.removeAttribute("src");
   }
 
+  /** @param {string} [keepMode] */
+  function discardEarlyMedia(keepMode = "") {
+    if (typeof window === "undefined" || !window.__VOICE_READER_EARLY_MEDIA__) return;
+    const entry = /** @type {{mode: string, media: HTMLMediaElement, adopted: boolean}} */ (window.__VOICE_READER_EARLY_MEDIA__);
+    if ((keepMode === "audio" || keepMode === "video") && entry.mode === keepMode) return;
+    entry.adopted = true;
+    entry.media.pause?.();
+    entry.media.removeAttribute?.("src");
+    entry.media.remove?.();
+    delete window.__VOICE_READER_EARLY_MEDIA__;
+  }
+
   /** @param {string} mode */
   function disposeFormatResources(mode) {
     if (mode === "epub-chapters") {
@@ -51,6 +63,7 @@ export function createReaderFormatController(readerContext) {
       readerContext.htmlFrame = null;
       readerContext.content.classList.remove("reader-content--spreadsheet");
     }
+    if (["audio", "video"].includes(mode)) discardEarlyMedia();
     if (["audio", "video"].includes(mode) && readerContext.mediaElement) {
       readerContext.mediaElement.pause();
       readerContext.mediaElement.removeAttribute("src");
@@ -102,9 +115,9 @@ export function createReaderFormatController(readerContext) {
       typeof resolved.extension === "string" && resolved.extension ||
       typeof resolved.original_extension === "string" && resolved.original_extension
     );
-    const media = MEDIA_EXTENSIONS.test(readerContext.extension || cachedExtension || "");
+    const signedTargetExtension = SIGNED_TARGET_EXTENSIONS.test(readerContext.extension || cachedExtension || "");
     const signedTarget = typeof resolved?.content_cdn === "string" && !!resolved.content_cdn;
-    if (!resolved?.url || (media && !signedTarget)) {
+    if (!resolved?.url || (signedTargetExtension && !signedTarget)) {
       try {
         resolved = await readerContext.resolveReaderId(readerContext.readerId);
       } catch (error) {
@@ -144,6 +157,7 @@ export function createReaderFormatController(readerContext) {
     readerContext.readerSourcePromise = readerContext.measurePdf(readerContext.resolveReaderSource(), "resolve");
     await readerContext.readerSourcePromise;
     readerContext.assertReaderActive();
+    discardEarlyMedia(readerContext.capability.mode || "");
     readerContext.syncCapabilityControls();
     readerContext.downloadButton.href = readerContext.readerDownloadUrl(readerContext.documentState.title, readerContext.downloadUrl);
     if (

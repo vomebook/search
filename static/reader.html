@@ -32,11 +32,11 @@
         if (params.get("url") || !/^[a-z0-9]{13}$/.test(id || "")) return;
         let cached = null;
         try { cached = JSON.parse(sessionStorage.getItem(`reader-resolve:${id}`) || "null"); } catch (_) {}
-        const mediaExtension = /^(?:audio|video|mp3|wav|m4a|flac|mpga|wma|ape|amr|mp4|mov)$/i;
+        const signedTargetExtension = /^(?:audio|video|mp3|wav|m4a|flac|mpga|wma|ape|amr|mp4|mov|image|jpg|jpeg|png|gif|bmp|tif|tiff|webp)$/i;
         const extension = params.get("ext") ||
           (cached && typeof cached.extension === "string" ? cached.extension : "") ||
           (cached && typeof cached.original_extension === "string" ? cached.original_extension : "");
-        if (cached?.url && (!mediaExtension.test(extension) ||
+        if (cached?.url && (!signedTargetExtension.test(extension) ||
             (typeof cached.content_cdn === "string" && cached.content_cdn))) return;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(
@@ -251,6 +251,99 @@
         <div id="history-list" class="panel-list"></div>
       </section>
     </aside>
+    <script>
+      // Show the native media element and start its source lookup before the
+      // Reader module graph loads. The module adopts this same element.
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const id = params.get("id"), validId = /^[a-z0-9]{13}$/.test(id || "");
+        let cached = null;
+        if (!params.get("url") && validId) {
+          try { cached = JSON.parse(sessionStorage.getItem(`reader-resolve:${id}`) || "null"); } catch (_) {}
+        }
+        const extension = String(params.get("ext") ||
+          (cached && typeof cached.extension === "string" ? cached.extension : "") ||
+          (cached && typeof cached.original_extension === "string" ? cached.original_extension : ""))
+          .toLowerCase().replace(/^\./, "");
+        const mode = /^(?:audio|mp3|wav|m4a|flac|mpga|wma|ape|amr)$/.test(extension) ? "audio" :
+          /^(?:video|mp4|mov)$/.test(extension) ? "video" : "";
+        if (!mode) return;
+        const content = document.getElementById("content");
+        if (!content) return;
+        const media = document.createElement(mode);
+        media.className = mode === "audio" ? "reader-audio" : "reader-video";
+        media.controls = true;
+        media.preload = "auto";
+        if (mode === "video") media.playsInline = true;
+        const title = String(params.get("title") || (cached && typeof cached.title === "string" ? cached.title : "") || "媒体");
+        media.setAttribute("aria-label", `${title} ${mode === "audio" ? "音频" : "视频"}`);
+        content.dataset.mode = mode;
+        content.appendChild(media);
+        const entry = { mode, media, adopted: false };
+        window.__VOICE_READER_EARLY_MEDIA__ = entry;
+        const parseOrigin = (value) => {
+          try {
+            const url = new URL(value);
+            return url.protocol === "http:" || url.protocol === "https:" ? url.origin : "";
+          } catch (_) { return ""; }
+        };
+        const meta = document.querySelector('meta[name="voiceofml-api-origin"]');
+        const metaValue = meta ? (typeof meta.content === "string" ? meta.content : meta.getAttribute("content")) : "";
+        const apiOrigin = parseOrigin(globalThis.__VOICEOFML_API_ORIGIN__) || parseOrigin(metaValue) ||
+          (location.protocol === "http:" || location.protocol === "https:" ?
+            (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname.endsWith(".github.io") ?
+              "https://voiceofml-search.hf.space" : location.origin) :
+            "https://voiceofml-search.hf.space");
+        const signedUrl = (value) => {
+          if (typeof value !== "string" || !value) return "";
+          try {
+            const url = new URL(value);
+            if (url.protocol !== "https:" || !url.hostname.endsWith(".hf.co")) return "";
+            const expires = Number(url.searchParams.get("Expires"));
+            return expires > 0 && expires * 1000 > Date.now() + 60000 ? url.href : "";
+          } catch (_) { return ""; }
+        };
+        const proxyUrl = (target) => {
+          try {
+            const url = new URL(target, apiOrigin);
+            if ((url.origin === apiOrigin || url.origin === "https://voiceofml-search.hf.space") &&
+                url.pathname === "/api/reader-bucket-resource" && !url.username && !url.password && !url.hash &&
+                url.searchParams.getAll("path").length === 1 &&
+                [...url.searchParams.keys()].every((key) => key === "path"))
+              return `${apiOrigin}${url.pathname}${url.search}`;
+            if (url.origin === "https://huggingface.co" && !url.username && !url.password && !url.search && !url.hash) {
+              const match = /^\/buckets\/vomebook\/(?:pdf-pages-v2|reader-assets-v2)\/resolve\/(.+)$/.exec(url.pathname);
+              if (match) return `${apiOrigin}/api/reader-bucket-resource?path=${encodeURIComponent(decodeURIComponent(match[1]))}`;
+            }
+          } catch (_) {}
+          return `${apiOrigin}/api/reader-content?url=${encodeURIComponent(target)}`;
+        };
+        const apply = (data) => {
+          if (entry.adopted || !media.isConnected || !data || typeof data.url !== "string" || !data.url) return;
+          const source = signedUrl(data.content_cdn) || proxyUrl(data.url);
+          try {
+            if (media.src !== new URL(source, location.href).href) media.src = source;
+          } catch (_) {}
+        };
+        const cleanup = () => {
+          if (entry.adopted) return;
+          media.pause?.();
+          media.removeAttribute?.("src");
+          media.remove?.();
+          if (window.__VOICE_READER_EARLY_MEDIA__ === entry) delete window.__VOICE_READER_EARLY_MEDIA__;
+        };
+        addEventListener("voice-reader-dispose", cleanup, { once: true });
+        const cachedUrl = cached && typeof cached.url === "string" ? cached.url : "";
+        const early = window.__VOICE_READER_RESOLVE__;
+        if (early && early.id === id) {
+          early.promise.then((result) => {
+            if (entry.adopted) return;
+            if (result && result.ok) apply(result.data);
+            else if (cachedUrl) apply(cached);
+          }).catch(() => { if (!entry.adopted && cachedUrl) apply(cached); });
+        } else if (cachedUrl) apply(cached);
+      })();
+    </script>
     <script>
       // A slow module still owns Back once it binds. Only fall back if the
       // module settles without taking ownership (including a failed import).

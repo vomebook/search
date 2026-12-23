@@ -25,6 +25,7 @@
  * @property {string} PURIFY_URL
  * @property {{title: string}} documentState
  * @property {AbortController} readerAbortController
+ * @property {{content_cdn?: unknown} | null} [resolvedReaderData]
  * @property {{load: (image: HTMLImageElement, url: string, signal: AbortSignal, deadline: number) => Promise<HTMLImageElement>}} imageLoader
  */
 const LEGACY_API_ORIGIN = "https://voiceofml-search.hf.space";
@@ -218,6 +219,19 @@ export function createReaderDocumentLoader(readerContext) {
     return {response, engine:engines};
   }
 
+  /** @param {unknown} candidate */
+  function signedImageSource(candidate) {
+    if (typeof candidate !== "string" || !candidate) return "";
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".hf.co")) return "";
+      const expires = Number(parsed.searchParams.get("Expires"));
+      return expires > 0 && expires * 1000 > Date.now() + 60000 ? parsed.href : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
   /** @param {string} [target] */
   async function loadImageDocument(target = readerContext.sourceUrl) {
     const deadline = performance.now() + readerContext.READER_PROXY_TIMEOUT_MS;
@@ -225,10 +239,23 @@ export function createReaderDocumentLoader(readerContext) {
     image.className = "reader-image";
     image.alt = readerContext.documentState.title;
     image.decoding = "async";
+    image.fetchPriority = "high";
     readerContext.assertReaderActive();
+    const signal = readerContext.readerAbortController.signal;
     // Do not fall through to the dataset URL. huggingface.co does not open on
-    // this network, so a failed proxy must stay on the proxied URL.
-    return readerContext.imageLoader.load(image, readerContext.readerContentUrl(target), readerContext.readerAbortController.signal, deadline);
+    // this network, so a failed proxy must stay on the proxied URL. A validated
+    // signed CDN target may start first, but the proxy remains authoritative.
+    const proxyUrl = readerContext.readerContentUrl(target);
+    const signed = target === readerContext.sourceUrl ? signedImageSource(readerContext.resolvedReaderData?.content_cdn) : "";
+    if (!signed) return readerContext.imageLoader.load(image, proxyUrl, signal, deadline);
+    try {
+      return await readerContext.imageLoader.load(image, signed, signal, deadline);
+    } catch (error) {
+      readerContext.assertReaderActive();
+      signal.throwIfAborted();
+      if (performance.now() >= deadline) throw error;
+      return readerContext.imageLoader.load(image, proxyUrl, signal, deadline);
+    }
   }
 
   async function loadChapterManifestDocument() {

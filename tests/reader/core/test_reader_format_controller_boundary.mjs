@@ -46,12 +46,19 @@ test("resolution ignores non-string extensions and preserves the existing extens
 
 test("cached media metadata refreshes signed resolution and keeps cached fallback", async () => {
   const source = "https://example.test/audio.mp3";
+  const image = "https://example.test/page.jpg";
   const fresh = { url: source, download: source, extension: "mp3",
     content_cdn: "https://us.aws.cdn.hf.co/signed/audio.mp3?Expires=9999999999" };
+  const freshImage = { url: image, download: image, extension: "jpg",
+    content_cdn: "https://us.aws.cdn.hf.co/signed/page.jpg?Expires=9999999999" };
   for (const [name, contextExtension, cached, result, resolves, expectedUrl] of [
     ["refresh", "audio", { url: source, extension: "mp3" }, fresh, 1, source],
     ["cached-extension", "", { url: source, original_extension: "MP4" }, fresh, 1, source],
     ["signed-cache", "mp3", { url: source, extension: "mp3", content_cdn: fresh.content_cdn }, fresh, 0, source],
+    ["image-refresh", "jpg", { url: image, extension: "jpg" }, freshImage, 1, image],
+    ["image-cached-extension", "", { url: image, original_extension: "JPG" }, freshImage, 1, image],
+    ["image-signed-cache", "jpg", { url: image, extension: "jpg", content_cdn: freshImage.content_cdn }, freshImage, 0, image],
+    ["image-pages-cache", "image-pages", { url: "https://example.test/manifest.json", extension: "image-pages" }, freshImage, 0, "https://example.test/manifest.json"],
     ["non-media-cache", "pdf", { url: "https://example.test/book.pdf", extension: "pdf" }, fresh, 0, "https://example.test/book.pdf"],
     ["fallback", "wav", { url: "https://example.test/cached.wav", extension: "wav" }, new Error("offline"), 1, "https://example.test/cached.wav"]
   ]) {
@@ -153,6 +160,39 @@ test("dynamic lifecycle code remains uncoerced and is narrowed by the controller
   try { console.error = () => {}; await f.controller.start(); } finally { console.error = savedError; }
   assert.equal(reads, 4);
   assert.deepEqual(failure, ["failure", "READER_PARSE"]);
+});
+
+test("early media placeholder is discarded unless its mode matches resolution", async () => {
+  const oldWindow = globalThis.window;
+  try {
+    for (const [mode, keep] of [["audio", true], ["video", true], ["text", false]]) {
+      const f = fixture({});
+      const events = [];
+      const entry = {mode, adopted: false, media: {
+        pause: () => events.push("pause"), removeAttribute: name => events.push(["removeAttribute", name]), remove: () => events.push("remove")}};
+      globalThis.window = {__VOICE_READER_EARLY_MEDIA__: entry};
+      Object.assign(f.context, {
+        readerId: "", sourceUrl: "https://example.test/book", downloadUrl: "https://example.test/book",
+        capability: {mode}, readerRuntime: {currentGeneration: () => 0, negotiate: capability => capability, update() {}},
+        measurePdf: promise => promise, resolveReaderSource: async () => {}, syncCapabilityControls() {},
+        downloadButton: {}, documentState: {title: "book"}, readerDownloadUrl: () => "download",
+        formatAdapters: {activate() {}, active: {open: async () => null, render: async () => {}}},
+        readerResources: new Set(), loadReaderRestoration: async () => null, awaitReader: promise => promise,
+        waitForReader: () => new Promise(() => {}), readerLifecycle: {disposed: false},
+        readerAbortController: new AbortController(), applyReaderMetadata() {},
+        classifyReaderError: () => "READER_PARSE", fail() {}, setReaderPhase: () => true,
+        syncHeadingLocation() {}, schedulePdfBookSearchPrefetch() {}, updateProgressTools() {},
+        fullSearchInput: {value: ""}, scheduleSave() {}, updateDocumentState() {}
+      });
+      globalThis.VoiceOfMLReader = {capability: extension => ({mode: extension}), ReaderMode: {UNSUPPORTED: "unsupported"}};
+      await f.controller.start();
+      assert.equal(entry.adopted, !keep, mode);
+      assert.equal(globalThis.window.__VOICE_READER_EARLY_MEDIA__ === undefined, !keep, mode);
+      assert.deepEqual(events, keep ? [] : ["pause", ["removeAttribute", "src"], "remove"], mode);
+    }
+  } finally {
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+  }
 });
 
 test("image fallback only accepts a string original extension", async () => {

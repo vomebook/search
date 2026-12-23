@@ -808,6 +808,103 @@ class PdfLoadingTests(unittest.TestCase):
         self.assertEqual(self.documents, [])
         self.assertEqual(self.errors, [])
 
+    def test_media_placeholder_appears_before_module_and_is_adopted(self):
+        source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/audio.mp3'
+        signed = 'https://us.aws.cdn.hf.co/signed/audio.wav?Expires=' + str(int(time.time()) + 3600)
+        held, lookups = [], []
+        self.page.route('**/static/reader.js*', lambda route: held.append(route))
+        def resolve(route):
+            lookups.append(route.request.url)
+            route.fulfill(content_type='application/json', body=json.dumps({
+                'url': source, 'download': source, 'extension': 'mp3', 'original_extension': 'mp3',
+                'title': 'Audio', 'content_cdn': signed}), headers={'Access-Control-Allow-Origin': '*'})
+        self.page.route('**/api/reader-resolve?**', resolve)
+        self.page.route('https://us.aws.cdn.hf.co/**', lambda route: route.fulfill(
+            content_type='audio/wav', body=minimal_wav()))
+        self.page.goto(self.origin + '/search/static/reader.html?id=aaaaaaaaaaaaa&ext=mp3&title=Audio',
+                       wait_until='commit')
+        audio = self.page.locator('.reader-audio')
+        audio.wait_for(state='attached')
+        self.page.wait_for_function("() => document.querySelector('.reader-audio')?.src.startsWith('https://us.aws.cdn.hf.co/')")
+        self.assertEqual(self.page.locator('.reader-audio').count(), 1)
+        self.assertTrue(audio.evaluate("element => element.controls && element.preload === 'auto'"))
+        self.assertTrue(self.page.evaluate('() => !!window.__VOICE_READER_EARLY_MEDIA__'))
+        self.page.evaluate("() => { window.__earlyAudioNode = document.querySelector('.reader-audio'); }")
+        self.assertEqual(self.documents, [])
+        self.page.unroute('**/static/reader.js*')
+        for route in held: route.continue_()
+        self.page.locator('html[data-reader-phase="ready"]').wait_for()
+        self.assertEqual(self.page.locator('.reader-audio').count(), 1)
+        self.assertTrue(self.page.evaluate("() => document.querySelector('.reader-audio') === window.__earlyAudioNode"))
+        self.assertEqual(self.page.locator('#status').text_content(), '音频')
+        self.assertEqual(len(lookups), 1)
+        self.assertEqual(self.errors, [])
+
+    def test_early_media_placeholder_removed_when_resolution_is_not_media(self):
+        source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/book.txt'
+        cors = {'Access-Control-Allow-Origin': '*'}
+        self.page.route('**/api/reader-resolve?**', lambda route: route.fulfill(content_type='application/json',
+            headers=cors, body=json.dumps({'url': source, 'download': source, 'extension': 'txt',
+                                           'original_extension': 'txt', 'title': 'Text'})))
+        self.page.route('**/api/reader-content**', lambda route: route.fulfill(
+            content_type='text/plain', headers=cors, body='Readable text'))
+        self.page.goto(self.origin + '/search/static/reader.html?id=aaaaaaaaaaaaa&ext=mp4&title=Mismatch',
+                       wait_until='domcontentloaded')
+        self.page.locator('html[data-reader-phase="ready"]').wait_for()
+        self.assertEqual(self.page.locator('.reader-audio, .reader-video').count(), 0)
+        self.assertEqual(self.page.locator('.reader-text').text_content(), 'Readable text')
+        self.assertEqual(self.page.locator('#status').text_content(), '已加载')
+        self.assertEqual(self.errors, [])
+
+    def test_cached_image_metadata_refreshes_early_signed_target(self):
+        source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/poster.jpg'
+        image = b'GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;'
+        cached = {'url': source, 'download': source, 'extension': 'jpg', 'original_extension': 'jpg',
+                  'title': 'Poster', 'filename': 'poster.jpg', 'repo': 'VOMEBOOK', 'folder': ['images']}
+        signed = 'https://us.aws.cdn.hf.co/signed/poster.jpg?Expires=' + str(int(time.time()) + 3600)
+        self.page.add_init_script('sessionStorage.setItem("reader-resolve:aaaaaaaaaaaaa", ' +
+            json.dumps(json.dumps(cached)) + ');')
+        lookups, proxy = [], []
+        def resolve(route):
+            lookups.append(route.request.url)
+            route.fulfill(content_type='application/json', headers={'Access-Control-Allow-Origin': '*'},
+                          body=json.dumps({**cached, 'content_cdn': signed}))
+        self.page.route('**/api/reader-resolve?**', resolve)
+        self.page.route('https://us.aws.cdn.hf.co/**', lambda route: route.fulfill(content_type='image/gif', body=image))
+        self.page.route('**/api/reader-content**', lambda route: (proxy.append(route.request.url), route.abort()))
+        self.page.goto(self.origin + '/search/static/reader.html?id=aaaaaaaaaaaaa&ext=jpg&title=Poster',
+                       wait_until='domcontentloaded')
+        self.page.locator('.reader-image').wait_for()
+        self.page.wait_for_function("() => { const image = document.querySelector('.reader-image'); return !!image && image.complete && image.naturalWidth > 0; }")
+        self.assertEqual(self.page.locator('.reader-image').evaluate('image => image.src'), signed)
+        self.assertEqual(len(lookups), 1)
+        self.assertEqual(proxy, [])
+        self.assertEqual(self.page.locator('#status').text_content(), '图片')
+        self.assertEqual(self.errors, [])
+
+    def test_signed_image_failure_falls_back_to_proxy(self):
+        source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/poster.jpg'
+        image = b'GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;'
+        signed = 'https://us.aws.cdn.hf.co/signed/poster.jpg?Expires=' + str(int(time.time()) + 3600)
+        cdn, proxy, direct = [], [], []
+        self.page.route('**/api/reader-resolve?**', lambda route: route.fulfill(content_type='application/json',
+            headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({'url': source, 'download': source,
+                'extension': 'jpg', 'original_extension': 'jpg', 'title': 'Poster', 'content_cdn': signed})))
+        self.page.route('https://us.aws.cdn.hf.co/**', lambda route: (cdn.append(route.request.url), route.abort()))
+        self.page.route('**/api/reader-content**', lambda route: (proxy.append(route.request.url), route.fulfill(
+            content_type='image/gif', body=image)))
+        self.page.route(source, lambda route: (direct.append(route.request.url), route.abort()))
+        self.page.goto(self.origin + '/search/static/reader.html?id=aaaaaaaaaaaaa&ext=jpg&title=Poster',
+                       wait_until='domcontentloaded')
+        self.page.locator('.reader-image').wait_for()
+        self.page.wait_for_function("() => { const image = document.querySelector('.reader-image'); return !!image && image.complete && image.naturalWidth > 0; }")
+        self.assertEqual(self.page.locator('.reader-image').evaluate('image => image.src'), proxy[0])
+        self.assertTrue(cdn)
+        self.assertEqual(len(proxy), 1)
+        self.assertEqual(direct, [])
+        self.assertEqual(self.page.locator('#status').text_content(), '图片')
+        self.assertEqual(self.errors, [])
+
     def test_demand_id_partial_body_stall_recovers_before_total_deadline(self):
         self.page.set_default_timeout(2500)
         self.page.add_init_script('''(() => {

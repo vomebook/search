@@ -318,3 +318,69 @@ test('progress extends the idle deadline without extending the hard deadline', a
     assert.equal(f.events.filter(value=>value==='ready').length,1);
   } finally {f.restore();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;}
 });
+
+test('early media placeholder is adopted without recreating or reloading the element', async () => {
+  const previousWindow=globalThis.window, f=fixture();
+  try {
+    const expires=Math.floor(Date.now()/1000)+3600;
+    const signed=`https://us.aws.cdn.hf.co/signed/audio.mp3?Expires=${expires}`;
+    const early=new FakeMedia('audio');
+    early.src=signed;early.parentNode=f.context.content;early.readyState=1;
+    globalThis.window={__VOICE_READER_EARLY_MEDIA__:{mode:'audio',media:early,adopted:false}};
+    let created=0;
+    globalThis.document.createElement=()=>{created++;return new FakeMedia('audio');};
+    f.context.resolvedReaderData={content_cdn:signed};
+    await f.context.renderMedia('audio');
+    assert.equal(created,0);
+    assert.equal(early.src,new URL(signed).href);
+    assert.equal(early.preload,'auto');
+    assert.equal(globalThis.window.__VOICE_READER_EARLY_MEDIA__,undefined);
+    assert.equal(f.events.filter(value=>Array.isArray(value)&&value[0]==='append').length,0);
+    assert.equal(f.context.status.textContent,'音频');
+    assert.equal(f.events.filter(value=>value==='ready').length,1);
+  } finally {
+    if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+    f.restore();
+  }
+});
+
+test('early media placeholder is ignored when incomplete or mismatched', async () => {
+  const previousWindow=globalThis.window;
+  for(const variant of ['missing','adopted','mode','media','parent']) {
+    const f=fixture();
+    try {
+      const early=new FakeMedia('audio');
+      early.parentNode=variant==='parent'?null:f.context.content;
+      globalThis.window={__VOICE_READER_EARLY_MEDIA__:{mode:variant==='mode'?'video':'audio',media:early,adopted:variant==='adopted'}};
+      if(variant==='missing')delete globalThis.window.__VOICE_READER_EARLY_MEDIA__;
+      if(variant==='media')globalThis.window.__VOICE_READER_EARLY_MEDIA__.media=null;
+      const promise=f.context.renderMedia('audio');await tick();
+      assert.equal(f.events.filter(value=>Array.isArray(value)&&value[0]==='append').length,1,variant);
+      assert.notEqual(f.media,early,variant);
+      const entry=globalThis.window.__VOICE_READER_EARLY_MEDIA__;
+      if(entry)assert.equal(Boolean(entry.adopted),variant==='adopted',variant);
+      f.media.readyState=1;f.media.dispatchEvent(new Event('loadedmetadata'));await promise;
+    } finally {f.restore();}
+  }
+  if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+});
+
+test('early media placeholder uses immediate error recovery and waits for metadata', async () => {
+  const previousWindow=globalThis.window, f=fixture();
+  try {
+    const early=new FakeMedia('audio');
+    early.parentNode=f.context.content;early.error={code:4};
+    globalThis.window={__VOICE_READER_EARLY_MEDIA__:{mode:'audio',media:early,adopted:false}};
+    const promise=f.context.renderMedia('audio');await tick();
+    assert.equal(f.events.filter(value=>Array.isArray(value)&&value[0]==='append').length,0);
+    assert.equal(early.src,f.proxyHref);
+    assert.equal(early.loads,1);
+    early.currentTime=0;early.readyState=1;early.dispatchEvent(new Event('loadedmetadata'));
+    await promise;
+    assert.equal(early.currentTime,4);
+    assert.equal(f.context.status.textContent,'音频');
+  } finally {
+    if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+    f.restore();
+  }
+});

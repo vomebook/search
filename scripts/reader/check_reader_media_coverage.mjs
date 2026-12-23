@@ -20,7 +20,10 @@ const required = [
   'capability lookup receives uncoerced original extension metadata',
   'codec error reports a recoverable failure without retrying the same source',
   'retry restores playing state and tolerates a rejected play promise',
-  'progress extends the idle deadline without extending the hard deadline'
+  'progress extends the idle deadline without extending the hard deadline',
+  'early media placeholder is adopted without recreating or reloading the element',
+  'early media placeholder is ignored when incomplete or mismatched',
+  'early media placeholder uses immediate error recovery and waits for metadata'
 ].map(name => ({name}));
 const result = spawnSync(process.execPath, [
   '--test', '--test-concurrency=1', '--test-reporter=tap', '--experimental-test-coverage',

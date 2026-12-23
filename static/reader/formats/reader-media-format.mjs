@@ -49,6 +49,16 @@ export function createReaderMediaFormat(readerContext) {
     readerContext.status.textContent = "图片";
   }
 
+  /** @param {string} mode */
+  function takeEarlyMedia(mode) {
+    if (typeof window === "undefined" || !window.__VOICE_READER_EARLY_MEDIA__) return null;
+    const entry = /** @type {{mode: string, media: (HTMLAudioElement | HTMLVideoElement) & {_readerSourceRetry?: boolean, playsInline: boolean}, adopted: boolean}} */ (window.__VOICE_READER_EARLY_MEDIA__);
+    if (entry.adopted || entry.mode !== mode || !entry.media || entry.media.parentNode !== readerContext.content) return null;
+    entry.adopted = true;
+    delete window.__VOICE_READER_EARLY_MEDIA__;
+    return entry;
+  }
+
   function mediaSourceUrl() {
     const candidate = readerContext.resolvedReaderData?.content_cdn;
     if (typeof candidate !== "string" || !candidate) return readerContext.contentUrl;
@@ -68,7 +78,8 @@ export function createReaderMediaFormat(readerContext) {
     readerContext.assertReaderActive();
     // The host registers only audio/video modes. Keep the original dynamic
     // createElement call: changing or validating mode would alter JS behavior.
-    const media = /** @type {(HTMLAudioElement | HTMLVideoElement) & {_readerSourceRetry?: boolean, playsInline: boolean}} */ (document.createElement(mode));
+    const early = takeEarlyMedia(mode);
+    const media = /** @type {(HTMLAudioElement | HTMLVideoElement) & {_readerSourceRetry?: boolean, playsInline: boolean}} */ (early ? early.media : document.createElement(mode));
     media.className = mode === "audio" ? "reader-audio" : "reader-video";
     media.controls = true;
     const mediaLabel = mode === "audio" ? "音频" : "视频";
@@ -180,9 +191,12 @@ export function createReaderMediaFormat(readerContext) {
       media.removeEventListener("error", failed);
       finish(readerContext.readerAbortError());
     });
-    media.src = mediaSourceUrl();
-    readerContext.content.appendChild(media);
+    const source = mediaSourceUrl();
+    if (media.src !== new URL(source, location.href).href) media.src = source;
+    if (media.parentNode !== readerContext.content) readerContext.content.appendChild(media);
     arm();
+    if (media.readyState >= 1) loaded();
+    else if (media.error) failed();
     await readerContext.awaitReader(metadata);
     readerContext.assertReaderActive();
     readerContext.markReaderContentReady();

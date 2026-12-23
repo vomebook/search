@@ -22,7 +22,8 @@ const required = [
   "preloads are single-owner and fall back on failure or mismatched identity",
   "document preparation preserves failure and byte-limit ownership",
   "script load releases timers, handlers and resources on success, error and close",
-  "image load stays on the proxy when the dataset host is unreachable"
+  "image load stays on the proxy when the dataset host is unreachable",
+  "signed image target accelerates loading and falls back to the proxy"
 ].map(name => ({name}));
 required.push({name: "tests/reader/transport/test_reader_pdf_rate_outer.mjs",
   marker: "PDF rate-limit retry boundary and generic retry preserved"});

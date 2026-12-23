@@ -450,3 +450,92 @@ test("image load stays on the proxy when the dataset host is unreachable", {time
     await assert.rejects(h.loader.loadImageDocument(), {name:"AbortError"});
   } finally {globalThis.Image = oldImage;}
 });
+
+test("signed image target accelerates loading and falls back to the proxy", {timeout: 10000}, async () => {
+  const oldImage = globalThis.Image, oldLocation = globalThis.location;
+  globalThis.Image = class {};
+  globalThis.location = {href: "https://reader.test/static/reader.html"};
+  const source = "https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/page.webp";
+  const expires = Math.floor(Date.now() / 1000) + 3600;
+  const signed = `https://us.aws.cdn.hf.co/signed/page.webp?Expires=${expires}`;
+  try {
+    const direct = fixture();
+    direct.context.sourceUrl = source;
+    direct.context.resolvedReaderData = {content_cdn: signed};
+    const calls = [];
+    direct.context.imageLoader = {load: async (image, url, signal, deadline) => {
+      calls.push({image, url, signal, deadline});
+      return image;
+    }};
+    const image = await direct.loader.loadImageDocument();
+    assert.equal(image.className, "reader-image");
+    assert.equal(image.fetchPriority, "high");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, signed);
+    assert.equal(calls[0].signal, direct.context.readerAbortController.signal);
+    assert.ok(calls[0].deadline > performance.now());
+
+    const other = "https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/other.webp";
+    const targets = [];
+    direct.context.imageLoader = {load: async (image, url) => {targets.push(url); return image;}};
+    await direct.loader.loadImageDocument(other);
+    assert.deepEqual(targets, [direct.context.readerContentUrl(other)]);
+
+    for (const content_cdn of [undefined, null, 42, "", "not a url",
+      "http://us.aws.cdn.hf.co/a?Expires=9999999999", "https://evil.test/a?Expires=9999999999",
+      "https://us.aws.cdn.hf.co/a", "https://us.aws.cdn.hf.co/a?Expires=0",
+      `https://us.aws.cdn.hf.co/a?Expires=${expires - 7200}`,
+      `https://us.aws.cdn.hf.co/a?Expires=${expires - 3570}`]) {
+      const invalid = fixture();
+      invalid.context.sourceUrl = source;
+      invalid.context.resolvedReaderData = {content_cdn};
+      const seen = [];
+      invalid.context.imageLoader = {load: async (image, url) => {seen.push(url); return image;}};
+      await invalid.loader.loadImageDocument();
+      assert.deepEqual(seen, [invalid.context.readerContentUrl(source)], String(content_cdn));
+      invalid.close();
+    }
+
+    const fallback = fixture();
+    fallback.context.sourceUrl = source;
+    fallback.context.resolvedReaderData = {content_cdn: signed};
+    const attempts = [];
+    fallback.context.imageLoader = {load: async (image, url) => {
+      attempts.push(url);
+      if (url === signed) throw Object.assign(new Error("image load failed"), {code: "READER_IMAGE_LOAD"});
+      return image;
+    }};
+    assert.equal((await fallback.loader.loadImageDocument()).className, "reader-image");
+    assert.deepEqual(attempts, [signed, fallback.context.readerContentUrl(source)]);
+
+    const aborted = fixture();
+    aborted.context.sourceUrl = source;
+    aborted.context.resolvedReaderData = {content_cdn: signed};
+    const abortAttempts = [];
+    aborted.context.imageLoader = {load: async (image, url) => {
+      abortAttempts.push(url);
+      aborted.context.readerAbortController.abort();
+      throw new Error("failed");
+    }};
+    await assert.rejects(aborted.loader.loadImageDocument(), {name: "AbortError"});
+    assert.deepEqual(abortAttempts, [signed]);
+
+    const closed = fixture();
+    closed.context.sourceUrl = source;
+    closed.context.resolvedReaderData = {content_cdn: signed};
+    closed.context.imageLoader = {load: async () => {closed.close(); throw new Error("failed");}};
+    await assert.rejects(closed.loader.loadImageDocument(), {name: "AbortError"});
+
+    const late = fixture();
+    late.context.sourceUrl = source;
+    late.context.resolvedReaderData = {content_cdn: signed};
+    late.context.READER_PROXY_TIMEOUT_MS = -1000;
+    const failure = new Error("signed failed"), lateCalls = [];
+    late.context.imageLoader = {load: async (image, url) => {lateCalls.push(url); throw failure;}};
+    await assert.rejects(late.loader.loadImageDocument(), error => error === failure);
+    assert.deepEqual(lateCalls, [signed]);
+  } finally {
+    globalThis.Image = oldImage;
+    if (oldLocation === undefined) delete globalThis.location; else globalThis.location = oldLocation;
+  }
+});

@@ -593,6 +593,7 @@ interface Window {
   __VOICE_PDF_PRELOAD__?: any;
   __VOICE_READER_CHAPTER_PRELOAD__?: any;
   __VOICE_READER_RESOLVE__?: any;
+  __VOICE_READER_EARLY_MEDIA__?: any;
   __VOICE_READER_EARLY_BACK__?: () => boolean;
   VoiceOfMLReaderPdfDiagnostics?: any;
   RufflePlayer?: any;
