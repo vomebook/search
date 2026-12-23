@@ -28,7 +28,7 @@ const boundaryTests = [
     "DjVu loader remains a separate module at the Pages runtime URL",
     "resolution ignores non-string extensions and preserves the existing extension",
     "explicit PDF and page-manifest modes follow the resolved extension",
-    "resolution retains string and legacy DJVU semantics",
+    "resolution keeps the resolved source and lowercases string extensions",
     "classification is narrowed at the fail boundary without coercion",
     "dynamic lifecycle code remains uncoerced and is narrowed by the controller",
     "image fallback only accepts a string original extension"]},
