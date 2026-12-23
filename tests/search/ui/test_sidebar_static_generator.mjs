@@ -45,6 +45,16 @@ test('sidebar static generator writes one lazy payload per directory with shallo
     assert.equal(sub.path, 'docs/sub');
     assert.equal(sub.files[0].o, 0);
     assert.equal(sub.node.children.length, 0);
+    const bundle = JSON.parse(readFileSync(join(base, 'p646f6373.bundle.json'), 'utf8'));
+    assert.deepEqual(Object.keys(bundle).sort(), ['entries', 'generation', 'path', 'repo']);
+    assert.equal(bundle.repo, 'VoiceOfML/Demo');
+    assert.equal(bundle.path, 'docs');
+    assert.equal(bundle.generation, 'gen-test-1');
+    assert.deepEqual(Object.keys(bundle.entries).sort(), ['docs', 'docs/sub']);
+    assert.deepEqual(bundle.entries['docs'].folders, [{ n: 'sub', c: 2 }]);
+    assert.equal(bundle.entries['docs'].files[0].o, 1);
+    assert.equal(bundle.entries['docs/sub'].files[0].o, 0);
+    assert.equal(bundle.entries['docs'].node.name, 'docs');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -126,6 +126,7 @@ rmSync(outputRoot, { recursive: true, force: true });
 mkdirSync(outputRoot, { recursive: true });
 const seenShorts = new Set();
 let filesWritten = 0;
+let bundlesWritten = 0;
 let bytesWritten = 0;
 for (const [repo, entries] of Object.entries(browser)) {
   if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
@@ -158,6 +159,8 @@ for (const [repo, entries] of Object.entries(browser)) {
   }
 
   const repoDir = join(outputRoot, short);
+  /** @type {Map<string, Record<string, unknown>>} */
+  const subtreeBundles = new Map();
   for (const [path, rawEntry] of Object.entries(entries)) {
     if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
       throw new Error(`Invalid folder browser entry: ${repo}/${path}`);
@@ -180,6 +183,26 @@ for (const [repo, entries] of Object.entries(browser)) {
     writeFileSync(join(parent, parts.file), content);
     filesWritten++;
     bytesWritten += Buffer.byteLength(content);
+    // Group every non-root directory under its top-level subtree so one
+    // request covers all nested directories of a first-level folder.
+    if (path) {
+      const top = path.split("/")[0] || "";
+      if (top) {
+        let group = subtreeBundles.get(top);
+        if (!group) subtreeBundles.set(top, group = {});
+        group[path] = payload;
+      }
+    }
+  }
+  for (const [top, group] of subtreeBundles) {
+    const parts = staticPathParts(top);
+    const parent = join(repoDir, ...parts.directories);
+    mkdirSync(parent, { recursive: true });
+    const bundleFile = parts.file.replace(/\.json$/, ".bundle.json");
+    const content = JSON.stringify({ repo, path: top, generation, entries: group });
+    writeFileSync(join(parent, bundleFile), content);
+    bundlesWritten++;
+    bytesWritten += Buffer.byteLength(content);
   }
 }
-console.log(`wrote ${filesWritten} sidebar static directory payloads (${bytesWritten} bytes) to ${outputRoot}`);
+console.log(`wrote ${filesWritten} sidebar static directory payloads and ${bundlesWritten} subtree bundles (${bytesWritten} bytes) to ${outputRoot}`);

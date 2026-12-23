@@ -127,7 +127,7 @@ test(label + ' contents waiters preserve URL, retry, cache TTL and lazy receiver
     assert.equal(await f.contents('owner/repo'), null);
   }
 });
-test(label + ' sidebar directory payloads are lazy per directory and feed browser cache', async () => {
+test(label + ' sidebar directory payloads load one subtree bundle and feed browser cache', async () => {
   if (baseline) return;
   const f = fixture(false);
   const base = space ? '/static/sidebar-static/A/' : '/search/static/sidebar-static/A/';
@@ -138,41 +138,41 @@ test(label + ' sidebar directory payloads are lazy per directory and feed browse
   assert.equal(f.calls.length, 0);
   const first = start('docs');
   const duplicate = start('docs');
+  await turn();
   assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].url, base + 'p646f6373.json');
-  f.reply(0, {repo: 'VoiceOfML/A', path: 'docs', generation: 'g1',
-    folders: [{n: 'sub', c: 2}], files: [{n: 'readme', e: 'txt', s: 10, o: 5}],
-    node: {name: 'docs', path: 'docs', count: 5, hasDirectFiles: true, hasChildren: true,
-      showSelfToggle: true, children: [{name: 'sub', path: 'docs/sub', count: 2, hasDirectFiles: false,
-        hasChildren: true, showSelfToggle: true}]}});
+  assert.equal(f.calls[0].url, base + 'p646f6373.bundle.json');
+  f.reply(0, {repo: 'VoiceOfML/A', path: 'docs', generation: 'g1', entries: {
+    docs: {folders: [{n: 'sub', c: 2}], files: [{n: 'readme', e: 'txt', s: 10, o: 5}],
+      node: {name: 'docs', path: 'docs', count: 5, hasDirectFiles: true, hasChildren: true,
+        showSelfToggle: true, children: [{name: 'sub', path: 'docs/sub', count: 2, hasDirectFiles: false,
+          hasChildren: true, showSelfToggle: true}]}},
+    'docs/sub': {folders: [], files: [{n: 'book', e: 'pdf', s: 20}],
+      node: {name: 'sub', path: 'docs/sub', count: 1, hasDirectFiles: true, hasChildren: false,
+        showSelfToggle: true, children: []}},
+  }});
   await first;
   await duplicate;
   const preview = read('docs');
   assert.deepEqual(plain(preview), {repo: 'VoiceOfML/A', path: 'docs', folders: [{name: 'sub', path: 'docs/sub', count: 2}],
     files: [{name: 'readme', ext: 'txt', size: 10, link: ''}]});
-  assert.equal(read('docs/sub'), null);
+  assert.deepEqual(plain(read('docs/sub')), {repo: 'VoiceOfML/A', path: 'docs/sub', folders: [],
+    files: [{name: 'book', ext: 'pdf', size: 20, link: ''}]});
   assert.equal(f.calls.length, 1);
   const shallow = await tree('docs');
   assert.deepEqual(plain(shallow), {name: 'docs', path: 'docs', count: 5, hasDirectFiles: true, hasChildren: true,
     showSelfToggle: true, children: [{name: 'sub', path: 'docs/sub', count: 2, hasDirectFiles: false,
       hasChildren: true, showSelfToggle: true, children: []}]});
   const second = start('docs/sub');
-  assert.equal(f.calls.length, 2);
-  assert.equal(f.calls[1].url, base + 'p646f63732f737562.json');
-  f.reply(1, {repo: 'VoiceOfML/A', path: 'docs/sub', generation: 'g1',
-    folders: [], files: [{n: 'book', e: 'pdf', s: 20}],
-    node: {name: 'sub', path: 'docs/sub', count: 1, hasDirectFiles: true, hasChildren: false,
-      showSelfToggle: true, children: []}});
-  await second;
-  assert.deepEqual(plain(read('docs/sub')), {repo: 'VoiceOfML/A', path: 'docs/sub', folders: [],
-    files: [{name: 'book', ext: 'pdf', size: 20, link: ''}]});
+  assert.equal(await second !== null, true);
+  assert.equal(f.calls.length, 1);
   const decoded = start('decoded'); await turn();
-  assert.equal(f.calls.length, 3);
-  assert.equal(f.calls[2].url, base + 'p6465636f646564.json');
-  f.reply(2, {repo: 'VoiceOfML/A', path: 'decoded', generation: 'g1',
-    folders: [{n: 'sub', c: 2}], files: [{n: 'book', e: 'pdf', s: 20, p: '0/7/book.pdf'}],
-    node: {name: 'decoded', path: 'decoded', count: 2, hasDirectFiles: true, hasChildren: true,
-      showSelfToggle: true, children: []}});
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1].url, base + 'p6465636f646564.bundle.json');
+  f.reply(1, {repo: 'VoiceOfML/A', path: 'decoded', generation: 'g1', entries: {
+    decoded: {folders: [{n: 'sub', c: 2}], files: [{n: 'book', e: 'pdf', s: 20, p: '0/7/book.pdf'}],
+      node: {name: 'decoded', path: 'decoded', count: 2, hasDirectFiles: true, hasChildren: true,
+        showSelfToggle: true, children: []}},
+  }});
   await decoded;
   assert.deepEqual(plain(read('decoded')), {repo: 'VoiceOfML/A', path: 'decoded',
     folders: [{name: 'sub', path: 'decoded/sub', count: 2}],
@@ -183,11 +183,15 @@ test(label + ' sidebar directory payloads are lazy per directory and feed browse
   assert.equal(read('missing'), null);
   const missing = start('missing'); await turn();
   assert.equal(f.calls.length, before + 1);
-  f.reply(f.calls.length - 1, null);
+  assert.equal(f.calls[before].url, base + 'p6d697373696e67.bundle.json');
+  f.reply(before, null);
+  await turn();
+  assert.equal(f.calls.length, before + 2);
+  assert.equal(f.calls[before + 1].url, base + 'p6d697373696e67.json');
+  f.reply(before + 1, null);
   assert.equal(await missing, null);
   assert.equal(read('missing'), null);
 });
-
 test(label + ' extension empty inventory, copy and concurrent behavior remain site-specific', async () => {
   const f = fixture(baseline); f.settleBootstrap({extensions:[]});
   if (space) { assert.deepEqual(plain(await f.extensions(null)), []); assert.equal(f.calls.length, 0); }
@@ -230,9 +234,11 @@ test(label + ' storage paths and lazy trees survive static directory payloads', 
   const read = path => space ? f.c.owner.browserContents('VoiceOfML/A', path) : f.c.catalog.browserContents('VoiceOfML/A', path);
   const base = space ? '/static/sidebar-static/A/' : '/search/static/sidebar-static/A/';
   const docs = start('docs'); await turn();
-  assert.equal(f.calls[1].url, base + 'p646f6373.json');
-  f.reply(1, {repo:'VoiceOfML/A', path:'docs', generation:'g1', folders:[], files:[{n:'第一篇文章',e:'txt',s:5,p:'0/7/000000.txt'}],
-    node:{name:'docs', path:'docs', count:1, hasDirectFiles:true, hasChildren:false, showSelfToggle:true, children:[]}});
+  assert.equal(f.calls[1].url, base + 'p646f6373.bundle.json');
+  f.reply(1, {repo:'VoiceOfML/A', path:'docs', generation:'g1', entries:{
+    docs: {folders:[], files:[{n:'第一篇文章',e:'txt',s:5,p:'0/7/000000.txt'}],
+      node:{name:'docs', path:'docs', count:1, hasDirectFiles:true, hasChildren:false, showSelfToggle:true, children:[]}},
+  }});
   await docs;
   assert.equal(plain(read('docs')).files[0].storage, '0/7/000000.txt');
   const encodedRestart = start('docs');
@@ -240,10 +246,12 @@ test(label + ' storage paths and lazy trees survive static directory payloads', 
   assert.equal(await encodedRestart !== null, true);
   const nested = start('中文目录/第一篇文章'); await turn();
   assert.equal(f.calls.length, 3);
-  assert.equal(f.calls[2].url, base + 'pe4b8ade69687e79baee5bd952fe7acace4b880/pe7af87e69687e7aba0.json');
-  f.reply(2, {repo:'VoiceOfML/A', path:'中文目录/第一篇文章', generation:'g1', folders:[], files:[],
-    node:{name:'第一篇文章', path:'中文目录/第一篇文章', count:0, hasDirectFiles:false, hasChildren:false,
-      showSelfToggle:true, children:[]}});
+  assert.equal(f.calls[2].url, base + 'pe4b8ade69687e79baee5bd95.bundle.json');
+  f.reply(2, {repo:'VoiceOfML/A', path:'中文目录', generation:'g1', entries:{
+    '中文目录/第一篇文章': {folders:[], files:[],
+      node:{name:'第一篇文章', path:'中文目录/第一篇文章', count:0, hasDirectFiles:false, hasChildren:false,
+        showSelfToggle:true, children:[]}},
+  }});
   assert.deepEqual(plain(await nested), {repo:'VoiceOfML/A', path:'中文目录/第一篇文章', folders:[], files:[]});
 });
 test(label + ' malformed metadata is never cached and normalization failures permit retry', async () => {
@@ -278,10 +286,10 @@ test(label + ' offline navigation still requests Service Worker cached static si
   const pending = start('docs');
   const base = space ? '/static/sidebar-static/A/' : '/search/static/sidebar-static/A/';
   assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].url, base + 'p646f6373.json');
-  f.reply(0, {repo: 'VoiceOfML/A', path: 'docs', generation: 'g1', folders: [],
-    files: [{n: 'cached', e: 'txt', s: 3}], node: {name: 'docs', path: 'docs', count: 1,
-      hasDirectFiles: true, hasChildren: false, showSelfToggle: true, children: []}});
+  assert.equal(f.calls[0].url, base + 'p646f6373.bundle.json');
+  f.reply(0, {repo: 'VoiceOfML/A', path: 'docs', generation: 'g1', entries: {
+    docs: {folders: [], files: [{n: 'cached', e: 'txt', s: 3}], node: {name: 'docs', path: 'docs', count: 1,
+      hasDirectFiles: true, hasChildren: false, showSelfToggle: true, children: []}}}});
   const result = await pending;
   assert.deepEqual(plain(result).files.map(file => file.name), ['cached']);
 });
@@ -292,17 +300,28 @@ test('production sidebar directory payloads require the exact data generation', 
   f.c.document = {querySelector: selector =>
     selector === 'meta[name="search-data-generation"]' ? {getAttribute: () => 'g1'} : null};
   const start = path => space ? f.c.owner.loadStaticContents('VoiceOfML/A', path) : f.c.catalog.loadStaticContents('VoiceOfML/A', path);
-  const payload = {repo: 'VoiceOfML/A', path: 'docs', folders: [], files: [],
-    node: {name: 'docs', path: 'docs', count: 0, hasDirectFiles: false, hasChildren: false,
-      showSelfToggle: true, children: []}};
-  const missing = start('docs'); await turn(); f.reply(0, payload);
+  const node = path => ({name: path, path, count: 0, hasDirectFiles: false, hasChildren: false,
+    showSelfToggle: true, children: []});
+  const entry = path => ({folders: [], files: [], node: node(path)});
+  const payload = (path, generation) => ({repo: 'VoiceOfML/A', path,
+    ...(generation === undefined ? {} : {generation}), entries: {[path]: entry(path)}});
+  const missing = start('docs'); await turn();
+  assert.equal(f.calls[0].url, (space ? '/static' : '/search/static') + '/sidebar-static/A/p646f6373.bundle.json?v=g1');
+  f.reply(0, payload('docs')); await turn();
+  assert.equal(f.calls[1].url, (space ? '/static' : '/search/static') + '/sidebar-static/A/p646f6373.json?v=g1');
+  f.reply(1, null);
   assert.equal(await missing, null);
-  const wrong = start('docs'); await turn(); f.reply(1, {...payload, generation: 'g2'});
+  const wrong = start('docs'); await turn();
+  f.reply(2, payload('docs', 'g2')); await turn();
+  f.reply(3, null);
   assert.equal(await wrong, null);
-  const exact = start('docs'); await turn(); f.reply(2, {...payload, generation: 'g1'});
+  const exact = start('docs'); await turn();
+  f.reply(4, payload('docs', 'g1'));
   assert.notEqual(await exact, null);
   f.c.document = {querySelector: () => ({getAttribute: () => 'development'})};
-  const development = start('other'); await turn(); f.reply(3, payload);
+  const development = start('other'); await turn();
+  assert.equal(f.calls[5].url, (space ? '/static' : '/search/static') + '/sidebar-static/A/p6f74686572.bundle.json?v=development');
+  f.reply(5, payload('other'));
   assert.notEqual(await development, null);
 });
 

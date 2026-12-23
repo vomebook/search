@@ -9,11 +9,15 @@
     const sidebarDirectoryCache = new BoundedResponseCache(128, 5 * 60 * 1000);
     /** @type {Map<string, Promise<CatalogSidebarDirectoryRecord | null>>} */
     const sidebarDirectoryPending = new Map();
+    /** @type {Map<string, {repo: string, generation: string, entries: Record<string, unknown>}>} */
+    const sidebarBundleCache = new Map();
+    /** @type {Map<string, Promise<boolean>>} */
+    const sidebarBundlePending = new Map();
     /** @type {Set<string>} */
     const sidebarPrefetchQueued = new Set();
     /** @type {Set<string>} */
     const sidebarPrefetchDone = new Set();
-    /** @type {Array<{key: string, repo: string, path: string}>} */
+    /** @type {Array<{key: string, repo: string, path: string, bundle?: boolean}>} */
     const sidebarPrefetchQueue = [];
     let sidebarPrefetchActive = 0;
     /** @type {VoiceOfMLFilterCount[] | null} */
@@ -190,6 +194,19 @@
       return generation ? pathname + "?v=" + encodeURIComponent(generation) : pathname;
     }
 
+    /** @param {string} repo @param {string} topPath */
+    function sidebarBundleUrl(repo, topPath) {
+      const short = sidebarBrowserShort(repo);
+      if (!short) return "";
+      const parts = staticPathParts(topPath);
+      if (!parts || !parts.file.endsWith(".json")) return "";
+      const pathname = "/search/static/sidebar-static/" + [encodeURIComponent(short),
+        ...parts.directories.map(encodeURIComponent),
+        encodeURIComponent(parts.file.replace(/\.json$/, ".bundle.json"))].join("/");
+      const generation = staticDataGeneration();
+      return generation ? pathname + "?v=" + encodeURIComponent(generation) : pathname;
+    }
+
     /** @param {unknown} raw @param {string} repo @param {string} path @returns {CatalogSidebarDirectoryRecord | null} */
     function normalizeDirectoryRecord(raw, repo, path) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -247,11 +264,79 @@
       } catch (_) { return null; }
     }
 
+    /** @param {string} repo @param {string} short @param {string} path @returns {CatalogSidebarDirectoryRecord | null} */
+    function bundleDirectoryRecord(repo, short, path) {
+      const key = short + "|" + path;
+      const cached = sidebarDirectoryCache.get(key);
+      if (cached) return cached;
+      if (!path) return null;
+      const top = path.split("/")[0];
+      if (!top) return null;
+      const bundle = sidebarBundleCache.get(short + "|" + top);
+      if (!bundle) return null;
+      const entry = bundle.entries[path];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+      const record = normalizeDirectoryRecord(Object.assign({repo: bundle.repo, generation: bundle.generation}, entry), repo, path);
+      if (!record) return null;
+      sidebarDirectoryCache.set(key, record);
+      return record;
+    }
+
+    /** @param {string} repo @param {string} topPath @returns {Promise<boolean>} */
+    async function loadStaticBundle(repo, topPath) {
+      const short = sidebarBrowserShort(repo);
+      const top = normalizeDirectoryPath(topPath).split("/")[0] || "";
+      if (!short || !top) return false;
+      const bundleKey = short + "|" + top;
+      if (sidebarBundleCache.has(bundleKey)) return true;
+      const active = sidebarBundlePending.get(bundleKey);
+      if (active) return active;
+      const url = sidebarBundleUrl(repo, top);
+      if (!url) return false;
+      /** @type {Promise<boolean>} */
+      let pending;
+      pending = deps.fetchJSON(url, 15000, false)
+        .then(function(raw) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+          const data = /** @type {{entries?: unknown, repo?: unknown, generation?: unknown}} */ (raw);
+          if (!data.entries || typeof data.entries !== "object" || Array.isArray(data.entries)) return false;
+          const entries = /** @type {Record<string, unknown>} */ (data.entries);
+          const generation = typeof data.generation === "string" ? data.generation : "";
+          const expected = staticDataGeneration();
+          if (expected && expected !== "development" && generation !== expected) return false;
+          if (!Object.keys(entries).length) return false;
+          sidebarBundleCache.set(bundleKey, {repo: typeof data.repo === "string" && data.repo ? data.repo : repo,
+            generation, entries});
+          return true;
+        })
+        .catch(function() { return false; })
+        .finally(function() {
+          if (sidebarBundlePending.get(bundleKey) === pending) sidebarBundlePending.delete(bundleKey);
+        });
+      sidebarBundlePending.set(bundleKey, pending);
+      return pending;
+    }
+
     /** @param {string} repo @param {string} path @param {string} key @returns {Promise<CatalogSidebarDirectoryRecord | null>} */
     async function loadDirectoryRecord(repo, path, key) {
       if (sidebarDirectoryCache.has(key)) return sidebarDirectoryCache.get(key) || null;
+      const short = sidebarBrowserShort(repo);
+      const cleanPath = normalizeDirectoryPath(path);
+      if (short) {
+        const bundled = bundleDirectoryRecord(repo, short, cleanPath);
+        if (bundled) return bundled;
+      }
       const active = sidebarDirectoryPending.get(key);
       if (active) return active;
+      if (short && cleanPath) {
+        const top = cleanPath.split("/")[0] || "";
+        if (top && await loadStaticBundle(repo, top)) {
+          const bundled = bundleDirectoryRecord(repo, short, cleanPath);
+          if (bundled) return bundled;
+        }
+        const raced = sidebarDirectoryPending.get(key);
+        if (raced) return raced;
+      }
       const url = sidebarDirectoryUrl(repo, path);
       if (!url) return null;
       const early = earlySidebarPrefetch(key);
@@ -300,7 +385,7 @@
       const short = sidebarBrowserShort(repo);
       if (!short) return null;
       const cleanPath = normalizeDirectoryPath(path);
-      const record = sidebarDirectoryCache.get(short + "|" + cleanPath);
+      const record = bundleDirectoryRecord(repo, short, cleanPath) || sidebarDirectoryCache.get(short + "|" + cleanPath);
       return record ? record.entries : null;
     }
 
@@ -308,15 +393,22 @@
     function hasStaticDirectory(repo, path) {
       const short = sidebarBrowserShort(repo);
       if (!short) return false;
-      const key = short + "|" + normalizeDirectoryPath(path);
-      return sidebarDirectoryCache.has(key);
+      const cleanPath = normalizeDirectoryPath(path);
+      if (bundleDirectoryRecord(repo, short, cleanPath)) return true;
+      if (!cleanPath) return sidebarDirectoryCache.has(short + "|");
+      const top = cleanPath.split("/")[0] || "";
+      if (!top) return false;
+      const key = short + "|bundle|" + top;
+      return sidebarBundleCache.has(short + "|" + top) || sidebarBundlePending.has(short + "|" + top) ||
+        sidebarPrefetchQueued.has(key) || sidebarPrefetchDone.has(key);
     }
 
     function pumpSidebarPrefetch() {
-      while (sidebarPrefetchActive < 8 && sidebarPrefetchQueue.length) {
-        const item = /** @type {{key: string, repo: string, path: string}} */ (sidebarPrefetchQueue.shift());
+      while (sidebarPrefetchActive < 2 && sidebarPrefetchQueue.length) {
+        const item = /** @type {{key: string, repo: string, path: string, bundle?: boolean}} */ (sidebarPrefetchQueue.shift());
         sidebarPrefetchActive++;
-        void loadDirectoryRecord(item.repo, item.path, item.key)
+        const task = item.bundle ? loadStaticBundle(item.repo, item.path) : loadDirectoryRecord(item.repo, item.path, item.key);
+        void Promise.resolve(task)
           .catch(function() { return null; })
           .then(function() {
             sidebarPrefetchQueued.delete(item.key);
@@ -334,12 +426,25 @@
       const short = sidebarBrowserShort(repo);
       if (!short || prefetchEnvironmentBlocked()) return;
       const cleanPath = normalizeDirectoryPath(path);
-      const key = short + "|" + cleanPath;
-      if (sidebarDirectoryCache.has(key) || sidebarDirectoryPending.has(key) ||
+      if (!cleanPath) {
+        const key = short + "|";
+        if (sidebarDirectoryCache.has(key) || sidebarDirectoryPending.has(key) ||
+            sidebarPrefetchQueued.has(key) || sidebarPrefetchDone.has(key)) return;
+        if (!sidebarDirectoryUrl(repo, "")) return;
+        sidebarPrefetchQueued.add(key);
+        sidebarPrefetchQueue.push({key, repo, path: "", bundle: false});
+        pumpSidebarPrefetch();
+        return;
+      }
+      const top = cleanPath.split("/")[0] || "";
+      if (!top) return;
+      const bundleKey = short + "|" + top;
+      const key = short + "|bundle|" + top;
+      if (sidebarBundleCache.has(bundleKey) || sidebarBundlePending.has(bundleKey) ||
           sidebarPrefetchQueued.has(key) || sidebarPrefetchDone.has(key)) return;
-      if (!sidebarDirectoryUrl(repo, cleanPath)) return;
+      if (!sidebarBundleUrl(repo, top)) return;
       sidebarPrefetchQueued.add(key);
-      sidebarPrefetchQueue.push({key, repo, path: cleanPath});
+      sidebarPrefetchQueue.push({key, repo, path: top, bundle: true});
       pumpSidebarPrefetch();
     }
 
@@ -349,7 +454,7 @@
       const short = sidebarBrowserShort(repo);
       if (!short) return;
       const cleanPath = normalizeDirectoryPath(path);
-      if (!sidebarDirectoryCache.has(short + "|" + cleanPath)) return;
+      if (!bundleDirectoryRecord(repo, short, cleanPath) && !sidebarDirectoryCache.has(short + "|" + cleanPath)) return;
       let count = 0;
       for (const folder of folders) {
         if (!folder || typeof folder !== "object") continue;
@@ -363,7 +468,7 @@
         childPath = normalizeDirectoryPath(childPath);
         if (!childPath) continue;
         prefetchStaticDirectory(repo, childPath);
-        if (++count >= 16) break;
+        if (++count >= 2) break;
       }
     }
 
