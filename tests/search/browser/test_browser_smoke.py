@@ -234,7 +234,10 @@ class BrowserBehaviorTest(unittest.TestCase):
         result = self.page.evaluate('''() => new Promise(async done => {
               const original = {fetchJsonWithTimeout, doSearch};
               let release, searches = 0;
-              fetchJsonWithTimeout = () => new Promise(resolve => { release = resolve; });
+              fetchJsonWithTimeout = (url, timeout) => {
+                if (String(url).includes("data/initial/")) return new Promise(resolve => { release = resolve; });
+                return original.fetchJsonWithTimeout(url, timeout);
+              };
               doSearch = () => { searches++; };
               if (typeof readInitialSearchPayload === "function") {
                 original.readInitialSearchPayload = readInitialSearchPayload;
