@@ -250,6 +250,34 @@ test('idle deadline retries original once and rearms without changing hard deadl
   } finally {globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;}
 });
 
+test('signed media idle deadline falls back to proxy earlier than the default budget', async () => {
+  const f=fixture(), originalSet=globalThis.setTimeout, originalClear=globalThis.clearTimeout;
+  const callbacks=new Map();let next=1;
+  globalThis.setTimeout=(callback,delay)=>{const id=next++;callbacks.set(id,{callback,delay});return id;};
+  globalThis.clearTimeout=id=>callbacks.delete(id);
+  try {
+    const expires=Math.floor(Date.now()/1000)+3600;
+    const signed=`https://us.aws.cdn.hf.co/signed/audio.mp3?Expires=${expires}`;
+    f.context.resolvedReaderData={content_cdn:signed};
+    const promise=f.context.renderMedia('audio');
+    const hard=[...callbacks].find(([,item])=>item.delay===20000)[0];
+    const firstIdle=[...callbacks].find(([,item])=>item.delay===6000)[0];
+    f.media.dispatchEvent(new Event('progress'));
+    const [secondIdle,rearmed]=[...callbacks].find(([,item])=>item.delay===6000);
+    assert.notEqual(secondIdle,firstIdle);assert.equal(callbacks.has(firstIdle),false);assert.ok(callbacks.has(hard));
+    f.media.currentTime=7;f.media.paused=false;f.media.playbackRate=1.5;
+    rearmed.callback();
+    assert.equal(f.media.src,f.proxyHref);assert.equal(f.media.loads,1);assert.equal(f.media._readerSourceRetry,true);
+    assert.equal([...callbacks.values()].filter(item=>item.delay===15000).length,1);
+    assert.equal([...callbacks.values()].filter(item=>item.delay===20000).length,1);
+    f.media.currentTime=0;f.media.duration=12;f.media.readyState=1;
+    f.media.dispatchEvent(new Event('loadedmetadata'));await promise;
+    assert.equal(f.media.currentTime,7);assert.equal(f.media.playbackRate,1.5);assert.equal(f.media.paused,false);
+    assert.equal(f.context.status.textContent,'音频');assert.equal(f.events.filter(value=>value==='ready').length,1);
+    assert.equal(callbacks.size,0);
+  } finally {f.restore();globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;}
+});
+
 test('video setup keeps native controls and inline playback until metadata arrives', async () => {
   const f=fixture();try {
     const promise=f.context.renderMedia('video');await tick();

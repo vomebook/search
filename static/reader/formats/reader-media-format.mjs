@@ -31,6 +31,7 @@
  */
 /** @param {ReaderMediaContext} readerContext */
 export function createReaderMediaFormat(readerContext) {
+  const SIGNED_MEDIA_IDLE_TIMEOUT_MS = 6000;
   /** @param {unknown} seconds */
   function formatMediaTime(seconds) {
     if (!Number.isFinite(seconds) || (/** @type {number} */ (seconds)) < 0) return "00:00";
@@ -130,6 +131,7 @@ export function createReaderMediaFormat(readerContext) {
     // exact URL instead of broadening the source policy or retrying the dataset URL.
     const directSource = originalMode === mode && readerContext.validSource(readerContext.downloadUrl) ? readerContext.downloadUrl : readerContext.sourceUrl;
     const retryUrl = readerContext.contentUrl;
+    let currentSignedSource = false;
     const canRetry = (() => {
       if (!readerContext.validSource(readerContext.sourceUrl) ||
           retryUrl !== readerContext.readerContentUrl(readerContext.sourceUrl)) return false;
@@ -148,6 +150,7 @@ export function createReaderMediaFormat(readerContext) {
         ? {time:media.currentTime, playing:!media.paused, rate:media.playbackRate} : null;
       sourceRetried = true;
       media._readerSourceRetry = true;
+      currentSignedSource = false;
       media.src = retryUrl;
       media.load();
       arm();
@@ -161,7 +164,7 @@ export function createReaderMediaFormat(readerContext) {
       idle = setTimeout(() => {
         if (idle === null || readerContext.readerAbortController.signal.aborted) return;
         if (!retryProxy()) failMedia("媒体信息加载停顿，请重试加载或下载原文件。");
-      }, 15000);
+      }, currentSignedSource ? SIGNED_MEDIA_IDLE_TIMEOUT_MS : 15000);
     };
     const loaded = () => {
       if (retryPosition) {
@@ -192,6 +195,7 @@ export function createReaderMediaFormat(readerContext) {
       finish(readerContext.readerAbortError());
     });
     const source = mediaSourceUrl();
+    currentSignedSource = source !== retryUrl;
     if (media.src !== new URL(source, location.href).href) media.src = source;
     if (media.parentNode !== readerContext.content) readerContext.content.appendChild(media);
     arm();

@@ -23,7 +23,8 @@ const required = [
   'progress extends the idle deadline without extending the hard deadline',
   'early media placeholder is adopted without recreating or reloading the element',
   'early media placeholder is ignored when incomplete or mismatched',
-  'early media placeholder uses immediate error recovery and waits for metadata'
+  'early media placeholder uses immediate error recovery and waits for metadata',
+  'signed media idle deadline falls back to proxy earlier than the default budget'
 ].map(name => ({name}));
 const result = spawnSync(process.execPath, [
   '--test', '--test-concurrency=1', '--test-reporter=tap', '--experimental-test-coverage',
