@@ -77,9 +77,9 @@
         if (view.dataLoaded) {
           rec = await deps.getRandomLocal(false);
         } else if (view.useLocalMode) {
-          const ok = await deps.ensureLocalDataLoaded();
+          const localReady = await localDataReady(1500);
           if (!onClickRoute()) return;
-          if (ok) rec = await deps.getRandomLocal(false);
+          if (localReady) rec = await deps.getRandomLocal(false);
           else {
             const response = await fetch(randomBookUrl(view));
             if (!response.ok) throw new Error("HTTP " + response.status);
@@ -152,6 +152,22 @@
       finally { if (timer !== undefined) clearTimeout(timer); }
     }
 
+    /** @param {number} timeoutMs @returns {Promise<boolean | null>} */
+    async function localDataReady(timeoutMs) {
+      let timer;
+      try {
+        const ready = deps.ensureLocalDataLoaded().then(ok => !!ok);
+        return await Promise.race([
+          ready,
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+        ]);
+      } catch (e) {
+        return false;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    }
+
     /** @param {{repoFull: string | null; repo: string | null}} view @returns {string} */
     function randomReaderUrl(view) {
       return view.repoFull ? deps.apiBase + "/api/random-reader?repo=" + encodeURIComponent(String(view.repo)) : deps.apiBase + "/api/random-reader";
@@ -178,9 +194,9 @@
       if (view.dataLoaded || view.useLocalMode) {
         try {
           if (!view.dataLoaded) {
-            const ok = await deps.ensureLocalDataLoaded();
+            const localReady = await localDataReady(1500);
             if (!current(requestId, returnUrl)) return;
-            if (!ok) {
+            if (!localReady) {
               const rec = await deps.fetchRandomReaderRecord(randomReaderUrl(deps.readView()), requestId, returnUrl);
               if (!current(requestId, returnUrl)) return;
               if (!deps.openReaderRecord(rec, returnUrl)) throw new Error("NO_READER");

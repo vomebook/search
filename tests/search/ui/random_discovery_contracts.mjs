@@ -198,6 +198,33 @@ test('random actions pass a 12s toast duration through app deps', async () => {
   assert.match(source, /showToast: \(message, duration\) => showToast\(message, duration\)/);
 });
 
+test('Pages local mode falls back to the API when cold local loading exceeds the short wait', async () => {
+  const f = fixture();
+  f.c.STATE.useLocalMode = true;
+  f.c.ensureLocalDataLoaded = () => new Promise(() => {});
+  const pending = f.c.randomTxt();
+  await turn();
+  const timer = [...f.timers].find(item => item.delay === 1500);
+  assert.ok(timer);
+  timer.fn();
+  await pending;
+  await turn();
+  assert.deepEqual(f.requests.map(item => item.url), ['https://api.test/api/random-reader?repo=A%20%26%20B']);
+  assert.equal(f.opened.length, 1);
+
+  const book = fixture();
+  book.c.STATE.useLocalMode = true;
+  book.c.ensureLocalDataLoaded = () => new Promise(() => {});
+  const pendingBook = book.c.randomBook();
+  await turn();
+  const bookTimer = [...book.timers].find(item => item.delay === 1500);
+  assert.ok(bookTimer);
+  bookTimer.fn();
+  await pendingBook;
+  await turn();
+  assert.equal(book.downloads.length, 1);
+});
+
 test('Reader transport retries only transient errors, cancels HTTP bodies, and clears every timeout', async () => {
   for (const status of [503, 408, 429, 404]) {
     const f = fixture(); let calls = 0, cancelled = 0;
