@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import re
 from typing import NamedTuple, NotRequired, TypedDict, cast
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlsplit
 
 
 class CatalogRecord(TypedDict):
