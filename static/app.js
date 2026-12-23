@@ -121,10 +121,16 @@ async function init() {
       restoreReaderOverlay(event.state);
       return;
     }
+    // Closing a Reader returns to one owned search entry: reconcile it before
+    // the generic drawer/route traversal handlers inspect the destination.
+    if (readerHost.overlay) {
+      reconcileSearchDestination(true);
+      return;
+    }
+    if (handleSearchDrawerPopState(event)) return;
     // Setting location.hash can emit popstate before the caller returns.
     // Ordinary hash navigation belongs to hashchange; only Reader exits need
     // immediate reconciliation here (including traversals across two entries).
-    if (readerHost.overlay) reconcileSearchDestination();
   });
   window.addEventListener("hashchange", function() {
     if (readerHost.overlay || appliedRouteHash === window.location.hash) return;
@@ -157,6 +163,7 @@ async function init() {
   try { ROUTER.apply(); }
   finally { cancelStartupSearchPage(); }
   finishInitialSearchInput(initialDraftCurrent);
+  restoreSearchDrawerHistory();
   restoreReaderSearchHandoff();
   restoreReaderFromSession();
   // Keep the first search paint independent of the multi-megabyte Reader sidecar.

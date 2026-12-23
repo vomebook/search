@@ -108,13 +108,15 @@ const readerHost = VoiceOfMLReaderHost.create({
       STATE.leftSidebarOpen = false;
       STATE.rightSidebarOpen = false;
       updateSidebarVisibility();
+      forgetSearchDrawerHistory();
       syncStateToURL();
     }
   },
+  syncSearchURL: () => syncSearchURL(),
   applyTheme: theme => { STATE.isDark = theme === "dark"; applyTheme(); writeSearchPreference("theme", theme); },
   navigate: url => navigateToReader(url), handleMessage: event => handleReaderMessage(event),
   syncFolder: url => syncReaderFolderFilter(url), normalizeReturn: url => normalizeReaderReturnUrl(url),
-  openOverlay: (url, addHistory) => openReaderOverlay(url, addHistory),
+  openOverlay: (url, addHistory, fromSidebar) => openReaderOverlay(url, addHistory, fromSidebar),
   closeOverlay: (focus, scroll) => closeReaderOverlay(focus, scroll), reconcile: () => reconcileSearchDestination()
 });
 const readerNavigation = readerHost.navigation;
@@ -145,14 +147,15 @@ function restoreReaderReturnScroll(windowRendered = false, restoreTop = false) {
 function closeReaderOverlay(restoreFocus = true, restoreScroll = true) {
   return readerHost.closeReaderOverlay(restoreFocus, restoreScroll);
 }
-/** @param {URL} url @param {boolean} [addHistory] */
-function openReaderOverlay(url, addHistory = true) {
-  readerHost.openReaderOverlay(url, addHistory);
+/** @param {URL} url @param {boolean} [addHistory] @param {boolean} [fromSidebar] */
+function openReaderOverlay(url, addHistory = true, fromSidebar = false) {
+  readerHost.openReaderOverlay(url, addHistory, fromSidebar);
 }
-function reconcileSearchDestination() {
-  readerHost.reconcileSearchDestination();
+/** @param {boolean} [fromTraversal] */
+function reconcileSearchDestination(fromTraversal = false) {
+  readerHost.reconcileSearchDestination(fromTraversal);
 }
-/** @param {{voiceReaderOverlay?: boolean, readerUrl?: string} | null} state */
+/** @param {{voiceReaderOverlay?: boolean, readerUrl?: string, searchBaseUrl?: string, searchBaseToken?: string} | null} state */
 function restoreReaderOverlay(state) {
   readerHost.restoreReaderOverlay(state);
 }
@@ -241,4 +244,4 @@ function setupDownloadIntentWarming() {
 }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { readerAssetController, loadReaderAssets, loadReaderAssetsAfterFirstPaint, applyReaderAsset, getConvertedReaderRecords, getRecordLink, getReaderFolderUrl, readerIntentWarming, cacheReaderMetadata, setupReaderIntentWarming, buildReaderSourceMetadata, getReaderLink, readerReturnPosition, readerHost, readerNavigation, syncReaderFolderFilter, currentReaderSearchParams, normalizeReaderReturnUrl, captureReaderReturnScroll, readerSearchHandoffReady, restoreReaderSearchHandoff, restoreReaderReturnScroll, closeReaderOverlay, openReaderOverlay, reconcileSearchDestination, restoreReaderOverlay, handleReaderMessage, navigateToReader, restoreReaderFromSession, isReadableRecord, isDefaultReadableRecord, buildDownloadUrl, triggerDownload, downloadBatches, downloadController, checkDownload, downloadFile, downloadFileDetailed, renderDownloadBatch, getSelectedFiles, startDownloadBatch, setupDownloadIntentWarming };
+void { readerAssetController, loadReaderAssets, loadReaderAssetsAfterFirstPaint, applyReaderAsset, getConvertedReaderRecords, getRecordLink, getReaderFolderUrl, readerIntentWarming, cacheReaderMetadata, setupReaderIntentWarming, buildReaderSourceMetadata, getReaderLink, readerReturnPosition, readerHost, readerNavigation, syncSearchURL, syncReaderFolderFilter, currentReaderSearchParams, normalizeReaderReturnUrl, captureReaderReturnScroll, readerSearchHandoffReady, restoreReaderSearchHandoff, restoreReaderReturnScroll, closeReaderOverlay, openReaderOverlay, reconcileSearchDestination, restoreReaderOverlay, handleReaderMessage, navigateToReader, restoreReaderFromSession, isReadableRecord, isDefaultReadableRecord, buildDownloadUrl, triggerDownload, downloadBatches, downloadController, checkDownload, downloadFile, downloadFileDetailed, renderDownloadBatch, getSelectedFiles, startDownloadBatch, setupDownloadIntentWarming };

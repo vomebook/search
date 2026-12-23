@@ -8,6 +8,10 @@
     let revision = 0, closing = false;
     /** @type {URLSearchParams | null} */
     let openedSearchParams = null;
+    /** @type {string | null} */
+    let openedSearchBaseUrl = null;
+    /** @type {string | null} */
+    let openedSearchBaseToken = null;
     /** @type {ReaderHostSnapshot | null} */
     let snapshot = null;
     const keys = Object.freeze([
@@ -67,6 +71,8 @@
       revision++;
       closing = false;
       openedSearchParams = null;
+      openedSearchBaseUrl = null;
+      openedSearchBaseToken = null;
       overlay = null;
       const returnFocus = navigation.unmount();
       if (overlay) return true;
@@ -78,8 +84,8 @@
       }
       return true;
     }
-    /** @param {URL} url @param {boolean} [addHistory] */
-    function openReaderOverlay(url, addHistory = true) {
+    /** @param {URL} url @param {boolean} [addHistory] @param {boolean} [fromSidebar] */
+    function openReaderOverlay(url, addHistory = true, fromSidebar = false) {
       if (deps.hashRoute) addHistory = addHistory !== false;
       const owner = ++revision;
       const params = addHistory ? deps.currentParams() : null;
@@ -94,17 +100,49 @@
       if (!overlay) return;
       closing = false;
       openedSearchParams = params;
-      if (addHistory) navigation.remember(url, /** @type {object} */ (position.scroll));
+      if (addHistory) {
+        const current = history.state && typeof history.state === "object" ? history.state : null;
+        const replacingDrawer = !fromSidebar && !!current
+          && (current.voiceSearchDrawer === "left" || current.voiceSearchDrawer === "right");
+        const baseToken = current && typeof current.voiceSearchBaseToken === "string" ? current.voiceSearchBaseToken : null;
+        const baseUrl = replacingDrawer && current && typeof current.voiceSearchDrawerBase === "string"
+          ? current.voiceSearchDrawerBase : location.href;
+        openedSearchBaseUrl = baseUrl;
+        openedSearchBaseToken = baseToken;
+        if (replacingDrawer) {
+          navigation.remember(url, /** @type {object} */ (position.scroll), true, {
+            searchUrl: location.href, searchBaseUrl: baseUrl, searchBaseToken: baseToken
+          });
+        } else {
+          navigation.remember(url, /** @type {object} */ (position.scroll), false, {
+            searchBaseUrl: baseUrl, searchBaseToken: baseToken
+          });
+        }
+      }
     }
-    function reconcileSearchDestination() {
+    function matchesOpenedSearchEntry() {
+      if (openedSearchBaseToken && history.state && typeof history.state === "object"
+          && history.state.voiceSearchBaseToken === openedSearchBaseToken) return true;
+      if (!openedSearchBaseUrl) return false;
+      try {
+        return new URL(location.href).href === new URL(openedSearchBaseUrl, location.origin).href;
+      } catch (_) { return false; }
+    }
+    /** @param {boolean} [fromTraversal] */
+    function reconcileSearchDestination(fromTraversal = false) {
       if ((deps.hashRoute ? !["/search/", "/search/index.html"].includes(location.pathname) : location.pathname.split("/").filter(Boolean).length > 1) || history.state?.voiceReaderOverlay) return;
       const previous = overlay, owner = revision;
+      if (fromTraversal && previous && matchesOpenedSearchEntry()) {
+        deps.closeOverlay();
+        if (!overlay) deps.syncSearchURL?.();
+        return;
+      }
       // Apply the destination before disposal can synchronously start new work.
       if (deps.routeChanged()) deps.applyRoute(deps.hashRoute || !!previous);
       if (overlay !== previous || (deps.hashRoute && revision !== owner)) return;
       deps.closeOverlay();
     }
-    /** @param {{voiceReaderOverlay?: boolean; readerUrl?: string} | null} state */
+    /** @param {{voiceReaderOverlay?: boolean; readerUrl?: string; searchBaseUrl?: string; searchBaseToken?: string} | null} state */
     function restoreReaderOverlay(state) {
       if (!state || !state.voiceReaderOverlay || !state.readerUrl) {
         deps.reconcile(); return;
@@ -114,6 +152,8 @@
         const owner = revision + (overlay ? 1 : 0);
         deps.closeOverlay(false, false);
         if (revision !== owner) return;
+        openedSearchBaseUrl = typeof state.searchBaseUrl === "string" ? state.searchBaseUrl : null;
+        openedSearchBaseToken = typeof state.searchBaseToken === "string" ? state.searchBaseToken : null;
         deps.openOverlay(url, false);
       } catch (_) {}
     }
@@ -207,7 +247,7 @@
       // A captured source URL (e.g. from random discovery) still refers to this entry.
       const destination = returnUrl && returnUrl !== source ? returnUrl : location.href;
       const url = navigation.prepare(deps.syncFolder(target.href), deps.normalizeReturn(destination));
-      deps.openOverlay(url);
+      deps.openOverlay(url, true, fromSidebar);
       return true;
     }
     function restoreReaderFromSession() {
@@ -217,7 +257,14 @@
         if (!saved || saved.shareUrl !== location.href || !saved.readerUrl) return;
         const url = navigation.parse(saved.readerUrl);
         position.setScroll(saved.returnScroll || null);
-        history.replaceState({ voiceReaderOverlay: true, readerUrl: url.href }, "", saved.shareUrl);
+        const baseToken = history.state && typeof history.state === "object"
+          && typeof history.state.voiceSearchBaseToken === "string" ? history.state.voiceSearchBaseToken : null;
+        openedSearchBaseUrl = location.href;
+        openedSearchBaseToken = baseToken;
+        /** @type {{voiceReaderOverlay: true; readerUrl: string; searchUrl: string; searchBaseUrl: string; searchBaseToken?: string}} */
+        const state = { voiceReaderOverlay: true, readerUrl: url.href, searchUrl: location.href, searchBaseUrl: location.href };
+        if (baseToken) state.searchBaseToken = baseToken;
+        history.replaceState(state, "", saved.shareUrl);
         deps.openOverlay(url, false);
       } catch (_) {}
     }

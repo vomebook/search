@@ -38,7 +38,8 @@ interface ReaderHostDependencies {
   applyTheme(theme: "dark" | "light"): void;
   navigate(url: string): void; handleMessage(event: ReaderHostMessage): void;
   syncFolder(url: string): string; normalizeReturn(url: string): string;
-  openOverlay(url: URL, addHistory?: boolean): void; closeOverlay(focus?: boolean, scroll?: boolean): void; reconcile(): void;
+  openOverlay(url: URL, addHistory?: boolean, fromSidebar?: boolean): void; closeOverlay(focus?: boolean, scroll?: boolean): void; reconcile(): void;
+  syncSearchURL?(): void;
 }
 declare var VoiceOfMLReaderReturn: { create(deps: ReaderReturnDependencies): ReaderReturnController };
 declare var VoiceOfMLReaderHost: { create(deps: ReaderHostDependencies): {
@@ -48,8 +49,8 @@ declare var VoiceOfMLReaderHost: { create(deps: ReaderHostDependencies): {
   currentReaderSearchParams(): URLSearchParams; normalizeReaderReturnUrl(raw: string): string;
   syncReaderFolderFilter(raw: string): string;
   closeReaderOverlay(focus?: boolean, scroll?: boolean): boolean;
-  openReaderOverlay(url: URL, addHistory?: boolean): void; reconcileSearchDestination(): void;
-  restoreReaderOverlay(state: {voiceReaderOverlay?: boolean; readerUrl?: string} | null): void;
+  openReaderOverlay(url: URL, addHistory?: boolean, fromSidebar?: boolean): void; reconcileSearchDestination(fromTraversal?: boolean): void;
+  restoreReaderOverlay(state: {voiceReaderOverlay?: boolean; readerUrl?: string; searchBaseUrl?: string; searchBaseToken?: string} | null): void;
   handleReaderMessage(event: ReaderHostMessage): void; navigateToReader(raw: string, returnUrl?: string, fromSidebar?: boolean): boolean;
   restoreReaderFromSession(): void;
 } };

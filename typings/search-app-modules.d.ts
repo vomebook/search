@@ -106,11 +106,13 @@ declare const readerHost: {
     normalizeReaderReturnUrl(raw: string): string;
     syncReaderFolderFilter(raw: string): string;
     closeReaderOverlay(focus?: boolean, scroll?: boolean): boolean;
-    openReaderOverlay(url: URL, addHistory?: boolean): void;
-    reconcileSearchDestination(): void;
+    openReaderOverlay(url: URL, addHistory?: boolean, fromSidebar?: boolean): void;
+    reconcileSearchDestination(fromTraversal?: boolean): void;
     restoreReaderOverlay(state: {
         voiceReaderOverlay?: boolean;
         readerUrl?: string;
+        searchBaseUrl?: string;
+        searchBaseToken?: string;
     } | null): void;
     handleReaderMessage(event: ReaderHostMessage): void;
     navigateToReader(raw: string, returnUrl?: string, fromSidebar?: boolean): boolean;
@@ -125,7 +127,11 @@ declare const readerNavigation: {
     saved(): unknown;
     clear(url: URL): void;
     prepare(raw: string, returnUrl: string): URL;
-    remember(url: URL, returnScroll: object, replace?: boolean): void;
+    remember(url: URL, returnScroll: object, replace?: boolean, options?: {
+        searchUrl?: string;
+        searchBaseUrl?: string;
+        searchBaseToken?: string | null;
+    }): void;
     searchLocation(): URL | null;
     mount(url: URL, deferTitle?: boolean): HTMLIFrameElement | null;
     unmount(keepSpeech?: boolean): HTMLElement | null;
@@ -154,13 +160,16 @@ declare function readerSearchHandoffReady(saved: ReaderReturnPosition): boolean;
 declare function restoreReaderSearchHandoff(): void;
 declare function restoreReaderReturnScroll(windowRendered?: boolean, restoreTop?: boolean): void;
 declare function closeReaderOverlay(restoreFocus?: boolean, restoreScroll?: boolean): boolean;
-/** @param {URL} url @param {boolean} [addHistory] */
-declare function openReaderOverlay(url: URL, addHistory?: boolean): void;
-declare function reconcileSearchDestination(): void;
-/** @param {{voiceReaderOverlay?: boolean, readerUrl?: string} | null} state */
+/** @param {URL} url @param {boolean} [addHistory] @param {boolean} [fromSidebar] */
+declare function openReaderOverlay(url: URL, addHistory?: boolean, fromSidebar?: boolean): void;
+/** @param {boolean} [fromTraversal] */
+declare function reconcileSearchDestination(fromTraversal?: boolean): void;
+/** @param {{voiceReaderOverlay?: boolean, readerUrl?: string, searchBaseUrl?: string, searchBaseToken?: string} | null} state */
 declare function restoreReaderOverlay(state: {
     voiceReaderOverlay?: boolean;
     readerUrl?: string;
+    searchBaseUrl?: string;
+    searchBaseToken?: string;
 } | null): void;
 /** @param {ReaderHostMessage} event */
 declare function handleReaderMessage(event: ReaderHostMessage): void;
@@ -519,6 +528,17 @@ declare function getRouteNavigation(): {
     sync(): void;
 };
 declare function syncStateToURL(): void;
+/** @param {"left" | "right" | ""} side */
+declare function searchDrawerURL(side: "left" | "right" | ""): string;
+/** @param {"left" | "right"} side */
+declare function rememberSearchDrawerOpen(side: "left" | "right"): void;
+declare function closeSearchDrawerHistory(): boolean;
+declare function forgetSearchDrawerHistory(): void;
+/** @param {PopStateEvent} event */
+declare function handleSearchDrawerPopState(event: PopStateEvent): boolean;
+declare function restoreSearchDrawerHistory(): void;
+declare function adoptSearchHistoryLocation(): void;
+declare function syncSearchURL(): void;
 /** @param {number} routeId */
 declare function renderSidebarAndFiltersDeferred(routeId: number): void;
 /** @type {number | null} */

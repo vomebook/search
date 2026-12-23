@@ -289,11 +289,24 @@
         return url.origin === location.origin ? url : null;
       } catch (_) { return null; }
     }
-    /** @param {URL} url @param {object} returnScroll @param {boolean} [replace] */
-    function remember(url, returnScroll, replace = false) {
+    /** @param {URL} url @param {object} returnScroll @param {boolean} [replace] @param {{searchUrl?: string; searchBaseUrl?: string; searchBaseToken?: string | null}} [options] */
+    function remember(url, returnScroll, replace = false, options = {}) {
       const pending = titleMount;
       const share = shareLocation(url);
-      const searchUrl = replace ? searchLocation()?.href : location.href;
+      const current = history.state && typeof history.state === "object" ? history.state : null;
+      const searchUrl = typeof options.searchUrl === "string" ? options.searchUrl
+        : replace ? (searchLocation()?.href ?? null) : location.href;
+      const searchBaseUrl = typeof options.searchBaseUrl === "string" ? options.searchBaseUrl
+        : replace && current && typeof current.searchBaseUrl === "string" ? current.searchBaseUrl
+        : searchUrl;
+      const searchBaseToken = typeof options.searchBaseToken === "string" && options.searchBaseToken
+        ? options.searchBaseToken
+        : replace && current && typeof current.searchBaseToken === "string" ? current.searchBaseToken
+        : history.state && typeof history.state.voiceSearchBaseToken === "string" ? history.state.voiceSearchBaseToken : "";
+      /** @type {{voiceReaderOverlay: true; readerUrl: string; searchUrl: string | null; searchBaseUrl?: string; searchBaseToken?: string}} */
+      const state = { voiceReaderOverlay: true, readerUrl: url.href, searchUrl };
+      if (typeof searchBaseUrl === "string") state.searchBaseUrl = searchBaseUrl;
+      if (searchBaseToken) state.searchBaseToken = searchBaseToken;
       try {
         sessionStorage.setItem(
           sessionKey,
@@ -305,7 +318,7 @@
         );
       } catch (_) {}
       history[replace ? "replaceState" : "pushState"](
-        { voiceReaderOverlay: true, readerUrl: url.href, searchUrl },
+        state,
         "",
         share.href
       );

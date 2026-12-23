@@ -53,6 +53,7 @@ function fixture() {
     }}}}, location: {origin: 'https://shell.test'},
     writeSearchPreference: (...args) => events.push(['preference', ...args]),
     syncStateToURL: (...args) => events.push(['url', ...args]),
+    rememberSearchDrawerOpen: () => {}, closeSearchDrawerHistory: () => false,
     updateSidebarHeader: () => events.push(['header']), updateSelectionUI: () => events.push(['selection']),
     updateScrollTrack: () => events.push(['scroll']),
     requestAnimationFrame: fn => { frames.push(fn); events.push(['frame']); },

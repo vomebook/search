@@ -18,11 +18,194 @@ function navigateFileViewer(repo, path = "", openSidebar = false) {
   applyBrowserState(repo, path);
   if (openSidebar && !STATE.leftSidebarOpen) {
     STATE.leftSidebarOpen = true;
+    if (STATE.isMobile && !(history.state && typeof history.state === "object" && history.state.voiceSearchDrawer)) {
+      rememberSearchDrawerOpen("left");
+    }
     updateSidebarVisibility();
   }
   updateSidebarHeader();
   syncStateToURL();
   return renderSidebar(++browserRenderId);
+}
+
+const searchDrawerTokenSeed = Date.now().toString(36);
+let searchDrawerTokenSerial = 0;
+let searchDrawerHistorySide = "";
+let searchDrawerHistoryBaseToken = "";
+let searchDrawerHistoryBaseURL = "";
+let searchDrawerHistoryPending = false;
+/** @type {ReturnType<typeof setTimeout> | 0} */
+let searchDrawerHistoryTimer = 0;
+
+/** @param {"left" | "right" | ""} side */
+function searchDrawerURL(side) {
+  const state = readRouteState();
+  state.leftSidebarOpen = side === "left";
+  state.rightSidebarOpen = side === "right";
+  const params = VoiceOfMLRoute.buildParams(state, fmtSizeUrl, {});
+  state.filterRepos.forEach(repo => params.append("repo", VoiceOfMLRoute.repoParamValue(repo)));
+  return VoiceOfMLRoute.url(params);
+}
+
+/** @returns {Record<string, unknown>} */
+function currentSearchHistoryState() {
+  const current = history.state;
+  return current && typeof current === "object" ? { ...current } : {};
+}
+
+function nextSearchDrawerToken() {
+  searchDrawerTokenSerial += 1;
+  return searchDrawerTokenSeed + "-" + String(searchDrawerTokenSerial);
+}
+
+function commitSearchHistoryLocation() {
+  appliedRouteHash = window.location.hash;
+  appliedSearchPath = window.location.pathname;
+}
+
+function adoptSearchHistoryLocation() {
+  commitSearchHistoryLocation();
+}
+
+function syncSearchURL() {
+  adoptSearchHistoryLocation();
+  syncStateToURL();
+}
+
+/** @param {"left" | "right"} side */
+function rememberSearchDrawerOpen(side) {
+  const current = currentSearchHistoryState();
+  if (current.voiceSearchDrawer) {
+    /** @type {Record<string, unknown>} */
+    const openState = { ...current, voiceSearchDrawer: side };
+    const baseToken = typeof current.voiceSearchBaseToken === "string"
+      ? current.voiceSearchBaseToken : nextSearchDrawerToken();
+    const baseURL = typeof current.voiceSearchDrawerBase === "string"
+      ? current.voiceSearchDrawerBase : new URL(searchDrawerURL(""), location.href).href;
+    openState.voiceSearchBaseToken = baseToken;
+    openState.voiceSearchDrawerBase = baseURL;
+    history.replaceState(openState, "", searchDrawerURL(side));
+    searchDrawerHistorySide = side;
+    searchDrawerHistoryBaseToken = baseToken;
+    searchDrawerHistoryBaseURL = baseURL;
+    searchDrawerHistoryPending = false;
+    commitSearchHistoryLocation();
+    return;
+  }
+  const token = nextSearchDrawerToken();
+  const closedURL = new URL(searchDrawerURL(""), location.href).href;
+  const baseState = { ...current, voiceSearchBaseToken: token };
+  history.replaceState(baseState, "", closedURL);
+  const drawerState = { ...baseState, voiceSearchDrawer: side, voiceSearchDrawerBase: closedURL };
+  history.pushState(drawerState, "", searchDrawerURL(side));
+  searchDrawerHistorySide = side;
+  searchDrawerHistoryBaseToken = token;
+  searchDrawerHistoryBaseURL = closedURL;
+  searchDrawerHistoryPending = false;
+  commitSearchHistoryLocation();
+}
+
+function forgetSearchDrawerHistory() {
+  searchDrawerHistorySide = "";
+  searchDrawerHistoryBaseToken = "";
+  searchDrawerHistoryBaseURL = "";
+  searchDrawerHistoryPending = false;
+  if (searchDrawerHistoryTimer && typeof clearTimeout === "function") {
+    clearTimeout(searchDrawerHistoryTimer);
+    searchDrawerHistoryTimer = 0;
+  }
+}
+
+function closeSearchDrawerHistory() {
+  const state = history.state;
+  if (!state || typeof state !== "object" || !state.voiceSearchDrawer) return false;
+  searchDrawerHistorySide = state.voiceSearchDrawer === "right" ? "right" : "left";
+  if (typeof state.voiceSearchBaseToken === "string") searchDrawerHistoryBaseToken = state.voiceSearchBaseToken;
+  if (typeof state.voiceSearchDrawerBase === "string") searchDrawerHistoryBaseURL = state.voiceSearchDrawerBase;
+  searchDrawerHistoryPending = true;
+  history.back();
+  if (typeof setTimeout === "function") {
+    if (searchDrawerHistoryTimer && typeof clearTimeout === "function") clearTimeout(searchDrawerHistoryTimer);
+    searchDrawerHistoryTimer = setTimeout(() => {
+      searchDrawerHistoryTimer = 0;
+      if (!searchDrawerHistoryPending) return;
+      searchDrawerHistoryPending = false;
+      const fallback = currentSearchHistoryState();
+      delete fallback.voiceSearchDrawer;
+      history.replaceState(fallback, "", searchDrawerURL(""));
+      forgetSearchDrawerHistory();
+      commitSearchHistoryLocation();
+      syncStateToURL();
+    }, 1000);
+  }
+  return true;
+}
+
+/** @param {PopStateEvent} event */
+function handleSearchDrawerPopState(event) {
+  const state = event && event.state && typeof event.state === "object" ? event.state : null;
+  const side = state && (state.voiceSearchDrawer === "left" || state.voiceSearchDrawer === "right")
+    ? state.voiceSearchDrawer : "";
+  if (side) {
+    const openState = { ...state };
+    if (typeof openState.voiceSearchBaseToken !== "string") {
+      openState.voiceSearchBaseToken = searchDrawerHistoryBaseToken || nextSearchDrawerToken();
+      history.replaceState(openState, "", location.href);
+    }
+    if (typeof openState.voiceSearchDrawerBase !== "string") openState.voiceSearchDrawerBase = searchDrawerHistoryBaseURL || location.href;
+    searchDrawerHistorySide = side;
+    searchDrawerHistoryBaseToken = /** @type {string} */ (openState.voiceSearchBaseToken);
+    searchDrawerHistoryBaseURL = /** @type {string} */ (openState.voiceSearchDrawerBase);
+    searchDrawerHistoryPending = false;
+    if (searchDrawerHistoryTimer && typeof clearTimeout === "function") {
+      clearTimeout(searchDrawerHistoryTimer);
+      searchDrawerHistoryTimer = 0;
+    }
+    STATE.leftSidebarOpen = side === "left";
+    STATE.rightSidebarOpen = side === "right";
+    updateSidebarVisibility();
+    updateSidebarHeader();
+    commitSearchHistoryLocation();
+    syncStateToURL();
+    return true;
+  }
+  if (!searchDrawerHistorySide && !searchDrawerHistoryPending) return false;
+  const token = typeof state?.voiceSearchBaseToken === "string" ? state.voiceSearchBaseToken : "";
+  const matchesBase = (!!token && token === searchDrawerHistoryBaseToken)
+    || (!!searchDrawerHistoryBaseURL && sameSearchLocation(location.href, searchDrawerHistoryBaseURL));
+  if (!matchesBase) {
+    forgetSearchDrawerHistory();
+    return false;
+  }
+  forgetSearchDrawerHistory();
+  if (STATE.isMobile) {
+    STATE.leftSidebarOpen = false;
+    STATE.rightSidebarOpen = false;
+    updateSidebarVisibility();
+    updateSidebarHeader();
+  }
+  commitSearchHistoryLocation();
+  syncStateToURL();
+  return true;
+}
+
+/** @param {string} left @param {string} right */
+function sameSearchLocation(left, right) {
+  try { return new URL(left, location.href).href === new URL(right, location.href).href; }
+  catch (_) { return false; }
+}
+
+function restoreSearchDrawerHistory() {
+  const state = history.state;
+  if (state && typeof state === "object" && state.voiceSearchDrawer) {
+    searchDrawerHistorySide = state.voiceSearchDrawer === "right" ? "right" : "left";
+    searchDrawerHistoryBaseToken = typeof state.voiceSearchBaseToken === "string" ? state.voiceSearchBaseToken : "";
+    searchDrawerHistoryBaseURL = typeof state.voiceSearchDrawerBase === "string" ? state.voiceSearchDrawerBase : "";
+    return;
+  }
+  if (!STATE.isMobile) return;
+  const side = STATE.leftSidebarOpen ? "left" : STATE.rightSidebarOpen ? "right" : "";
+  if (side) rememberSearchDrawerOpen(side);
 }
 
 /** @param {ReturnType<typeof VoiceOfMLRoute.parse>} route @param {string} previousMode @param {string | null} previousRepo */
@@ -250,4 +433,4 @@ function prepareRouteTransitionResults() {
 }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { routeInitialized, appliedRouteHash, appliedSearchPath, applyBrowserState, navigateFileViewer, applyRouteScope, applyRouteToggles, applyRouteSearchParams, applyRouteSidebarVisibility, syncAppliedRouteInput, reconcileAppliedRouteSearch, ROUTER, normalizeSearchSort, buildSearchURLParams, buildReaderSearchParams, readRouteState, routeNavigation, getRouteNavigation, syncStateToURL, renderSidebarAndFiltersDeferred, prepareRouteTransitionResults };
+void { routeInitialized, appliedRouteHash, appliedSearchPath, applyBrowserState, navigateFileViewer, searchDrawerURL, rememberSearchDrawerOpen, closeSearchDrawerHistory, forgetSearchDrawerHistory, handleSearchDrawerPopState, restoreSearchDrawerHistory, adoptSearchHistoryLocation, syncSearchURL, applyRouteScope, applyRouteToggles, applyRouteSearchParams, applyRouteSidebarVisibility, syncAppliedRouteInput, reconcileAppliedRouteSearch, ROUTER, normalizeSearchSort, buildSearchURLParams, buildReaderSearchParams, readRouteState, routeNavigation, getRouteNavigation, syncStateToURL, renderSidebarAndFiltersDeferred, prepareRouteTransitionResults };

@@ -568,8 +568,8 @@ test('remember stores a private reader URL but exposes a sanitized history URL',
   assert.deepEqual(json(nav.saved()), {shareUrl: share, readerUrl: url.href, returnScroll: scroll});
   assert.equal(data.has('reader-navigation-current'), true);
   assert.deepEqual(json(calls), [
-    ['push', {voiceReaderOverlay: true, readerUrl: url.href, searchUrl}, '', share],
-    ['replace', {voiceReaderOverlay: true, readerUrl: url.href, searchUrl}, '', share]
+    ['push', {voiceReaderOverlay: true, readerUrl: url.href, searchUrl, searchBaseUrl: searchUrl}, '', share],
+    ['replace', {voiceReaderOverlay: true, readerUrl: url.href, searchUrl, searchBaseUrl: searchUrl}, '', share]
   ]);
   assert.equal(url.searchParams.get('nav'), 'secret');
   assert.equal(nav.searchLocation()?.href, searchUrl);

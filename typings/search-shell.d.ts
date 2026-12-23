@@ -30,6 +30,8 @@ interface VoiceOfMLShellDependencies {
   updateSelectionUI(): void;
   scheduleScrollTrack(): void;
   syncURL(): void;
+  openDrawerHistory?(side: 'left' | 'right'): void;
+  closeDrawerHistory?(): boolean;
   collapseLeftSidebar?(): void;
 }
 declare var VoiceOfMLShellView: {

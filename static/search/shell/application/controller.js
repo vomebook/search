@@ -38,17 +38,19 @@
     }
 
     function closeLeftSidebar() {
-      deps.setSidebars(false, deps.readState().rightSidebarOpen);
+      const state = deps.readState();
+      deps.setSidebars(false, state.rightSidebarOpen);
       if (deps.collapseLeftSidebar) deps.collapseLeftSidebar();
       else view.collapseLeftSidebar();
       updateSidebarVisibility();
-      deps.syncURL();
+      if (!(state.isMobile && deps.closeDrawerHistory && deps.closeDrawerHistory())) deps.syncURL();
     }
 
     function closeRightSidebar() {
-      deps.setSidebars(deps.readState().leftSidebarOpen, false);
+      const state = deps.readState();
+      deps.setSidebars(state.leftSidebarOpen, false);
       updateSidebarVisibility();
-      deps.syncURL();
+      if (!(state.isMobile && deps.closeDrawerHistory && deps.closeDrawerHistory())) deps.syncURL();
     }
 
     /** @param {VoiceOfMLShellEvent} [event] */
@@ -58,6 +60,7 @@
       deps.setSidebars(true, state.isMobile ? false : state.rightSidebarOpen);
       updateSidebarVisibility();
       deps.updateSidebarHeader();
+      if (state.isMobile) deps.openDrawerHistory?.('left');
       deps.syncURL();
       if (event?.detail === 0 || event?.type === 'keydown') view.focusSidebar('left');
     }
@@ -68,6 +71,7 @@
       if (state.rightSidebarOpen) return closeRightSidebar();
       deps.setSidebars(state.isMobile ? false : state.leftSidebarOpen, true);
       updateSidebarVisibility();
+      if (state.isMobile) deps.openDrawerHistory?.('right');
       deps.syncURL();
       if (event?.detail === 0 || event?.type === 'keydown') view.focusSidebar('right');
     }

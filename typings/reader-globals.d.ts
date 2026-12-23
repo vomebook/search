@@ -530,7 +530,7 @@ interface SearchReaderNavigationApi {
     saved(): unknown;
     clear(url: URL): void;
     prepare(raw: string, returnUrl: string): URL;
-    remember(url: URL, returnScroll: object, replace?: boolean): void;
+    remember(url: URL, returnScroll: object, replace?: boolean, options?: {searchUrl?: string; searchBaseUrl?: string; searchBaseToken?: string | null}): void;
     searchLocation(): URL | null;
     mount(url: URL, deferTitle?: boolean): HTMLIFrameElement | null;
     unmount(keepSpeech?: boolean): HTMLElement | null;

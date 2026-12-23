@@ -18,6 +18,8 @@ function getShell() {
     updateSidebarHeader, updateSelectionUI,
     scheduleScrollTrack: () => requestAnimationFrame(updateScrollTrack),
     syncURL: () => syncStateToURL(),
+    openDrawerHistory: side => rememberSearchDrawerOpen(side),
+    closeDrawerHistory: () => closeSearchDrawerHistory(),
     view: VoiceOfMLShellView.create(() => ({ themeBtn: DOM.themeBtn, themeIconLight: DOM.themeIconLight,
       themeIconDark: DOM.themeIconDark, mobileToggleBtn: DOM.mobileToggleBtn,
       mobileIconPhone: DOM.mobileIconPhone, mobileIconDesktop: DOM.mobileIconDesktop,
@@ -128,10 +130,8 @@ function openKeyboardResult() {
 function setupKeyboard() {
   document.querySelector('.skip-link')?.addEventListener('click', event => {
     event.preventDefault(); hideSearchHistory();
-    if (STATE.isMobile && (STATE.leftSidebarOpen || STATE.rightSidebarOpen)) {
-      STATE.leftSidebarOpen = false; STATE.rightSidebarOpen = false;
-      updateSidebarVisibility(); syncStateToURL();
-    }
+    if (STATE.isMobile && STATE.rightSidebarOpen) closeRightSidebar();
+    else if (STATE.isMobile && STATE.leftSidebarOpen) closeLeftSidebar();
     DOM.resultsContainer.focus({ preventScroll: true });
   });
   document.addEventListener("keydown", function(e) {
