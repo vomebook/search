@@ -1,5 +1,5 @@
 import {spawnSync} from "node:child_process";
-import {hasPassingTapContracts} from "../check_tap_contracts.mjs";
+import {hasPassingCoverage} from "../check_tap_contracts.mjs";
 
 // Node 26/V8 scope: only reader-document-loader.mjs and the named tests.
 // Preserve the baseline floors from the retry and late-script-callback contracts.
@@ -14,10 +14,6 @@ const result = spawnSync(process.execPath, [
 if (result.stdout) process.stdout.write(result.stdout);
 if (result.stderr) process.stderr.write(result.stderr);
 if (result.error) throw result.error;
-const rows = (result.stdout || "").split(/\r?\n/).flatMap(line => {
-  const match = /^\s*#\s*reader-document-loader\.mjs\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|/.exec(line);
-  return match ? [match.slice(1).map(Number)] : [];
-});
 const text = result.stdout || "";
 const required = [
   "retry policy keeps bounded delay and never retries rate-limited or aborted work",
@@ -30,8 +26,7 @@ const required = [
 ].map(name => ({name}));
 required.push({name: "tests/reader/transport/test_reader_pdf_rate_outer.mjs",
   marker: "PDF rate-limit retry boundary and generic retry preserved"});
-if (result.status !== 0 || rows.length !== 1 || rows[0].some((value, index) => value < minimum[index]) ||
-    !hasPassingTapContracts(text, required)) {
+if (result.status !== 0 || !hasPassingCoverage(text, {source: "reader-document-loader.mjs", minimum, required})) {
   console.error("Document loader coverage requires passing named tests and exactly one source row above each minimum");
   process.exitCode = 1;
 }

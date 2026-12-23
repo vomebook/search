@@ -1,6 +1,6 @@
 // Node 26/V8: scoped URL trust boundary, not the complete PDF Worker.
 import {spawnSync} from 'node:child_process';
-import {hasCompleteFlatTapReport, hasPassingTapContracts} from '../check_tap_contracts.mjs';
+import {hasPassingCoverage} from "../check_tap_contracts.mjs";
 const minimum=[100,100,100];
 const test='tests/reader/pdf-search/test_pdf_book_url.mjs';
 const required=[{name:'immutable origins, scopes and credentials are constrained'}];
@@ -11,13 +11,8 @@ const result=spawnSync(process.execPath,['--test','--test-concurrency=1','--test
 if(result.stdout)process.stdout.write(result.stdout);
 if(result.stderr)process.stderr.write(result.stderr);
 if(result.error)throw result.error;
-const text=result.stdout||'',lines=text.split(/\r?\n/);
-const rows=lines.flatMap(line=>{
-  const match=/^\s*#\s*reader-pdf-book-url\.mjs\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|/.exec(line);
-  return match?[match.slice(1).map(Number)]:[];
-});
-if(result.status!==0||lines[0]!=='TAP version 13'||rows.length!==1||rows[0].some((value,index)=>value<minimum[index])||
-   !hasPassingTapContracts(text,required)||!hasCompleteFlatTapReport(text)||
-   ['# start of coverage report','# end of coverage report'].some(marker=>lines.filter(line=>line===marker).length!==1)){
-  console.error('PDF book URL requires its named passing contract and one coverage row above each minimum');process.exitCode=1;
+const text = result.stdout || "";
+if (result.status !== 0 || !hasPassingCoverage(text, {source: "reader-pdf-book-url.mjs", minimum, required, completeReport: true})) {
+  console.error('PDF book URL requires its named passing contract and one coverage row above each minimum');
+  process.exitCode = 1;
 }

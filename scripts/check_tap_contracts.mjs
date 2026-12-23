@@ -1,4 +1,5 @@
 // Shared TAP contract checks for coverage gates; percentages stay gate-owned.
+import {spawnSync} from "node:child_process";
 
 const TAP_HEADER = /^(?:# )?TAP version\b/;
 const TAP_SUMMARY = /^(?:# )?1\.\.|^# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/;
@@ -56,4 +57,32 @@ export function hasPassingTapContracts(text, required) {
         (marker === undefined || lines[index - 1] === `# ${marker}`) &&
         new RegExp(`^ok \\d+ - ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).test(lines[index + 1] || "");
     });
+}
+
+/** @param {string} text @param {string} source @returns {number[][]} */
+export function parseCoverageRows(text, source) {
+  const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    `^\\s*#\\s*${escaped}\\s*\\|\\s*(\\d+(?:\\.\\d+)?)\\s*\\|\\s*(\\d+(?:\\.\\d+)?)\\s*\\|\\s*(\\d+(?:\\.\\d+)?)\\s*\\|`);
+  return text.split(/\r?\n/).flatMap(line => {
+    const match = pattern.exec(line);
+    return match ? [match.slice(1).map(Number)] : [];
+  });
+}
+
+/** @param {string} text @param {{source: string, minimum?: number[], required: {name: string, marker?: string}[],
+ *   completeReport?: boolean, coverageMarkers?: boolean}} gate @returns {boolean} */
+export function hasPassingCoverage(text, gate) {
+  const minimum = gate.minimum || [100, 100, 100];
+  const rows = parseCoverageRows(text, gate.source);
+  const row = rows[0];
+  if (rows.length !== 1 || !row || row.some((value, index) => value < (minimum[index] ?? 100))) return false;
+  if (!hasPassingTapContracts(text, gate.required)) return false;
+  if (gate.completeReport && !hasCompleteFlatTapReport(text)) return false;
+  if (gate.coverageMarkers) {
+    const lines = text.split(/\r?\n/);
+    if (["# start of coverage report", "# end of coverage report"]
+      .some(marker => lines.filter(line => line === marker).length !== 1)) return false;
+  }
+  return true;
 }

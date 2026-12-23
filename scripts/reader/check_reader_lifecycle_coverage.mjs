@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {hasCompleteFlatTapReport, hasPassingTapContracts} from '../check_tap_contracts.mjs';
+import {hasPassingCoverage} from "../check_tap_contracts.mjs";
 
 // Node 26/V8, the lifecycle module only under synthetic contracts; excludes host.
 const minimum = [100, 97.47, 100];
@@ -12,11 +12,7 @@ const result = spawnSync(process.execPath, [
 if (result.stdout) process.stdout.write(result.stdout);
 if (result.stderr) process.stderr.write(result.stderr);
 if (result.error) throw result.error;
-const text = result.stdout || '';
-const rows = text.split(/\r?\n/).flatMap(line => {
-  const match = /^\s*#\s*reader-lifecycle\.mjs\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|/.exec(line);
-  return match ? [match.slice(1).map(Number)] : [];
-});
+const text = result.stdout || "";
 const required = [
   'resource ownership, once-only release, abort and throwing cleanup behavior',
   'awaitReader supports immediate values, thenables, cancellation and original errors',
@@ -31,11 +27,7 @@ const required = [
   'retry click waits for progress and reloads only while reader remains live',
   'terminal DjVu transport captures progress before invalidation and reloads the unchanged reader URL'
 ].map(name => ({name}));
-const lines = text.split(/\r?\n/);
-if (result.status !== 0 || rows.length !== 1 || rows[0].some((value, index) => value < minimum[index]) ||
-    !hasPassingTapContracts(text, required) ||
-    ['# start of coverage report', '# end of coverage report'].some(marker => lines.filter(line => line === marker).length !== 1) ||
-    !hasCompleteFlatTapReport(text)) {
+if (result.status !== 0 || !hasPassingCoverage(text, {source: "reader-lifecycle.mjs", minimum, required, completeReport: true, coverageMarkers: true})) {
   console.error('Reader lifecycle requires named contracts and exactly one source row above each minimum');
   process.exitCode = 1;
 }

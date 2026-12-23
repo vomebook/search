@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {hasCompleteFlatTapReport, hasPassingTapContracts} from "../../scripts/check_tap_contracts.mjs";
+import {hasCompleteFlatTapReport, hasPassingCoverage, hasPassingTapContracts} from "../../scripts/check_tap_contracts.mjs";
 
 const required = [{name: "first (contract)"}, {name: "file/a.b", marker: "finished marker"}];
 const valid = ["TAP version 13", "# Subtest: first (contract)", "ok 1 - first (contract)",
@@ -68,4 +68,30 @@ test("flat TAP grows with new cases but must prove every result completed", () =
     original.replace("ok 2 - file/a.b", "  ok 2 - file/a.b"),
     original + "ok 3 - extra\n", original.replace("# duration_ms 1.2\n", ""),
   ]) assert.equal(hasCompleteFlatTapReport(invalid), false, invalid);
+});
+
+test("coverage gates require one source row above the floors and required contracts", () => {
+  const report = ["TAP version 13", "# finished", "# Subtest: sample", "ok 1 - sample", "# skipped 0", "# todo 0",
+    "# sample-module.mjs | 100 | 95.50 | 100 |", ""].join("\n");
+  const required = [{name: "sample", marker: "finished"}];
+  assert.equal(hasPassingCoverage(report, {source: "sample-module.mjs", minimum: [100, 95, 100], required}), true);
+  assert.equal(hasPassingCoverage(report, {source: "sample-module.mjs", minimum: [100, 96, 100], required}), false);
+  assert.equal(hasPassingCoverage(report.replace("100 | 95.50", "95.50 | 95.50"),
+    {source: "sample-module.mjs", minimum: [100, 95, 100], required}), false);
+  assert.equal(hasPassingCoverage(report + "# sample-module.mjs | 100 | 95.50 | 100 |\n",
+    {source: "sample-module.mjs", minimum: [100, 95, 100], required}), false);
+  assert.equal(hasPassingCoverage(report, {source: "other-module.mjs", required}), false);
+  assert.equal(hasPassingCoverage(report, {source: "sample-module.mjs", required: []}), false);
+  assert.equal(hasPassingCoverage(report.replace("# finished", "# wrong"),
+    {source: "sample-module.mjs", minimum: [100, 95, 100], required}), false);
+  const body = ["TAP version 13", "# finished", "# Subtest: sample", "ok 1 - sample",
+    "# sample-module.mjs | 100 | 95.50 | 100 |"].join("\n");
+  const complete = body + "\n" + ["1..1", "# tests 1", "# suites 0", "# pass 1", "# fail 0", "# cancelled 0",
+    "# skipped 0", "# todo 0", "# duration_ms 1.0", ""].join("\n");
+  assert.equal(hasPassingCoverage(complete, {source: "sample-module.mjs", minimum: [100, 95, 100], completeReport: true, required}), true);
+  assert.equal(hasPassingCoverage(report, {source: "sample-module.mjs", minimum: [100, 95, 100], completeReport: true, required}), false);
+  const markers = report + "# start of coverage report\n# end of coverage report\n";
+  assert.equal(hasPassingCoverage(markers, {source: "sample-module.mjs", minimum: [100, 95, 100], coverageMarkers: true, required}), true);
+  assert.equal(hasPassingCoverage(markers + "# end of coverage report\n",
+    {source: "sample-module.mjs", minimum: [100, 95, 100], coverageMarkers: true, required}), false);
 });

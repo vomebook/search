@@ -1,6 +1,6 @@
 // Node 26/V8: the PDF book-search client under synthetic Worker contracts only.
 import {spawnSync} from 'node:child_process';
-import {hasCompleteFlatTapReport, hasPassingTapContracts} from '../check_tap_contracts.mjs';
+import {hasPassingCoverage} from "../check_tap_contracts.mjs";
 
 const minimum=[100,100,100];
 const required=[
@@ -27,15 +27,8 @@ const result=spawnSync(process.execPath,[
 if(result.stdout)process.stdout.write(result.stdout);
 if(result.stderr)process.stderr.write(result.stderr);
 if(result.error)throw result.error;
-const text=result.stdout||'',lines=text.split(/\r?\n/);
-const rows=lines.flatMap(line=>{
-  const match=/^\s*#\s*reader-pdf-book-search\.mjs\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|/.exec(line);
-  return match?[match.slice(1).map(Number)]:[];
-});
-if(result.status!==0||lines[0]!=='TAP version 13'||rows.length!==1||rows[0].some((value,index)=>value<minimum[index])||
-    !hasPassingTapContracts(text,required)||
-    ['# start of coverage report','# end of coverage report'].some(marker=>lines.filter(line=>line===marker).length!==1)||
-    !hasCompleteFlatTapReport(text)){
+const text = result.stdout || "";
+if (result.status !== 0 || !hasPassingCoverage(text, {source: "reader-pdf-book-search.mjs", minimum, required, completeReport: true, coverageMarkers: true})) {
   console.error('PDF book-search client requires named contracts and exactly one source row above each minimum');
-  process.exitCode=1;
+  process.exitCode = 1;
 }

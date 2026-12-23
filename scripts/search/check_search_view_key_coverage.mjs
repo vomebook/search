@@ -1,5 +1,5 @@
 import {spawnSync} from "node:child_process";
-import {hasPassingTapContracts} from "../check_tap_contracts.mjs";
+import {hasPassingCoverage} from "../check_tap_contracts.mjs";
 
 // Require both site host contracts and the exact shared domain rule.
 const result = spawnSync(process.execPath, [
@@ -12,8 +12,6 @@ if (result.stdout) process.stdout.write(result.stdout);
 if (result.stderr) process.stderr.write(result.stderr);
 if (result.error) throw result.error;
 const text = result.stdout || "";
-const rows = text.split(/\r?\n/).filter(line =>
-  /^\s*#\s*view-key\.js\s*\|\s*100(?:\.0+)?\s*\|\s*100(?:\.0+)?\s*\|\s*100(?:\.0+)?\s*\|/.test(line));
 const required = [
   "site key projection preserves native sorting and site-specific fields",
   "memo stays identical for unchanged inputs and invalidates aliased edits",
@@ -30,7 +28,7 @@ const required = [
   "both explicit-folder paths preserve identity and invalidate on in-place changes",
   "explicit callbacks preserve evaluation order and failures propagate"
 ].map(name => ({name}));
-if (result.status !== 0 || rows.length !== 1 || !hasPassingTapContracts(text, required)) {
+if (result.status !== 0 || !hasPassingCoverage(text, {source: "view-key.js", required})) {
   console.error("Search view key requires passing named contracts and exactly one fully covered source row");
   process.exitCode = 1;
 }
