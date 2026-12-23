@@ -61,6 +61,25 @@ async function main() {
   // Legacy image-only manifests have no source hash and must remain valid.
   security.validatePdfPageManifest({version:2,kind:"pdf-pages",page_count:1,codec:"webp"});
 
+  const sourceRoot = "objects/aa/" + "a".repeat(64);
+  const versionRoot = sourceRoot + "/" + "d".repeat(16);
+  const otherVersionRoot = sourceRoot + "/" + "e".repeat(16);
+  const versionedOcr = {version:1,kind:"pdf-ocr",complete:true,source_sha256:"a".repeat(64),
+    profile:"test-layout-v1",page_count:2,
+    pages:[{p:1,o:versionRoot + "/ocr/page-000001.json.gz",w:versionRoot + "/pages/page-000001.webp"},
+      {p:2,o:versionRoot + "/ocr/page-000002.json.gz",w:versionRoot + "/pages/page-000002.webp"}],
+    book_text:{path:versionRoot + "/ocr/book-text.json.gz",sha256:"c".repeat(64),bytes:1},
+    page_manifest:{path:versionRoot + "/page-manifest.json"}};
+  assert.strictEqual(security.validatePdfOcrManifest(versionedOcr), versionedOcr);
+  for (const [label, change] of [
+    ["preview version", {pages:[{...versionedOcr.pages[0],w:otherVersionRoot + "/pages/page-000001.webp"},versionedOcr.pages[1]]}],
+    ["page version", {pages:[versionedOcr.pages[0],{...versionedOcr.pages[1],o:otherVersionRoot + "/ocr/page-000002.json.gz",
+      w:otherVersionRoot + "/pages/page-000002.webp"}]}],
+    ["unversioned preview", {pages:[{...versionedOcr.pages[0],w:sourceRoot + "/pages/page-000001.webp"},versionedOcr.pages[1]]}],
+    ["book text version", {book_text:{...versionedOcr.book_text,path:otherVersionRoot + "/ocr/book-text.json.gz"}}],
+    ["page manifest version", {page_manifest:{path:otherVersionRoot + "/page-manifest.json"}}],
+  ]) assert.throws(() => security.validatePdfOcrManifest({...versionedOcr,...change}), /PDF_OCR_MANIFEST_INVALID/, label);
+
   const validOcrPage = {version:1,kind:"pdf-ocr-page",page:1,width:100,height:200,
     blocks:[{t:"text",b:[0.1,0.2,0.9,0.8]}]};
   assert.strictEqual(security.validatePdfOcrPage(validOcrPage,1),validOcrPage);

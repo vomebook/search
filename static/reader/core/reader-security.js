@@ -276,7 +276,7 @@ function (root) {
    * @param {"w" | "j" | "r"} field @param {string} format @param {string} root @param {string} expected */
   function isOcrPreviewPath(page, field, format, root, expected) {
     return typeof page[field] === "string" && PDF_OCR_PAGE_PATH.test(page[field]) &&
-      page[field].endsWith(`/pages/page-${expected}.${format}`) && pdfSourceRoot(page[field]) === pdfSourceRoot(root);
+      page[field] === `${root}/pages/page-${expected}.${format}`;
   }
 
   /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest
@@ -300,7 +300,7 @@ function (root) {
       throw error("PDF_OCR_MANIFEST_INVALID");
     validateOcrPngPreview(manifest, page, root, expected);
     if (pdfSourceRoot(root) !== `objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}` ||
-        (previousRoot && pdfSourceRoot(previousRoot) !== pdfSourceRoot(root))) throw error("PDF_OCR_MANIFEST_INVALID");
+        (previousRoot && previousRoot !== root)) throw error("PDF_OCR_MANIFEST_INVALID");
     return root;
   }
 
@@ -317,8 +317,7 @@ function (root) {
   /** @param {import('../../../typings/reader-security-strict').PdfOcrManifestCandidate} manifest @param {string} root */
   function validateOcrBookText(manifest, root) {
     if (!manifest.book_text || typeof manifest.book_text.path !== "string" ||
-        !PDF_OCR_PATH.test(manifest.book_text.path) || !manifest.book_text.path.endsWith('/ocr/book-text.json.gz') ||
-        pdfSourceRoot(manifest.book_text.path) !== pdfSourceRoot(root) ||
+        !PDF_OCR_PATH.test(manifest.book_text.path) || manifest.book_text.path !== `${root}/ocr/book-text.json.gz` ||
         (typeof manifest.book_text.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.book_text.sha256)) ||
         !Number.isSafeInteger(manifest.book_text.bytes) || manifest.book_text.bytes < 1)
       throw error("PDF_OCR_MANIFEST_INVALID");
@@ -329,7 +328,7 @@ function (root) {
     if (manifest.page_manifest !== undefined &&
         (!manifest.page_manifest || typeof manifest.page_manifest.path !== "string" ||
           !/^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/(?:[0-9a-f]{16}\/)?page-manifest\.json$/.test(manifest.page_manifest.path) ||
-          pdfSourceRoot(manifest.page_manifest.path) !== pdfSourceRoot(root)))
+          manifest.page_manifest.path !== `${root}/page-manifest.json`))
       throw error("PDF_OCR_MANIFEST_INVALID");
   }
 

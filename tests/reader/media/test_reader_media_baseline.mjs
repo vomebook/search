@@ -107,16 +107,22 @@ test('Flash renderer forwards the original data and reports unavailable engine',
     const bytes=Uint8Array.of(0,70,87,83,0);
     await context.renderSwf(bytes);
     assert.strictEqual(values.at(-1),bytes);
-    factory.version='0.8.0+future';
-    await context.renderSwf(bytes);
-    assert.strictEqual(values.at(-1),bytes);
-    factory.version='0.7.1+2026-10-07';
+    for(const version of ['0.8.0+future','0.7.1+2026-10-07','1.0.0+future']) {
+      factory.version=version;
+      await context.renderSwf(bytes);
+      assert.strictEqual(values.at(-1),bytes.buffer,version);
+    }
+    for(const version of ['dev','0.6.0+old','0.7.0+old','']) {
+      factory.version=version;
+      await context.renderSwf(bytes);
+      assert.strictEqual(values.at(-1),bytes,version);
+    }
     const unchanged=[{custom:'uncoerced'},bytes.subarray(1,4),bytes.subarray(0,4),new Uint8Array(new SharedArrayBuffer(3))];
     for(const data of unchanged) {
       await context.renderSwf(data);
       assert.strictEqual(values.at(-1),data);
     }
-    assert.equal(context.ready,unchanged.length+2);assert.equal(context.status.textContent,'Flash 内容');
+    assert.equal(context.ready,unchanged.length+8);assert.equal(context.status.textContent,'Flash 内容');
     globalThis.window={};await assert.rejects(context.renderSwf(bytes),{code:'READER_SWF_ENGINE'});
   } finally {globalThis.window=old;}
 });

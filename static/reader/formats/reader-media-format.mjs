@@ -180,6 +180,14 @@ export function createReaderMediaFormat(readerContext) {
     return readerContext.readPreparedBytes(response, engines);
   }
 
+  /** @param {{version?: unknown}} factory */
+  function ruffleWrapsData(factory) {
+    const match = typeof factory.version === "string" ? /^(\d+)\.(\d+)\.(\d+)/.exec(factory.version) : null;
+    if (!match) return false;
+    const major = Number(match[1]), minor = Number(match[2]), patch = Number(match[3]);
+    return major > 0 || minor > 7 || (minor === 7 && patch >= 1);
+  }
+
   /** @param {unknown} data */
   async function renderSwf(data) {
     readerContext.assertReaderActive();
@@ -192,10 +200,10 @@ export function createReaderMediaFormat(readerContext) {
     player.style.minHeight = "360px";
     readerContext.content.appendChild(player);
     readerContext.swfPlayer = player;
-    // The bundled Ruffle 0.7.1 wraps data in new Uint8Array(data). Give it
-    // the whole buffer to avoid a full-file copy. Preserve the original input
-    // for other engines or views that don't span their entire buffer.
-    if (typeof factory.version === "string" && factory.version.startsWith("0.7.1+") &&
+    // Ruffle 0.7.1 and newer wrap data in new Uint8Array(data). Give it the
+    // whole buffer to avoid a full-file copy. Preserve the original input for
+    // older engines or views that don't span their entire buffer.
+    if (ruffleWrapsData(factory) &&
         data instanceof Uint8Array && data.buffer instanceof ArrayBuffer &&
         data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) data = data.buffer;
     await player.ruffle().load({ data });
