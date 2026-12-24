@@ -311,7 +311,7 @@
       for (const page of pages) {
         if (!isCurrent(owner)) break;
         if (preview) void loadPreview(owner, page, visiblePages.has(page));
-        else void load(page, false, false, visiblePages.has(page));
+        else void load(page);
       }
     }
 
