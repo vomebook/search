@@ -316,3 +316,20 @@ class PagesReleaseTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, 'not visible'):
                 wait_for_public(raw, receipt, reader, manifest_sha, sleep=lambda _: None, attempts=2)
             wait_for_public(raw, receipt, reader, manifest_sha, sleep=lambda _: f.data.update(correct), attempts=2)
+
+    def test_public_readback_tolerates_long_bounded_cdn_propagation(self):
+        receipt = release_receipt(env(), SEARCH, {'active': False}, None)
+        reader = dict(active=False, sidecar_sha256='1' * 64)
+        correct = {RECEIPT: receipt, READER_RECEIPT: reader, SEARCH_MANIFEST: manifest()}
+        manifest_sha = sha256(json.dumps(correct[SEARCH_MANIFEST]).encode()).hexdigest()
+        seen = {'manifest': 0}
+
+        def raw(path):
+            if path == SEARCH_MANIFEST:
+                seen['manifest'] += 1
+                if seen['manifest'] <= 50:
+                    return json.dumps(manifest('1' * 64)).encode()
+            return json.dumps(correct[path]).encode()
+
+        wait_for_public(raw, receipt, reader, manifest_sha, sleep=lambda _: None)
+        self.assertEqual(seen['manifest'], 51)
