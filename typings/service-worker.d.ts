@@ -4,5 +4,4 @@ declare var VoiceOfMLReaderResources: {
   readonly readerComponentFiles: readonly string[];
   readonly searchHostFiles: readonly string[];
   apiOrigin(): string;
-  apiUrl(path: string): string;
 };

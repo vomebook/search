@@ -71,6 +71,17 @@ test("configured proxy origin normalizes legacy endpoints without widening bucke
   }
 });
 
+test("reader return normalization rejects cross-origin and malformed targets", () => {
+  const f = fixture();
+  const home = "https://voiceofml-search.hf.space/search/";
+  assert.equal(f.source.normalizeReaderReturnUrl("https://evil.example/search/"), home);
+  assert.equal(f.source.normalizeReaderReturnUrl("//evil.example/search/"), home);
+  assert.equal(f.source.normalizeReaderReturnUrl("/"), home);
+  assert.equal(f.source.normalizeReaderReturnUrl("http://[invalid"), home);
+  assert.equal(f.source.normalizeReaderReturnUrl("/search/index.html#/Repo?view=Repo"),
+    "https://voiceofml-search.hf.space/search/index.html#/Repo?view=Repo");
+});
+
 test("download validates unknown JSON and preserves server messages", async () => {
   for (const [data, ok, expected] of [
     [{ ok: true }, true, "已发起下载"],

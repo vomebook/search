@@ -1,5 +1,5 @@
 import {spawnSync} from "node:child_process";
-import {hasPassingTapContracts} from "../check_tap_contracts.mjs";
+import {hasPassingCoverage} from "../check_tap_contracts.mjs";
 
 // Node 26/V8 scope: search/results/presentation/highlight.js and its pinned behavior contracts.
 // The unhit branch guards an empty RegExp match, which ordinary escaped terms
@@ -14,10 +14,6 @@ const result = spawnSync(process.execPath, [
 if (result.stdout) process.stdout.write(result.stdout);
 if (result.stderr) process.stderr.write(result.stderr);
 if (result.error) throw result.error;
-const rows = (result.stdout || "").split(/\r?\n/).flatMap(line => {
-  const match = /^\s*#\s*highlight\.js\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|\s*(\d+(?:\.\d+)?)\s*\|/.exec(line);
-  return match ? [match.slice(1).map(Number)] : [];
-});
 const text = result.stdout || "";
 const required = [
   "HTML escaping preserves text and protects attribute and markup delimiters",
@@ -25,8 +21,9 @@ const required = [
   "highlight regexp is case-insensitive, deduplicated, reusable and literal",
   "highlight cache is bounded FIFO and a hit does not change insertion order"
 ].map(name => ({name}));
-if (result.status !== 0 || rows.length !== 1 || rows[0].some((value, index) => value < minimum[index]) ||
-    !hasPassingTapContracts(text, required)) {
+if (result.status !== 0 || !hasPassingCoverage(text, {
+  source: "highlight.js", minimum, required, completeReport: true, coverageMarkers: true
+})) {
   console.error("Search highlight coverage requires passing named contracts and exactly one source row above each minimum");
   process.exitCode = 1;
 }

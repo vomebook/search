@@ -5,6 +5,7 @@ import {APP_DEPENDENCIES, stripBundledScripts} from '../../../scripts/build/comp
 import {installPrecachePaths, shellScriptPaths} from '../../support/shell_assets.mjs';
 
 const resources = createRequire(import.meta.url)('../../../static/reader-resources.js');
+const classicModules = createRequire(import.meta.url)('../../support/classic_search_modules.js').MODULES;
 const html = readFileSync('static/index.html', 'utf8');
 const worker = readFileSync('static/sw.js', 'utf8');
 const staticBase = '/search/static/';
@@ -24,6 +25,11 @@ const required = [
   'search/sidebar/presentation/markup.js',
 ];
 const windowPage = 'search/results/window/domain/page.js';
+assert.equal(new Set(classicModules).size, classicModules.length, 'classic search VM modules must be unique');
+for (const name of classicModules) {
+  assert.ok(resources.searchHostFiles.includes(name.replace(/^static\//, '')),
+    `${name} must be part of the composed search host inventory`);
+}
 const appScripts = [...APP_DEPENDENCIES, 'app.js'];
 const scripts = shellScriptPaths(html, staticBase, {ordered: appScripts});
 const bundled = shellScriptPaths(stripBundledScripts(html), staticBase, {ordered: ['app.js']});

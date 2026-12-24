@@ -299,7 +299,6 @@ interface ReaderResourcesApi {
   readonly readerFiles: readonly string[];
   readonly readerComponentFiles: readonly string[];
   apiOrigin(): string;
-  apiUrl(path: string): string;
   vendorUrl(name: string, base: string): string;
   runtimePaths(base: string): string[];
   shellAssets(base: string): string[];

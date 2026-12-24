@@ -431,11 +431,8 @@ function loadReaderResources(options = {}) {
 {
   const { resources, context } = loadReaderResources()
   assert.strictEqual(resources.apiOrigin(), "https://voiceofml-search.hf.space")
-  assert.strictEqual(resources.apiUrl("/api/ping"), "https://voiceofml-search.hf.space/api/ping")
-  assert.strictEqual(resources.apiUrl("https://example.test/a"), "https://example.test/a")
   context.__VOICEOFML_API_ORIGIN__ = "https://proxy.example/"
   assert.strictEqual(resources.apiOrigin(), "https://proxy.example")
-  assert.strictEqual(resources.apiUrl("/api/ping"), "https://proxy.example/api/ping")
   context.__VOICEOFML_API_ORIGIN__ = "javascript:alert(1)"
   assert.strictEqual(resources.apiOrigin(), "https://voiceofml-search.hf.space")
   assert.strictEqual(loadReaderResources({ module: true }).resources.apiOrigin(), "https://voiceofml-search.hf.space")

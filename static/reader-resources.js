@@ -49,11 +49,6 @@
     }
     return LEGACY_API_ORIGIN;
   }
-  /** @param {string} path @returns {string} */
-  function apiUrl(path) {
-    if (/^https?:\/\//i.test(path)) return path;
-    return apiOrigin() + path;
-  }
   // Canonical resource inventory for runtime, warming, caching and static builds.
   /** @type {Record<string, {url: string, file: string, sha256: string, path?: string}>} */
   const vendors = {
@@ -378,7 +373,6 @@
     readerFiles,
     readerComponentFiles,
     apiOrigin,
-    apiUrl,
     vendorUrl,
     runtimePaths,
     shellAssets,

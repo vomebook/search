@@ -254,8 +254,8 @@ export function createReaderSource(readerContext) {
   function normalizeReaderReturnUrl(rawUrl) {
     try {
       const target = new URL(rawUrl || "/search/", location.origin);
-      if (target.origin === location.origin && target.pathname === "/")
-        return new URL("/search/", location.origin).href;
+      if (target.origin !== location.origin) return new URL("/search/", location.origin).href;
+      if (target.pathname === "/") return new URL("/search/", location.origin).href;
       return target.href;
     } catch (_) {
       return new URL("/search/", location.origin).href;
