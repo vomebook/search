@@ -1721,7 +1721,7 @@ class ReaderPerformanceTest(unittest.TestCase):
         }""")
         self.assertIsNotNone(media_state)
         self.assertTrue(media_state["controls"])
-        self.assertEqual(media_state["preload"], "auto")
+        self.assertEqual(media_state["preload"], "metadata")
         self.assertTrue(media_state["src"].startswith("https://voiceofml-search.hf.space/api/reader-content?url="))
         self.assertTrue(page.locator(".zoom-controls").is_hidden())
         page.locator("#history").click()

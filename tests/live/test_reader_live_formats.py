@@ -244,7 +244,7 @@ class ReaderLiveFormatTests(unittest.TestCase):
                 return
             metadata = media.evaluate("element => ({controls: element.controls, preload: element.preload, paused: element.paused, autoplay: element.autoplay, duration: element.duration, width: element.videoWidth || 0, height: element.videoHeight || 0})")
             self.assertTrue(metadata["controls"], name)
-            self.assertEqual(metadata["preload"], "auto", name)
+            self.assertEqual(metadata["preload"], "metadata", name)
             self.assertTrue(metadata["paused"], name)
             self.assertFalse(metadata["autoplay"], name)
             self.assertGreater(metadata["duration"], 0, name)
