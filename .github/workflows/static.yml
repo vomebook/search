@@ -340,7 +340,7 @@ jobs:
         with:
           artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Read back the public Pages release
-        timeout-minutes: 3
+        timeout-minutes: 15
         env:
           BUILT_RELEASE: ${{ needs.prepare.outputs.release }}
           BUILT_READER_RECEIPT: ${{ needs.prepare.outputs.reader_receipt }}
