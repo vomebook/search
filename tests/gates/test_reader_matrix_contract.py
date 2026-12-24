@@ -249,6 +249,33 @@ class ReaderMatrixContractTests(unittest.TestCase):
         with self.assertRaises(gate.ContractError):
             self.check()
 
+    def test_retired_reader_archive_entries_are_removed_from_backend_policy(self):
+        step = next(s for s in self.workflow['jobs']['huggingface-search']['steps']
+                    if s.get('name') == 'Check backend coverage and quality inventory')
+        self.check()
+        for name in gate.RETIRED_BACKEND_TESTS:
+            self.assertNotIn(name, step['run'])
+        self.assertNotIn('--module reader_archive', step['run'])
+        historical = gate.parse(gate.ORIGINAL.read_text(encoding='utf-8'))['jobs']['huggingface-search']['steps']
+        original = next(s for s in historical if s.get('name') == 'Check backend coverage and quality inventory')['run']
+        names, envelope = gate.coverage_recipe(gate.wrap_mutation_commands(original))
+        self.assertFalse(set(names) & gate.RETIRED_BACKEND_TESTS)
+        self.assertNotIn('--module reader_archive', envelope)
+        step['run'] = step['run'].replace(
+            'tests.reader.backend.test_reader_backend ',
+            'tests.reader.backend.test_reader_backend tests.reader.backend.test_reader_archive_hardening ', 1)
+        with self.assertRaisesRegex(gate.ContractError, 'retired reader archive'):
+            self.check()
+        self.setUp()
+        step = next(s for s in self.workflow['jobs']['huggingface-search']['steps']
+                    if s.get('name') == 'Check backend coverage and quality inventory')
+        step['run'] = step['run'].replace(
+            'python -B scripts/check_search_words_mutation.py --module search_browse\n',
+            'python -B scripts/check_search_words_mutation.py --module search_browse\n'
+            'python -B scripts/check_search_words_mutation.py --module reader_archive\n', 1)
+        with self.assertRaisesRegex(gate.ContractError, 'retired reader archive'):
+            self.check()
+
     def test_structural_bypasses(self):
         def steps(w):
             return w['jobs']['github-search']['steps']

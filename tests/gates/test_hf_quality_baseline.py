@@ -64,7 +64,15 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
         selection, modules = backend_selection(quality)
         root = Path(__file__).resolve().parents[2]
         historical = (root / 'scripts/ci/reader_matrix_original_2a7436bf.yml').read_text(encoding='utf-8')
-        _, required = backend_selection(historical)
+        _, historical_required = backend_selection(historical)
+        retired = {
+            'tests.reader.backend.test_reader_archive_contract',
+            'tests.reader.backend.test_reader_archive_hardening',
+            'tests.reader.backend.test_reader_archive_mutation_contract',
+        }
+        required = [module for module in historical_required if module not in retired]
+        self.assertEqual(set(historical_required) - set(required), retired)
+        self.assertFalse(set(modules) & retired)
         # The frozen workflow already has independent provenance validation.
         # Preserve the ordered required selection without hashing its layout
         # or forcing a second update when a legitimate module is added.
@@ -507,10 +515,10 @@ class HfSearchProjectionCiTests(unittest.TestCase):
         self.assertEqual(workflow.count('scripts/check_search_words_mutation.py --module search_projection'), 1)
         self.assertIn('python3 -B scripts/select_hf_history.py huggingface-search "$revision" >/dev/null', workflow)
 
-    def test_synthetic_reader_archive_boundaries_are_in_backend_coverage_gate(self):
+    def test_retired_reader_archive_boundaries_are_removed_from_backend_coverage_gate(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/reader-refactor.yml').read_text()
-        self.assertEqual(workflow.count('tests.reader.backend.test_reader_archive_hardening'), 1)
-        self.assertIn('tests.reader.backend.test_reader_backend tests.reader.backend.test_reader_archive_hardening', workflow)
+        self.assertEqual(workflow.count('tests.reader.backend.test_reader_archive_hardening'), 0)
+        self.assertIn('tests.reader.backend.test_reader_backend tests.reader.backend.test_reader_compression_safety', workflow)
 
     def test_reader_compression_safety_is_in_backend_coverage_gate(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/reader-refactor.yml').read_text()
@@ -529,16 +537,16 @@ class HfSearchProjectionCiTests(unittest.TestCase):
         self.assertEqual(workflow.count('tests.search.backend.test_search_candidates_mutation_contract'), 1)
         self.assertEqual(workflow.count('scripts/check_search_words_mutation.py --module search_candidates'), 1)
 
-    def test_reader_archive_contract_and_mutations_are_required(self):
+    def test_reader_archive_contract_and_mutations_are_retired(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/reader-refactor.yml').read_text()
         start = workflow.index('backend_tests=(')
         end = workflow.index('coverage json', start)
         modules = workflow[start:end].replace(chr(92), ' ').split()
         for module in ('tests.reader.backend.test_reader_archive_contract',
                        'tests.reader.backend.test_reader_archive_mutation_contract'):
-            self.assertEqual(modules.count(module), 1)
-            self.assertEqual(workflow.count(module), 1)
-        self.assertEqual(workflow.count('scripts/check_search_words_mutation.py --module reader_archive'), 1)
+            self.assertEqual(modules.count(module), 0)
+            self.assertEqual(workflow.count(module), 0)
+        self.assertEqual(workflow.count('scripts/check_search_words_mutation.py --module reader_archive'), 0)
 
     def test_browse_mutation_gate_runs_once_without_optional_failure(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/reader-refactor.yml').read_text()

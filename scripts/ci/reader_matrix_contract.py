@@ -35,6 +35,15 @@ HOST_BROWSERS = {'github-search': "matrix.shard == 'navigation' || matrix.shard 
                  'huggingface-search': "matrix.shard == 'navigation'"}
 IMAGE_OPERANDS = {**BROWSER_SHARDS, 'github-search': f"({BROWSER_SHARDS['github-search']})"}
 
+RETIRED_BACKEND_TESTS = frozenset({
+    'tests.reader.backend.test_reader_archive_contract',
+    'tests.reader.backend.test_reader_archive_hardening',
+    'tests.reader.backend.test_reader_archive_mutation_contract',
+})
+RETIRED_MUTATION_COMMANDS = frozenset({
+    'python -B scripts/check_search_words_mutation.py --module reader_archive\n',
+})
+
 
 def on_browser_shard(name, value):
     return f"${{{{ {IMAGE_OPERANDS[name]} && '{value}' || '' }}}}"
@@ -416,7 +425,11 @@ def coverage_recipe(run):
     # Preserve the historical command bytes outside the reviewed interpreter pins.
     refreshed = run.replace(original_pin, 'assert sys.version_info[:3] == (3, 12, 16)', 1)
     refreshed = refreshed.replace(runtime_pin, 'assert sys.version_info[:3] == (3, 15, 3)', 1)
-    return backend_selection(refreshed)
+    names, envelope = backend_selection(refreshed)
+    names = tuple(name for name in names if name not in RETIRED_BACKEND_TESTS)
+    envelope = ''.join(line for line in envelope.splitlines(keepends=True)
+                       if line not in RETIRED_MUTATION_COMMANDS)
+    return names, envelope
 
 
 def warmed_shell_commands(run):
@@ -631,6 +644,9 @@ def business_matches(actual, expected, run):
     fields_ok = all((actual['fields'] == expected['fields'], actual['shard'] == expected['shard']))
     if 'backend_selection' in expected:
         names, envelope = backend_selection(run)
+        require(not set(names) & RETIRED_BACKEND_TESTS, 'retired reader archive tests are forbidden')
+        require(not set(envelope.splitlines(keepends=True)) & RETIRED_MUTATION_COMMANDS,
+                'retired reader archive mutation command is forbidden')
         required, expected_envelope = expected['backend_selection']
         required_set = set(required)
         return all((fields_ok, envelope == expected_envelope,

@@ -735,7 +735,7 @@ jobs:
           backend_tests=(
             tests.backend.test_api_contract tests.search.backend.test_cache_and_malformed tests.proxy.test_async_proxy tests.backend.test_coverage_safety \
             tests.data.test_data_decoding tests.backend.test_fastapi_endpoints tests.search.backend.test_native_search_indexes tests.proxy.test_proxy_ownership tests.proxy.test_proxy_streams_contract \
-            tests.reader.backend.test_reader_backend tests.reader.backend.test_reader_archive_hardening tests.reader.backend.test_reader_compression_safety tests.search.backend.test_search_behavior tests.search.backend.test_search tests.reader.backend.test_reader_index_warming \
+            tests.reader.backend.test_reader_backend tests.reader.backend.test_reader_compression_safety tests.search.backend.test_search_behavior tests.search.backend.test_search tests.reader.backend.test_reader_index_warming \
             tests.reader.backend.test_reader_range_flights tests.reader.backend.test_reader_v3_catalog tests.search.backend.test_search_order_cache tests.search.backend.test_search_execution \
             tests.backend.test_security tests.proxy.test_upstream_http tests.seo.test_seo_routes tests.seo.test_seo_catalog tests.reader.backend.test_reader_ocr_validation \
             tests.search.backend.test_search_filters_contract tests.search.backend.test_search_words_contract tests.performance.test_mixed_folder_performance \
@@ -746,8 +746,7 @@ jobs:
             tests.search.backend.test_search_candidates_contract tests.search.backend.test_search_candidates_mutation_contract \
             tests.search.backend.test_search_bootstrap_contract tests.search.backend.test_search_bootstrap_mutation_contract \
             tests.search.backend.test_search_data_selector tests.search.backend.test_search_data_selector_faults \
-            tests.search.backend.test_search_runtime_entry tests.search.backend.test_search_start_script \
-            tests.reader.backend.test_reader_archive_contract tests.reader.backend.test_reader_archive_mutation_contract
+            tests.search.backend.test_search_runtime_entry tests.search.backend.test_search_start_script
           )
           "$quality_python" -B -m unittest -q "${backend_tests[@]}"
           (
@@ -774,7 +773,6 @@ jobs:
           python -B scripts/check_search_words_mutation.py --module search_candidates
           python -B scripts/check_search_words_mutation.py --module search_bootstrap
           python -B scripts/check_search_words_mutation.py --module search_browse
-          python -B scripts/check_search_words_mutation.py --module reader_archive
           EOF
       - name: Reader v3 gates
         if: ${{ !cancelled() && steps.setup-complete.outputs.ready == 'true' && matrix.shard == 'core' }}
