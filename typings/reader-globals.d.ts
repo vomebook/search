@@ -556,6 +556,7 @@ declare var VoiceOfMLReaderNavigation: SearchReaderNavigationApi;
 
 declare var DOMPurify: {
   sanitize(input: string, options: {RETURN_DOM_FRAGMENT: true; [key: string]: unknown}): DocumentFragment;
+  sanitize(input: Element, options: {IN_PLACE: true; [key: string]: unknown}): Element;
   sanitize(input: string, options?: object): string;
   addHook(name: string, callback: (...args: any[]) => void): void;
   removeHook(name: string, callback?: (...args: any[]) => void): void;
@@ -598,6 +599,8 @@ interface Window {
   __VOICE_READER_CHAPTER_PRELOAD__?: any;
   __VOICE_READER_RESOLVE__?: any;
   __VOICE_READER_EARLY_MEDIA__?: any;
+  __VOICE_READER_EARLY_DOCUMENT__?: any;
+  __VOICE_READER_EARLY_IMAGE__?: any;
   __VOICE_READER_EARLY_BACK__?: () => boolean;
   VoiceOfMLReaderPdfDiagnostics?: any;
   RufflePlayer?: any;

@@ -9,6 +9,7 @@ function fixture() {
   let active = true;
   const context = {
     READER_PROXY_TIMEOUT_MS: 120000,
+    readerId: "aaaaaaaaaaaaa",
     sourceUrl: "https://books.test/book.txt",
     readerAbortController: new AbortController(),
     documentState: {title: "book"},
@@ -537,5 +538,106 @@ test("signed image target accelerates loading and falls back to the proxy", {tim
   } finally {
     globalThis.Image = oldImage;
     if (oldLocation === undefined) delete globalThis.location; else globalThis.location = oldLocation;
+  }
+});
+
+test("early document and image preloads are consumed once and verify identity", {timeout: 10000}, async () => {
+  const oldWindow = globalThis.window;
+  const window = globalThis.window = {};
+  const expires = Math.floor(Date.now() / 1000) + 3600;
+  const source = "https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/page.webp";
+  const signed = `https://us.aws.cdn.hf.co/signed/page.webp?Expires=${expires}`;
+  try {
+    const d = fixture();
+    assert.equal(await (await d.loader.fetchReaderResponse()).text(), "content");
+    for (const entry of [
+      {id: "other", sourceUrl: d.context.sourceUrl, promise: Promise.resolve(new Response("wrong"))},
+      {id: d.context.readerId, sourceUrl: "https://books.test/other", promise: Promise.resolve(new Response("wrong"))},
+      {id: d.context.readerId, sourceUrl: d.context.sourceUrl, adopted: true, promise: Promise.resolve(new Response("wrong"))}
+    ]) {
+      window.__VOICE_READER_EARLY_DOCUMENT__ = entry;
+      assert.equal(await (await d.loader.fetchReaderResponse()).text(), "content");
+      assert.equal(window.__VOICE_READER_EARLY_DOCUMENT__, entry);
+    }
+    let released = 0, disposed = 0;
+    window.__VOICE_READER_EARLY_DOCUMENT__ = {id: d.context.readerId, sourceUrl: d.context.sourceUrl,
+      promise: Promise.resolve(new Response("early")), release() {released++;}, dispose() {disposed++;}};
+    assert.equal(await (await d.loader.fetchReaderResponse()).text(), "early");
+    assert.equal(window.__VOICE_READER_EARLY_DOCUMENT__, null);
+    assert.equal(released, 1);
+    assert.equal(d.resources.size, 1);
+    for (const cleanup of d.resources) cleanup();
+    assert.equal(disposed, 1);
+    d.resources.clear();
+    window.__VOICE_READER_EARLY_DOCUMENT__ = {id: d.context.readerId, sourceUrl: d.context.sourceUrl,
+      promise: Promise.resolve(new Response("bare"))};
+    assert.equal(await (await d.loader.fetchReaderResponse()).text(), "bare");
+    assert.equal(window.__VOICE_READER_EARLY_DOCUMENT__, null);
+    assert.equal(d.resources.size, 0);
+    let cancelled = 0;
+    const bad = new Response(new ReadableStream({cancel() {cancelled++; throw new Error("early cleanup failed");}}), {status: 503});
+    window.__VOICE_READER_EARLY_DOCUMENT__ = {id: d.context.readerId, sourceUrl: d.context.sourceUrl,
+      promise: Promise.resolve(bad)};
+    assert.equal(await (await d.loader.fetchReaderResponse()).text(), "content");
+    await turn();
+    assert.equal(cancelled, 1);
+    window.__VOICE_READER_EARLY_DOCUMENT__ = {id: d.context.readerId, sourceUrl: d.context.sourceUrl,
+      promise: Promise.resolve(null)};
+    assert.equal(await (await d.loader.fetchReaderResponse()).text(), "content");
+    window.__VOICE_READER_EARLY_DOCUMENT__ = {id: d.context.readerId, sourceUrl: d.context.sourceUrl,
+      promise: Promise.reject(new Error("early failed"))};
+    assert.equal(await (await d.loader.fetchReaderResponse()).text(), "content");
+
+    const oldImage = globalThis.Image;
+    let created = 0;
+    globalThis.Image = class {constructor() {created++;}};
+    try {
+      const h = fixture();
+      h.context.sourceUrl = source;
+      h.context.resolvedReaderData = {content_cdn: signed};
+      h.context.imageLoader = {load: async image => image};
+      for (const entry of [
+        {id: "other", url: signed, image: {}},
+        {id: h.context.readerId, url: signed, image: {}, adopted: true}
+      ]) {
+        window.__VOICE_READER_EARLY_IMAGE__ = entry;
+        await h.loader.loadImageDocument();
+        assert.equal(created, 1);
+        assert.equal(window.__VOICE_READER_EARLY_IMAGE__, entry);
+        created = 0;
+      }
+      const adopted = {tag: "early"};
+      let imageReleased = 0, discarded = 0;
+      window.__VOICE_READER_EARLY_IMAGE__ = {id: h.context.readerId, url: signed, image: adopted,
+        release() {imageReleased++;}, discard() {discarded++;}};
+      assert.equal(await h.loader.loadImageDocument(), adopted);
+      assert.equal(created, 0);
+      assert.equal(imageReleased, 1);
+      assert.equal(discarded, 0);
+      assert.equal(window.__VOICE_READER_EARLY_IMAGE__, null);
+      for (const entry of [
+        {id: h.context.readerId, url: signed, image: {}, failed: true},
+        {id: h.context.readerId, url: signed}
+      ]) {
+        window.__VOICE_READER_EARLY_IMAGE__ = {release() {}, discard() {discarded++;}, ...entry};
+        const fallback = await h.loader.loadImageDocument();
+        assert.notEqual(fallback, entry.image);
+        assert.equal(created, 1);
+        assert.equal(discarded >= 1, true);
+        assert.equal(window.__VOICE_READER_EARLY_IMAGE__, null);
+        created = 0;
+      }
+      const otherTarget = "https://huggingface.co/datasets/VoiceOfML/VOMEBOOK/resolve/main/other.webp";
+      window.__VOICE_READER_EARLY_IMAGE__ = {id: h.context.readerId, url: signed, image: {},
+        release() {}, discard() {discarded++;}};
+      await h.loader.loadImageDocument(otherTarget);
+      assert.equal(created, 1);
+      assert.equal(discarded >= 1, true);
+      assert.equal(window.__VOICE_READER_EARLY_IMAGE__, null);
+    } finally {
+      globalThis.Image = oldImage;
+    }
+  } finally {
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
   }
 });

@@ -85,7 +85,7 @@ export function createReaderMediaFormat(readerContext) {
     media.controls = true;
     const mediaLabel = mode === "audio" ? "音频" : "视频";
     media.setAttribute("aria-label", `${readerContext.documentState.title} ${mediaLabel}`);
-    media.preload = "auto";
+    media.preload = "metadata";
     if (mode === "video") media.playsInline = true;
     const refresh = () => {
       if (readerContext.readerAbortController.signal.aborted || media._readerSourceRetry) return;

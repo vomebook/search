@@ -4312,6 +4312,87 @@ class ReaderRefactorTest(unittest.TestCase):
                 self.assertEqual(frame.locator('header').count(), 0 if extracted else 1)
                 self.assertEqual(frame.locator('script').count(), 0)
 
+
+
+
+    def test_cached_signed_image_prefetches_before_reader_module(self):
+        source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/poster.jpg"
+        image = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+        signed = "https://us.aws.cdn.hf.co/signed/poster.jpg?Expires=" + str(int(time.time()) + 3600)
+        cached = {"url": source, "download": source, "extension": "jpg", "original_extension": "jpg",
+                  "title": "Poster", "content_cdn": signed}
+        self.page.add_init_script('sessionStorage.setItem("reader-resolve:aaaaaaaaaaaaa", ' +
+            json.dumps(json.dumps(cached)) + ');')
+        held, cdn = [], []
+        self.page.route("**/static/reader.js*", lambda route: held.append(route))
+        self.page.route("https://us.aws.cdn.hf.co/**", lambda route: (
+            cdn.append(route.request.url), route.fulfill(content_type="image/gif", body=image)))
+        self.page.goto(self.origin + "/static/reader.html?id=aaaaaaaaaaaaa&ext=jpg&title=Poster", wait_until="commit")
+        self.page.wait_for_function("() => !!window.__VOICE_READER_EARLY_IMAGE__")
+        deadline = time.time() + 10
+        while not cdn and time.time() < deadline:
+            self.page.wait_for_timeout(50)
+        self.assertEqual(cdn, [signed])
+        self.assertEqual(self.page.evaluate("() => window.__VOICE_READER_EARLY_IMAGE__?.url"), signed)
+        self.page.unroute("**/static/reader.js*")
+        for route in held:
+            route.continue_()
+        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
+        self.assertEqual(len(cdn), 1)
+        self.assertEqual(self.page.locator(".reader-image").get_attribute("src"), signed)
+        self.assertEqual(self.page.locator("#status").text_content(), "图片")
+
+    def test_cached_markdown_document_prefetches_before_reader_module(self):
+        source = "https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/prefetch.md"
+        cached = {"url": source, "download": source, "extension": "md", "original_extension": "md", "title": "Prefetch"}
+        self.page.add_init_script('sessionStorage.setItem("reader-resolve:aaaaaaaaaaaaa", ' +
+            json.dumps(json.dumps(cached)) + ');')
+        held, content = [], []
+        self.page.route("**/static/reader.js*", lambda route: held.append(route))
+        self.page.route("**/api/reader-content**", lambda route: (
+            content.append(route.request.url),
+            route.fulfill(content_type="text/markdown", body="# Prefetched\n\nBody")))
+        self.page.goto(self.origin + "/static/reader.html?id=aaaaaaaaaaaaa&ext=md&title=Prefetch", wait_until="commit")
+        self.page.wait_for_function("() => !!window.__VOICE_READER_EARLY_DOCUMENT__")
+        deadline = time.time() + 10
+        while not content and time.time() < deadline:
+            self.page.wait_for_timeout(50)
+        self.assertEqual(len(content), 1)
+        self.assertTrue(self.page.evaluate("() => !!window.__VOICE_READER_EARLY_DOCUMENT__?.promise"))
+        self.page.unroute("**/static/reader.js*")
+        for route in held:
+            route.continue_()
+        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
+        self.assertEqual(len(content), 1)
+        self.assertIn("Prefetched", self.page.locator(".reader-markdown").inner_text())
+        self.assertEqual(self.page.locator(".reader-markdown h1").text_content(), "Prefetched")
+
+    def test_discourse_large_data_images_load_after_frame_initialization(self):
+        small_svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>'
+        large_svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' 
+                     b'<rect width="10" height="10"/></svg><!--' + b'x' * 17000 + b'-->')
+        small = "data:image/svg+xml;base64," + base64.b64encode(small_svg).decode()
+        large = "data:image/svg+xml;base64," + base64.b64encode(large_svg).decode()
+        self.assertGreater(len(large), 16384)
+        html = f"""<!doctype html><html><head><title>论坛图片</title></head><body>
+        <div class="post-stream">
+          <article class="topic-post"><div class="cooked">
+            <p>图片正文</p>
+            <img id="small" src="{small}">
+            <img id="large" src="{large}">
+          </div></article>
+        </div></body></html>"""
+        self.serve(html, "text/html")
+        self.open(self.reader_url("html", name="forum-images"))
+        frame = self.page.frame_locator(".html-frame")
+        self.assertEqual(frame.locator(".reader-forum-post").count(), 1)
+        self.assertEqual(frame.locator("#small").get_attribute("src"), small)
+        self.assertEqual(frame.locator("#large").get_attribute("src"), large)
+        self.assertEqual(frame.locator("img[data-reader-lazy-image]").count(), 0)
+        srcdoc = self.page.locator(".html-frame").get_attribute("srcdoc")
+        self.assertIn("data-reader-lazy-image", srcdoc)
+        self.assertNotIn(large, srcdoc)
+
     def test_discourse_html_extracts_posts_without_forum_shell(self):
         html = """<!doctype html><html><head><title>论坛标题</title></head><body>
         <header class="d-header">论坛顶部</header>

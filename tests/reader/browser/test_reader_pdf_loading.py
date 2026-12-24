@@ -780,7 +780,7 @@ class PdfLoadingTests(unittest.TestCase):
         audio.wait_for(state='attached')
         self.page.wait_for_function("() => document.querySelector('.reader-audio')?.src.startsWith('https://us.aws.cdn.hf.co/')")
         self.assertEqual(audio.evaluate("element => ({src: element.src, preload: element.preload})"),
-                         {'src': signed, 'preload': 'auto'})
+                         {'src': signed, 'preload': 'metadata'})
         self.assertEqual(len(lookups), 1)
         self.assertEqual(self.documents, [])
         self.assertEqual(self.errors, [])
@@ -803,7 +803,7 @@ class PdfLoadingTests(unittest.TestCase):
         audio.wait_for(state='attached')
         self.page.wait_for_function("() => document.querySelector('.reader-audio')?.src.startsWith('https://us.aws.cdn.hf.co/')")
         self.assertEqual(audio.evaluate("element => ({src: element.src, preload: element.preload})"),
-                         {'src': signed, 'preload': 'auto'})
+                         {'src': signed, 'preload': 'metadata'})
         self.assertEqual(lookups, [])
         self.assertEqual(self.documents, [])
         self.assertEqual(self.errors, [])
@@ -827,7 +827,7 @@ class PdfLoadingTests(unittest.TestCase):
         audio.wait_for(state='attached')
         self.page.wait_for_function("() => document.querySelector('.reader-audio')?.src.startsWith('https://us.aws.cdn.hf.co/')")
         self.assertEqual(self.page.locator('.reader-audio').count(), 1)
-        self.assertTrue(audio.evaluate("element => element.controls && element.preload === 'auto'"))
+        self.assertTrue(audio.evaluate("element => element.controls && element.preload === 'metadata'"))
         self.assertTrue(self.page.evaluate('() => !!window.__VOICE_READER_EARLY_MEDIA__'))
         self.page.evaluate("() => { window.__earlyAudioNode = document.querySelector('.reader-audio'); }")
         self.assertEqual(self.documents, [])

@@ -740,8 +740,6 @@ export function createReaderHtmlFormat(readerContext) {
     return chunks;
   }
 
-  const MARKDOWN_STREAM_BATCHES = 4;
-
   /** @param {string} html */
   function sanitizeMarkdownChunk(html) {
     return DOMPurify.sanitize(html, {
@@ -752,24 +750,17 @@ export function createReaderHtmlFormat(readerContext) {
   /** @param {HTMLElement} article @param {string} source */
   async function renderMarkdownChunks(article, source) {
     const chunks = markdownTokenChunks(marked.lexer(source));
-    const perBatch = Math.max(1, Math.ceil((chunks.length - 1) / MARKDOWN_STREAM_BATCHES));
     readerContext.assertReaderActive();
     article.appendChild(sanitizeMarkdownChunk(marked.parser(/** @type {{raw?: string}[]} */ (chunks[0]))));
     readerContext.content.appendChild(article);
     readerContext.markReaderContentReady();
-    // Let the first chunk paint before preparing the remaining batches.
+    // Let the first chunk paint before preparing the remaining tokens together.
     await readerContext.waitForReader(0, true);
     await readerContext.waitForReader(0);
-    const batches = Array.from({ length: Math.ceil((chunks.length - 1) / perBatch) }, (_, offset) =>
-      chunks.slice(1 + offset * perBatch, 1 + (offset + 1) * perBatch));
-    for (const batch of batches) {
-      readerContext.assertReaderActive();
-      const fragment = document.createDocumentFragment();
-      fragment.append(...batch.map(chunk =>
-        sanitizeMarkdownChunk(marked.parser(/** @type {{raw?: string}[]} */ (chunk)))));
-      article.append(fragment);
-      await readerContext.waitForReader(0);
-    }
+    const rest = /** @type {{raw?: string}[]} */ (chunks.slice(1).flat());
+    if (!rest.length) return;
+    readerContext.assertReaderActive();
+    article.appendChild(sanitizeMarkdownChunk(marked.parser(rest)));
   }
 
   /** @param {import('../../../typings/reader-html-format-strict').PreparedMarkdown} prepared */
@@ -820,8 +811,8 @@ export function createReaderHtmlFormat(readerContext) {
     if (matches) data.attrValue = value.slice(hashIndex);
   }
 
-  /** @param {string} text */
-  function sanitizeOfflineMarkup(text) {
+  /** @returns {(node: Element, data: {attrName: string, attrValue: string, keepAttr: boolean}) => void} */
+  function offlineAttributeRestriction() {
     // A global ALLOWED_URI_REGEXP would also strip every non-allow-listed plain
     // attribute (colspan/rowspan/width), so scope the inline-image rule to URLs.
     // Use the original document URL, not the proxy, srcdoc, or a supplied <base>.
@@ -831,17 +822,38 @@ export function createReaderHtmlFormat(readerContext) {
     // Cache only the document match, with bounded keys and a fixed base per book.
     /** @type {Map<string, boolean>} */
     const documentMatches = new Map();
-    /** @param {Element} node @param {{attrName: string, attrValue: string, keepAttr: boolean}} data */
-    const restrict = (node, data) => {
+    return (node, data) => {
       if (base && data.attrName === "href" && node.localName === "a")
         rewriteOfflineAnchorFragment(data, base, documentMatches);
       restrictOfflineUrlAttribute(node, data);
     };
+  }
+
+  /** @param {string} text */
+  function sanitizeOfflineMarkup(text) {
+    const restrict = offlineAttributeRestriction();
     DOMPurify.addHook("uponSanitizeAttribute", restrict);
     try {
       return DOMPurify.sanitize(text, {
         USE_PROFILES: { html: true },
         RETURN_DOM_FRAGMENT: true,
+        ADD_TAGS: ["style"],
+        FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
+        FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
+      });
+    } finally {
+      DOMPurify.removeHook("uponSanitizeAttribute", restrict);
+    }
+  }
+
+  /** @param {Element} root @returns {Element} */
+  function sanitizeOfflineNode(root) {
+    const restrict = offlineAttributeRestriction();
+    DOMPurify.addHook("uponSanitizeAttribute", restrict);
+    try {
+      return DOMPurify.sanitize(root, {
+        USE_PROFILES: { html: true },
+        IN_PLACE: true,
         ADD_TAGS: ["style"],
         FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
         FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
@@ -909,9 +921,25 @@ export function createReaderHtmlFormat(readerContext) {
     return template.innerHTML + (archiveDigest === bb515LayoutSha256 ? bb515LayoutStyle : "");
   }
 
-  /** @param {string} text @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
-  function sanitizeOfflineHtml(text, phpwind, reviewedView, archiveDigest, viewResult) {
-    const clean = sanitizeOfflineMarkup(text);
+  const LAZY_IMAGE_PLACEHOLDER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  const LAZY_IMAGE_MIN_CHARS = 16384;
+  const MAX_LAZY_IMAGES = 256;
+
+  /** @param {Element} root @param {string[]} lazyImages */
+  function detachLargeDataImages(root, lazyImages) {
+    for (const image of root.querySelectorAll('img[src^="data:image/"]')) {
+      if (lazyImages.length >= MAX_LAZY_IMAGES) break;
+      const source = image.getAttribute("src") || "";
+      if (source.length < LAZY_IMAGE_MIN_CHARS) continue;
+      const index = lazyImages.length;
+      lazyImages.push(source);
+      image.setAttribute("src", LAZY_IMAGE_PLACEHOLDER);
+      image.setAttribute("data-reader-lazy-image", String(index));
+    }
+  }
+
+  /** @param {Node} clean @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
+  function finishOfflineHtml(clean, phpwind, reviewedView, archiveDigest, viewResult) {
     const template = document.createElement("template");
     template.content.appendChild(clean);
     // The srcdoc parser consumes the first newline immediately after <pre>.
@@ -922,6 +950,21 @@ export function createReaderHtmlFormat(readerContext) {
     stripOfflineStyles(template);
     markWordMobileInsets(template.content);
     return renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult);
+  }
+
+  /** @param {string} text @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult */
+  function sanitizeOfflineHtml(text, phpwind, reviewedView, archiveDigest, viewResult) {
+    return finishOfflineHtml(sanitizeOfflineMarkup(text), phpwind, reviewedView, archiveDigest, viewResult);
+  }
+
+  /** @param {Element} root @param {boolean} phpwind @param {string} reviewedView @param {string} archiveDigest @param {{ tieba: boolean }} viewResult @returns {{html: string, lazyImages: string[]}} */
+  function sanitizeOfflineElement(root, phpwind, reviewedView, archiveDigest, viewResult) {
+    const clean = sanitizeOfflineNode(root);
+    /** @type {string[]} */
+    const lazyImages = [];
+    detachLargeDataImages(clean, lazyImages);
+    const html = finishOfflineHtml(clean, phpwind, reviewedView, archiveDigest, viewResult);
+    return { html, lazyImages };
   }
 
   /** @param {DocumentFragment} root */
@@ -1269,7 +1312,7 @@ export function createReaderHtmlFormat(readerContext) {
     markPhpwindNavigation(root, shells);
   }
 
-  /** @param {string} text */
+  /** @param {string} text @returns {Element | null} */
   function buildDiscourseDocument(text) {
     // The class may be case-insensitive in quirks mode or contain numeric
     // character references. Let the HTML parser decide either case.
@@ -1291,10 +1334,10 @@ export function createReaderHtmlFormat(readerContext) {
       posts.forEach((post) => {
         const section = source.createElement("section");
         section.className = "reader-forum-post";
-        section.innerHTML = post.innerHTML;
+        section.append(...Array.from(post.childNodes));
         article.appendChild(section);
       });
-      return article.outerHTML;
+      return article;
     } catch (_) {
       return null;
     }
@@ -1309,9 +1352,20 @@ export function createReaderHtmlFormat(readerContext) {
     const phpwind = !discussion && /tpc_content/i.test(text) && /phpwind\.net/i.test(text) &&
       /\bpowered\s+by\s+phpwind\.net\s*$/i.test(new DOMParser().parseFromString(text, "text/html").title);
     const viewResult = { tieba: false };
-    const html = sanitizeOfflineHtml(discourse || text, phpwind, discussion ? "" : reviewedView, archiveDigest, viewResult);
+    /** @type {string} */
+    let html;
+    /** @type {string[]} */
+    let lazyImages = [];
+    if (discourse) {
+      const prepared = sanitizeOfflineElement(/** @type {Element} */ (discussion), phpwind, "", archiveDigest, viewResult);
+      html = prepared.html;
+      lazyImages = prepared.lazyImages;
+    } else {
+      html = sanitizeOfflineHtml(text, phpwind, discussion ? "" : reviewedView, archiveDigest, viewResult);
+    }
     return {
       html,
+      lazyImages,
       discourse: !!discourse,
       discourseArchive: !!discussion,
       tieba: viewResult.tieba,
@@ -1426,21 +1480,32 @@ export function createReaderHtmlFormat(readerContext) {
     bindReaderScrollIntent(doc.documentElement, event => readerContext.beginReaderNavigation(event));
   }
 
-  /** @param {HTMLIFrameElement} frame @param {Document} doc @param {boolean} spreadsheet */
-  function initializeHtmlFrameDocument(frame, doc, spreadsheet) {
+  /** @param {Document} doc @param {string[]} lazyImages */
+  function restoreLazyImages(doc, lazyImages) {
+    for (const image of doc.querySelectorAll("img[data-reader-lazy-image]")) {
+      const index = Number(image.getAttribute("data-reader-lazy-image"));
+      const source = Number.isInteger(index) ? lazyImages[index] : "";
+      if (source) image.setAttribute("src", source);
+      image.removeAttribute("data-reader-lazy-image");
+    }
+  }
+
+  /** @param {HTMLIFrameElement} frame @param {Document} doc @param {boolean} spreadsheet @param {string[]} [lazyImages] */
+  function initializeHtmlFrameDocument(frame, doc, spreadsheet, lazyImages = []) {
     if (!spreadsheet) {
       doc.documentElement.dataset.readerTheme = document.documentElement.dataset.theme || "dark";
       wrapEbookTables(doc.body);
       normalizeHtmlIndent(doc);
     }
+    restoreLazyImages(doc, lazyImages);
     readerContext.repairHtmlContrast(frame);
     doc.documentElement.style.zoom = String(readerContext.documentState.zoom);
     bindHtmlFrameNavigation(frame, doc);
     readerContext.setToc(readerContext.headingTocEntries(doc));
   }
 
-  /** @param {HTMLIFrameElement} frame @param {boolean} spreadsheet @returns {Promise<void>} */
-  function waitForHtmlFrame(frame, spreadsheet) {
+  /** @param {HTMLIFrameElement} frame @param {boolean} spreadsheet @param {string[]} [lazyImages] @returns {Promise<void>} */
+  function waitForHtmlFrame(frame, spreadsheet, lazyImages = []) {
     return new Promise((resolve, reject) => {
       let untrack = () => {}, frameTimer = 0, deadline = 0, started = false;
       const cleanup = () => {
@@ -1457,7 +1522,7 @@ export function createReaderHtmlFormat(readerContext) {
         cleanup();
         try {
           readerContext.assertReaderActive();
-          initializeHtmlFrameDocument(frame, doc, spreadsheet);
+          initializeHtmlFrameDocument(frame, doc, spreadsheet, lazyImages);
           if (spreadsheet) {
             // The sanitized cells are already readable. Let them take the
             // loading indicator's space before charts have finished decoding.
@@ -1504,7 +1569,7 @@ export function createReaderHtmlFormat(readerContext) {
     }
     const documentData = prepareSelectedHtmlView(text, reviewedView, archiveDigest, openUrl, view);
     const frame = createHtmlFrame(documentData.spreadsheet);
-    const frameLoaded = waitForHtmlFrame(frame, documentData.spreadsheet);
+    const frameLoaded = waitForHtmlFrame(frame, documentData.spreadsheet, documentData.lazyImages);
     frame.srcdoc = buildHtmlFrameSource(documentData);
     readerContext.content.appendChild(frame);
     await frameLoaded;

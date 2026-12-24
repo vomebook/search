@@ -46,7 +46,7 @@ function fixture() {
 test('media readiness waits for metadata and reports player timing', async () => {
   const f=fixture();try {
     let done=false;const promise=f.context.renderMedia('audio').then(()=>{done=true;});await tick();
-    assert.equal(done,false);assert.equal(f.media.src,f.proxyHref);assert.equal(f.media.preload,'auto');
+    assert.equal(done,false);assert.equal(f.media.src,f.proxyHref);assert.equal(f.media.preload,'metadata');
     f.media.readyState=1;f.media.dispatchEvent(new Event('loadedmetadata'));await promise;
     assert.equal(done,true);assert.equal(f.context.status.textContent,'音频');assert.equal(f.panel.textContent,'00:04 / 00:10');
     assert.ok(f.events.includes('ready'));assert.ok(f.events.includes('marker'));
@@ -65,7 +65,7 @@ test('signed media target accelerates playback while proxy retry remains authori
     const f=fixture();try {
       f.context.resolvedReaderData={content_cdn:target};
       const promise=f.context.renderMedia('audio');await tick();
-      assert.equal(f.media.src,new URL(target).href);assert.equal(f.media.preload,'auto');
+      assert.equal(f.media.src,new URL(target).href);assert.equal(f.media.preload,'metadata');
       f.media.currentTime=7;
       f.media.dispatchEvent(new Event('error'));
       assert.equal(f.media.src,f.proxyHref);assert.equal(f.media.loads,1);
@@ -361,7 +361,7 @@ test('early media placeholder is adopted without recreating or reloading the ele
     await f.context.renderMedia('audio');
     assert.equal(created,0);
     assert.equal(early.src,new URL(signed).href);
-    assert.equal(early.preload,'auto');
+    assert.equal(early.preload,'metadata');
     assert.equal(globalThis.window.__VOICE_READER_EARLY_MEDIA__,undefined);
     assert.equal(f.events.filter(value=>Array.isArray(value)&&value[0]==='append').length,0);
     assert.equal(f.context.status.textContent,'音频');

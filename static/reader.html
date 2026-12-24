@@ -52,24 +52,11 @@
         let cached = null;
         try { cached = JSON.parse(sessionStorage.getItem(`reader-resolve:${id}`) || "null"); } catch (_) {}
         const signedTargetExtension = /^(?:audio|video|mp3|wav|m4a|flac|mpga|wma|ape|amr|mp4|mov|image|jpg|jpeg|png|gif|bmp|tif|tiff|webp)$/i;
+        const imageExtension = /^(?:image|jpg|jpeg|png|gif|bmp|tif|tiff|webp)$/i;
+        const documentExtension = /^(?:md|markdown|html|htm|xhtml|txt|text)$/i;
         const extension = params.get("ext") ||
           (cached && typeof cached.extension === "string" ? cached.extension : "") ||
           (cached && typeof cached.original_extension === "string" ? cached.original_extension : "");
-        if (cached?.url && (!signedTargetExtension.test(extension) ||
-            (typeof cached.content_cdn === "string" && cached.content_cdn))) return;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(
-          new DOMException("Reader ID lookup stalled", "TimeoutError")
-        ), 10000);
-        const dispose = () => {
-          clearTimeout(timer);
-          controller.abort();
-          removeEventListener("pagehide", onPageHide);
-          removeEventListener("voice-reader-dispose", dispose);
-        };
-        const onPageHide = (event) => { if (!event.persisted) dispose(); };
-        addEventListener("pagehide", onPageHide);
-        addEventListener("voice-reader-dispose", dispose);
         const parseOrigin = (value) => {
           try {
             const url = new URL(value);
@@ -85,11 +72,140 @@
             (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname.endsWith(".github.io") ?
               "https://voiceofml-search.hf.space" : location.origin) :
             "https://voiceofml-search.hf.space");
+        const signedUrl = (value) => {
+          if (typeof value !== "string" || !value) return "";
+          try {
+            const url = new URL(value);
+            if (url.protocol !== "https:" || !url.hostname.endsWith(".hf.co")) return "";
+            const expires = Number(url.searchParams.get("Expires"));
+            return expires > 0 && expires * 1000 > Date.now() + 60000 ? url.href : "";
+          } catch (_) { return ""; }
+        };
+        const documentCdnUrl = (value) => {
+          if (typeof value !== "string" || !value) return "";
+          try {
+            const url = new URL(value);
+            if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash) return "";
+            if (url.hostname === "huggingface.co" &&
+                /^\/api\/resolve-cache\/datasets\/VoiceOfML\/[A-Za-z0-9._-]+\/[0-9a-f]{40}\//.test(url.pathname))
+              return url.href;
+          } catch (_) {}
+          return "";
+        };
+        const documentSourceUrl = (value) => {
+          if (typeof value !== "string" || !value) return "";
+          try {
+            const url = new URL(value);
+            if (url.protocol !== "https:" || url.username || url.password || url.hash) return "";
+            if ((url.origin === apiOrigin || url.origin === "https://voiceofml-search.hf.space") &&
+                url.pathname === "/api/reader-bucket-resource" &&
+                url.searchParams.getAll("path").length === 1 &&
+                [...url.searchParams.keys()].every((key) => key === "path"))
+              return `${apiOrigin}${url.pathname}${url.search}`;
+            if (url.origin === "https://voiceofml-search.hf.space" && url.pathname.startsWith("/api/"))
+              return `${apiOrigin}${url.pathname}${url.search}`;
+            return `${apiOrigin}/api/reader-content?url=${encodeURIComponent(url.href)}`;
+          } catch (_) { return ""; }
+        };
+        const resolvedExtension = (data) => String(
+          data && typeof data.extension === "string" && data.extension ||
+          data && typeof data.original_extension === "string" && data.original_extension ||
+          extension
+        ).toLowerCase().replace(/^\./, "");
+        const startEarlyDocument = (data) => {
+          if (!data || typeof data.url !== "string" || !data.url || !documentExtension.test(resolvedExtension(data))) return;
+          if (window.__VOICE_READER_EARLY_DOCUMENT__) return;
+          const target = documentCdnUrl(data.content_cdn) || documentSourceUrl(data.url);
+          if (!target) return;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(
+            new DOMException("Reader document prefetch stalled", "TimeoutError")
+          ), 300000);
+          const entry = { id, sourceUrl: data.url, target, adopted: false };
+          const detach = () => {
+            removeEventListener("pagehide", onPageHide);
+            removeEventListener("voice-reader-dispose", onDispose);
+          };
+          const stop = () => {
+            detach();
+            clearTimeout(timer);
+            if (!entry.adopted) controller.abort();
+          };
+          const onPageHide = (event) => { if (!event.persisted) stop(); };
+          const onDispose = () => stop();
+          entry.release = detach;
+          entry.dispose = () => { detach(); clearTimeout(timer); controller.abort(); };
+          const promise = fetch(target, { signal: controller.signal });
+          promise.catch(() => { clearTimeout(timer); });
+          entry.promise = promise;
+          addEventListener("pagehide", onPageHide);
+          addEventListener("voice-reader-dispose", onDispose);
+          window.__VOICE_READER_EARLY_DOCUMENT__ = entry;
+        };
+        const startEarlyImage = (data) => {
+          if (!data || typeof data.url !== "string" || !data.url || !imageExtension.test(resolvedExtension(data))) return;
+          const source = signedUrl(data.content_cdn);
+          if (!source) return;
+          if (window.__VOICE_READER_EARLY_IMAGE__?.id === id) return;
+          const image = new Image();
+          const entry = { id, url: source, image, adopted: false, failed: false };
+          const detach = () => {
+            removeEventListener("pagehide", onPageHide);
+            removeEventListener("voice-reader-dispose", onDispose);
+          };
+          const discard = () => {
+            image.onerror = null;
+            image.src = "";
+          };
+          const onPageHide = (event) => {
+            if (event.persisted || entry.adopted) return;
+            detach(); discard();
+            if (window.__VOICE_READER_EARLY_IMAGE__ === entry) delete window.__VOICE_READER_EARLY_IMAGE__;
+          };
+          const onDispose = () => {
+            if (entry.adopted) return;
+            detach(); discard();
+            if (window.__VOICE_READER_EARLY_IMAGE__ === entry) delete window.__VOICE_READER_EARLY_IMAGE__;
+          };
+          entry.release = detach;
+          entry.discard = discard;
+          image.decoding = "async";
+          image.fetchPriority = "high";
+          image.onerror = () => { entry.failed = true; };
+          addEventListener("pagehide", onPageHide);
+          addEventListener("voice-reader-dispose", onDispose);
+          window.__VOICE_READER_EARLY_IMAGE__ = entry;
+          image.src = source;
+        };
+        const applyCached = (data) => {
+          startEarlyDocument(data);
+          startEarlyImage(data);
+        };
+        if (cached?.url && (!signedTargetExtension.test(extension) ||
+            (typeof cached.content_cdn === "string" && cached.content_cdn))) {
+          applyCached(cached);
+          return;
+        }
+        if (cached?.url) applyCached(cached);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(
+          new DOMException("Reader ID lookup stalled", "TimeoutError")
+        ), 10000);
+        const dispose = () => {
+          clearTimeout(timer);
+          controller.abort();
+          removeEventListener("pagehide", onPageHide);
+          removeEventListener("voice-reader-dispose", dispose);
+        };
+        const onPageHide = (event) => { if (!event.persisted) dispose(); };
+        addEventListener("pagehide", onPageHide);
+        addEventListener("voice-reader-dispose", dispose);
         const promise = fetch(`${apiOrigin}/api/reader-resolve?id=${encodeURIComponent(id)}`, {
           signal: controller.signal
         }).then(async (response) => {
           const data = response.ok ? await response.json() : null;
           if (!response.ok) await response.body?.cancel();
+          if (response.ok) applyCached(data);
           return { ok: response.ok, status: response.status, data };
         }).finally(() => {
           clearTimeout(timer);
@@ -292,7 +408,7 @@
         const media = document.createElement(mode);
         media.className = mode === "audio" ? "reader-audio" : "reader-video";
         media.controls = true;
-        media.preload = "auto";
+        media.preload = "metadata";
         if (mode === "video") media.playsInline = true;
         const title = String(params.get("title") || (cached && typeof cached.title === "string" ? cached.title : "") || "媒体");
         media.setAttribute("aria-label", `${title} ${mode === "audio" ? "音频" : "视频"}`);

@@ -19,6 +19,7 @@
  * @property {() => Promise<Response>} fetchReaderResponse
  * @property {(tasks: Promise<unknown>[]) => PreparedReaderDocument} prepareReaderDocument
  * @property {(url: string) => Promise<void>} loadScript
+ * @property {string} readerId
  * @property {string} sourceUrl
  * @property {string | null | undefined} chapterManifestUrl
  * @property {string} MARKED_URL
@@ -184,8 +185,27 @@ export function createReaderDocumentLoader(readerContext) {
     }, fallback);
   }
 
+  function takeEarlyDocument() {
+    const early = typeof window === "undefined" ? null :
+      /** @type {{id?: string, sourceUrl?: string, promise?: Promise<Response>, adopted?: boolean, release?: () => void, dispose?: () => void} | null | undefined} */
+      (window.__VOICE_READER_EARLY_DOCUMENT__);
+    if (!early || early.adopted || early.id !== readerContext.readerId || early.sourceUrl !== readerContext.sourceUrl) return null;
+    window.__VOICE_READER_EARLY_DOCUMENT__ = null;
+    early.adopted = true;
+    early.release?.();
+    if (early.dispose) readerContext.trackReaderResource(early.dispose);
+    return early;
+  }
+
   function fetchReaderResponse() {
-    return fetchManifestWithPreload(readerContext.sourceUrl, window.__VOICE_PDF_PRELOAD__);
+    const fallback = () => fetchManifestWithPreload(readerContext.sourceUrl, window.__VOICE_PDF_PRELOAD__);
+    const early = takeEarlyDocument();
+    if (!early?.promise) return fallback();
+    return early.promise.then(response => {
+      if (response?.ok) return response;
+      void response?.body?.cancel().catch(() => {});
+      return fallback();
+    }, () => fallback());
   }
 
   /** @param {Promise<unknown>[]} engineTasks @returns {PreparedReaderDocument} */
@@ -232,21 +252,37 @@ export function createReaderDocumentLoader(readerContext) {
     }
   }
 
+  /** @param {string} signed @returns {HTMLImageElement | null} */
+  function takeEarlyImage(signed) {
+    const early = typeof window === "undefined" ? null :
+      /** @type {{id?: string, url?: string, image?: HTMLImageElement, failed?: boolean, adopted?: boolean, release?: () => void, discard?: () => void} | null | undefined} */
+      (window.__VOICE_READER_EARLY_IMAGE__);
+    if (!early || early.adopted || early.id !== readerContext.readerId) return null;
+    window.__VOICE_READER_EARLY_IMAGE__ = null;
+    early.adopted = true;
+    early.release?.();
+    if (!signed || early.url !== signed || early.failed || !early.image) {
+      early.discard?.();
+      return null;
+    }
+    return early.image;
+  }
+
   /** @param {string} [target] */
   async function loadImageDocument(target = readerContext.sourceUrl) {
     const deadline = performance.now() + readerContext.READER_PROXY_TIMEOUT_MS;
-    const image = new Image();
+    // Do not fall through to the dataset URL. huggingface.co does not open on
+    // this network, so a failed proxy must stay on the proxied URL. A validated
+    // signed CDN target may start first, but the proxy remains authoritative.
+    const proxyUrl = readerContext.readerContentUrl(target);
+    const signed = target === readerContext.sourceUrl ? signedImageSource(readerContext.resolvedReaderData?.content_cdn) : "";
+    const image = takeEarlyImage(signed) || new Image();
     image.className = "reader-image";
     image.alt = readerContext.documentState.title;
     image.decoding = "async";
     image.fetchPriority = "high";
     readerContext.assertReaderActive();
     const signal = readerContext.readerAbortController.signal;
-    // Do not fall through to the dataset URL. huggingface.co does not open on
-    // this network, so a failed proxy must stay on the proxied URL. A validated
-    // signed CDN target may start first, but the proxy remains authoritative.
-    const proxyUrl = readerContext.readerContentUrl(target);
-    const signed = target === readerContext.sourceUrl ? signedImageSource(readerContext.resolvedReaderData?.content_cdn) : "";
     if (!signed) return readerContext.imageLoader.load(image, proxyUrl, signal, deadline);
     try {
       return await readerContext.imageLoader.load(image, signed, signal, deadline);
