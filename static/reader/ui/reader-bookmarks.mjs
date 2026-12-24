@@ -31,9 +31,23 @@ export function createReaderBookmarks(readerContext) {
     };
     /** @param {Window} owner */
     const cleanHistory = (owner) => {
+      const state = /** @type {{ voiceReaderOverlay?: boolean, readerUrl?: unknown } | null} */ (owner.history.state);
+      if (owner === window.parent && state?.voiceReaderOverlay) {
+        const readerUrl = cleanMatchingUrl(state.readerUrl);
+        if (!readerUrl) return;
+        const top = new URL(owner.location.href);
+        const rawReader = top.searchParams.get("reader");
+        if (rawReader) {
+          const cleanedReader = cleanMatchingUrl(rawReader);
+          if (cleanedReader) top.searchParams.set("reader", cleanedReader);
+          owner.history.replaceState({ ...state, readerUrl }, "", top.href);
+          return;
+        }
+        owner.history.replaceState({ ...state, readerUrl }, "", cleanMatchingUrl(top.href) || top.href);
+        return;
+      }
       const url = cleanMatchingUrl(owner.location.href);
       if (!url) return;
-      const state = /** @type {{ voiceReaderOverlay?: boolean, readerUrl?: unknown } | null} */ (owner.history.state);
       const readerUrl = state?.voiceReaderOverlay && cleanMatchingUrl(state.readerUrl);
       owner.history.replaceState(readerUrl ? { ...state, readerUrl } : state, "", url);
     };

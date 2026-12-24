@@ -214,7 +214,9 @@ test('mini-player resumes the live Reader even when its iframe src contains open
   assert.equal(resumed, parked.frame);
   assert.equal(parked.reveals(), 1);
   assert.equal(parked.frame.src, url.href, 'resuming must not reload the live iframe');
-  assert.equal(calls[0][3], ordinary.href, 'mini-player history must not carry stale position requests');
+  const resumeUrl = new URL(calls[0][3]);
+  assert.equal(resumeUrl.pathname, '/search/');
+  assert.equal(resumeUrl.searchParams.get('reader'), ordinary.href, 'mini-player history must not carry stale position requests');
   assert.equal(nav.backgroundReader, null);
   assert.equal(mini(), undefined);
   nav.unmount(false);
@@ -565,11 +567,19 @@ test('remember stores a private reader URL but exposes a sanitized history URL',
   nav.remember(url, scroll);
   nav.remember(url, scroll, true);
   const share = origin + readerPath + '?url=book&ext=txt';
-  assert.deepEqual(json(nav.saved()), {shareUrl: share, readerUrl: url.href, returnScroll: scroll});
+  assert.deepEqual(json(nav.saved()), {
+    shareUrl: share, readerUrl: url.href, returnScroll: scroll, searchUrl,
+    navVersion: 2, navTabId: 'fixed-token', navEntryId: 'fixed-token'
+  });
   assert.equal(data.has('reader-navigation-current'), true);
+  const expectedTop = origin + '/search/?reader=' + encodeURIComponent(share) + '#/';
+  const expectedState = {
+    voiceReaderOverlay: true, readerUrl: url.href, searchUrl, searchBaseUrl: searchUrl,
+    navVersion: 2, navTabId: 'fixed-token', navEntryId: 'fixed-token'
+  };
   assert.deepEqual(json(calls), [
-    ['push', {voiceReaderOverlay: true, readerUrl: url.href, searchUrl, searchBaseUrl: searchUrl}, '', share],
-    ['replace', {voiceReaderOverlay: true, readerUrl: url.href, searchUrl, searchBaseUrl: searchUrl}, '', share]
+    ['push', expectedState, '', expectedTop],
+    ['replace', expectedState, '', expectedTop]
   ]);
   assert.equal(url.searchParams.get('nav'), 'secret');
   assert.equal(nav.searchLocation()?.href, searchUrl);
@@ -591,7 +601,7 @@ test('remember still updates history when storage fails and saved rejects malfor
   nav.remember(url, {top: 2});
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], 'push');
-  assert.equal(calls[0][3], origin + readerPath);
+  assert.equal(new URL(calls[0][3]).searchParams.get('reader'), origin + readerPath);
 });
 
 test('clear removes only the matching session and selected return token', () => {

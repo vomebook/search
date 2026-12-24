@@ -263,7 +263,8 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertEqual(result['seen'][0]['title'], result['before'])
         self.assertTrue(result['seen'][0]['connected'])
         self.assertTrue(result['seen'][0]['shaded'])
-        self.assertIn('title=bb_204.html', result['share'])
+        share_reader = parse_qs(urlsplit(result['share']).query).get('reader', [''])[0]
+        self.assertIn('title=bb_204.html', share_reader)
         self.assertEqual(result['restored'], result['before'])
 
     def test_search_history_entry_keeps_its_title_across_reader_back_and_forward(self):
@@ -592,7 +593,9 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           const frame=readerHost.overlay;
           handleReaderMessage({origin:location.origin,source:frame.contentWindow,
             data:{type:'voice-reader-open',url:'/search/static/reader.html?ext=txt&title=next'}});
-          return readerHost.overlay!==frame && new URL(location.href).searchParams.get('title')==='next';
+          const shared=new URL(location.href).searchParams.get('reader');
+          return readerHost.overlay!==frame && !!shared &&
+            new URL(shared, location.origin).searchParams.get('title')==='next';
         }''')
         self.assertTrue(replaced, 'a new Reader must still be able to switch books')
 

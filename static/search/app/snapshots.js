@@ -99,7 +99,20 @@ function restoreSnapshotGeometry(snapshot, key, restoreScroll) {
   VSCROLL.estimatedHeight = snapshot.estimatedHeight || VSCROLL.estimatedHeight;
   VSCROLL.heightCache = new Map(snapshot.heightCache || []);
   for (const [id, value] of snapshot.heightRecords || []) VSCROLL.heightCache.set(id, value);
-  readerReturnPosition.setScroll(restoreScroll && snapshot.scroll ? /** @type {ReaderReturnPosition} */ (Object.assign({}, snapshot.scroll, { route: location.href, viewKey: key })) : null);
+  /** @type {ReaderReturnPosition | null} */
+  let returnScroll = restoreScroll && snapshot.scroll
+    ? /** @type {ReaderReturnPosition} */ (Object.assign({}, snapshot.scroll, { route: location.href, viewKey: key })) : null;
+  try {
+    const state = history.state;
+    const nav = readerHost.navigation;
+    if (state && nav.isOwnedReaderState(state)) {
+      const saved = /** @type {{navTabId?: unknown; navEntryId?: unknown; returnScroll?: ReaderReturnPosition} | null} */ (nav.saved());
+      if (saved && saved.navTabId === state.navTabId && saved.navEntryId === state.navEntryId && saved.returnScroll)
+        returnScroll = saved.returnScroll;
+      else if (returnScroll && typeof state.searchUrl === "string") returnScroll = { ...returnScroll, route: state.searchUrl };
+    }
+  } catch (_) {}
+  readerReturnPosition.setScroll(returnScroll);
   resetVirtualScrollState();
 }
 

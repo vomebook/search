@@ -155,9 +155,12 @@ function openReaderOverlay(url, addHistory = true, fromSidebar = false) {
 function reconcileSearchDestination(fromTraversal = false) {
   readerHost.reconcileSearchDestination(fromTraversal);
 }
-/** @param {{voiceReaderOverlay?: boolean, readerUrl?: string, searchBaseUrl?: string, searchBaseToken?: string} | null} state */
+/** @param {{voiceReaderOverlay?: boolean, readerUrl?: string, searchBaseUrl?: string, searchBaseToken?: string, searchUrl?: string, navVersion?: number, navTabId?: string, navEntryId?: string} | null} state */
 function restoreReaderOverlay(state) {
-  readerHost.restoreReaderOverlay(state);
+  return readerHost.restoreReaderOverlay(state);
+}
+function restoreReaderFromLocation() {
+  return readerHost.restoreReaderFromLocation();
 }
 /** @param {ReaderHostMessage} event */
 function handleReaderMessage(event) {
@@ -244,4 +247,4 @@ function setupDownloadIntentWarming() {
 }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { readerAssetController, loadReaderAssets, loadReaderAssetsAfterFirstPaint, applyReaderAsset, getConvertedReaderRecords, getRecordLink, getReaderFolderUrl, readerIntentWarming, cacheReaderMetadata, setupReaderIntentWarming, buildReaderSourceMetadata, getReaderLink, readerReturnPosition, readerHost, readerNavigation, syncSearchURL, syncReaderFolderFilter, currentReaderSearchParams, normalizeReaderReturnUrl, captureReaderReturnScroll, readerSearchHandoffReady, restoreReaderSearchHandoff, restoreReaderReturnScroll, closeReaderOverlay, openReaderOverlay, reconcileSearchDestination, restoreReaderOverlay, handleReaderMessage, navigateToReader, restoreReaderFromSession, isReadableRecord, isDefaultReadableRecord, buildDownloadUrl, triggerDownload, downloadBatches, downloadController, checkDownload, downloadFile, downloadFileDetailed, renderDownloadBatch, getSelectedFiles, startDownloadBatch, setupDownloadIntentWarming };
+void { readerAssetController, loadReaderAssets, loadReaderAssetsAfterFirstPaint, applyReaderAsset, getConvertedReaderRecords, getRecordLink, getReaderFolderUrl, readerIntentWarming, cacheReaderMetadata, setupReaderIntentWarming, buildReaderSourceMetadata, getReaderLink, readerReturnPosition, readerHost, readerNavigation, syncSearchURL, syncReaderFolderFilter, currentReaderSearchParams, normalizeReaderReturnUrl, captureReaderReturnScroll, readerSearchHandoffReady, restoreReaderSearchHandoff, restoreReaderReturnScroll, closeReaderOverlay, openReaderOverlay, reconcileSearchDestination, restoreReaderOverlay, restoreReaderFromLocation, handleReaderMessage, navigateToReader, restoreReaderFromSession, isReadableRecord, isDefaultReadableRecord, buildDownloadUrl, triggerDownload, downloadBatches, downloadController, checkDownload, downloadFile, downloadFileDetailed, renderDownloadBatch, getSelectedFiles, startDownloadBatch, setupDownloadIntentWarming };

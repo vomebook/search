@@ -240,7 +240,17 @@ export function createReaderNavigation(readerContext) {
     if (!readerContext.isReaderGenerationCurrent("navigation", generation)) return;
     if (isReaderOverlayFrame())
       window.parent.postMessage({ type: "voice-reader-open", url: target.href }, location.origin);
-    else location.assign(target.href);
+    else {
+      let sameSource = false;
+      try {
+        const current = new URL(location.href);
+        const source = current.searchParams.get("url");
+        sameSource = target.origin === current.origin && target.pathname === current.pathname &&
+          target.pathname.endsWith("/static/reader.html") && !!source && source === target.searchParams.get("url");
+      } catch (_) {}
+      if (sameSource) location.assign(target.href);
+      else location.replace(target.href);
+    }
   }
 
   function notePdfScrollIntent() {

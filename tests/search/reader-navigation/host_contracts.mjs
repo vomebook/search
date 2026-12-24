@@ -99,7 +99,10 @@ test('a stale close watchdog cannot recover a later close of the same parked fra
     mount(url) { frame.src = url.href; return frame; },
     unmount() {}, persistProgress() {}, dismiss() {},
     accepts: event => event.origin === location.origin && event.source === frame.contentWindow,
-    showCloseRecovery: url => recoveries.push(url)
+    showCloseRecovery: url => recoveries.push(url),
+    isOwnedReaderState: state => !!state?.voiceReaderOverlay,
+    defaultSearchUrl: () => location.origin + '/search/',
+    stripReaderParam: raw => raw, readerParamUrl: () => null, pruneStaleSession() {}
   };
   const host = c.VoiceOfMLReaderHost.create({hashRoute:true, position:{}, createNavigation:() => navigation});
   const message = {origin: location.origin, source: frame.contentWindow, data: {type: 'voice-reader-close'}};
@@ -130,7 +133,10 @@ test('host release is synchronous and disposal reentry keeps the newer reader', 
     const position = {get scroll(){return scroll;},setScroll:value=>{scroll=value;}};
     const navigation = {parse:raw=>new URL(raw,location),mount:url=>({src:url.href,contentWindow:{}}),
       unmount(){onUnmount?.();return {isConnected:true,focus(){focuses++;}};},remember(){},
-      accepts:event=>!!host.overlay && event.origin===location.origin && event.source===host.overlay.contentWindow};
+      accepts:event=>!!host.overlay && event.origin===location.origin && event.source===host.overlay.contentWindow,
+      isOwnedReaderState:state=>!!state?.voiceReaderOverlay,
+      defaultSearchUrl:()=>location.origin+'/search/',stripReaderParam:raw=>raw,
+      readerParamUrl:()=>null,pruneStaleSession(){}};
     const deps = {hashRoute,position,createNavigation:()=>navigation,getViewKey:()=> 'view',
       currentParams:()=>new URLSearchParams('q=opening'),
       captureScroll:()=>null,saveSnapshot:()=>null,restoreScroll:()=>restores++,

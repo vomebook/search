@@ -187,52 +187,15 @@ export function createReaderBindings(readerContext) {
     });
   }
 
-  let ownsReloadedOverlayEntry = false;
-
   /** @param {URL} url */
   function isSearchReturn(url) {
     return url.origin === location.origin && !url.username && !url.password &&
       ["/search/", "/search/index.html"].includes(url.pathname);
   }
 
-  /** @param {string} entryUrl */
-  function readReturnNavigationUrl(entryUrl) {
-    if (entryUrl) return new URL(entryUrl, location.origin);
-    const saved = JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null");
-    if (saved?.shareUrl === location.href && saved.readerUrl)
-      return new URL(saved.readerUrl, location.origin);
-    return null;
-  }
-
-  /** @param {URL} stateUrl */
-  function matchesReloadedReader(stateUrl) {
-    const cleanStateUrl = new URL(stateUrl.href);
-    cleanStateUrl.searchParams.delete("return");
-    cleanStateUrl.searchParams.delete("nav");
-    return stateUrl.origin === location.origin &&
-      stateUrl.pathname === "/search/static/reader.html" &&
-      cleanStateUrl.href === location.href;
-  }
-
-  /** @param {{searchUrl?: unknown}} state */
-  function canUseOverlayHistory(state) {
-    return window === window.top && typeof state.searchUrl === "string" &&
-      isSearchReturn(new URL(state.searchUrl, location.origin));
-  }
-
   function restoreReturnNavigation() {
-    try {
-      const state = history.state;
-      const entryUrl = state?.voiceReaderOverlay && typeof state.readerUrl === "string" ? state.readerUrl : "";
-      const stateUrl = readReturnNavigationUrl(entryUrl);
-      if (!stateUrl || !matchesReloadedReader(stateUrl)) return;
-      if (!readerContext.returnUrl) readerContext.returnUrl = stateUrl.searchParams.get("return") || "";
-      if (!readerContext.returnNavigationToken) readerContext.returnNavigationToken = stateUrl.searchParams.get("nav") || "";
-      readerContext.returnNeedsReload = true;
-      // Session-only restoration (e.g. a copied tab) cannot prove the
-      // browser has a prior search entry. Keep the replace fallback there.
-      ownsReloadedOverlayEntry = !!entryUrl && canUseOverlayHistory(state);
-    } catch (_) {}
+    // Overlay navigation state belongs to the search document now. A top-level
+    // Reader only uses its own return/nav query parameters.
   }
 
   function validateReturnHistory() {
@@ -369,21 +332,13 @@ export function createReaderBindings(readerContext) {
       try {
         const target = new URL(readerContext.normalizeReaderReturnUrl(readerContext.returnUrl), location.origin);
         if (isSearchReturn(target)) {
-          if (ownsReloadedOverlayEntry && readerContext.canReturnWithHistory && history.length > 1) {
-            // The trusted popstate loads the arrived search document. Keep the
-            // session handoff and the Reader entry for native Forward.
-            history.back();
-            return;
-          }
           readerContext.clearReturnNavigation();
-          if (readerContext.returnNeedsReload) location.replace(target.href);
-          else if (readerContext.canReturnWithHistory && history.length > 1) history.back();
-          else location.assign(target.href);
+          location.replace(target.href);
           return;
         }
       } catch (_) {}
       readerContext.clearReturnNavigation();
-      location.assign("/search/");
+      location.replace("/search/");
     });
     // Replay a Back tap made before this handler was bound.
     if (window.__VOICE_READER_EARLY_BACK__?.()) /** @type {HTMLButtonElement} */ (document.querySelector("#back")).click();

@@ -531,6 +531,11 @@ interface SearchReaderNavigationApi {
     prepare(raw: string, returnUrl: string): URL;
     remember(url: URL, returnScroll: object, replace?: boolean, options?: {searchUrl?: string; searchBaseUrl?: string; searchBaseToken?: string | null}): void;
     searchLocation(): URL | null;
+    defaultSearchUrl(): string;
+    stripReaderParam(rawUrl?: string): string;
+    readerParamUrl(): URL | null;
+    isOwnedReaderState(state: unknown): boolean;
+    pruneStaleSession(entryId?: string): void;
     mount(url: URL, deferTitle?: boolean): HTMLIFrameElement | null;
     unmount(keepSpeech?: boolean): HTMLElement | null;
     dismiss(): void;

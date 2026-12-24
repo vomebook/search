@@ -3313,7 +3313,6 @@ class ReaderRefactorTest(unittest.TestCase):
         target = landing + "#/Test?q=return"
         self.page.route(landing, lambda route: route.fulfill(content_type="text/html", body="search page"))
         self.page.route("**/static/reader/core/reader-bindings.mjs*", lambda route: route.abort())
-        # An exact token retains a native Back (not a push or replacement).
         self.page.goto(target)
         self.page.evaluate("sessionStorage.setItem('reader-return:test', location.href)")
         url = self.reader_url(name="module-failure", nav="test", **{"return": target})
@@ -3322,7 +3321,7 @@ class ReaderRefactorTest(unittest.TestCase):
         self.page.wait_for_url(target)
         self.assertIsNone(self.page.evaluate("sessionStorage.getItem('reader-return:test')"))
         self.page.go_forward(wait_until="load")
-        self.assertEqual(self.page.url, url)
+        self.assertEqual(self.page.url, target)
         # A foreign return cannot replace the same-origin search fallback.
         self.page.goto(self.reader_url(**{"return": "https://elsewhere.test/"}), wait_until="load")
         self.page.locator("#back").click()

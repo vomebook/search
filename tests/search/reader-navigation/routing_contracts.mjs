@@ -41,7 +41,7 @@ function fixture(route = '', overrides = {}) {
     persistSearchSession:()=>events.push(['persist']),
   });
   for (const file of modules) vm.runInContext(fs.readFileSync('static/'+file,'utf8'),c);
-  for (const name of ['normalizeSearchSort','buildSearchURLParams','readRouteState','getRouteNavigation','syncStateToURL','syncURLToState',
+  for (const name of ['normalizeSearchSort','buildSearchURLParams','readRouteState','preserveReaderHistoryUrl','getRouteNavigation','syncStateToURL','syncURLToState',
     'folderSubtreesForRepos','applyBrowserState','navigateFileViewer','applyRouteScope','applyRouteToggles','applyRouteSearchParams','applyRouteSidebarVisibility',
     'syncAppliedRouteInput','reconcileAppliedRouteSearch']) {
     const match=sourceFn(name);

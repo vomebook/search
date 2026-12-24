@@ -113,7 +113,12 @@ declare const readerHost: {
         readerUrl?: string;
         searchBaseUrl?: string;
         searchBaseToken?: string;
-    } | null): void;
+        searchUrl?: string;
+        navVersion?: number;
+        navTabId?: string;
+        navEntryId?: string;
+    } | null): boolean;
+    restoreReaderFromLocation(): boolean;
     handleReaderMessage(event: ReaderHostMessage): void;
     navigateToReader(raw: string, returnUrl?: string, fromSidebar?: boolean): boolean;
     restoreReaderFromSession(): void;
@@ -133,6 +138,11 @@ declare const readerNavigation: {
         searchBaseToken?: string | null;
     }): void;
     searchLocation(): URL | null;
+    defaultSearchUrl(): string;
+    stripReaderParam(rawUrl?: string): string;
+    readerParamUrl(): URL | null;
+    isOwnedReaderState(state: unknown): boolean;
+    pruneStaleSession(entryId?: string): void;
     mount(url: URL, deferTitle?: boolean): HTMLIFrameElement | null;
     unmount(keepSpeech?: boolean): HTMLElement | null;
     dismiss(): void;
@@ -170,7 +180,12 @@ declare function restoreReaderOverlay(state: {
     readerUrl?: string;
     searchBaseUrl?: string;
     searchBaseToken?: string;
-} | null): void;
+    searchUrl?: string;
+    navVersion?: number;
+    navTabId?: string;
+    navEntryId?: string;
+} | null): boolean;
+declare function restoreReaderFromLocation(): boolean;
 /** @param {ReaderHostMessage} event */
 declare function handleReaderMessage(event: ReaderHostMessage): void;
 /** @param {string} rawUrl @param {string} [returnUrl] */

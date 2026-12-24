@@ -26,6 +26,96 @@
   }
   /** @param {string} readerPath @param {{resume?: (url: string) => void; close?: () => void}} [options] */
   function createNavigation(readerPath, options = {}) {
+    const historyTabStorageKey = "voice-search-history-tab";
+    const historyVersion = 2;
+    let fallbackHistoryTabId = "";
+    function randomHistoryId() {
+      try {
+        if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+          return crypto.randomUUID();
+        if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+          const values = new Uint32Array(4);
+          crypto.getRandomValues(values);
+          return Array.from(values, value => value.toString(16).padStart(8, "0")).join("");
+        }
+      } catch (_) {}
+      return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    }
+    function historyTabId() {
+      if (fallbackHistoryTabId) return fallbackHistoryTabId;
+      try {
+        const stored = sessionStorage.getItem(historyTabStorageKey);
+        if (stored) { fallbackHistoryTabId = stored; return stored; }
+        const created = randomHistoryId();
+        sessionStorage.setItem(historyTabStorageKey, created);
+        fallbackHistoryTabId = created;
+        return created;
+      } catch (_) {
+        fallbackHistoryTabId = "memory-" + randomHistoryId();
+        return fallbackHistoryTabId;
+      }
+    }
+    function readerSearchPath() {
+      return readerPath.slice(0, -"static/reader.html".length) || "/";
+    }
+    function defaultSearchUrl() {
+      return new URL(readerSearchPath(), location.origin).href;
+    }
+    function topLocationIsSearchDocument() {
+      const pathname = location.pathname;
+      if (pathname === readerPath) return false;
+      if (readerPath.startsWith("/search/")) return pathname === "/search/" || pathname === "/search/index.html";
+      const parts = pathname.split("/").filter(Boolean);
+      return parts.length <= 1 && !["static", "api", "reader", "reader.html"].includes(parts[0] || "");
+    }
+    /** @param {string} [rawUrl] */
+    function stripReaderParam(rawUrl) {
+      const url = new URL(rawUrl || location.href, location.origin);
+      url.searchParams.delete("reader");
+      return url.href;
+    }
+    /** @param {string | undefined} baseSearchUrl @param {string} shareHref */
+    function readerEntryUrl(baseSearchUrl, shareHref) {
+      const base = new URL(baseSearchUrl || defaultSearchUrl(), location.origin);
+      base.searchParams.delete("reader");
+      base.searchParams.set("reader", shareHref);
+      return base.href;
+    }
+    function readerParamUrl() {
+      try {
+        const raw = new URL(location.href).searchParams.get("reader");
+        if (!raw) return null;
+        return parse(raw);
+      } catch (_) { return null; }
+    }
+    /** @param {unknown} state */
+    function isOwnedReaderState(state) {
+      if (!state || typeof state !== "object") return false;
+      const candidate = /** @type {{voiceReaderOverlay?: unknown; navVersion?: unknown; navTabId?: unknown; navEntryId?: unknown; readerUrl?: unknown; searchUrl?: unknown}} */ (state);
+      if (candidate.voiceReaderOverlay !== true || candidate.navVersion !== historyVersion ||
+          candidate.navTabId !== historyTabId() || typeof candidate.navEntryId !== "string" || !candidate.navEntryId ||
+          typeof candidate.readerUrl !== "string" || typeof candidate.searchUrl !== "string") return false;
+      try {
+        if (!topLocationIsSearchDocument()) return false;
+        const reader = parse(candidate.readerUrl);
+        const locationReader = readerParamUrl();
+        const share = shareLocation(reader);
+        if (!locationReader || share.href !== shareLocation(locationReader).href) return false;
+        const base = new URL(candidate.searchUrl, location.origin);
+        if (base.origin !== location.origin || base.pathname === readerPath) return false;
+        return readerEntryUrl(candidate.searchUrl, share.href) === location.href;
+      } catch (_) { return false; }
+    }
+    /** @param {string | null} [entryId] */
+    function pruneStaleSession(entryId = null) {
+      try {
+        const record = /** @type {{navVersion?: unknown; navTabId?: unknown; navEntryId?: unknown} | null} */ (saved());
+        if (!record || typeof record !== "object") return;
+        if (record.navVersion !== historyVersion || record.navTabId !== historyTabId() ||
+            (entryId !== null && record.navEntryId !== entryId))
+          sessionStorage.removeItem(sessionKey);
+      } catch (_) {}
+    }
     function readerStoreScriptUrl() {
       const script = frame?.contentDocument?.querySelector('script[src*="/reader/core/reader-store"]');
       const url = new URL(script?.getAttribute("src") || readerPath.replace(/reader\.html$/, "reader/core/reader-store.js"), location.origin);
@@ -282,9 +372,8 @@
       // A Reader's return parameter is a navigation hint, not the prior history entry.
       // Only substitute the prior URL while the matching Reader entry owns the tab.
       const state = history.state;
-      if (!state?.voiceReaderOverlay || typeof state.searchUrl !== "string") return null;
+      if (!isOwnedReaderState(state)) return null;
       try {
-        if (shareLocation(parse(state.readerUrl)).href !== location.href) return null;
         const url = new URL(state.searchUrl);
         return url.origin === location.origin ? url : null;
       } catch (_) { return null; }
@@ -303,8 +392,15 @@
         ? options.searchBaseToken
         : replace && current && typeof current.searchBaseToken === "string" ? current.searchBaseToken
         : history.state && typeof history.state.voiceSearchBaseToken === "string" ? history.state.voiceSearchBaseToken : "";
-      /** @type {{voiceReaderOverlay: true; readerUrl: string; searchUrl: string | null; searchBaseUrl?: string; searchBaseToken?: string}} */
-      const state = { voiceReaderOverlay: true, readerUrl: url.href, searchUrl };
+      const entryId = replace && isOwnedReaderState(current) && typeof current.navEntryId === "string"
+        ? current.navEntryId : randomHistoryId();
+      const tabId = historyTabId();
+      const readerUrl = url.href;
+      /** @type {{voiceReaderOverlay: true; readerUrl: string; searchUrl: string | null; searchBaseUrl?: string; searchBaseToken?: string; navVersion: number; navTabId: string; navEntryId: string}} */
+      const state = {
+        voiceReaderOverlay: true, readerUrl, searchUrl,
+        navVersion: historyVersion, navTabId: tabId, navEntryId: entryId
+      };
       if (typeof searchBaseUrl === "string") state.searchBaseUrl = searchBaseUrl;
       if (searchBaseToken) state.searchBaseToken = searchBaseToken;
       try {
@@ -312,15 +408,20 @@
           sessionKey,
           JSON.stringify({
             shareUrl: share.href,
-            readerUrl: url.href,
-            returnScroll
+            readerUrl,
+            returnScroll,
+            searchUrl,
+            navVersion: historyVersion,
+            navTabId: tabId,
+            navEntryId: entryId
           })
         );
       } catch (_) {}
+      const topUrl = readerEntryUrl(typeof searchUrl === "string" ? searchUrl : stripReaderParam(location.href), share.href);
       history[replace ? "replaceState" : "pushState"](
         state,
         "",
-        share.href
+        topUrl
       );
       // Publish only after history succeeds, and only for the mount it owned.
       // A parked iframe may still have an older nav/return URL in its src.
@@ -671,6 +772,11 @@
       prepare,
       remember,
       searchLocation,
+      defaultSearchUrl,
+      stripReaderParam,
+      readerParamUrl,
+      isOwnedReaderState,
+      pruneStaleSession,
       mount,
       dismiss,
       showCloseRecovery,

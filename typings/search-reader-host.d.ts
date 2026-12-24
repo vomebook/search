@@ -50,7 +50,8 @@ declare var VoiceOfMLReaderHost: { create(deps: ReaderHostDependencies): {
   syncReaderFolderFilter(raw: string): string;
   closeReaderOverlay(focus?: boolean, scroll?: boolean): boolean;
   openReaderOverlay(url: URL, addHistory?: boolean, fromSidebar?: boolean): void; reconcileSearchDestination(fromTraversal?: boolean): void;
-  restoreReaderOverlay(state: {voiceReaderOverlay?: boolean; readerUrl?: string; searchBaseUrl?: string; searchBaseToken?: string} | null): void;
+  restoreReaderOverlay(state: {voiceReaderOverlay?: boolean; readerUrl?: string; searchBaseUrl?: string; searchBaseToken?: string; searchUrl?: string; navVersion?: number; navTabId?: string; navEntryId?: string} | null): boolean;
+  restoreReaderFromLocation(): boolean;
   handleReaderMessage(event: ReaderHostMessage): void; navigateToReader(raw: string, returnUrl?: string, fromSidebar?: boolean): boolean;
   restoreReaderFromSession(): void;
 } };

@@ -163,9 +163,9 @@ async function init() {
   try { ROUTER.apply(); }
   finally { cancelStartupSearchPage(); }
   finishInitialSearchInput(initialDraftCurrent);
-  restoreSearchDrawerHistory();
+  const restoredReader = restoreReaderFromLocation();
+  if (!restoredReader) restoreSearchDrawerHistory();
   restoreReaderSearchHandoff();
-  restoreReaderFromSession();
   // Keep the first search paint independent of the multi-megabyte Reader sidecar.
   // Load the catalog on the first interaction or six seconds after page load
   // to confirm availability and enrich results and directory entries.

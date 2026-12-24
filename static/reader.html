@@ -26,6 +26,25 @@
       :root[data-theme="light"] { color-scheme: light; background: #f4f5f6; }
     </style>
     <script>
+      // A top-level Reader document must never be reached through an obsolete
+      // overlay history entry. Replace such entries with their search route
+      // before any source lookup or Reader module starts.
+      (() => {
+        if (window.parent !== window) return;
+        let state;
+        try { state = history.state; } catch (_) { return; }
+        if (!state || state.voiceReaderOverlay !== true) return;
+        let target = "/search/";
+        try {
+          const candidate = new URL(state.searchUrl || state.searchBaseUrl || "/search/", location.origin);
+        if (candidate.origin !== location.origin || candidate.username || candidate.password ||
+            !["/search/", "/search/index.html"].includes(candidate.pathname)) return;
+        target = candidate.href;
+        } catch (_) {}
+        location.replace(target);
+      })();
+    </script>
+    <script>
       // Start source lookup before the Reader module graph loads; consume it once.
       (() => {
         const params = new URLSearchParams(location.search), id = params.get("id");
@@ -363,28 +382,7 @@
 
           const reader = new URL(location.href);
           const home = new URL("/search/", reader.origin);
-          let returnUrl = reader.searchParams.get("return"), token = reader.searchParams.get("nav");
-          let reload = false, canGoBack = false;
-          try {
-            const state = history.state;
-            let raw = state?.voiceReaderOverlay && state.readerUrl;
-            if (!raw) {
-              const saved = JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null");
-              if (saved?.shareUrl === reader.href) raw = saved.readerUrl;
-            }
-            if (raw) {
-              const source = new URL(raw, reader.origin), share = new URL(source);
-              share.searchParams.delete("return");
-              share.searchParams.delete("nav");
-              if (share.href === reader.href) {
-                returnUrl ||= source.searchParams.get("return");
-                token ||= source.searchParams.get("nav");
-                // A reloaded overlay can own prior search entries in this
-                // document. Without Reader bindings, Back cannot reload them.
-                reload = true;
-              }
-            }
-          } catch (_) {}
+          const returnUrl = reader.searchParams.get("return"), token = reader.searchParams.get("nav");
           let target;
           try {
             const candidate = new URL(returnUrl || home.href, reader.origin);
@@ -392,18 +390,12 @@
                 ["/search/", "/search/index.html"].includes(candidate.pathname)) target = candidate;
           } catch (_) {}
           try {
-            const key = token && `reader-return:${token}`;
-            if (key) {
-              canGoBack = target && sessionStorage.getItem(key) === target.href && history.length > 1;
-              sessionStorage.removeItem(key);
-            }
+            if (token) sessionStorage.removeItem(`reader-return:${token}`);
             const saved = JSON.parse(sessionStorage.getItem("reader-navigation-current") || "null");
             if (saved?.readerUrl === reader.href || saved?.shareUrl === reader.href)
               sessionStorage.removeItem("reader-navigation-current");
           } catch (_) {}
-          if (reload) location.replace((target || home).href);
-          else if (canGoBack) history.back();
-          else location.assign((target || home).href);
+          location.replace((target || home).href);
         }
         const early = (event) => {
           event.preventDefault();

@@ -79,13 +79,16 @@
       const saved = position.scroll;
       if (restoreScroll) restoreOverlayScroll(saved);
       if (restoreFocus) {
-        if (saved?.resultFocus) position.restoreFocus(saved);
-        else if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+        if (saved?.resultFocus || saved?.focus) position.restoreFocus(saved);
+        if ((typeof document === "undefined" || document.activeElement === document.body ||
+            document.activeElement === null) && returnFocus?.isConnected)
+          returnFocus.focus({ preventScroll: true });
       }
       return true;
     }
     /** @param {URL} url @param {boolean} [addHistory] @param {boolean} [fromSidebar] */
     function openReaderOverlay(url, addHistory = true, fromSidebar = false) {
+      void fromSidebar;
       if (deps.hashRoute) addHistory = addHistory !== false;
       const owner = ++revision;
       const params = addHistory ? deps.currentParams() : null;
@@ -102,22 +105,13 @@
       openedSearchParams = params;
       if (addHistory) {
         const current = history.state && typeof history.state === "object" ? history.state : null;
-        const replacingDrawer = !fromSidebar && !!current
-          && (current.voiceSearchDrawer === "left" || current.voiceSearchDrawer === "right");
         const baseToken = current && typeof current.voiceSearchBaseToken === "string" ? current.voiceSearchBaseToken : null;
-        const baseUrl = replacingDrawer && current && typeof current.voiceSearchDrawerBase === "string"
-          ? current.voiceSearchDrawerBase : location.href;
+        const baseUrl = location.href;
         openedSearchBaseUrl = baseUrl;
         openedSearchBaseToken = baseToken;
-        if (replacingDrawer) {
-          navigation.remember(url, /** @type {object} */ (position.scroll), true, {
-            searchUrl: location.href, searchBaseUrl: baseUrl, searchBaseToken: baseToken
-          });
-        } else {
-          navigation.remember(url, /** @type {object} */ (position.scroll), false, {
-            searchBaseUrl: baseUrl, searchBaseToken: baseToken
-          });
-        }
+        navigation.remember(url, /** @type {object} */ (position.scroll), false, {
+          searchBaseUrl: baseUrl, searchBaseToken: baseToken
+        });
       }
     }
     function matchesOpenedSearchEntry() {
@@ -130,9 +124,13 @@
     }
     /** @param {boolean} [fromTraversal] */
     function reconcileSearchDestination(fromTraversal = false) {
-      if ((deps.hashRoute ? !["/search/", "/search/index.html"].includes(location.pathname) : location.pathname.split("/").filter(Boolean).length > 1) || history.state?.voiceReaderOverlay) return;
+      if ((deps.hashRoute ? !["/search/", "/search/index.html"].includes(location.pathname) : location.pathname.split("/").filter(Boolean).length > 1) || navigation.isOwnedReaderState(history.state)) return;
       const previous = overlay, owner = revision;
       if (fromTraversal && previous && matchesOpenedSearchEntry()) {
+        try {
+          const current = navigation.readerUrl;
+          if (current) navigation.clear(new URL(current, location.origin));
+        } catch (_) {}
         deps.closeOverlay();
         if (!overlay) deps.syncSearchURL?.();
         return;
@@ -142,20 +140,86 @@
       if (overlay !== previous || (deps.hashRoute && revision !== owner)) return;
       deps.closeOverlay();
     }
-    /** @param {{voiceReaderOverlay?: boolean; readerUrl?: string; searchBaseUrl?: string; searchBaseToken?: string} | null} state */
+    function discardStaleReaderEntry() {
+      try {
+        if (overlay) {
+          const owner = revision + 1;
+          deps.closeOverlay(false, false);
+          if (revision !== owner) return;
+        }
+        let cleanUrl = navigation.stripReaderParam(location.href);
+        try {
+          const root = new URL(navigation.defaultSearchUrl(), location.origin);
+          if (new URL(cleanUrl, location.origin).pathname !== root.pathname) cleanUrl = root.href;
+        } catch (_) { cleanUrl = navigation.defaultSearchUrl(); }
+        history.replaceState(null, "", cleanUrl);
+        deps.syncSearchURL?.();
+        navigation.pruneStaleSession();
+      } catch (_) {}
+    }
+    /** @param {{voiceReaderOverlay?: boolean; readerUrl?: string; searchBaseUrl?: string; searchBaseToken?: string; searchUrl?: string; navVersion?: number; navTabId?: string; navEntryId?: string} | null} state */
     function restoreReaderOverlay(state) {
-      if (!state || !state.voiceReaderOverlay || !state.readerUrl) {
-        deps.reconcile(); return;
+      if (!state || !state.voiceReaderOverlay) {
+        deps.reconcile(); return false;
+      }
+      if (!navigation.isOwnedReaderState(state)) {
+        discardStaleReaderEntry();
+        return false;
       }
       try {
-        const url = navigation.parse(state.readerUrl);
+        const url = navigation.parse(/** @type {string} */ (state.readerUrl));
         const owner = revision + (overlay ? 1 : 0);
         deps.closeOverlay(false, false);
-        if (revision !== owner) return;
-        openedSearchBaseUrl = typeof state.searchBaseUrl === "string" ? state.searchBaseUrl : null;
+        if (revision !== owner) return false;
+        openedSearchBaseUrl = typeof state.searchBaseUrl === "string" ? state.searchBaseUrl
+          : typeof state.searchUrl === "string" ? state.searchUrl : null;
         openedSearchBaseToken = typeof state.searchBaseToken === "string" ? state.searchBaseToken : null;
         deps.openOverlay(url, false);
-      } catch (_) {}
+        return true;
+      } catch (_) {
+        discardStaleReaderEntry();
+        return false;
+      }
+    }
+    function restoreReaderFromLocation() {
+      const locationReader = navigation.readerParamUrl();
+      const state = history.state;
+      if (!locationReader) {
+        if (state && typeof state === "object" && state.voiceReaderOverlay) {
+          const cleanState = { ...state };
+          delete cleanState.voiceReaderOverlay;
+          delete cleanState.readerUrl;
+          delete cleanState.searchUrl;
+          delete cleanState.searchBaseUrl;
+          delete cleanState.searchBaseToken;
+          delete cleanState.navVersion;
+          delete cleanState.navTabId;
+          delete cleanState.navEntryId;
+          try { history.replaceState(cleanState, "", location.href); } catch (_) {}
+        }
+        navigation.pruneStaleSession();
+        return false;
+      }
+      if (!navigation.isOwnedReaderState(state)) {
+        try { history.replaceState(null, "", navigation.stripReaderParam(location.href)); } catch (_) {}
+        navigation.pruneStaleSession();
+        return false;
+      }
+      try {
+        const url = navigation.parse(/** @type {string} */ (state.readerUrl));
+        const record = /** @type {{navTabId?: unknown; navEntryId?: unknown; returnScroll?: ReaderReturnPosition} | null} */ (navigation.saved());
+        if (record && record.navTabId === state.navTabId && record.navEntryId === state.navEntryId && record.returnScroll)
+          position.setScroll(record.returnScroll);
+        openedSearchBaseUrl = typeof state.searchBaseUrl === "string" ? state.searchBaseUrl
+          : typeof state.searchUrl === "string" ? state.searchUrl : location.href;
+        openedSearchBaseToken = typeof state.searchBaseToken === "string" ? state.searchBaseToken : null;
+        deps.openOverlay(url, false);
+        navigation.pruneStaleSession(state.navEntryId);
+        return true;
+      } catch (_) {
+        try { history.replaceState(null, "", navigation.stripReaderParam(location.href)); } catch (_) {}
+        return false;
+      }
     }
     /** @param {URL} target */
     function isReaderReturnTarget(target) {
@@ -169,9 +233,8 @@
         const current = new URL(navigation.readerUrl || /** @type {HTMLIFrameElement} */ (overlay).src, location.origin);
         // The actual prior entry wins over a stale iframe return hint.
         const state = history.state;
-        const share = new URL(current.href);
-        share.searchParams.delete("nav"); share.searchParams.delete("return");
-        const prior = navigation.reusedMount && state?.voiceReaderOverlay && state.readerUrl === current.href && share.href === location.href ? state.searchUrl : null;
+        const prior = navigation.reusedMount && navigation.isOwnedReaderState(state) && state.readerUrl === current.href
+          ? state.searchUrl : null;
         const target = new URL(prior || current.searchParams.get("return") || fallback, location.origin);
         if (isReaderReturnTarget(target)) return target.href;
         if (deps.hashRoute) return new URL("/search/", location.origin).href;
@@ -185,7 +248,11 @@
       closing = true;
       navigation.dismiss();
       const returnUrl = resolveReaderCloseUrl(deps.hashRoute ? "/search/" : "/");
-      if (!history.state?.voiceReaderOverlay) {
+      try {
+        const current = navigation.readerUrl;
+        if (current) navigation.clear(new URL(current, location.origin));
+      } catch (_) {}
+      if (!navigation.isOwnedReaderState(history.state)) {
         const returnFocus = navigation.returnFocus;
         history.replaceState(history.state, "", returnUrl);
         deps.reconcile();
@@ -251,26 +318,11 @@
       return true;
     }
     function restoreReaderFromSession() {
-      if (overlay) return;
-      try {
-        const saved = /** @type {{shareUrl?: string; readerUrl?: string; returnScroll?: ReaderReturnPosition} | null} */ (navigation.saved());
-        if (!saved || saved.shareUrl !== location.href || !saved.readerUrl) return;
-        const url = navigation.parse(saved.readerUrl);
-        position.setScroll(saved.returnScroll || null);
-        const baseToken = history.state && typeof history.state === "object"
-          && typeof history.state.voiceSearchBaseToken === "string" ? history.state.voiceSearchBaseToken : null;
-        openedSearchBaseUrl = location.href;
-        openedSearchBaseToken = baseToken;
-        /** @type {{voiceReaderOverlay: true; readerUrl: string; searchUrl: string; searchBaseUrl: string; searchBaseToken?: string}} */
-        const state = { voiceReaderOverlay: true, readerUrl: url.href, searchUrl: location.href, searchBaseUrl: location.href };
-        if (baseToken) state.searchBaseToken = baseToken;
-        history.replaceState(state, "", saved.shareUrl);
-        deps.openOverlay(url, false);
-      } catch (_) {}
+      return restoreReaderFromLocation();
     }
     return Object.freeze({ navigation, keys, currentReaderSearchParams, normalizeReaderReturnUrl, syncReaderFolderFilter,
       closeReaderOverlay, openReaderOverlay, reconcileSearchDestination, restoreReaderOverlay,
-      handleReaderMessage, navigateToReader, restoreReaderFromSession,
+      restoreReaderFromLocation, handleReaderMessage, navigateToReader, restoreReaderFromSession,
       get overlay() { return overlay; }, get closing() { return closing; },
       get returnSnapshot() { return snapshot; }
     });

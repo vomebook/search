@@ -196,6 +196,7 @@ function sameSearchLocation(left, right) {
 }
 
 function restoreSearchDrawerHistory() {
+  if (readerHost.overlay || new URL(location.href).searchParams.has("reader")) return;
   const state = history.state;
   if (state && typeof state === "object" && state.voiceSearchDrawer) {
     searchDrawerHistorySide = state.voiceSearchDrawer === "right" ? "right" : "left";
@@ -400,6 +401,20 @@ function readRouteState() {
     wide: DOM.leftSidebar.classList.contains("expanded-wide"),
   };
 }
+/** @param {string} rawUrl */
+function preserveReaderHistoryUrl(rawUrl) {
+  try {
+    if (!readerHost || !readerHost.navigation.isOwnedReaderState(history.state)) return rawUrl;
+    const current = new URL(location.href);
+    const rawReader = current.searchParams.get("reader");
+    if (!rawReader) return rawUrl;
+    const url = new URL(rawUrl, location.origin);
+    if (url.origin !== location.origin) return rawUrl;
+    url.searchParams.set("reader", rawReader);
+    return url.href;
+  } catch (_) { return rawUrl; }
+}
+
 /** @type {ReturnType<typeof VoiceOfMLRouter.create> | undefined} */
 let routeNavigation;
 function getRouteNavigation() {
@@ -407,7 +422,7 @@ function getRouteNavigation() {
     readState: readRouteState, buildParams: options => buildSearchURLParams(options),
     readerOpen: () => !!readerHost.overlay,
     currentURL: () => window.location.hash,
-    replaceURL: url => history.replaceState(history.state, "", url),
+    replaceURL: url => history.replaceState(history.state, "", preserveReaderHistoryUrl(url)),
     commitAppliedURL: url => { appliedRouteHash = url; },
     persistSession: () => persistSearchSession(),
   }));
