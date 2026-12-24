@@ -144,10 +144,11 @@ test('preview waits for drag release, accepts only matching cached pages and app
   f.c.STATE.results[4] = {id: 'r4'}; f.c.VSCROLL.isDraggingThumb = true;
   f.c.captureReaderReturnScroll = () => ({index: 4, offset: 19});
   const task = f.start({viewport: preview()});
-  for (const [number, data] of [[3, page(3)], [5, {...page(5), resultBackend: 'api'}],
+  for (const [number, data] of [[3, {...page(3), resultBackend: 'api'}], [5, {...page(5), resultBackend: 'api'}],
     [6, {...page(6, 'old'), resultBackend: 'api'}], [7, {...page(7), resultBackend: 'local'}]])
     f.restoration.rememberPreviewPage(number, data);
   await flush();
+  assert.deepEqual(f.calls.map(call => call.number), [1, 2, 4]);
   assert.equal(f.timers.length, 1); assert.equal(f.c.snapshot, undefined);
   assert.equal(f.c.preview.window.preview, true); assert.equal(f.c.preview.resultBackend, 'api');
   assert.equal(f.c.preview.results[4].id, 'r4'); assert.equal(f.store.snapshots.has(key), false);
@@ -156,6 +157,13 @@ test('preview waits for drag release, accepts only matching cached pages and app
   assert.equal(f.c.snapshot.scroll.offset, 19); assert.equal(f.c.snapshot.results[8].id, 'r8');
   assert.equal(f.events.filter(event => event === 'apply').length, 1);
   assert.equal(f.events.includes('restore'), false); assert.equal(f.events.includes('put'), false);
+});
+
+test('preview snapshot falls back to the host backend when the saved viewport omits it', async () => {
+  const f = fixture(), viewport = preview();
+  delete viewport.resultBackend;
+  f.start({viewport}); await flush();
+  assert.equal(f.c.preview.resultBackend, 'api');
 });
 
 test('abort during drag wait leaves the task and snapshot untouched', async () => {

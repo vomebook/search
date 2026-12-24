@@ -49,14 +49,14 @@ interface VoiceOfMLSearchPrefetchDependencies {
 }
 declare var VoiceOfMLSearchPrefetch: {create(deps: VoiceOfMLSearchPrefetchDependencies): {prefetch(base: string, template: VoiceOfMLSearchRequestBody): Promise<void>}};
 interface VoiceOfMLWindowRequest extends Promise<VoiceOfMLSearchWindowPageData | null> {
-  demanded: boolean; diskWait: AbortController;
+  demanded: boolean; diskWait: AbortController; evict?(): void;
 }
 interface VoiceOfMLResultWindow {
   key: string; query: VoiceOfMLSearchViewProjection; total: number; generation?: string | undefined;
   controller: AbortController; pending: Map<number, VoiceOfMLWindowRequest | Promise<VoiceOfMLSearchWindowPageData | null>>; failures: Map<number, unknown>;
   invalid?: boolean | undefined; preview?: boolean; retrying?: boolean;
   prefetched?: Map<number, VoiceOfMLSearchWindowPageData> | undefined;
-  prefetchFailures?: Set<number> | undefined;
+  prefetchFailures?: Set<number> | undefined; visiblePages?: Set<number> | undefined;
 }
 interface VoiceOfMLWindowRecoveryDependencies {
   fetchPage(query: VoiceOfMLSearchViewProjection, page: number, signal: AbortSignal, anchorId: string | undefined): Promise<VoiceOfMLSearchWindowPageData>;
@@ -83,7 +83,6 @@ interface VoiceOfMLWindowPageAccepted {page: number; indices: number[]; pageSize
 interface VoiceOfMLResultWindowHost extends Omit<VoiceOfMLWindowRequestDependencies, "isCurrent" | "readRecent"> {
   currentKey(): string; results(): unknown[];
   isRestoring(): boolean; isPreview(): boolean; isDragging(): boolean;
-  restoreClaimsPage?(page: number): boolean;
   isRecoverable(error: unknown): boolean;
   readRecent(key: string, page: number, expected: VoiceOfMLResultWindow, delay: number, signal: AbortSignal): Promise<VoiceOfMLCachedWindowPage | null>;
   accepted(event: VoiceOfMLWindowPageAccepted): void;

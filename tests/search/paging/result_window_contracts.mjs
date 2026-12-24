@@ -349,3 +349,63 @@ test('window modules load once in source, composition, resources, SW and all thr
       assert.equal(JSON.parse(fs.readFileSync(`config/types/jsconfig.${config}.json`, 'utf8')).files.filter(path => path === '../../static/' + name).length, 1);
   }
 });
+
+
+test('preview visible misses evict stale pending work instead of stalling at the pending cap', async () => {
+  const calls = [], releases = new Map();
+  const f = managedFixture({
+    readRecent: async () => null,
+    fetchPage(query, page, signal) {
+      calls.push(page);
+      return new Promise((resolve, reject) => {
+        releases.set(page, resolve);
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      });
+    }
+  });
+  f.restore(true); f.results = new Array(40); f.open('A', 2);
+  f.windows.current.query.resultBackend = 'api';
+  const range = (start, end) => f.windows.demandRange(start, end, start, end, 1);
+  range(2, 4); await flushWindow();
+  range(6, 8); await flushWindow();
+  range(10, 12); await flushWindow();
+  assert.deepEqual(calls, [2, 4, 6]);
+  const stale = f.windows.current.pending.get(2);
+  assert.ok(stale);
+  range(14, 16); await flushWindow();
+  assert.deepEqual(calls, [2, 4, 6, 8]);
+  assert.equal(f.windows.current.pending.size, 3);
+  assert.equal(f.windows.current.pending.has(2), false);
+  assert.equal(await stale, null);
+  const pending8 = f.windows.current.pending.get(8);
+  releases.get(8)({results: [{File: 'p8a'}, {File: 'p8b'}]});
+  await pending8; await flushWindow();
+  assert.equal(f.results[14].File, 'p8a'); assert.equal(f.results[15].File, 'p8b');
+});
+
+test('preview urgent visible demand evicts an unresolved disk read marker', async () => {
+  const waits = new Map(), calls = [];
+  const f = managedFixture({
+    readRecent(key, page, owner, delay, signal) {
+      return new Promise(resolve => waits.set(page, {resolve, signal}));
+    },
+    fetchPage: async (query, page) => {
+      calls.push(page);
+      return {results: [{File: `p${page}a`}, {File: `p${page}b`}]};
+    }
+  });
+  f.restore(true); f.results = new Array(40); f.open('A', 2);
+  f.windows.current.query.resultBackend = 'api';
+  const range = (start, end) => f.windows.demandRange(start, end, start, end, 1);
+  range(2, 4); range(6, 8); range(10, 12);
+  assert.deepEqual([...f.windows.current.pending.keys()], [2, 4, 6]);
+  range(14, 16);
+  assert.equal(f.windows.current.pending.has(2), false);
+  assert.deepEqual([...f.windows.current.pending.keys()], [4, 6, 8]);
+  waits.get(2).resolve({results: [{File: 'stale2a'}]});
+  await flushWindow();
+  assert.deepEqual(calls, []);
+  waits.get(8).resolve(null);
+  await flushWindow();
+  assert.deepEqual(calls, [8]);
+});

@@ -3,12 +3,12 @@
 (function () {
   /** @param {SearchPositionRestoreInput} input */
   function createTask({ key, position, previous, backend }) {
-    const pinned = backend ?? previous?.backend;
-    const reusable = previous?.key === key && previous.backend === pinned &&
-      previous.position.anchorId === position.anchorId ? previous : null;
+    const reusable = previous?.key === key && previous.position.anchorId === position.anchorId ? previous : null;
+    const pinned = backend ?? reusable?.backend;
+    const reused = reusable?.backend === pinned ? reusable : null;
     return /** @type {SearchPositionRestoreTask} */ ({ key, controller: new AbortController(),
       position: { ...position }, backend: pinned,
-      lookup: reusable?.lookup, ready: reusable?.ready || new Map() });
+      lookup: reused?.lookup, ready: reused?.ready || new Map() });
   }
 
   /** @param {SearchPositionRestorationHost} host */
@@ -67,26 +67,16 @@
       if (active?.preview) (active.cachedPages ||= new Map()).set(page, data);
     }
 
-    /** @param {number} page */
-    function claimsPage(page) {
-      if (!active) return false;
-      if (active.failed) return true;
-      if (active.restorePages) return active.restorePages.has(page);
-      if (page === 1) return true;
-      const pageSize = JSON.parse(active.key).pageSize;
-      const target = Math.floor(active.position.index / pageSize) + 1;
-      return Math.abs(page - target) <= 1;
-    }
-
     /** @param {SearchPositionViewport | null} viewport @param {SearchPosition} position @param {SearchPositionRestoreTask} task */
     function showPreview(viewport, position, task) {
       if (!globalThis.VoiceOfMLPositionPolicy.validViewport(viewport, position, host.stableId)) return;
-      const size = JSON.parse(position.key).pageSize;
+      const query = JSON.parse(position.key);
+      const size = query.pageSize;
       const results = new Array(Math.min(viewport.total, position.loadedPage * size));
       for (const [index, record] of viewport.records) if (Number.isInteger(index) && index >= 0 && index < results.length) results[index] = record;
       const snapshot = { version: globalThis.VoiceOfMLSnapshotPolicy.VERSION, key: position.key, results, total: viewport.total,
         loadedPage: position.loadedPage, pageCache: {}, hasMore: results.length < viewport.total,
-        resultBackend: viewport.resultBackend,
+        resultBackend: viewport.resultBackend || host.preferredBackend?.(query) || "api",
         window: { preview: true, generation: viewport.generation, pages: [], count: Object.keys(results).length }, estimatedHeight: viewport.estimatedHeight,
         heightCache: viewport.records.map(([, record, height]) => /** @type {SearchSnapshotHeightEntry} */ ([host.stableId(record), {height, measurementKey: viewport.measurementKey}])),
         scroll: {index: position.index, offset: position.offset, viewKey: position.key}, savedAt: Date.now() };
@@ -132,7 +122,6 @@
     /** @param {SearchPositionRestoreTask} task */
     function resetRestoreLookup(task) {
       task.lookup = null;
-      task.restorePages = undefined;
       task.ready.clear();
     }
 
@@ -229,7 +218,7 @@
           const pinnedQuery = {...query, resultBackend: task.backend};
           task.ready.set(1, lookup);
           const plan = planRestoreWindow(query, lookup, position);
-          task.restorePages = new Set(plan.pages);
+          mergePreviewPages(task, plan);
           const responses = await Promise.all(plan.pages.map(async page => {
             try { return {page, data: task.ready.get(page) || await host.fetchPage(pinnedQuery, page, controller.signal)}; }
             catch (error) { return {page, error}; }
@@ -238,7 +227,6 @@
           retainRestorePages(task, plan, responses);
           while (waitingForDrag()) await new Promise(resolve => setTimeout(resolve, 30));
           if (!current()) return;
-          mergePreviewPages(task, plan);
           const preview = reconcilePreviewAnchor(task, position);
           position = preview.position;
           if (preview.needsLookup) {
@@ -252,7 +240,7 @@
         if (current()) reportRestoreFailure(task, error);
       }
     }
-    return { get current() { return active; }, get entry() { return entry; }, start, cancel, resume, rememberPreviewPage, claimsPage };
+    return { get current() { return active; }, get entry() { return entry; }, start, cancel, resume, rememberPreviewPage };
   }
   globalThis.VoiceOfMLPositionRestoration = { create };
 })();

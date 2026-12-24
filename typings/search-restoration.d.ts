@@ -8,7 +8,6 @@ interface SearchPositionRestoreTask {
   lookup?: SearchPositionRestorePage | null | undefined;
   ready: Map<number, SearchPositionRestorePage>;
   preview?: boolean; cachedPages?: Map<number, SearchPositionRestorePage>;
-  restorePages?: Set<number> | undefined;
   failed?: boolean; error?: Error;
 }
 interface SearchPositionRestoreOptions {
@@ -29,6 +28,7 @@ interface SearchPositionRestorationHost {
   status(phase: 'started' | 'cancelled' | 'preview' | 'finished' | 'failed', message: string): void;
   readViewport(key: string): Promise<SearchPositionViewport | null>;
   lookupPage(query: VoiceOfMLSearchViewProjection, signal: AbortSignal, anchorId: string, backend?: SearchResultBackend): Promise<{data: SearchPositionRestorePage; backend: SearchResultBackend}>;
+  preferredBackend?(query: VoiceOfMLSearchViewProjection): SearchResultBackend;
   fetchPage(query: VoiceOfMLSearchViewProjection & {resultBackend: SearchResultBackend}, page: number, signal: AbortSignal): Promise<SearchPositionRestorePage>;
   validatePage: typeof VoiceOfMLSearchWindowPage.validate;
   isDragging(): boolean;
@@ -47,6 +47,5 @@ declare var VoiceOfMLPositionRestoration: {
     cancel(): void;
     resume(canRetry: (key: string, backend: SearchResultBackend | undefined) => boolean): boolean;
     rememberPreviewPage(page: number, data: SearchPositionRestorePage): void;
-    claimsPage(page: number): boolean;
   };
 };

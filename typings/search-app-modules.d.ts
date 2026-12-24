@@ -653,7 +653,6 @@ declare const positionRestoration: {
     cancel(): void;
     resume(canRetry: (key: string, backend: SearchResultBackend | undefined) => boolean): boolean;
     rememberPreviewPage(page: number, data: SearchRecentPage): void;
-    claimsPage(page: number): boolean;
 };
 declare const { cancel: cancelPositionRestore, start: tryRestoreSearchPosition }: {
     readonly current: Readonly<SearchPositionRestoreTask> | null;
@@ -662,7 +661,6 @@ declare const { cancel: cancelPositionRestore, start: tryRestoreSearchPosition }
     cancel(): void;
     resume(canRetry: (key: string, backend: SearchResultBackend | undefined) => boolean): boolean;
     rememberPreviewPage(page: number, data: SearchRecentPage): void;
-    claimsPage(page: number): boolean;
 };
 /** @param {SearchResultSnapshot["results"]} results */
 declare function reconcileValidatedSearchRows(results: SearchResultSnapshot["results"]): void;

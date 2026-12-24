@@ -200,12 +200,13 @@ class PositionWindowTests(unittest.TestCase):
         self.page.wait_for_function('!STATE.isLoading')
         self.page.evaluate("resultSnapshots.snapshots.clear();windowCalls=[];windowFailures.add(1);STATE.query='paging-original';doSearch(false,false,true)")
         self.page.wait_for_function('windowCalls.includes(1)')
-        self.page.evaluate('windowFailures.delete(1);windowFailures.add(499)')
-        self.page.wait_for_function('windowCalls.includes(499)')
+        self.page.evaluate('windowFailures.delete(1);windowFailures.add(500)')
+        self.page.wait_for_function('windowCalls.includes(500)')
         self.page.evaluate('windowFailures.clear()')
         self.wait_anchor(49850)
         self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===1).length'), 2)
-        self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===499).length'), 2)
+        self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===499).length'), 0)
+        self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===500).length'), 2)
         self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===498).length'), 1)
 
     def test_retry_policy_excludes_cancel_invalid_data_and_permanent_http_errors(self):

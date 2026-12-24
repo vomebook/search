@@ -8,7 +8,6 @@ const resultWindows = VoiceOfMLResultWindowLoader.create({
   currentKey: getSearchViewKey, results: () => STATE.results,
   isRestoring: () => !!positionRestoration.current,
   isPreview: () => !!positionRestoration.current?.preview,
-  restoreClaimsPage: page => positionRestoration.claimsPage(page),
   isDragging: () => VSCROLL.isDraggingThumb,
   readRecent: (...args) => readRecentSearchPage(...args), fetchPage: fetchPositionPageWithRecovery,
   validate: validatePositionWindowPage, isRecoverable: isRecoverableSearchError,
@@ -209,6 +208,7 @@ const positionRestoration = VoiceOfMLPositionRestoration.create({
   validatePage: (data, page, size, expected) => validatePositionWindowPage(data, page, size, expected),
   readViewport: key => readSearchViewport(key),
   lookupPage: (query, signal, anchorId, backend) => lookupPositionPage(query, signal, anchorId, backend),
+  preferredBackend: query => preferredPositionBackend(query),
   fetchPage: (query, page, signal) => fetchPositionPageWithRecovery(query, page, signal, undefined),
   isDragging: () => VSCROLL.isDraggingThumb,
   capturePreviewAnchor: () => {
