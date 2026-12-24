@@ -67,6 +67,16 @@
       if (active?.preview) (active.cachedPages ||= new Map()).set(page, data);
     }
 
+    /** @param {number} page */
+    function claimsPage(page) {
+      if (!active) return false;
+      if (active.restorePages) return active.restorePages.has(page);
+      if (page === 1) return true;
+      const pageSize = JSON.parse(active.key).pageSize;
+      const target = Math.floor(active.position.index / pageSize) + 1;
+      return Math.abs(page - target) <= 1;
+    }
+
     /** @param {SearchPositionViewport | null} viewport @param {SearchPosition} position @param {SearchPositionRestoreTask} task */
     function showPreview(viewport, position, task) {
       if (!globalThis.VoiceOfMLPositionPolicy.validViewport(viewport, position, host.stableId)) return;
@@ -122,6 +132,7 @@
     /** @param {SearchPositionRestoreTask} task */
     function resetRestoreLookup(task) {
       task.lookup = null;
+      task.restorePages = undefined;
       task.ready.clear();
     }
 
@@ -218,6 +229,7 @@
           const pinnedQuery = {...query, resultBackend: task.backend};
           task.ready.set(1, lookup);
           const plan = planRestoreWindow(query, lookup, position);
+          task.restorePages = new Set(plan.pages);
           mergePreviewPages(task, plan);
           const responses = await Promise.all(plan.pages.map(async page => {
             try { return {page, data: task.ready.get(page) || await host.fetchPage(pinnedQuery, page, controller.signal)}; }
@@ -240,7 +252,7 @@
         if (current()) reportRestoreFailure(task, error);
       }
     }
-    return { get current() { return active; }, get entry() { return entry; }, start, cancel, resume, rememberPreviewPage };
+    return { get current() { return active; }, get entry() { return entry; }, start, cancel, resume, rememberPreviewPage, claimsPage };
   }
   globalThis.VoiceOfMLPositionRestoration = { create };
 })();

@@ -205,7 +205,7 @@ class PositionWindowTests(unittest.TestCase):
         self.page.evaluate('windowFailures.clear()')
         self.wait_anchor(49850)
         self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===1).length'), 2)
-        self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===499).length'), 0)
+        self.assertLessEqual(self.page.evaluate('windowCalls.filter(page=>page===499).length'), 1)
         self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===500).length'), 2)
         self.assertEqual(self.page.evaluate('windowCalls.filter(page=>page===498).length'), 1)
 

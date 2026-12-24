@@ -8,6 +8,7 @@ interface SearchPositionRestoreTask {
   lookup?: SearchPositionRestorePage | null | undefined;
   ready: Map<number, SearchPositionRestorePage>;
   preview?: boolean; cachedPages?: Map<number, SearchPositionRestorePage>;
+  restorePages?: Set<number> | undefined;
   failed?: boolean; error?: Error;
 }
 interface SearchPositionRestoreOptions {
@@ -47,5 +48,6 @@ declare var VoiceOfMLPositionRestoration: {
     cancel(): void;
     resume(canRetry: (key: string, backend: SearchResultBackend | undefined) => boolean): boolean;
     rememberPreviewPage(page: number, data: SearchPositionRestorePage): void;
+    claimsPage(page: number): boolean;
   };
 };
