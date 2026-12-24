@@ -37,6 +37,7 @@ const boundaryTests = [
     "image fallback only accepts a string original extension"]},
   {file: "tests/reader/core/test_reader_source_boundary.mjs", names: [
     "configured proxy origin normalizes legacy endpoints without widening bucket validation",
+    "reader return normalization rejects cross-origin and malformed targets",
     "download validates unknown JSON and preserves server messages",
     "download handles null, primitive and abort errors without losing cleanup",
     "a derived text preview still downloads the original VCF with its exact filename",
