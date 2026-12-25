@@ -64,6 +64,9 @@ async function main() {
   const direct = loadPreload({ url: directUrl, chunks: [Buffer.from("ok")] });
   assert.strictEqual(direct.state.timeoutMs, 1500);
   await direct.preload.manifest;
+  const rawImage = loadPreload({ url: "https://huggingface.co/buckets/vomebook/reader-assets-v2/resolve/pages/image/tiff/" + "a".repeat(64) + "/page-manifest.json" });
+  assert.strictEqual(rawImage.preload, undefined);
+  assert.strictEqual(rawImage.state.fetches, 0);
   assert.strictEqual(await (await valid.preload.manifest).text(), "12345678");
   assert.strictEqual(valid.state.url, source);
   assert.strictEqual(valid.state.cancels, 0);

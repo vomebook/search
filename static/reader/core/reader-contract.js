@@ -83,7 +83,10 @@
       const source = openingSource("pdf");
       if (!source) return;
       const url = openingResourceUrl(source, location.origin);
-      if (!pdfPageSource(url.href, location.origin, location.origin)) return;
+      const manifest = pdfPageSource(url.href, location.origin, location.origin);
+      if (!manifest) return;
+      // Raw image-page manifests must load through the proxy, not huggingface.co.
+      if (url.origin === "https://huggingface.co" && manifest.root.startsWith("pages/image/")) return;
       const security = root.VoiceOfMLReaderSecurity;
       if (!security) return;
       const { preload, onPageHide } = startOpeningManifest(url, security, "pdf");
