@@ -481,6 +481,8 @@ class CatalogTests(unittest.TestCase):
         shell = (ROOT / "static/index.html").read_text(encoding="utf-8")
         self.assertIn('<h1 class="sr-only">马列之声ebook 资料全文搜索</h1>', shell)
         self.assertIn("<noscript>", shell)
+        self.assertIn('<meta http-equiv="refresh" content="0; url=https://voiceofml-search.hf.space/nojs/">', shell)
+        self.assertIn('href="https://voiceofml-search.hf.space/nojs/"', shell)
         self.assertIn('href="/search/catalog/"', shell)
         facts = Facts(shell)
         self.assertEqual(facts.titles, [seo.SITE_TITLE])
@@ -493,6 +495,15 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn('name="twitter:', shell)
         self.assertNotIn("application/ld+json", shell)
         self.assertIn('name="google-site-verification"', shell)
+
+    def test_catalog_landing_has_nojs_search_form_to_hf(self):
+        result = self.build()
+        catalog = result["files"]["catalog/index.html"]
+        self.assertIn('<form action="https://voiceofml-search.hf.space/nojs/search" method="get"', catalog)
+        self.assertIn('name="q" maxlength="256"', catalog)
+        for path, body in result["files"].items():
+            if path != "catalog/index.html":
+                self.assertNotIn(seo.HF_NOJS_SEARCH, body)
 
     def test_reader_shell_is_explicitly_non_indexable(self):
         shell = (ROOT / "static/reader.html").read_text(encoding="utf-8")

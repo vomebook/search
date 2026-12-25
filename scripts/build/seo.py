@@ -38,6 +38,7 @@ class CatalogEntry(NamedTuple):
 
 
 PAGES = "https://vomebook.github.io/search/"
+HF_NOJS_SEARCH = "https://voiceofml-search.hf.space/nojs/search"
 BRAND = "马列之声"
 SITE_TITLE = f"{BRAND}ebook"
 RESERVED_ROUTES = frozenset({"catalog", "book", "folders", "static", "data", "api", "icons"})
@@ -65,6 +66,12 @@ def display_repo(repo: str) -> str:
 def metadata(title: str, url: str) -> str:
     return (f"<title>{escape(title)}</title>"
             f'<link rel="canonical" href="{escape(url, quote=True)}">')
+
+
+def search_form() -> str:
+    return ('<form action="' + HF_NOJS_SEARCH + '" method="get" role="search">'
+            '<label>搜索公开资料 <input type="search" name="q" maxlength="256"></label> '
+            '<button type="submit">搜索</button></form>')
 
 
 def _catalog_tables(payload: object) -> tuple[list[object], list[object], list[object]]:
@@ -395,7 +402,8 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         repo_links = "<ul>" + "".join(
             "<li>" + anchor(repo_route(repo), repo.split("/")[-1])
             + f" — {len(by_repo[repo]):,} 条记录</li>" for repo in sorted(by_repo)) + "</ul>"
-        body = ('<p>按来源仓库浏览公开资料。下列数量是文件元数据记录数，不是去重后的书籍数。</p>' + repo_links
+        body = ('<p>按来源仓库浏览公开资料。下列数量是文件元数据记录数，不是去重后的书籍数。</p>'
+                + search_form() + repo_links
                 + f'<p>全部 {len(entries):,} 条记录均已提供详情页，并按目录提供 {len(dirs) - len(by_repo):,} 个目录页。</p>'
                 + '<p>' + anchor("sitemap.xml", "站点地图") + '</p>'
                 + f'<p class="muted">{escape(DISCLAIMER)}</p>')
