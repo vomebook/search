@@ -8,7 +8,9 @@ import contextlib
 import functools
 import http.server
 from pathlib import Path
+import re
 import threading
+import time
 import unittest
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
@@ -389,6 +391,44 @@ class ReaderReloadSearchDocumentCases:
         self.page.locator('#back').click()
         self.page.wait_for_url(search_url, wait_until='domcontentloaded')
         self.wait_search(self.page, 'paging')
+
+    def test_standalone_reader_warms_return_search_after_ready(self):
+        generation = 'a' * 64
+        search_url = self.origin + ('/search/#/?q=warm' if PREFIX else '/?q=warm')
+        warm_html = (
+            '<!doctype html><meta name="search-data-generation" content="' + generation + '">'
+            f'<link rel="stylesheet" href="{PREFIX}/static/style.css">'
+            f'<script src="{PREFIX}/static/app.js"></script>'
+        )
+        requests = []
+        self.page.on('request', lambda request: requests.append(request.url))
+        self.page.route(
+            re.compile(re.escape(self.origin) + r'/(?:search/)?(?:\?q=warm)?$'),
+            lambda route: route.fulfill(content_type='text/html', body=warm_html))
+        self.page.route(
+            re.compile(re.escape(self.origin) + re.escape(PREFIX) + r'/static/(?:style\.css|app\.js)$'),
+            lambda route: route.fulfill(
+                content_type='text/css' if route.request.url.endswith('.css') else 'text/javascript',
+                body=''))
+        self.page.route(
+            '**/api/repos',
+            lambda route: route.fulfill(content_type='application/json', body='[{"name":"VoiceOfML/Warm"}]'))
+        self.page.route(
+            re.compile(re.escape(self.origin) + re.escape(PREFIX) +
+                       r'/static/sidebar-static/Warm/root\.json\?v=' + generation + r'$'),
+            lambda route: route.fulfill(content_type='application/json', body='{}'))
+        target = PREFIX + '/static/reader.html?' + urlencode({
+            'ext': 'txt', 'url': SOURCE, 'title': 'Warm return book', 'return': search_url})
+        self.page.goto(self.origin + target, wait_until='domcontentloaded')
+        self.page.locator('.reader-text').wait_for(state='visible')
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if any('/static/sidebar-static/Warm/root.json?v=' + generation in url for url in requests):
+                break
+            self.page.wait_for_timeout(100)
+        self.assertTrue(any(url.endswith('/static/style.css') for url in requests), requests)
+        self.assertTrue(any(url.endswith('/static/app.js') for url in requests), requests)
+        self.assertTrue(any('/static/sidebar-static/Warm/root.json?v=' + generation in url for url in requests), requests)
 
     def test_stale_overlay_state_still_blocks_shared_reader_link(self):
         search_url = self.page.url

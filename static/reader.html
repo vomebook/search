@@ -226,6 +226,13 @@
     <link rel="modulepreload" href="/search/static/reader/pdf/reader-pdf-range-hints.mjs" />
     <link rel="modulepreload" href="/search/static/reader/pdf/reader-v3.mjs" />
     <link rel="modulepreload" href="/search/static/reader/pdf/reader-pdf-text.js" />
+    <link rel="modulepreload" href="/search/static/reader/core/reader-request-manager.js" />
+    <link rel="modulepreload" href="/search/static/reader/formats/reader-chapter-repository.js" />
+    <link rel="modulepreload" href="/search/static/reader/ui/reader-scroll-anchor.js" />
+    <link rel="modulepreload" href="/search/static/reader/formats/reader-section-virtualizer.js" />
+    <link rel="modulepreload" href="/search/static/reader/core/reader-runtime.js" />
+    <link rel="modulepreload" href="/search/static/reader/formats/reader-format-adapters.js" />
+    <link rel="modulepreload" href="/search/static/reader/pdf/reader-pdf-range-cache.mjs" />
     <link rel="preconnect" href="https://huggingface.co" />
     <link rel="preconnect" href="https://voiceofml-search.hf.space" />
     <link rel="stylesheet" href="/search/static/reader.css" />
@@ -553,6 +560,140 @@
       <div class="speech-transport"><button type="button" id="speech-previous" class="text-button" aria-label="上一句">上一句</button><button type="button" id="speech-play" class="speech-play">暂停</button><button type="button" id="speech-next" class="text-button" aria-label="下一句">下一句</button></div>
       <div class="speech-links"><button type="button" id="speech-visible" class="text-button">从当前阅读位置开始</button><button type="button" id="speech-locate" class="text-button">回到播放位置</button></div>
     </section>
+    <script>
+      // Once a standalone Reader is usable, warm the return search shell's
+      // cacheable assets and metadata so Back does not repeat a cold search boot.
+      (() => {
+        if (window.parent !== window) return;
+        const readerPath = location.pathname;
+        const suffix = "/static/reader.html";
+        if (!readerPath.endsWith(suffix)) return;
+        const prefix = readerPath.slice(0, readerPath.length - suffix.length);
+        const searchBase = prefix ? prefix + "/" : "/";
+        let returnUrl = "";
+        try {
+          const raw = new URLSearchParams(location.search).get("return");
+          if (!raw) return;
+          const target = new URL(raw, location.origin);
+          if (target.origin !== location.origin || target.username || target.password) return;
+          if (searchBase === "/") {
+            const parts = target.pathname.split("/").filter(Boolean);
+            if (parts.length > 1 || ["static", "api", "reader", "reader.html"].includes(parts[0] || "")) return;
+          } else if (target.pathname !== searchBase && target.pathname !== searchBase + "index.html") {
+            return;
+          }
+          returnUrl = target.href;
+        } catch (_) { return; }
+        const connection = navigator.connection || {};
+        if (navigator.onLine === false || connection.saveData || /^(?:slow-2g|2g)$/.test(connection.effectiveType || "")) return;
+        const apiOrigin = (() => {
+          const parse = value => {
+            try {
+              const url = new URL(value);
+              return url.protocol === "http:" || url.protocol === "https:" ? url.origin : "";
+            } catch (_) { return ""; }
+          };
+          const meta = document.querySelector('meta[name="voiceofml-api-origin"]');
+          const metaValue = meta ? (typeof meta.content === "string" ? meta.content : meta.getAttribute("content")) : "";
+          return parse(globalThis.__VOICEOFML_API_ORIGIN__) || parse(metaValue) ||
+            (location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname.endsWith(".github.io")
+              ? "https://voiceofml-search.hf.space" : location.origin);
+        })();
+        const prefetched = new Set();
+        const fetchWarm = async (url, keepText) => {
+          if (prefetched.has(url)) return null;
+          prefetched.add(url);
+          try {
+            const sameOrigin = new URL(url).origin === location.origin;
+            const response = await fetch(url, {
+              credentials: sameOrigin ? "same-origin" : "omit",
+              priority: "low"
+            });
+            if (!response.ok) { try { await response.body?.cancel(); } catch (_) {} return null; }
+            return keepText ? await response.text() : (await response.arrayBuffer(), null);
+          } catch (_) { return null; }
+        };
+        const limited = async (urls, limit, task) => {
+          let index = 0;
+          const workers = Array.from({ length: Math.min(limit, urls.length) }, async () => {
+            while (index < urls.length) {
+              const url = urls[index++];
+              await task(url);
+            }
+          });
+          await Promise.all(workers);
+        };
+        const warm = async () => {
+          const htmlUrl = new URL(returnUrl);
+          htmlUrl.hash = "";
+          // Space otherwise points the search shell's stylesheet at a signed
+          // CDN URL without cache headers; keep it same-origin and immutable.
+          if (apiOrigin === location.origin && searchBase === "/") {
+            try { document.cookie = "sw-shell=1; path=/; max-age=31536000; SameSite=Lax"; } catch (_) {}
+          }
+          let html = "";
+          try {
+            const response = await fetch(htmlUrl.href, { credentials: "same-origin", priority: "low" });
+            if (response.ok) html = await response.text();
+            else { try { await response.body?.cancel(); } catch (_) {} }
+          } catch (_) { return; }
+          if (!html) return;
+          let generation = "";
+          const assets = new Set();
+          try {
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            const meta = doc.querySelector('meta[name="search-data-generation"]');
+            generation = meta ? meta.getAttribute("content") || "" : "";
+            if (!generation || generation === "development") return;
+            for (const element of doc.querySelectorAll('script[src], link[rel="stylesheet"][href]')) {
+              const raw = element.getAttribute("src") || element.getAttribute("href") || "";
+              try {
+                const url = new URL(raw, htmlUrl.href);
+                if (url.origin === location.origin) assets.add(url.href);
+              } catch (_) {}
+            }
+          } catch (_) { return; }
+          const dataUrls = ["data/sidebar/global.json", "data/initial/global.json"].map(path =>
+            new URL(searchBase + path, location.origin).href);
+          const apiUrls = ["/api/bootstrap", "/api/repos", "/api/random-reader/status"].map(path => apiOrigin + path);
+          let reposText = "";
+          await limited([...assets, ...dataUrls, ...apiUrls], 4, async url => {
+            const text = await fetchWarm(url, url === apiOrigin + "/api/repos");
+            if (url === apiOrigin + "/api/repos" && text) reposText = text;
+          });
+          if (connection.effectiveType && /^(?:slow-2g|2g|3g)$/.test(connection.effectiveType)) return;
+          let shorts = [];
+          try {
+            const repos = JSON.parse(reposText || "[]");
+            if (Array.isArray(repos))
+              shorts = repos.map(repo => String(repo && repo.name || "").split("/").pop()).filter(Boolean);
+          } catch (_) {}
+          if (!shorts.length) return;
+          const rootUrls = [...new Set(shorts)].map(short =>
+            new URL(searchBase + "static/sidebar-static/" + encodeURIComponent(short) +
+              "/root.json?v=" + encodeURIComponent(generation), location.origin).href);
+          await limited(rootUrls, 4, url => fetchWarm(url, false));
+        };
+        let started = false;
+        const start = () => {
+          if (started) return;
+          started = true;
+          const run = () => { void warm().catch(() => {}); };
+          if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 1500 });
+          else setTimeout(run, 600);
+        };
+        if (document.documentElement.dataset.readerPhase === "ready") {
+          start();
+        } else {
+          const observer = new MutationObserver(() => {
+            if (document.documentElement.dataset.readerPhase !== "ready") return;
+            observer.disconnect();
+            start();
+          });
+          observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-reader-phase"] });
+        }
+      })();
+    </script>
     <script id="reader-module" type="module" src="/search/static/reader.js"></script>
   </body>
 </html>

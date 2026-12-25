@@ -223,21 +223,34 @@ function checkBundledScriptsNotPublished(output) {
   }
 }
 
-function checkReaderModulePreload(readerEntry, readerBundle, readerShell, staticBase) {
-  // Check just the relative imports emitted by the pinned compiler. The
-  // bundle also has root-absolute classic bootstrap dependencies with their
-  // own loading contract; do not add new hints for those side effects.
-  const entryImports = [...readerBundle.matchAll(/\b(?:from|import)[ \t]*"\.\/([^"\s]+\.(?:js|mjs))"/g)]
-    .map(match => match[1]);
+function checkReaderModulePreload(output, readerEntry, readerBundle, readerShell, staticBase) {
   const visibleShell = readerShell.replace(/<!--[\s\S]*?-->/g, "");
   const preload = [...visibleShell.matchAll(/<link\b[^>]*\brel=["']modulepreload["'][^>]*>/gi)].map(([tag]) => {
     assert(!/\bcrossorigin\b/i.test(tag), "Reader modulepreload must use the module's default credentials mode");
     return tag.match(/\bhref=(["'])([^"']+)\1/i)?.[2];
   });
-  const expectedPreload = new Set([readerEntry, ...entryImports].map(file => staticBase + file));
-  assert(entryImports.length > 0 && preload.length === expectedPreload.size &&
+  const expectedPreload = new Set([staticBase + readerEntry]);
+  const visited = new Set([readerEntry]);
+  const pending = [[readerEntry, readerBundle]];
+  while (pending.length) {
+    const [file, text] = pending.pop();
+    for (const [, specifier] of text.matchAll(
+      /\b(?:from|import)[ \t]*"((?:\.\.?\/|\/(?:search\/)?static\/)[^"\s]+\.(?:js|mjs))"/g)) {
+      const target = new URL(specifier, "https://reader.invalid" + staticBase + file);
+      assert(target.origin === "https://reader.invalid" && target.pathname.startsWith(staticBase),
+        `Reader static import escaped the local static graph: ${specifier}`);
+      const dependency = target.pathname.slice(staticBase.length);
+      expectedPreload.add(staticBase + dependency);
+      if (visited.has(dependency)) continue;
+      visited.add(dependency);
+      const dependencyPath = path.join(output, dependency);
+      assert(fs.existsSync(dependencyPath), `missing Reader static dependency: ${dependency}`);
+      pending.push([dependency, fs.readFileSync(dependencyPath, "utf8")]);
+    }
+  }
+  assert(preload.length === expectedPreload.size &&
     new Set(preload).size === preload.length && preload.every(url => expectedPreload.has(url)),
-    "Reader shell must preload exactly the hashed entry and its relative static imports");
+    "Reader shell must preload exactly the hashed entry and all of its static imports");
 }
 
 function checkSearchShell(output, project, staticBase) {
@@ -290,7 +303,7 @@ function checkArtifact(output, root, project) {
   const readerBundle = fs.readFileSync(path.join(output, readerEntry), "utf8");
   const readerShell = fs.readFileSync(path.join(output, "reader.html"), "utf8");
   const staticBase = project === "github" ? "/search/static/" : "/static/";
-  checkReaderModulePreload(readerEntry, readerBundle, readerShell, staticBase);
+  checkReaderModulePreload(output, readerEntry, readerBundle, readerShell, staticBase);
   const app = checkSearchShell(output, project, staticBase);
   checkServiceWorker(output, staticBase, readerEntry, app);
 }
