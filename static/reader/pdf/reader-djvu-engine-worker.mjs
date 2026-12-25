@@ -1,10 +1,10 @@
 // Isolated decoder worker: the main thread transfers a complete, checked source
 // and receives only strictly decoded, complete native pages.
 import '../../reader-resources.js';
-/** @typedef {typeof import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js')} DjvuEngine */
-/** @typedef {import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js').WasmDocument} DjvuDocument */
-/** @typedef {import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js').WasmLazyDocument} DjvuLazyDocument */
-/** @typedef {import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js').WasmPixmap} DjvuPixmap */
+/** @typedef {typeof import('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs.js')} DjvuEngine */
+/** @typedef {import('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs.js').WasmDocument} DjvuDocument */
+/** @typedef {import('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs.js').WasmLazyDocument} DjvuLazyDocument */
+/** @typedef {import('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs.js').WasmPixmap} DjvuPixmap */
 /** @typedef {'page' | 'geometry' | 'text'} PageOperation */
 /** @typedef {{width: number, height: number, dpi: number, rotation: number}} Geometry */
 /** @typedef {{bytes?: ArrayBuffer, total?: number, cacheBytes?: number, page?: number, targetDpi?: number, simd?: boolean}} WorkerData */
@@ -14,7 +14,10 @@ let engine;
 let document;
 let pageCount = 0, cacheBudget = 0, lazy = false, activeId = 0, rangeSequence = 0;
 const ranges = new Map();
-const MAX_PIXELS = 50_000_000;
+const MAX_RASTER_PIXELS = 50_000_000;
+// Geometry describes the source page and allocates no pixels: large microfilm
+// scans may legitimately exceed the raster ceiling. Only rendered pixmaps are
+// bounded by MAX_RASTER_PIXELS.
 const METADATA_DPI = /** @type {const} */ ([25, 6000]);
 // The historical eager raster reply only requires positive, safe integer DPI.
 const EAGER_RASTER_DPI = /** @type {const} */ ([1, Number.MAX_SAFE_INTEGER]);
@@ -43,16 +46,16 @@ async function prepareEngine(requestedSimd) {
   // overlaps the glue import instead of waiting for both to finish.
   const controller = new AbortController();
   const wasmUrl = simd
-    ? new URL('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs_bg.wasm', import.meta.url)
-    : new URL('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs_bg.wasm', import.meta.url);
+    ? new URL('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs_bg.wasm', import.meta.url)
+    : new URL('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/scalar/djvu_rs_bg.wasm', import.meta.url);
   /** @type {DjvuEngine | undefined} */
   let candidate;
   /** @type {Response | undefined} */
   let response;
   try {
     const [module,compiled] = await Promise.all([
-      simd ? import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/simd128/djvu_rs.js')
-           : import('../../vendor/djvu-rs-reader/release-0df58f4a5abf-0786239a8a67/scalar/djvu_rs.js'),
+      simd ? import('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs.js')
+           : import('../../vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/scalar/djvu_rs.js'),
       fetch(wasmUrl, {signal:controller.signal}).then(value => {
         if (controller.signal.aborted) { value.body?.cancel().catch(() => {}); throw controller.signal.reason; }
         response = value;
@@ -80,9 +83,23 @@ function checkedGeometry(width, height, dpi, rotation, [minDpi, maxDpi]) {
   const w = /** @type {number} */ (width), h = /** @type {number} */ (height),
     d = /** @type {number} */ (dpi), r = /** @type {number} */ (rotation);
   if (![w, h, d].every(Number.isSafeInteger) || w < 1 || h < 1 ||
-      d < minDpi || d > maxDpi || w * h > MAX_PIXELS || ![0, 90, 180, 270].includes(r))
+      d < minDpi || d > maxDpi || ![0, 90, 180, 270].includes(r))
     throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
   return {width: w, height: h, dpi: d, rotation: r};
+}
+
+/** @param {number} width @param {number} height */
+function checkedRasterPixels(width, height) {
+  if (width * height > MAX_RASTER_PIXELS) throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
+}
+
+/** @param {number | undefined} width @param {number | undefined} height
+ * @param {number | undefined} dpi @param {number | undefined} rotation
+ * @param {readonly [number, number]} dpiBounds @returns {Geometry} */
+function checkedRasterGeometry(width, height, dpi, rotation, dpiBounds) {
+  const geometry = checkedGeometry(width, height, dpi, rotation, dpiBounds);
+  checkedRasterPixels(geometry.width, geometry.height);
+  return geometry;
 }
 
 /** @param {string} text */
@@ -131,10 +148,11 @@ function readEagerPage(id, operation, source, index, targetDpi) {
       return;
     }
     if (targetDpi !== undefined) {
-      const scaled = checkedGeometry(page.width_at(targetDpi), page.height_at(targetDpi), targetDpi, rotation,
+      const scaled = checkedRasterGeometry(page.width_at(targetDpi), page.height_at(targetDpi), targetDpi, rotation,
         /** @type {const} */ ([1, 6000]));
       result = {...scaled, pixels:checkedPixelBuffer(page.render(targetDpi), scaled)};
     } else {
+      checkedRasterPixels(geometry.width, geometry.height);
       // Strict rendering rejects corrupt layers rather than publishing a partial page.
       result = {...geometry, pixels:checkedPixelBuffer(page.reader_render_strict(), geometry)};
     }
@@ -165,14 +183,19 @@ async function readRangePage(id, operation, source, index, targetDpi) {
   let pixmap;
   try {
     if (targetDpi !== undefined) {
+      checkedRasterGeometry(Math.max(1, Math.ceil(geometry.width * targetDpi / geometry.dpi)),
+        Math.max(1, Math.ceil(geometry.height * targetDpi / geometry.dpi)), targetDpi, geometry.rotation,
+        /** @type {const} */ ([1, 6000]));
       pixmap = await source.render_page(index, targetDpi);
-      const width = pixmap.width(), height = pixmap.height();
-      const scaled = checkedGeometry(width, height, targetDpi, rotation, /** @type {const} */ ([1, 6000]));
+      const renderedWidth = pixmap.width(), renderedHeight = pixmap.height();
+      const scaled = checkedRasterGeometry(renderedWidth, renderedHeight, targetDpi, rotation,
+        /** @type {const} */ ([1, 6000]));
       const pixels = pixmap.to_bytes();
       const buffer = checkedPixelBuffer(pixels, scaled);
       pixmap.free(); pixmap = null;
       postPage(id, {...scaled, pixels:buffer});
     } else {
+      checkedRasterPixels(geometry.width, geometry.height);
       pixmap = await source.reader_render_strict(index);
       const pixels = pixmap.to_bytes();
       if (pixmap.width() !== geometry.width || pixmap.height() !== geometry.height)

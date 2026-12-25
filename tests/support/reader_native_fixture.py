@@ -118,6 +118,29 @@ def install(page, origin, *, prefix="", ocr=False, mismatch=False, fail_page_onc
     return state
 
 
+def oversized_geometry(width=7001, height=8002, dpi=300):
+    """Return the synthetic document with page metadata above the raster ceiling."""
+    data = bytearray(RAW)
+    patched = 0
+    position = 0
+    while True:
+        index = data.find(b"INFO", position)
+        if index < 0:
+            break
+        length = int.from_bytes(data[index + 4:index + 8], "big")
+        if length != 10:
+            position = index + 4
+            continue
+        data[index + 8:index + 10] = struct.pack(">H", width)
+        data[index + 10:index + 12] = struct.pack(">H", height)
+        data[index + 14:index + 16] = struct.pack("<H", dpi)
+        patched += 1
+        position = index + 8 + length
+    if patched != 3:
+        raise ValueError("unexpected synthetic page metadata")
+    return bytes(data)
+
+
 def separated_pages():
     """Place inert IFF chunks between pages, so each lies in a different 1 MiB range."""
     count = int.from_bytes(RAW[25:27], "big")

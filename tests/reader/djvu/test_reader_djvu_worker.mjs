@@ -305,6 +305,24 @@ for(const type of ['error','messageerror','cancel']) {
   await assert.rejects(opening,/DJVU_WORKER_PROTOCOL/);assert.equal(fake.instance.terminated,true);
 }
 {
+  // Raw page metadata may exceed the rendered-pixel ceiling without being
+  // rejected; the raster response still enforces that ceiling.
+  const geometry = {width: 6186, height: 8962, dpi: 300, rotation: 0};
+  const createWorker = () => ({
+    postMessage(message) {
+      const value = message.operation === 'open' ? {count: 2} : message.operation === 'geometry'
+        ? geometry : {width: geometry.width, height: geometry.height, dpi: geometry.dpi,
+          rotation: geometry.rotation, pixels: new ArrayBuffer(4)};
+      queueMicrotask(() => this.onmessage({data: {id: message.id, ok: true, ...value}}));
+    }, terminate() {}
+  });
+  const worker = createDjvuWorkerAdapter('/worker', {createWorker});
+  await worker.open(bytes());
+  assert.deepEqual(await worker.geometry(1), geometry);
+  await assert.rejects(worker.page(1), /DJVU_PAGE_DECODE_INVALID/);
+  worker.close();
+}
+{
   // Exercise invalid operation responses and serialization without relying on
   // the decoder process; ownership and fatal settlement remain observable.
   let instance;
@@ -585,6 +603,43 @@ for(const type of ['error','messageerror','cancel']) {
     const limit=[...timers.values()].find(timer=>timer.delay===30*60_000);
     assert.ok(limit);limit.callback();await assert.rejects(stuck,/DJVU_WORKER_TIMEOUT/);
   } finally {globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;}
+}
+{
+  // A large native page keeps its metadata while the display canvas selects a
+  // bounded target DPI; the adapter must not pass native dimensions through.
+  const native = {width: 6186, height: 8962, dpi: 300, rotation: 0};
+  let requested;
+  const createWorker = () => ({
+    postMessage(message) {
+      let value;
+      if (message.operation === 'open') value = {count: 1};
+      else if (message.operation === 'geometry') value = native;
+      else if (message.operation === 'page') {
+        requested = message.targetDpi;
+        const dpi = message.targetDpi ?? native.dpi;
+        const width = Math.max(1, Math.round(native.width * dpi / native.dpi));
+        const height = Math.max(1, Math.round(native.height * dpi / native.dpi));
+        value = {width, height, dpi, rotation: 0, pixels: new ArrayBuffer(width * height * 4)};
+      }
+      queueMicrotask(() => this.onmessage({data: {id: message.id, ok: true, ...value}}));
+    }, terminate() {}
+  });
+  const previous = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {getContext(){return {putImageData(){}}}};
+  try {
+    let drawn = 0;
+    const pdf = await openDjvuDocument({workerUrl: '/worker', createWorker, bytes: bytes()});
+    const page = await pdf.getPage(1);
+    const viewport = page.getViewport({scale: 1});
+    assert.equal(viewport.width, 6186 * 72 / 300);
+    assert.equal(viewport.height, 8962 * 72 / 300);
+    await page.render({canvasContext: {canvas: {width: 100, height: 145}, clearRect(){}, drawImage(){drawn++;}}}).promise;
+    assert.ok(requested >= 1 && requested < native.dpi, 'large native pages render through a scaled target DPI');
+    assert.equal(drawn, 1);
+    pdf.destroy();
+  } finally {
+    if (previous === undefined) delete globalThis.OffscreenCanvas; else globalThis.OffscreenCanvas = previous;
+  }
 }
 {
   // Scaled DjVu renders must still reject a source whose physical geometry

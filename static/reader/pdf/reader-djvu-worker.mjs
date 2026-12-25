@@ -20,9 +20,9 @@ function isIntegerInRange(value, min, max) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
-/** @param {Record<string, unknown>} value @param {number} minDpi @param {number} maxDpi @param {number} maxPixels
+/** @param {Record<string, unknown>} value @param {number} minDpi @param {number} maxDpi @param {number} [maxPixels]
  * @returns {value is Record<string, unknown> & DjvuGeometry} */
-function isGeometry(value, minDpi, maxDpi, maxPixels) {
+function isGeometry(value, minDpi, maxDpi, maxPixels = Infinity) {
   const {width, height, dpi, rotation} = value;
   return isIntegerInRange(width, 1, Number.MAX_SAFE_INTEGER) && isIntegerInRange(height, 1, Number.MAX_SAFE_INTEGER) &&
     isIntegerInRange(dpi, minDpi, maxDpi) && typeof rotation === 'number' && [0,90,180,270].includes(rotation) &&
@@ -220,7 +220,9 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
   async function geometry(number) {
     if (!isIntegerInRange(number, 1, pageCount)) throw new Error('DJVU_PAGE_INVALID');
     const value = await request('geometry', {page:number});
-    if (!isGeometry(value, 25, 6000, maxPixels)) throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
+    // Metadata describes the source page without allocating a raster, so it
+    // is not subject to the rendered-pixel ceiling.
+    if (!isGeometry(value, 25, 6000)) throw new Error('DJVU_PAGE_GEOMETRY_INVALID');
     const {width,height,dpi,rotation} = value;
     return {width,height,dpi,rotation};
   }

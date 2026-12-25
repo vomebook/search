@@ -1,12 +1,12 @@
 Current Reader decoder: djvu-rs 1.0.0-rc.3 (MIT).
 Upstream revision: 729069df443749be408571294273bcb629163e2e
-Local strict-render and bounded range patches are retained in src/wasm.rs,
+Local strict-render, bounded range, and large-page geometry patches are retained in src/wasm.rs,
 src/djvu_async.rs, and src/djvu_document/{mod,bookmark}.rs.
 The current scalar and SIMD builds both expose range and verified full-source APIs.
 
 Decoder files are downloaded from vomebook/search-static during static builds
 and are not stored in this repository. Exact build source:
-https://huggingface.co/buckets/vomebook/search-static/resolve/vendor/djvu-rs-reader/range-source-v1.0.0-rc.3.zip
+https://huggingface.co/buckets/vomebook/search-static/resolve/vendor/djvu-rs-reader/range-source-v1.0.0-rc.3-large-pages.zip
 (non-build repository documentation, test corpora, and prebuilt binaries excluded;
 the archive includes Cargo.lock and reader-integration.patch).
 Rust 1.99.1, wasm-bindgen-cli 0.2.129. Cargo.lock fixes wasm-bindgen 0.2.129,
@@ -16,7 +16,7 @@ For the SIMD build, set RUSTFLAGS='-D warnings -C target-feature=+simd128' and
 run the same command. Run wasm-bindgen --target web on each variant.
 No wasm-opt pass was used.
 Notices for the current build: THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt.
-Source SHA-256: 6aef4182c54ec4d02eb54402ebfa6f682ea10f588fd07f6d6ceb2e0d9e86d1f2
-Scalar WASM SHA-256: 0df58f4a5abf6d47fe986c40f68e1a29c5190905606b45f11f5a50405dcd7846
-SIMD WASM SHA-256: 0786239a8a671ded3a5e063602e9f2366727ece9949b6569e773d04ac2f6a2b7
+Source SHA-256: b9417a555ddc79c2959a90a0dc38c63f817f79feeae1a64deb008b694e166cf2
+Scalar WASM SHA-256: 8f3e6feaf6461c622becbf8e4870c0623f9ce66da1d72a576663ac847cb3dc2b
+SIMD WASM SHA-256: 1d6e6b1f3e32b5e8ffb9d5929fdf470538a938905cf3c7c11c1edfa1e3cbe187
 Scalar/SIMD JS SHA-256: 402148001e7d5ad9336eef18ddc4665b60748552375ef03bfd1ee5e8d2adf65d

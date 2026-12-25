@@ -6,7 +6,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from scripts.benchmarks.benchmark_djvu import local_server
-from tests.support.reader_native_fixture import RAW, install, separated_pages
+from tests.support.reader_native_fixture import RAW, install, oversized_geometry, separated_pages
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -113,6 +113,75 @@ class DjvuRangeBrowserTests(unittest.TestCase):
         self.assertEqual([row['rangeId'] for row in lazy['ranges']], list(range(1, len(lazy['ranges']) + 1)))
         self.assertEqual(lazy['ranges'][0]['offset'], 0)
         self.assertTrue(any(row['offset'] >= 2 * 1024 * 1024 for row in lazy['ranges']), lazy['ranges'])
+
+    def test_large_page_metadata_and_scaled_raster_stay_bounded(self):
+        source_url = self.origin + '/large-geometry-synthetic.djvu'
+        self.page.route(source_url, lambda route: route.fulfill(body=oversized_geometry()))
+        self.page.goto(self.origin + PREFIX + '/static/manifest.json')
+        result = self.page.evaluate(r'''async ({prefix, sourceUrl}) => {
+          const source = new Uint8Array(await (await fetch(sourceUrl)).arrayBuffer());
+          async function read(lazy) {
+            const worker = new Worker(`${prefix}/static/reader/pdf/reader-djvu-engine-worker.mjs`, {type:'module'});
+            let id = 0;
+            async function send(operation, fields = {}, transfer = []) {
+              const current = ++id;
+              let timer;
+              try {
+                return await new Promise((resolve, reject) => {
+                  timer = setTimeout(() => reject(Error(`no reply for ${operation}`)), 5000);
+                  worker.onerror = reject;
+                  worker.onmessage = ({data}) => {
+                    if (data.id !== current) { reject(Error('unexpected reply id')); return; }
+                    if (data.operation !== 'range') { resolve(data); return; }
+                    const {rangeId, offset, length} = data;
+                    const bytes = source.slice(offset, offset + length).buffer;
+                    worker.postMessage({id: current, operation: 'range-result', rangeId, ok: true, bytes}, [bytes]);
+                  };
+                  worker.postMessage({id: current, operation, ...fields}, transfer);
+                });
+              } finally { clearTimeout(timer); }
+            }
+            try {
+              const bytes = source.slice().buffer;
+              const cacheBytes = 4096;
+              const opened = lazy ? await send('open-range', {total: source.length, cacheBytes})
+                                  : await send('open', {bytes, cacheBytes}, [bytes]);
+              const geometry = await send('geometry', {page: 3});
+              const native = await send('page', {page: 3});
+              const fullDpi = await send('page', {page: 3, targetDpi: 300});
+              const scaled = await send('page', {page: 3, targetDpi: 3});
+              const scaledBytes = scaled.pixels instanceof ArrayBuffer ? scaled.pixels.byteLength : null;
+              delete scaled.pixels;
+              const after = await send('geometry', {page: 3});
+              return {opened, geometry, native, fullDpi, scaled, scaledBytes, after};
+            } finally { worker.terminate(); }
+          }
+          return {eager: await read(false), lazy: await read(true)};
+        }''', {'prefix': PREFIX, 'sourceUrl': source_url})
+        for mode in (result['eager'], result['lazy']):
+            self.assertEqual(mode['opened']['count'], 3)
+            self.assertEqual(mode['geometry'], {'id': 2, 'ok': True, 'width': 7001, 'height': 8002,
+                                                'dpi': 300, 'rotation': 0})
+            self.assertEqual(mode['native'], {'id': 3, 'ok': False, 'error': 'DJVU_PAGE_GEOMETRY_INVALID'})
+            self.assertEqual(mode['fullDpi'], {'id': 4, 'ok': False, 'error': 'DJVU_PAGE_GEOMETRY_INVALID'})
+            self.assertEqual({key: mode['scaled'][key] for key in ('id', 'ok', 'width', 'height', 'dpi', 'rotation')},
+                             {'id': 5, 'ok': True, 'width': 70, 'height': 80, 'dpi': 3, 'rotation': 0})
+            self.assertEqual(mode['scaledBytes'], 70 * 80 * 4)
+            self.assertEqual(mode['after'], {**mode['geometry'], 'id': 6})
+
+    def test_reader_renders_large_page_with_scaled_raster(self):
+        state = install(self.page, self.origin, prefix=PREFIX, body=oversized_geometry())
+        self.page.goto(state['url'], wait_until='domcontentloaded')
+        self.page.locator('.reader-page[data-page="1"] canvas.ready').wait_for()
+        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
+        canvas = self.page.locator('.reader-page[data-page="1"] canvas.ready')
+        width, height = canvas.evaluate('node => [node.width, node.height]')
+        self.assertGreater(width, 0)
+        self.assertGreater(height, 0)
+        self.assertLessEqual(width * height, 50_000_000)
+        self.assertEqual(self.page.locator('#page-total').text_content().strip(), '/ 3')
+        self.assertIn(self.page.locator('#content').get_attribute('data-error-code'), (None, ''))
+        self.assert_no_page_images()
 
     def test_native_djvu_canvas_matches_physical_width_across_browser_modes(self):
         cdp = self.context.new_cdp_session(self.page)

@@ -88,8 +88,18 @@ test('range operations share geometry checks and free each actual pixmap before 
       return {width: () => pixmapWidth, height: () => 2, to_bytes: () => new Uint8ClampedArray(8),
         free() { calls.push('free'); }};
     },
+    async render_page(index, targetDpi) {
+      assert.equal(index, 1);
+      calls.push(`scaled:${targetDpi}`);
+      const [width, height, dpi] = tuple;
+      const scaledWidth = Math.max(1, Math.round(width * targetDpi / dpi));
+      const scaledHeight = Math.max(1, Math.round(height * targetDpi / dpi));
+      return {width: () => scaledWidth, height: () => scaledHeight,
+        to_bytes: () => new Uint8ClampedArray(scaledWidth * scaledHeight * 4),
+        free() { calls.push('free'); }};
+    },
     async reader_text(index) { assert.equal(index, 1); calls.push('text'); return 'synthetic'; },
-    async reader_text_zones_json(index) { assert.equal(index, 1); calls.push('zones'); return '{}'; }
+    async reader_text_zones_json(index) { assert.equal(index, 1); calls.push('zones'); return tuple[0] === 6186 ? '[]' : '{}'; }
   }), true);
   assert.equal((await send('page', {page: 2})).ok, true);
   assert.deepEqual(calls.splice(0), ['geometry', 'render', 'free', 'reply']);
@@ -98,13 +108,76 @@ test('range operations share geometry checks and free each actual pixmap before 
   assert.deepEqual(calls.splice(0), ['geometry', 'render', 'free', 'reply']);
   assert.equal((await send('text', {page: 2})).error, 'DJVU_TEXT_SIZE_LIMIT');
   assert.deepEqual(calls.splice(0), ['geometry', 'text', 'zones', 'reply']);
-  for (const invalid of [[1, 2, 6001, 270], [1, 2, 6000], [10_000, 10_000, 6000, 270]]) {
+  for (const invalid of [[1, 2, 6001, 270], [1, 2, 6000]]) {
     tuple = new Uint32Array(invalid);
     for (const operation of ['page', 'geometry', 'text']) {
       assert.equal((await send(operation, {page: 2})).error, 'DJVU_PAGE_GEOMETRY_INVALID');
       assert.deepEqual(calls.splice(0), ['geometry', 'reply']);
     }
   }
+  // A newspaper microfilm page can exceed the raster ceiling as metadata:
+  // geometry and text stay addressable while native full-page raster and
+  // oversized render targets remain rejected before touching the decoder.
+  tuple = new Uint32Array([6186, 8962, 300, 0]);
+  assert.deepEqual(await send('geometry', {page: 2}),
+    {id: 11, ok: true, width: 6186, height: 8962, dpi: 300, rotation: 0});
+  assert.deepEqual(calls.splice(0), ['geometry', 'reply']);
+  assert.deepEqual(await send('text', {page: 2}), {id: 12, ok: true, text: 'synthetic', zones: []});
+  assert.deepEqual(calls.splice(0), ['geometry', 'text', 'zones', 'reply']);
+  assert.equal((await send('page', {page: 2})).error, 'DJVU_PAGE_GEOMETRY_INVALID');
+  assert.deepEqual(calls.splice(0), ['geometry', 'reply']);
+  assert.equal((await send('page', {page: 2, targetDpi: 300})).error, 'DJVU_PAGE_GEOMETRY_INVALID');
+  assert.deepEqual(calls.splice(0), ['geometry', 'reply']);
+  const scaled = await send('page', {page: 2, targetDpi: 3});
+  assert.equal(scaled.ok, true);
+  assert.deepEqual({width: scaled.width, height: scaled.height, dpi: scaled.dpi, rotation: scaled.rotation},
+    {width: 62, height: 90, dpi: 3, rotation: 0});
+  assert.equal(scaled.pixels.byteLength, 62 * 90 * 4);
+  assert.deepEqual(calls.splice(0), ['geometry', 'scaled:3', 'free', 'reply']);
+});
+
+test('eager render exposes oversized metadata but bounds every raster path', async t => {
+  let width = 6186, height = 8962, dpi = 300, rotation = 0;
+  const {send, calls} = await openWorker(t, calls => ({
+    page_count: () => 2,
+    page(index) {
+      assert.equal(index, 1);
+      return {dpi: () => dpi, reader_rotation: () => rotation,
+        width_at: target => Math.max(1, Math.round(width * target / dpi)),
+        height_at: target => Math.max(1, Math.round(height * target / dpi)),
+        reader_render_strict() { calls.push('strict'); throw new Error('must not decode oversized native raster'); },
+        render(targetDpi) {
+          calls.push(`scaled:${targetDpi}`);
+          const w = Math.max(1, Math.round(width * targetDpi / dpi));
+          const h = Math.max(1, Math.round(height * targetDpi / dpi));
+          return new Uint8ClampedArray(w * h * 4);
+        },
+        text() { calls.push('text'); return 'microfilm'; },
+        text_zones_json() { calls.push('zones'); return '[{"t":"A","x":0,"y":0,"w":1,"h":1}]'; },
+        free() { calls.push('free'); }};
+    },
+    reader_trim_cache() { calls.push('trim'); }
+  }));
+  assert.deepEqual(await send('geometry', {page: 2}),
+    {id: 2, ok: true, width: 6186, height: 8962, dpi: 300, rotation: 0});
+  assert.deepEqual(calls.splice(0), ['reply', 'free']);
+  assert.deepEqual(await send('text', {page: 2}),
+    {id: 3, ok: true, text: 'microfilm', zones: [{t: 'A', x: 0, y: 0, w: 1, h: 1}]});
+  assert.deepEqual(calls.splice(0), ['text', 'zones', 'reply', 'free']);
+  assert.equal((await send('page', {page: 2})).error, 'DJVU_PAGE_GEOMETRY_INVALID');
+  assert.deepEqual(calls.splice(0), ['free', 'trim', 'reply']);
+  assert.equal((await send('page', {page: 2, targetDpi: 300})).error, 'DJVU_PAGE_GEOMETRY_INVALID');
+  assert.deepEqual(calls.splice(0), ['free', 'trim', 'reply']);
+  const scaled = await send('page', {page: 2, targetDpi: 3});
+  assert.equal(scaled.ok, true);
+  assert.deepEqual({width: scaled.width, height: scaled.height, dpi: scaled.dpi, rotation: scaled.rotation},
+    {width: 62, height: 90, dpi: 3, rotation: 0});
+  assert.equal(scaled.pixels.byteLength, 62 * 90 * 4);
+  assert.deepEqual(calls.splice(0), ['scaled:3', 'free', 'trim', 'reply']);
+  // Rendering still requires normal metadata integrity.
+  rotation = 45;
+  assert.equal((await send('geometry', {page: 2})).error, 'DJVU_PAGE_GEOMETRY_INVALID');
+  assert.deepEqual(calls.splice(0), ['free', 'reply']);
 });
 
 test.after(() => {
