@@ -138,17 +138,13 @@ class CatalogTests(unittest.TestCase):
             self.assertIn("<h1>", body)
             self.assertEqual(len(facts.titles), 1)
             self.assertIn(seo.BRAND, facts.titles[0])
-            self.assertEqual(len(facts.descriptions), 1)
-            self.assertTrue(facts.descriptions[0])
-            if path.startswith("book/"):
-                self.assertEqual(facts.properties, {})
-                self.assertNotIn(seo.DISCLAIMER, body)
+            self.assertEqual(facts.descriptions, [])
+            self.assertEqual(facts.properties, {})
+            self.assertEqual(facts.jsonld, [])
+            if path == "catalog/index.html":
+                self.assertEqual(body.count(seo.DISCLAIMER), 1)
             else:
-                self.assertEqual(facts.properties.get("og:site_name"), seo.SITE_TITLE)
-                if path == "catalog/index.html":
-                    self.assertEqual(body.count(seo.DISCLAIMER), 1)
-                else:
-                    self.assertNotIn(seo.DISCLAIMER, body)
+                self.assertNotIn(seo.DISCLAIMER, body)
 
     def test_storage_paths_drive_source_urls_and_ids_but_display_names_are_kept(self):
         payload = {"v": 2, "rp": ["VoiceOfML/Alpha"], "fd": [["中文目录"]],
@@ -236,23 +232,21 @@ class CatalogTests(unittest.TestCase):
         folder_facts = Facts(next(body for body in self.folder_pages(result).values()))
         self.assertTrue(any(link.startswith(seo.SITE_PATH + "catalog/folders/") for link in folder_facts.links))
 
-    def test_text_attributes_and_json_ld_are_escaped(self):
+    def test_text_attributes_are_escaped_and_no_structured_data(self):
         result = self.build()
-        body = next(body for path, body in result["files"].items() if path.startswith("book/") and "坏&amp;" in body)
+        path, body = next((path, body) for path, body in result["files"].items()
+                          if path.startswith("book/") and "坏&amp;" in body)
         self.assertIn("坏&amp;标题&quot;&lt;", body)
         self.assertNotIn('坏&标题"<', body)
-        self.assertNotIn("</script><img", seo.json_script({"name": "</script><img src=x>"}))
-        self.assertEqual(json.loads(seo.json_script({"name": "</script>"}))["name"], "</script>")
         self.assertNotIn('"author"', body)
         self.assertNotIn('"isbn"', body)
         self.assertNotIn("资料说明", body)
+        self.assertNotIn("application/ld+json", body)
         facts = Facts(body)
-        document = facts.jsonld[0]
-        self.assertEqual(document["@type"], "DigitalDocument")
-        self.assertEqual(document["name"], '坏&标题"<')
-        self.assertEqual(set(document), {"@context", "url", "@type", "name", "encodingFormat"})
-        self.assertEqual(document["url"], facts.canonicals[0])
+        self.assertEqual(facts.descriptions, [])
         self.assertEqual(facts.properties, {})
+        self.assertEqual(facts.jsonld, [])
+        self.assertEqual(facts.canonicals, [seo.PAGES + path.removesuffix("index.html")])
 
     def test_html_links_use_unicode_iris_while_detail_ids_stay_stable(self):
         record = {**self.records[0], "Folder": ["目录 一"], "File": "a b&c#d%e", "Extension": "pdf"}
@@ -268,7 +262,7 @@ class CatalogTests(unittest.TestCase):
         )
         self.assertNotIn("%E7%9B%AE%E5%BD%95", "".join(facts.links))
         self.assertIn("%E7%9B%AE%E5%BD%95%20%E4%B8%80", seo.source_url(record))
-        self.assertNotIn("isBasedOn", facts.jsonld[0])
+        self.assertEqual(facts.jsonld, [])
 
     def test_source_id_matches_fnv_reference_across_shared_prefixes(self):
         def reference(url):
@@ -395,20 +389,20 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(seo.BRAND, "马列之声")
         self.assertEqual(seo.SITE_TITLE, "马列之声ebook")
         self.assertEqual(seo.display_repo("VoiceOfML/Alpha"), "马列之声/Alpha")
-        self.assertIn("马列之声", seo.DESCRIPTION)
         result = self.build()
         catalog = Facts(result["files"]["catalog/index.html"])
         self.assertEqual(catalog.titles, [f"{seo.BRAND} 文库目录"])
-        self.assertEqual(catalog.properties["og:site_name"], seo.SITE_TITLE)
-        self.assertEqual(catalog.jsonld[0]["@graph"][0]["name"], seo.SITE_TITLE)
-        self.assertEqual(catalog.jsonld[0]["@graph"][0]["potentialAction"]["@type"], "SearchAction")
-        detail = next(Facts(body) for path, body in result["files"].items() if path.startswith("book/"))
-        self.assertNotIn("资料说明", next(body for path, body in result["files"].items() if path.startswith("book/")))
+        self.assertEqual(catalog.descriptions, [])
+        self.assertEqual(catalog.properties, {})
+        self.assertEqual(catalog.jsonld, [])
+        detail_body = next(body for path, body in result["files"].items() if path.startswith("book/"))
+        detail = Facts(detail_body)
+        self.assertNotIn("资料说明", detail_body)
         self.assertIn(seo.BRAND, detail.titles[0])
-        self.assertIn(seo.BRAND, detail.descriptions[0])
-        self.assertEqual(detail.jsonld[0]["@type"], "DigitalDocument")
+        self.assertEqual(detail.descriptions, [])
+        self.assertEqual(detail.jsonld, [])
 
-    def test_duplicate_file_names_get_distinct_titles_and_descriptions(self):
+    def test_duplicate_file_names_get_distinct_titles(self):
         records = [
             {**self.records[0], "Folder": ["A"], "File": "same", "Extension": "pdf"},
             {**self.records[0], "Folder": ["B"], "File": "same", "Extension": "txt"},
@@ -418,14 +412,13 @@ class CatalogTests(unittest.TestCase):
         result = self.build(records=records)
         details = [Facts(body) for path, body in result["files"].items() if path.startswith("book/")]
         titles = [facts.titles[0] for facts in details]
-        descriptions = [facts.descriptions[0] for facts in details]
         self.assertEqual(len(titles), 4)
         self.assertEqual(len(set(titles)), 4)
-        self.assertEqual(len(set(descriptions)), 4)
+        self.assertTrue(all(facts.descriptions == [] for facts in details))
         self.assertIn("unique — 马列之声 资源详情", titles)
         self.assertTrue(all("Alpha/" in title and "[PDF]" in title or "Alpha/" in title and "[TXT]" in title
                             for title in titles if "unique" not in title))
-        self.assertTrue(any("A [PDF]" in description or "Alpha/A [PDF]" in description for description in descriptions))
+        self.assertTrue(any("A [PDF]" in title or "Alpha/A [PDF]" in title for title in titles))
 
     def test_same_folder_and_extension_duplicates_get_distinct_seo_labels(self):
         records = [
@@ -450,13 +443,12 @@ class CatalogTests(unittest.TestCase):
                                  if source.endswith(("000000.txt", "000001.txt"))]
             self.assertEqual(len(duplicate_details), 2)
             self.assertEqual(len({facts.titles[0] for facts in duplicate_details}), 2)
-            self.assertEqual(len({facts.descriptions[0] for facts in duplicate_details}), 2)
             labels = sorted(title.split(" — ")[1] for title in
                             (facts.titles[0] for facts in duplicate_details))
             self.assertEqual(labels, ["Alpha/资料 [TXT]（1/2）", "Alpha/资料 [TXT]（2/2）"])
             for facts in duplicate_details:
                 self.assertIn("重复标题", facts.titles[0])
-                self.assertIn("重复标题", facts.descriptions[0])
+                self.assertEqual(facts.descriptions, [])
 
     def test_large_folder_listing_is_paginated_with_self_canonicals(self):
         records = [{**self.records[0], "Folder": ["大批"], "File": f"root{i}", "Extension": "txt"} for i in range(5)]
@@ -485,17 +477,22 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(urls, {seo.PAGES, *(seo.PAGES + path.removesuffix("index.html")
                                              for path in result["files"] if path.endswith(".html"))})
 
-    def test_root_search_shell_exposes_no_script_content_and_search_action(self):
+    def test_root_search_shell_has_only_title_and_canonical_metadata(self):
         shell = (ROOT / "static/index.html").read_text(encoding="utf-8")
         self.assertIn('<h1 class="sr-only">马列之声ebook 资料全文搜索</h1>', shell)
         self.assertIn("<noscript>", shell)
         self.assertIn('href="/search/catalog/"', shell)
         facts = Facts(shell)
-        website = facts.jsonld[0]
-        action = website["potentialAction"]
-        self.assertEqual(action["@type"], "SearchAction")
-        self.assertEqual(action["target"]["urlTemplate"], seo.PAGES + "#/?q={search_term_string}")
-        self.assertEqual(action["query-input"], "required name=search_term_string")
+        self.assertEqual(facts.titles, [seo.SITE_TITLE])
+        self.assertEqual(facts.canonicals, [seo.PAGES])
+        self.assertEqual(facts.descriptions, [])
+        self.assertEqual(facts.properties, {})
+        self.assertEqual(facts.jsonld, [])
+        self.assertNotIn('name="description"', shell)
+        self.assertNotIn('property="og:', shell)
+        self.assertNotIn('name="twitter:', shell)
+        self.assertNotIn("application/ld+json", shell)
+        self.assertIn('name="google-site-verification"', shell)
 
     def test_reader_shell_is_explicitly_non_indexable(self):
         shell = (ROOT / "static/reader.html").read_text(encoding="utf-8")

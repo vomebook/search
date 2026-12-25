@@ -40,7 +40,6 @@ class CatalogEntry(NamedTuple):
 PAGES = "https://vomebook.github.io/search/"
 BRAND = "马列之声"
 SITE_TITLE = f"{BRAND}ebook"
-DESCRIPTION = f"检索 {BRAND} 公开资料的文件名、路径和格式，浏览完整文库目录，在线阅读或下载原始文件。"
 RESERVED_ROUTES = frozenset({"catalog", "book", "folders", "static", "data", "api", "icons"})
 SITEMAP_LIMIT = 45000
 FOLDER_PAGE_SIZE = 500
@@ -59,30 +58,13 @@ li{margin:6px 0}dl{display:grid;grid-template-columns:5em 1fr;gap:6px}dd{margin:
 """
 
 
-def json_script(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-
-
 def display_repo(repo: str) -> str:
     return BRAND + "/" + repo.split("/")[-1]
 
 
-def metadata(title: str, description: str, url: str, *, compact: bool = False) -> str:
-    values = [f"<title>{escape(title)}</title>",
-              f'<meta name="description" content="{escape(description, quote=True)}">',
-              f'<link rel="canonical" href="{escape(url, quote=True)}">']
-    if compact:
-        return "".join(values)
-    image = PAGES + "icons/icon-512.png"
-    for key, value in [("og:type", "website"), ("og:site_name", SITE_TITLE),
-                       ("og:title", title), ("og:description", description), ("og:url", url),
-                       ("og:image", image), ("og:image:alt", f"{BRAND} 文库"), ("og:locale", "zh_CN")]:
-        values.append(f'<meta property="{key}" content="{escape(value, quote=True)}">')
-    for key, value in [("twitter:card", "summary"), ("twitter:title", title),
-                       ("twitter:description", description), ("twitter:image", image),
-                       ("twitter:image:alt", f"{BRAND} 文库")]:
-        values.append(f'<meta name="{key}" content="{escape(value, quote=True)}">')
-    return "".join(values)
+def metadata(title: str, url: str) -> str:
+    return (f"<title>{escape(title)}</title>"
+            f'<link rel="canonical" href="{escape(url, quote=True)}">')
 
 
 def _catalog_tables(payload: object) -> tuple[list[object], list[object], list[object]]:
@@ -389,7 +371,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
 
     head_open = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                  '<meta name="viewport" content="width=device-width,initial-scale=1">')
-    head_mid = '</script><link rel="stylesheet" href="' + escape(SITE_PATH + CATALOG_CSS_PATH, quote=True) + '"></head><body><main>'
+    head_mid = '<link rel="stylesheet" href="' + escape(SITE_PATH + CATALOG_CSS_PATH, quote=True) + '"></head><body><main>'
     nav_html = '<nav aria-label="主导航">' + anchor("", "资料检索") + " · " + anchor(catalog, "文库目录") + '</nav>'
     page_tail = '</main></body></html>'
 
@@ -397,21 +379,11 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         short = quote(repo.split("/")[-1], safe="")
         return SITE_PATH + "#/" + short
 
-    def page(route: str, title: str, description: str, body: str,
-             entity: dict[str, object], *, compact: bool = False) -> None:
+    def page(route: str, title: str, body: str) -> None:
         url = origin + route
-        script = ({"@context": "https://schema.org", "url": url, **entity} if compact else
-                  {"@context": "https://schema.org", "@graph": [
-                      {"@type": "WebSite", "@id": origin + "#website", "name": SITE_TITLE, "url": origin,
-                       "potentialAction": {"@type": "SearchAction", "target": {
-                           "@type": "EntryPoint",
-                           "urlTemplate": origin + "#/?q={search_term_string}"},
-                           "query-input": "required name=search_term_string"}},
-                      {"@type": "WebPage", "@id": url, "url": url, "name": title, "description": description,
-                       "inLanguage": "zh-CN", "isPartOf": {"@id": origin + "#website"}, "mainEntity": entity}]})
         html = (head_open
-                + metadata(title, description, url, compact=compact)
-                + '<script type="application/ld+json">' + json_script(script) + head_mid
+                + metadata(title, url)
+                + head_mid
                 + nav_html
                 + '<h1>' + escape(title) + '</h1>' + body + page_tail)
         if route + "index.html" in pages:
@@ -427,8 +399,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
                 + f'<p>全部 {len(entries):,} 条记录均已提供详情页，并按目录提供 {len(dirs) - len(by_repo):,} 个目录页。</p>'
                 + '<p>' + anchor("sitemap.xml", "站点地图") + '</p>'
                 + f'<p class="muted">{escape(DISCLAIMER)}</p>')
-        page(catalog, f"{BRAND} 文库目录", DESCRIPTION, body,
-             {"@type": "ItemList", "numberOfItems": len(by_repo)})
+        page(catalog, f"{BRAND} 文库目录", body)
 
     def render_repo(repo: str) -> None:
         repo_entries = by_repo[repo]
@@ -442,9 +413,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         if child_names:
             body += '<h2>子目录</h2>' + _dirs_html(child_names, subtree, repo, anchor)
         body += '<h2>文件</h2>' + _entries_html(root_entries, "book/", anchor)
-        page(repo_route(repo), f"{repo.split('/')[-1]} 资料目录 — {BRAND}",
-             f"{display} 的完整目录；共 {len(repo_entries):,} 条元数据记录，支持在线检索、阅读和原始文件下载。",
-             body, {"@type": "CollectionPage", "name": display, "numberOfItems": len(repo_entries)})
+        page(repo_route(repo), f"{repo.split('/')[-1]} 资料目录 — {BRAND}", body)
 
     def render_folder(repo: str, folder: tuple[str, ...]) -> None:
         direct = sorted(folders.get((repo, folder), []), key=lambda item: item.path)
@@ -472,12 +441,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
                          + f'<span aria-current="page">第 {current}/{page_count} 页</span>' + next_link + '</nav>')
             chunk = direct[index * FOLDER_PAGE_SIZE:(index + 1) * FOLDER_PAGE_SIZE]
             body += '<h2>文件</h2>' + _entries_html(chunk, "book/", anchor)
-            description = (f"{display_repo(repo)}/{'/'.join(folder)} 的目录，共 {total:,} 条记录，"
-                           f"包含 {len(direct):,} 个直接文件"
-                           + ("" if page_count == 1 else f"，第 {current}/{page_count} 页") + "。")
-            page(page_route, _folder_title(folder, repo) + suffix, description, body,
-                 {"@type": "CollectionPage", "name": f"{display_repo(repo)}/{'/'.join(folder)}",
-                  "numberOfItems": total})
+            page(page_route, _folder_title(folder, repo) + suffix, body)
 
     def render_entry(entry: CatalogEntry) -> None:
         record = entry.record
@@ -494,11 +458,7 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         blob = base + 'blob/main/' + entry.source[len(base) + len('resolve/main/'):]
         body += '<a href="' + escape(entry.source, quote=True) + '">下载原始文件</a> · <a href="' + escape(blob, quote=True) + '">查看原始文件页面</a></p>'
         title = f"{record['File']} — {label} — {BRAND}" if label else f"{record['File']} — {BRAND} 资源详情"
-        description = (f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {display_repo(entry.repo)}（{label}）；查看路径、在线阅读与原始下载入口。'
-                       if label else f'{record["File"]}，{record["Extension"].upper()} 文件，来源 {display_repo(entry.repo)}；查看路径、在线阅读与原始下载入口。')
-        page("book/" + entry.identifier + '/', title, description, body,
-             {"@type": "DigitalDocument", "name": record['File'], "encodingFormat": record['Extension']},
-             compact=True)
+        page("book/" + entry.identifier + '/', title, body)
 
     render_catalog()
     for repo in sorted(by_repo):
