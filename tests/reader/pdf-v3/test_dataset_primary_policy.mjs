@@ -3,7 +3,7 @@ import {validateReadingManifest, datasetPrimaryUrl} from '../../../static/reader
 
 globalThis.VoiceOfMLReader = {isBucketPath: path => typeof path === 'string' && path.startsWith('objects/')};
 const source = 'a'.repeat(64), base = `objects/aa/${source}/`;
-const bucketRef = file => ({bucket:'vomebook/pdf-pages-v2', path:base+'b'.repeat(16)+'/'+file,
+const bucketRef = file => ({bucket:'vomebook/reader-assets-v2', path:base+'b'.repeat(16)+'/'+file,
   sha256:'c'.repeat(64), bytes:123, role:'runtime'});
 const external = ext => ({kind:'dataset-source', repo:'VoiceOfML/books', path:`中文/book.${ext}`,
   revision:'d'.repeat(40), sha256:source, bytes:100, role:'runtime'});
@@ -23,7 +23,7 @@ for (const ext of ['pdf','djvu']) {
     {path:'../book.'+ext}, {path:'中文/%2e%2e/book.'+ext}, {path:'/book.'+ext},
     {path:'中文/book.'+ext+'?x'}, {path:'中文/book.html'}, {role:'provenance'},
     {bytes:0}, {bytes:(ext==='pdf'?2*1024*1024*1024:512*1024*1024)+1},
-    {sha256:'f'.repeat(64)}, {bucket:'vomebook/pdf-pages-v2'},
+    {sha256:'f'.repeat(64)}, {bucket:'vomebook/reader-assets-v2'},
     {path:'中文/\ud800.'+ext}
   ]) {
     const bad=reading(ext);Object.assign(bad.primary.resource,mutation);

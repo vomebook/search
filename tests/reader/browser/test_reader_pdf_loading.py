@@ -694,12 +694,11 @@ class PdfLoadingTests(unittest.TestCase):
                 self.assertGreaterEqual(self.page.evaluate("document.querySelector('.reader-page').getBoundingClientRect().top - document.querySelector('#viewport').getBoundingClientRect().top"), -1)
                 self.page.unroute('**/api/reader-bucket-resource?**')
 
-    def test_legacy_v2_bucket_pdf_links_stay_on_proxy_for_both_buckets(self):
+    def test_legacy_v2_bucket_pdf_links_stay_on_proxy(self):
         direct = []
         self.page.route('https://huggingface.co/**', lambda route: (direct.append(route.request.url), route.abort()))
         for bucket, path in (
             ('reader-assets-v2', 'documents/pdf/ppt/' + 'a' * 64 + '/document.pdf'),
-            ('pdf-pages-v2', 'derived/test/' + 'b' * 32 + '/document.pdf'),
         ):
             with self.subTest(bucket=bucket):
                 requested = []

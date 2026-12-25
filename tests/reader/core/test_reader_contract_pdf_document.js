@@ -7,7 +7,7 @@ const sandbox = { self: {}, URL, URLSearchParams, TextEncoder };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../../static/reader/core/reader-contract.js'), 'utf8'), sandbox);
 const { assetFields, readerUrl, shortSourceId } = sandbox.self.VoiceOfMLReader;
 const base = '/api/reader-bucket-resource';
-const bucket = 'vomebook/pdf-pages-v2';
+const bucket = 'vomebook/reader-assets-v2';
 const root = `objects/aa/${'a'.repeat(64)}/${'b'.repeat(16)}`;
 const pdf = `${root}/document.pdf`;
 const asset = { s: 2, m: 'p', p: `${root}/page-manifest.json`, b: bucket, pdb: bucket };
@@ -15,18 +15,18 @@ const link = `${base}?path=${encodeURIComponent(pdf)}`;
 
 // Exercise asset.b in the ordinary converted-manifest path, not in the
 // original-extension branch above the bucket-path guard for asset.p.
-for (const b of [bucket, 'vomebook/reader-assets-v2', undefined, '', null, 0, false]) {
+for (const b of [bucket, undefined, '', null, 0, false]) {
   const fields = assetFields({ ...asset, b }, base);
   assert.strictEqual(fields.ReaderLink, `${base}?path=${encodeURIComponent(asset.p)}`);
   assert.strictEqual(fields.ReaderExtension, 'pdf-pages');
 }
-for (const b of ['vomebook/unknown', `${bucket}/`, true, {}, []]) {
+for (const b of ['vomebook/pdf-pages-v2', 'vomebook/unknown', `${bucket}/`, true, {}, []]) {
   assert.strictEqual(assetFields({ ...asset, b }, base), null);
 }
 const avif = `pages/image/tiff/${'a'.repeat(64)}/document.avif`;
 const avifAsset = { s: 2, m: 'i', p: avif, b: 'vomebook/reader-assets-v2' };
 assert.strictEqual(assetFields(avifAsset, base).ReaderLink, `${base}?path=${encodeURIComponent(avif)}`);
-assert.strictEqual(assetFields({ ...avifAsset, b: bucket }, base), null);
+assert.strictEqual(assetFields({ ...avifAsset, b: 'vomebook/pdf-pages-v2' }, base), null);
 
 for (const pd of [[pdf], { toString: () => pdf }, null, undefined, '', `${root}/document.txt`]) {
   assert.strictEqual(assetFields({ ...asset, pd }, base, 'epub'), null);
@@ -35,7 +35,7 @@ for (const pd of [[pdf], { toString: () => pdf }, null, undefined, '', `${root}/
 assert.strictEqual(assetFields({ ...asset, pd: pdf }, base, 'epub').ReaderLink, link);
 assert.strictEqual(assetFields({ ...asset, pd: pdf }, base, 'epub').ReaderExtension, 'pdf');
 assert.strictEqual(assetFields({ ...asset, pd: pdf }, base).ReaderPdfDocument, link);
-for (const pdb of ['invalid', null, undefined]) {
+for (const pdb of ['vomebook/pdf-pages-v2', 'invalid', null, undefined]) {
   assert.strictEqual(assetFields({ ...asset, pd: pdf, pdb }, base, 'epub'), null);
   assert.strictEqual(assetFields({ ...asset, pd: pdf, pdb }, base).ReaderPdfDocument, '');
 }

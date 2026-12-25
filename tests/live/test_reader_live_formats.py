@@ -44,7 +44,7 @@ def _index_sample(entry):
         parts = str(entry.get("c") or "").split("/")
         if len(parts) == 6 and parts[:2] == ["chapters", "ebook"] and parts[-1] == "chapter-manifest.json":
             return parts[2], entry["c"], "epub-chapters", "epub-chapters"
-    if mode == "p" and bucket == "vomebook/pdf-pages-v2":
+    if mode == "p" and bucket == "vomebook/reader-assets-v2":
         if path.endswith("/page-manifest.json") and not entry.get("o") and not entry.get("pd"):
             return "pdf-pages", path, "pdf-pages", "pdf-pages"
         if path.endswith("/document.pdf") and not entry.get("o"):
@@ -66,8 +66,8 @@ class ReaderIndexSampleTests(unittest.TestCase):
     def test_index_entries_map_like_reader_asset_fields(self):
         chapters = "chapters/ebook/mobi/" + "a" * 64 + "/" + "b" * 16 + "/chapter-manifest.json"
         cases = (
-            ({"b": "vomebook/pdf-pages-v2", "m": "p", "s": 2, "p": "derived/m/" + "c" * 32 + "/document.pdf"}, ("pdf", "pdf")),
-            ({"b": "vomebook/pdf-pages-v2", "m": "p", "s": 2, "p": "objects/40/" + "d" * 64 + "/" + "e" * 16 + "/page-manifest.json"}, ("pdf-pages", "pdf-pages")),
+            ({"b": "vomebook/reader-assets-v2", "m": "p", "s": 2, "p": "derived/m/" + "c" * 32 + "/document.pdf"}, ("pdf", "pdf")),
+            ({"b": "vomebook/reader-assets-v2", "m": "p", "s": 2, "p": "objects/40/" + "d" * 64 + "/" + "e" * 16 + "/page-manifest.json"}, ("pdf-pages", "pdf-pages")),
             ({"b": "vomebook/reader-assets-v2", "m": "e", "s": 2, "p": chapters, "c": chapters, "cb": "vomebook/reader-assets-v2"}, ("mobi", "epub-chapters")),
             ({"b": "vomebook/reader-assets-v2", "m": "a", "s": 2, "p": "media/audio/mp3/" + "f" * 64 + "/audio.mp3"}, ("audio", "audio")),
             ({"b": "vomebook/reader-assets-v2", "m": "v", "s": 2, "p": "media/video/mp4/" + "f" * 64 + "/video.mp4"}, ("video", "video")),
@@ -81,7 +81,7 @@ class ReaderIndexSampleTests(unittest.TestCase):
                 self.assertEqual(sample[1], entry.get("c") or entry["p"])
 
     def test_ocr_hybrid_and_unreadable_entries_are_not_samples(self):
-        base = {"b": "vomebook/pdf-pages-v2", "m": "p", "s": 2, "p": "objects/40/" + "d" * 64 + "/" + "e" * 16 + "/page-manifest.json"}
+        base = {"b": "vomebook/reader-assets-v2", "m": "p", "s": 2, "p": "objects/40/" + "d" * 64 + "/" + "e" * 16 + "/page-manifest.json"}
         for entry in ({**base, "s": 3}, {**base, "o": "x/ocr-manifest.json"}, {**base, "pd": "derived/x/document.pdf"},
                       {"b": "vomebook/reader-assets-v2", "m": "a", "s": 2, "p": "media/audio/wav/" + "f" * 64 + "/audio.wav"},
                       {"b": "vomebook/reader-assets-v2", "m": "h", "s": 2, "p": "documents/spreadsheet/xlsx/" + "f" * 64 + "/document.html"}):

@@ -79,7 +79,7 @@ class DjvuEngineBootstrapTests(unittest.TestCase):
                                                pages=pages)).encode(), mtime=0)
 
         def ref(path, data):
-            return dict(bucket='vomebook/pdf-pages-v2', path=path, role='runtime', bytes=len(data),
+            return dict(bucket='vomebook/reader-assets-v2', path=path, role='runtime', bytes=len(data),
                         sha256=hashlib.sha256(data).hexdigest())
 
         manifest = dict(version=3, kind='pdf-reading', source_sha256=SHA256, generation='a'*64,

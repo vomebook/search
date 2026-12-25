@@ -6,7 +6,7 @@ import {join, dirname} from 'node:path';
 
 const source = readFileSync('static/reader/pdf/reader-v3.mjs', 'utf8');
 const probes = [
-  ['JSON path type', 'if (!ref || typeof ref.path !== "string" || !["vomebook/pdf-pages-v2"', 'if (!ref || !["vomebook/pdf-pages-v2"', 'resource paths use the real contract and reject JSON coercion', 'Missing expected exception (invalid).'],
+  ['JSON path type', 'if (!ref || typeof ref.path !== "string" || ref.bucket !== "vomebook/reader-assets-v2"', 'if (!ref || ref.bucket !== "vomebook/reader-assets-v2"', 'resource paths use the real contract and reject JSON coercion', 'Missing expected exception (invalid).'],
   ['page-map null', '!p || p.page !== i + 1', 'p.page !== i + 1', 'page map null entry', "TypeError: Cannot read properties of null (reading 'page')"],
   ['partition null', '!part || !integer(part.start)', '!integer(part.start)', 'manifest preview null partition', "TypeError: Cannot read properties of null (reading 'start')"],
   ['text layer entry null', '!layer || layer.version', 'layer.version', 'text layer null entry', "TypeError: Cannot read properties of null (reading 'version')"],

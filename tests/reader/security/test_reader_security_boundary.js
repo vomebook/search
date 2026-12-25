@@ -21,7 +21,7 @@ for (const value of [bad, { toString: () => hash }, null, 123]) {
   for (const candidate of [
     { ...ocr, source_sha256: value },
     { ...ocr, book_text: { ...ocr.book_text, sha256: value } },
-    { ...ocr, pages: [{ ...page, r: `${root}/pages/page-000001.png`, rbucket: 'vomebook/pdf-pages-v2', rs: value, rb: 1 }], source_format: 'djvu' },
+    { ...ocr, pages: [{ ...page, r: `${root}/pages/page-000001.png`, rbucket: 'vomebook/reader-assets-v2', rs: value, rb: 1 }], source_format: 'djvu' },
   ]) assert.throws(() => s.validatePdfOcrManifest(candidate), /PDF_OCR_MANIFEST_INVALID/);
 }
 for (const input of [null, [], {}, 42]) {

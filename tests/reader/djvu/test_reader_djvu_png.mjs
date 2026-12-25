@@ -20,7 +20,7 @@ const {createReaderUi} = await load('ui/reader-ui.mjs');
 const source = 'a'.repeat(64), base = `objects/aa/${source}/` + 'b'.repeat(16);
 const body = new TextEncoder().encode('exact lossless DjVu reading PNG');
 const digest = Buffer.from(await crypto.subtle.digest('SHA-256', body)).toString('hex');
-const ref = file => ({bucket: 'vomebook/pdf-pages-v2', path: `${base}/${file}`, bytes: body.length,
+const ref = file => ({bucket: 'vomebook/reader-assets-v2', path: `${base}/${file}`, bytes: body.length,
   sha256: digest, role: 'runtime'});
 const security = sandbox.VoiceOfMLReaderSecurity;
 globalThis.VoiceOfMLReaderSecurity = security;
@@ -36,7 +36,7 @@ for (const codecs of [['png', 'png'], ['png', 'jxl'], ['png', 'webp'], ['webp', 
     images: [{...manifest.images[0], codec: '../png'}, manifest.images[1]]}), /PDF_MANIFEST_INVALID/);
 }
 assert.equal(validateResource(ref('pages/page-000001.png'), source).path, `${base}/pages/page-000001.png`);
-assert.throws(() => validateResource({...ref('pages/page-000001.png'), bucket: 'vomebook/reader-assets-v2'}, source), /PDF_V3_INVALID/);
+assert.throws(() => validateResource({...ref('pages/page-000001.png'), bucket: 'vomebook/pdf-pages-v2'}, source), /PDF_V3_INVALID/);
 for (const mode of ['pdf', 'pdf-pages', 'image-pages']) {
   const anchor = {isConnected: true, getBoundingClientRect: () => ({top: 238, height: 577})};
   const reader = {capability: {mode}, chapterScrollAnchors: {capture: () => null, restore() {}},

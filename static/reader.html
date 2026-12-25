@@ -447,7 +447,7 @@
                 [...url.searchParams.keys()].every((key) => key === "path"))
               return `${apiOrigin}${url.pathname}${url.search}`;
             if (url.origin === "https://huggingface.co" && !url.username && !url.password && !url.search && !url.hash) {
-              const match = /^\/buckets\/vomebook\/(?:pdf-pages-v2|reader-assets-v2)\/resolve\/(.+)$/.exec(url.pathname);
+              const match = /^\/buckets\/vomebook\/reader-assets-v2\/resolve\/(.+)$/.exec(url.pathname);
               if (match) return `${apiOrigin}/api/reader-bucket-resource?path=${encodeURIComponent(decodeURIComponent(match[1]))}`;
             }
           } catch (_) {}

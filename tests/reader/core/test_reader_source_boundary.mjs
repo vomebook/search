@@ -54,7 +54,8 @@ test("configured proxy origin normalizes legacy endpoints without widening bucke
     assert.equal(f.source.readerContentUrl("https://example.test/book"), "https://proxy.example/api/reader-content?url=https%3A%2F%2Fexample.test%2Fbook");
     assert.equal(f.source.readerContentUrl("https://voiceofml-search.hf.space/api/reader-content?url=https%3A%2F%2Fexample.test%2Fbook"), "https://proxy.example/api/reader-content?url=https%3A%2F%2Fexample.test%2Fbook");
     assert.equal(f.source.readerContentUrl("/api/reader-bucket-resource?path=book"), "https://proxy.example/api/reader-bucket-resource?path=book");
-    assert.equal(f.source.readerContentUrl("https://huggingface.co/buckets/vomebook/pdf-pages-v2/resolve/book"), "https://proxy.example/api/reader-bucket-resource?path=book");
+    assert.equal(f.source.readerContentUrl("https://huggingface.co/buckets/vomebook/reader-assets-v2/resolve/book"), "https://proxy.example/api/reader-bucket-resource?path=book");
+    assert.equal(f.source.readerContentUrl("https://huggingface.co/buckets/vomebook/pdf-pages-v2/resolve/book"), "https://proxy.example/api/reader-content?url=" + encodeURIComponent("https://huggingface.co/buckets/vomebook/pdf-pages-v2/resolve/book"));
     assert.equal(f.source.normalizeSourceUrl("/api/reader-bucket-resource?path=book"), "https://proxy.example/api/reader-bucket-resource?path=book");
     assert.equal(f.source.normalizeSourceUrl("https://voiceofml-search.hf.space/api/reader-resolve?id=x"), "https://proxy.example/api/reader-resolve?id=x");
     assert.equal(f.source.validSource("https://proxy.example/api/reader-bucket-resource?path=books/a.pdf"), true);

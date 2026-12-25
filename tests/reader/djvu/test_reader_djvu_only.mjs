@@ -18,7 +18,7 @@ globalThis.VoiceOfMLReaderSecurity = {LIMITS: {manifestBytes: 1000000, pdfPages:
   validatePdfPageManifest: value => value};
 
 const source = 'a'.repeat(64), base = `objects/aa/${source}/`;
-const ref = file => ({bucket: 'vomebook/pdf-pages-v2', path: base + 'b'.repeat(16) + '/' + file,
+const ref = file => ({bucket: 'vomebook/reader-assets-v2', path: base + 'b'.repeat(16) + '/' + file,
   bytes: 10, sha256: 'c'.repeat(64), role: 'runtime'});
 const reading = () => ({version: 3, kind: 'pdf-reading', source_sha256: source, generation: 'd'.repeat(64),
   source_key: 'repo\0book.pdf', page_count: 2, primary: {kind: 'pdf', status: 'ready', resource: ref('document.pdf')},
@@ -91,16 +91,16 @@ for (const outcome of ['failed', 'wrong-count']) {
   assert.equal(ocr, 1, 'direct PDF must not discard separately published OCR text');
 }
 for (const extension of ['pdf', 'caj', 'kdh', 'ppt', 'ps']) {
-  const fields = VoiceOfMLReader.assetFields({s: 2, m: 'p', b: 'vomebook/pdf-pages-v2',
+  const fields = VoiceOfMLReader.assetFields({s: 2, m: 'p', b: 'vomebook/reader-assets-v2',
     p: base + 'b'.repeat(16) + '/page-manifest.json', pd: base + 'b'.repeat(16) + '/document.pdf',
-    pdb: 'vomebook/pdf-pages-v2'}, '/api/reader-bucket-resource', extension);
+    pdb: 'vomebook/reader-assets-v2'}, '/api/reader-bucket-resource', extension);
   assert.equal(fields.ReaderExtension, 'pdf');assert.ok(fields.ReaderLink.includes('document.pdf'));
 }
 {
-  const fields = VoiceOfMLReader.assetFields({s: 2, m: 'p', b: 'vomebook/pdf-pages-v2',
+  const fields = VoiceOfMLReader.assetFields({s: 2, m: 'p', b: 'vomebook/reader-assets-v2',
     p: base + 'b'.repeat(16) + '/page-manifest.json'}, '/api/reader-bucket-resource', 'djvu');
   assert.equal(fields, null, 'legacy DjVu page streams never become reading links');
-  const oldReading = VoiceOfMLReader.assetFields({s:2,m:'p',b:'vomebook/pdf-pages-v2',
+  const oldReading = VoiceOfMLReader.assetFields({s:2,m:'p',b:'vomebook/reader-assets-v2',
     p:base+'b'.repeat(16)+'/reading-manifest.json'}, '/api/reader-bucket-resource', 'djvu');
   assert.equal(oldReading,null,'old DjVu reading manifests never replace the original link');
   const direct = reading();direct.primary.kind = 'djvu';direct.primary.resource = {...ref('document.djvu'), sha256: source};

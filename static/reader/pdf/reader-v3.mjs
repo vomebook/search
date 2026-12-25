@@ -23,7 +23,7 @@ const sharedPagePattern = /^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\/[0-9a-f]{16}\/pa
 const isV3Path = path => typeof path === "string" && (pathPattern.test(path) || sharedPagePattern.test(path));
 /** @param {Resource} ref @param {string} [source] */
 export function validateResource(ref, source = "") {
-  if (!ref || typeof ref.path !== "string" || !["vomebook/pdf-pages-v2", "vomebook/reader-assets-v2"].includes(ref.bucket) ||
+  if (!ref || typeof ref.path !== "string" || ref.bucket !== "vomebook/reader-assets-v2" ||
       ref.role !== "runtime" || !sha(ref.sha256) || !integer(ref.bytes) ||
       !(/** @type {typeof globalThis & {VoiceOfMLReader: {isBucketPath(path: string, runtime: boolean, bucket: string): boolean}}} */ (globalThis)).VoiceOfMLReader.isBucketPath(ref.path, true, ref.bucket)) invalid();
   validateV3ResourcePath(ref, source);
@@ -31,7 +31,7 @@ export function validateResource(ref, source = "") {
 }
 /** @param {Resource} ref @param {string} source */
 function validateV3ResourcePath(ref, source) {
-  if (isV3Path(ref.path) && (ref.bucket !== "vomebook/pdf-pages-v2" ||
+  if (isV3Path(ref.path) && (ref.bucket !== "vomebook/reader-assets-v2" ||
       (source && !ref.path.startsWith(`objects/${source.slice(0, 2)}/${source}/`)))) invalid();
 }
 /** @param {DatasetPrimary} ref */
@@ -288,7 +288,7 @@ function validateManifestHeader(manifest, maxPages) {
 }
 /** @param {Resource} primary @param {ReadingManifest} manifest */
 function validateBucketDjvu(primary, manifest) {
-  if (primary.bucket !== "vomebook/pdf-pages-v2" || primary.sha256 !== manifest.source_sha256 ||
+  if (primary.bucket !== "vomebook/reader-assets-v2" || primary.sha256 !== manifest.source_sha256 ||
       primary.bytes > 512 * 1024 * 1024 ||
       !primary.path.startsWith(`objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}/`) ||
       !primary.path.endsWith("/document.djvu")) invalid();

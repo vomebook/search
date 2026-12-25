@@ -248,7 +248,7 @@ for (const extension of ['epub', 'mobi', 'azw3', 'fb2', 'chm']) {
   assert.strictEqual(fields.ReaderLink, '/api/reader-bucket-resource?path=' + encodeURIComponent(path))
 }
 const bucket = assetRoot + 'b'.repeat(16) + '/page-manifest.json'
-const bucketUrl = 'https://huggingface.co/buckets/vomebook/pdf-pages-v2/resolve/' + bucket
+const bucketUrl = 'https://huggingface.co/buckets/vomebook/reader-assets-v2/resolve/' + bucket
 const parsed = assets.pdfPageSource(bucketUrl, 'https://site.test', 'https://api.test')
 assert.strictEqual(parsed.root, assetRoot + 'b'.repeat(16))
 assert.strictEqual(parsed.pageUrl, undefined, 'PDF page manifests cannot construct retired image URLs')
@@ -299,7 +299,7 @@ for (const path of [imageRoot + 'pages/page-2.avif', imageRoot + 'pages/page-000
   assert.throws(() => imageSource.assetUrl(path), /PDF_ASSET_INVALID/)
 assert.ok(assets.pdfPageSource('https://api.test/api/reader-bucket-resource?path=' + encodeURIComponent(bucket), 'https://site.test', 'https://api.test'))
 for (const url of [
-  'https://evil.test/buckets/vomebook/pdf-pages-v2/resolve/' + bucket,
+  'https://evil.test/buckets/vomebook/reader-assets-v2/resolve/' + bucket,
   'https://api.test/api/reader-bucket-resource?path=' + encodeURIComponent(assetRoot + 'page-manifest.json'),
   'https://huggingface.co/datasets/vomebook/Reader-Assets/resolve/main/' + bucket,
   'https://hf-mirror.com/datasets/vomebook/Reader-Assets/revision/main/' + bucket,
@@ -307,8 +307,11 @@ for (const url of [
   assert.strictEqual(assets.pdfPageSource(url, 'https://site.test', 'https://api.test'), null)
 assert.strictEqual(assets.assetFields({s: 2, m: 'p', p: bucket}, '/api/reader-bucket-resource').ReaderLink,
   '/api/reader-bucket-resource?path=' + encodeURIComponent(bucket))
-assert.strictEqual(assets.assetFields({s: 2, m: 'p', p: bucket, b: 'vomebook/pdf-pages-v2'}, '/api/reader-bucket-resource').ReaderLink,
+assert.strictEqual(assets.assetFields({s: 2, m: 'p', p: bucket, b: 'vomebook/reader-assets-v2'}, '/api/reader-bucket-resource').ReaderLink,
   '/api/reader-bucket-resource?path=' + encodeURIComponent(bucket))
+const chapterResource = 'chapters/ebook/epub/' + 'a'.repeat(64) + '/' + 'b'.repeat(16) + '/chapters/chapter-0001.xhtml'
+assert.ok(assets.isBucketPath(chapterResource, true, 'vomebook/reader-assets-v2'))
+assert.strictEqual(assets.isBucketPath(chapterResource, true, 'vomebook/pdf-pages-v2'), false)
 const nativeMediaPath = 'media/audio/native/' + 'a'.repeat(64) + '/audio.flac'
 const nativeMedia = assets.assetFields({s: 2, m: 'a', p: nativeMediaPath, b: 'vomebook/reader-assets-v2'}, '/api/reader-bucket-resource')
 assert.strictEqual(nativeMedia.ReaderExtension, 'audio')
@@ -322,7 +325,7 @@ assert.strictEqual(assets.capability('swf').mode, 'swf')
 assert.strictEqual(swf.ReaderLink,
   '/api/reader-bucket-resource?path=' + encodeURIComponent(swfPath))
 for (const path of ['derived/migration/' + 'a'.repeat(32) + '/document.pdf', 'documents/pdf/ppt/' + 'a'.repeat(64) + '/document.pdf']) {
-  const fields = assets.assetFields({s: 2, m: 'p', p: path, b: path.startsWith('derived/') ? 'vomebook/pdf-pages-v2' : 'vomebook/reader-assets-v2'}, '/api/reader-bucket-resource')
+  const fields = assets.assetFields({s: 2, m: 'p', p: path, b: 'vomebook/reader-assets-v2'}, '/api/reader-bucket-resource')
   assert.strictEqual(fields.ReaderLink, '/api/reader-bucket-resource?path=' + encodeURIComponent(path))
   assert.strictEqual(fields.ReaderExtension, 'pdf')
 }

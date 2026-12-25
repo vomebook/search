@@ -36,7 +36,7 @@ def build(case):
         data = gzip.compress(raw, mtime=0) if compressed else raw
         path = BASE + '/' + name
         files[path] = data
-        return dict(bucket='vomebook/pdf-pages-v2', path=path, role='runtime', sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+        return dict(bucket='vomebook/reader-assets-v2', path=path, role='runtime', sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
     layer = dict(version=1, kind='pdf-text-layer', source_sha256=S, page=1, generation=G, raw_sha256=S, page_identity=S, offset_unit='unicode-codepoint', text='', revision='raw', quality='unreviewed', processing='processed', geometry=dict(width=1,height=1,coordinate_space='normalized-page'), regions=[])
     layerref = resource('text/page-000001.json.gz', None if case == 'layer-null' else layer, True)
     if case in ('bad-json', 'bad-gzip'):

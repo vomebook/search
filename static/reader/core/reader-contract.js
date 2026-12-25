@@ -13,7 +13,6 @@
     return spaceOrigin;
   }
   const bucketResourceEndpoint = "/api/reader-bucket-resource";
-  const pdfPagesBucket = "vomebook/pdf-pages-v2";
   const readerAssetsBucket = "vomebook/reader-assets-v2";
 
   /** @typedef {import('../../../typings/reader-contract-strict').Asset} Asset */
@@ -302,10 +301,10 @@
   }
 
   /** @param {string} path @param {boolean} [versioned] @param {string} [bucket] */
-  function isBucketPath(path, versioned = false, bucket = pdfPagesBucket) {
-    if (bucket === readerAssetsBucket) return staticBucketPathPattern.test(path) || v2ChapterPathPattern.test(path) ||
-      bucketPathPattern.test(path) || imageAvifDocumentPathPattern.test(path);
-    return bucket === pdfPagesBucket && isPdfBucketPath(path, versioned);
+  function isBucketPath(path, versioned = false, bucket = readerAssetsBucket) {
+    return bucket === readerAssetsBucket &&
+      (isPdfBucketPath(path, versioned) || v2ChapterPathPattern.test(path) ||
+       imageAvifDocumentPathPattern.test(path));
   }
 
   /** @param {URL} url */
@@ -338,7 +337,7 @@
   // One parser for opening preload, manifest validation and page navigation.
   // Bucket paths require a 16-hex version segment.
   /** @param {string} raw @param {string} base @param {string} bucketOrigin @param {string} [filename] @param {string} [bucketName] @returns {import('../../../typings/reader-contract-strict').PageSource | null} */
-  function pdfPageSource(raw, base, bucketOrigin, filename = "page-manifest.json", bucketName = pdfPagesBucket) {
+  function pdfPageSource(raw, base, bucketOrigin, filename = "page-manifest.json", bucketName = readerAssetsBucket) {
     try {
       const url = new URL(raw, base);
       const manifest = locatePageManifest(url, bucketOrigin, bucketName);
@@ -347,7 +346,7 @@
       if (!["page-manifest.json", "ocr-manifest.json", "reading-manifest.json"].includes(filename) ||
           !path.endsWith(`/${filename}`)) return null;
       const rootPath = path.slice(0, -filename.length - 1);
-      const imagePages = bucketName === readerAssetsBucket && filename === "page-manifest.json";
+      const imagePages = filename === "page-manifest.json" && path.startsWith("pages/image/");
       /** @type {import('../../../typings/reader-contract-strict').PageSource} */
       const source = {
         root: rootPath,
@@ -399,7 +398,7 @@
   /** @param {Asset} asset @param {string} bucketBase */
   function pdfDocumentUrl(asset, bucketBase) {
     const { pd, pdb } = asset;
-    return typeof pd === "string" && (pdb === readerAssetsBucket || pdb === pdfPagesBucket) &&
+    return typeof pd === "string" && pdb === readerAssetsBucket &&
       pd.endsWith("/document.pdf") && isBucketPath(pd, true, pdb)
       ? bucketAssetUrl(bucketBase, pd) : "";
   }
@@ -407,7 +406,7 @@
   /** @param {Asset} asset @param {string} bucketBase */
   function ocrAssetFields(asset, bucketBase) {
     const path = String(asset.o || "");
-    const bucket = asset.b === pdfPagesBucket || asset.ob === pdfPagesBucket;
+    const bucket = asset.b === readerAssetsBucket || asset.ob === readerAssetsBucket;
     if (!path.endsWith("/ocr-manifest.json") || !bucket || !isBucketPath(path, true)) return null;
     return { ReaderOcrManifest: bucketAssetUrl(bucketBase, path), ReaderOcrMode: String(asset.om || "") };
   }

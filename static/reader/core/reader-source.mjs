@@ -78,7 +78,7 @@ export function createReaderSource(readerContext) {
           parsed.pathname.startsWith("/api/") && !parsed.username && !parsed.password && !parsed.hash)
         return `${origin}${parsed.pathname}${parsed.search}`;
       if (parsed.origin === "https://huggingface.co" && !parsed.username && !parsed.password && !parsed.search && !parsed.hash) {
-        const prefix = /^\/buckets\/(vomebook\/(?:pdf-pages-v2|reader-assets-v2))\/resolve\//.exec(parsed.pathname);
+        const prefix = /^\/buckets\/(vomebook\/reader-assets-v2)\/resolve\//.exec(parsed.pathname);
         const path = prefix && decodeURIComponent(parsed.pathname.slice(prefix[0].length));
         if (path && VoiceOfMLReader.isBucketPath(path, true, prefix[1]))
           return `${origin}/api/reader-bucket-resource?path=${encodeURIComponent(path)}`;
@@ -302,17 +302,15 @@ export function createReaderSource(readerContext) {
       url.pathname === "/api/reader-bucket-resource" &&
       url.searchParams.getAll("path").length === 1 &&
       [...url.searchParams.keys()].every((key) => key === "path") &&
-      (VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/pdf-pages-v2") ||
-       VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/reader-assets-v2"));
+      VoiceOfMLReader.isBucketPath(bucketPath, true, "vomebook/reader-assets-v2");
   }
 
   /** @param {URL} url */
   function directBucketPrefix(url) {
-    const pdfPrefix = "/buckets/vomebook/pdf-pages-v2/resolve/";
     const assetPrefix = "/buckets/vomebook/reader-assets-v2/resolve/";
     if (url.protocol === "https:" && url.hostname === "huggingface.co" &&
-        (url.pathname.startsWith(pdfPrefix) || url.pathname.startsWith(assetPrefix)) && !url.search)
-      return url.pathname.startsWith(pdfPrefix) ? pdfPrefix : assetPrefix;
+        url.pathname.startsWith(assetPrefix) && !url.search)
+      return assetPrefix;
     return null;
   }
 
@@ -325,7 +323,7 @@ export function createReaderSource(readerContext) {
       const prefix = directBucketPrefix(url);
       if (prefix) {
         const path = decodeURIComponent(url.pathname.slice(prefix.length));
-        const bucket = prefix.includes("pdf-pages-v2") ? "vomebook/pdf-pages-v2" : "vomebook/reader-assets-v2";
+        const bucket = "vomebook/reader-assets-v2";
         return VoiceOfMLReader.isBucketPath(path, true, bucket);
       }
       if (url.protocol !== "https:" || !["huggingface.co", "hf-mirror.com"].includes(url.hostname))

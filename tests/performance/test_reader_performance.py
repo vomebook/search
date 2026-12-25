@@ -672,7 +672,7 @@ class ReaderPerformanceTest(unittest.TestCase):
                 self.addCleanup(context.close)
                 page = context.new_page()
                 path = "objects/aa/" + "a" * 64 + "/1234567890abcdef/page-manifest.json"
-                source = "https://huggingface.co/buckets/vomebook/pdf-pages-v2/resolve/" + path
+                source = "https://huggingface.co/buckets/vomebook/reader-assets-v2/resolve/" + path
                 seen = []
                 unexpected = []
                 def block_external(route):
@@ -712,7 +712,7 @@ class ReaderPerformanceTest(unittest.TestCase):
         self.addCleanup(context.close)
         page = context.new_page()
         path = "objects/aa/" + "a" * 64 + "/1234567890abcdef/page-manifest.json"
-        source = "https://huggingface.co/buckets/vomebook/pdf-pages-v2/resolve/" + path
+        source = "https://huggingface.co/buckets/vomebook/reader-assets-v2/resolve/" + path
         direct = []
         unexpected = []
         def block_external(route):

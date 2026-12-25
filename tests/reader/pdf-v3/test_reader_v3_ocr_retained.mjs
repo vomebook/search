@@ -25,7 +25,7 @@ async function object(name, value) {
   const plain = new TextEncoder().encode(JSON.stringify(value));
   const bytes = name.endsWith('.gz') ? gzipSync(plain) : plain;
   const sha256 = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
-  const ref = {bucket: 'vomebook/pdf-pages-v2', path: `${base}/${name}`, bytes: bytes.length, sha256, role: 'runtime'};
+  const ref = {bucket: 'vomebook/reader-assets-v2', path: `${base}/${name}`, bytes: bytes.length, sha256, role: 'runtime'};
   objects.set(ref.path, bytes);
   return ref;
 }

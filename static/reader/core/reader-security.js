@@ -285,7 +285,7 @@ function (root) {
     if (page.r === undefined) return;
     if (!isOcrPreviewPath(page, "r", "png", root, expected) ||
         manifest.source_format !== "djvu" || page.w !== undefined || page.j !== undefined ||
-        page.rbucket !== "vomebook/pdf-pages-v2" || (typeof page.rs !== "string" || !/^[0-9a-f]{64}$/.test(page.rs)) ||
+        page.rbucket !== "vomebook/reader-assets-v2" || (typeof page.rs !== "string" || !/^[0-9a-f]{64}$/.test(page.rs)) ||
         !Number.isSafeInteger(page.rb) || page.rb < 1) throw error("PDF_OCR_MANIFEST_INVALID");
   }
 

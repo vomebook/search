@@ -43,7 +43,7 @@ function validateCatalog(pointer, bytes) {
 }
 
 function hasInvalidReadingEntry(key, entry, resource, source) {
-  return !key || !sha(source) || !sha(entry.reading_generation) || resource?.bucket !== "vomebook/pdf-pages-v2" ||
+  return !key || !sha(source) || !sha(entry.reading_generation) || resource?.bucket !== "vomebook/reader-assets-v2" ||
     resource.role !== "runtime" || !sha(resource.sha256) || !Number.isSafeInteger(resource.bytes) || resource.bytes < 1 ||
     !new RegExp(`^objects/${source.slice(0, 2)}/${source}/[0-9a-f]{16}/reading-manifest\\.json$`).test(resource.path);
 }

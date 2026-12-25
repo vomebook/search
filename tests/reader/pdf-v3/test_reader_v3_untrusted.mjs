@@ -10,7 +10,7 @@ const { validateResource, validateReadingManifest, validatePageMap, createV3Repo
 const json = value => JSON.parse(JSON.stringify(value));
 const invalid = error => error?.message === 'PDF_V3_INVALID';
 const s = 'a'.repeat(64), gen = 'b'.repeat(64), base = `objects/aa/${s}/${'d'.repeat(16)}`;
-const ref = (path, bucket = 'vomebook/pdf-pages-v2') => ({ bucket, path, role: 'runtime', sha256: gen, bytes: 10 });
+const ref = (path, bucket = 'vomebook/reader-assets-v2') => ({ bucket, path, role: 'runtime', sha256: gen, bytes: 10 });
 const res = path => ref(`${base}/${path}`);
 const indexRef = res('text-layer-manifest.json'), partRef = res('text/partition-000001-000001-manifest.json');
 const layerRef = res('text/page-000001.json.gz');
@@ -67,7 +67,7 @@ test('resource paths use the real contract and reject JSON coercion', () => {
     assert.deepEqual(validateResource(json(r)), r);
   }
   const path = res('page-map.json.gz').path;
-  assert.equal(globalThis.VoiceOfMLReader.isBucketPath([path], true, 'vomebook/pdf-pages-v2'), true);
+  assert.equal(globalThis.VoiceOfMLReader.isBucketPath([path], true, 'vomebook/reader-assets-v2'), true);
   for (const bad of [[path], { toString: null }, null, 42, '../x']) {
     assert.throws(() => validateResource(json({ ...indexRef, path: bad })), invalid);
   }

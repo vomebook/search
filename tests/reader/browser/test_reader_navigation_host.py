@@ -493,7 +493,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           const rows=[];
           try {
             readerAssetController.state.assets={[record.Repo+'\0'+buildRecordRelativePath(record)]:
-              {s:3,b:'vomebook/pdf-pages-v2',o:manifestPath,om:'accepted'}};
+              {s:3,b:'vomebook/reader-assets-v2',o:manifestPath,om:'accepted'}};
             const enriched=applyReaderAsset(record,record.Repo,buildRecordRelativePath(record),original);
             for(const warm of ['none','matching','different-source','different-version']) {
               VSCROLL.templateCache.delete(0);
