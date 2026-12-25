@@ -167,3 +167,39 @@ test('reader return state preserves viewer url parameters and repository paths',
   assert.equal(host.normalizeReaderReturnUrl('/search/index.html#/Repo?view=Repo&view_path=docs'),
     'https://example.test/search/index.html#/Repo?view=Repo&view_path=docs');
 });
+
+test('shared reader location opens standalone while stale overlay state stays rejected', () => {
+  const location = {origin: 'https://example.test', href: 'https://example.test/search/?q=1&reader=x', replace(url) { replaced.push(url); }};
+  const state = {value: null}, replaced = [], historyWrites = [];
+  let pruned = 0;
+  const history = {
+    get state() { return state.value; },
+    replaceState(value, unused, url) { historyWrites.push({value, url}); state.value = value; }
+  };
+  const navigation = {
+    readerParamUrl: () => new URL('/static/reader.html?url=book&ext=txt&nav=old', location.origin),
+    stripReaderParam: () => 'https://example.test/search/?q=1',
+    isOwnedReaderState: () => false,
+    pruneStaleSession: () => { pruned++; }
+  };
+  const c = context({location, history});
+  const host = c.VoiceOfMLReaderHost.create({
+    position: {}, createNavigation: () => navigation, getViewKey: () => 'view',
+    currentParams: () => new URLSearchParams(), captureScroll: () => null, saveSnapshot: () => null,
+    restoreScroll() {}, openOverlay() {}, closeOverlay() {}, reconcile() {},
+    routeChanged: () => false, applyTheme() {}
+  });
+  const standalone = 'https://example.test/static/reader.html?url=book&ext=txt&return=https%3A%2F%2Fexample.test%2Fsearch%2F%3Fq%3D1';
+  for (const shared of [null, {foreign: true}, undefined]) {
+    state.value = shared;
+    assert.equal(host.restoreReaderFromLocation(), true);
+    assert.deepEqual(replaced, [standalone]);
+    replaced.length = 0;
+  }
+  assert.equal(pruned, 0);
+  state.value = {voiceReaderOverlay: true};
+  assert.equal(host.restoreReaderFromLocation(), false);
+  assert.deepEqual(replaced, []);
+  assert.deepEqual(historyWrites, [{value: null, url: 'https://example.test/search/?q=1'}]);
+  assert.equal(pruned, 1);
+});

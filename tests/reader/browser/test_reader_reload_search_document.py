@@ -10,7 +10,7 @@ import http.server
 from pathlib import Path
 import threading
 import unittest
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from tests.search.browser.test_paging_recovery import FETCH_SCRIPT
@@ -355,6 +355,51 @@ class ReaderReloadSearchDocumentCases:
         self.page.go_forward(wait_until='domcontentloaded')
         self.page.wait_for_url(reader_url, wait_until='domcontentloaded')
         self.overlay().locator('.reader-error').wait_for(state='visible')
+
+    def shared_overlay_url(self, reader_target, search_url):
+        if PREFIX:
+            return (self.origin + '/search/?reader=' + quote(reader_target, safe='') +
+                    '#' + urlsplit(search_url).fragment)
+        parts = urlsplit(search_url)
+        query = parse_qs(parts.query, keep_blank_values=True)
+        pairs = [(key, value) for key, values in query.items() for value in values]
+        pairs.append(('reader', reader_target))
+        return self.origin + parts.path + '?' + urlencode(pairs)
+
+    def test_shared_reader_link_without_owned_history_opens_standalone(self):
+        search_url = self.page.url
+        target = self.reader_target('Shared history book') + '&nav=secret'
+        shared = self.shared_overlay_url(target, search_url)
+        self.page.goto(shared, wait_until='domcontentloaded')
+        self.page.wait_for_function("() => location.pathname.endsWith('/static/reader.html')")
+        self.page.locator('.reader-text').wait_for(state='visible')
+        expect(self.page.locator('.reader-text')).to_contain_text('Reader history forward content.')
+        current = urlsplit(self.page.url)
+        self.assertEqual(current.path, PREFIX + '/static/reader.html')
+        query = parse_qs(current.query)
+        self.assertEqual(query.get('url'), [SOURCE])
+        self.assertEqual(query.get('ext'), ['txt'])
+        self.assertEqual(query.get('title'), ['Shared history book'])
+        self.assertEqual(query.get('return'), [search_url])
+        self.assertNotIn('nav', query)
+        self.assertEqual(self.page.locator('iframe.reader-overlay').count(), 0)
+        self.page.locator('#back').click()
+        self.page.wait_for_url(search_url, wait_until='domcontentloaded')
+        self.wait_search(self.page, 'paging')
+
+    def test_stale_overlay_state_still_blocks_shared_reader_link(self):
+        search_url = self.page.url
+        shared = self.shared_overlay_url(self.reader_target('Stale shared book'), search_url)
+        self.page.add_init_script("""(() => {
+          if (new URL(location.href).searchParams.has('reader'))
+            history.replaceState({voiceReaderOverlay:true}, '', location.href);
+        })();""")
+        self.page.goto(shared, wait_until='domcontentloaded')
+        self.page.wait_for_url(search_url, wait_until='domcontentloaded')
+        self.wait_search(self.page, 'paging')
+        self.assertNotIn('reader=', self.page.url)
+        self.assertEqual(self.page.locator('iframe.reader-overlay').count(), 0)
+        self.assertEqual(self.page.locator('.reader-text').count(), 0)
 
     def test_reload_does_not_create_extra_history_entry(self):
         if self.engine != 'chromium':

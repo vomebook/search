@@ -404,10 +404,15 @@ function readRouteState() {
 /** @param {string} rawUrl */
 function preserveReaderHistoryUrl(rawUrl) {
   try {
-    if (!readerHost || !readerHost.navigation.isOwnedReaderState(history.state)) return rawUrl;
+    if (!readerHost) return rawUrl;
     const current = new URL(location.href);
     const rawReader = current.searchParams.get("reader");
     if (!rawReader) return rawUrl;
+    const state = history.state;
+    // Keep a shared link's reader parameter until startup validates it. An
+    // obsolete owned overlay entry is discarded instead of being preserved.
+    if (state && typeof state === "object" && state.voiceReaderOverlay === true &&
+        !readerHost.navigation.isOwnedReaderState(state)) return rawUrl;
     const url = new URL(rawUrl, location.origin);
     if (url.origin !== location.origin) return rawUrl;
     url.searchParams.set("reader", rawReader);

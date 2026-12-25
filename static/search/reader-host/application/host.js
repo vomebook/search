@@ -181,6 +181,14 @@
         return false;
       }
     }
+    /** @param {URL} reader */
+    function openSharedReader(reader) {
+      const target = new URL(reader.href);
+      target.searchParams.delete("nav");
+      target.searchParams.set("return", navigation.stripReaderParam(location.href));
+      location.replace(target.href);
+      return true;
+    }
     function restoreReaderFromLocation() {
       const locationReader = navigation.readerParamUrl();
       const state = history.state;
@@ -201,6 +209,10 @@
         return false;
       }
       if (!navigation.isOwnedReaderState(state)) {
+        // A shared top-level link has no history envelope. Open its validated
+        // Reader URL standalone; only an obsolete overlay entry stays blocked.
+        if (!state || typeof state !== "object" || state.voiceReaderOverlay !== true)
+          return openSharedReader(locationReader);
         try { history.replaceState(null, "", navigation.stripReaderParam(location.href)); } catch (_) {}
         navigation.pruneStaleSession();
         return false;
