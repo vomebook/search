@@ -87,7 +87,7 @@ function retryOrThrow(error, signal, attempt, retries) {
 export async function openDjvuRange({url, signal, fetchResponse = fetch,
   readBytes = (response, limit) => VoiceOfMLReaderSecurity.readBytes(response, limit),
   windowBytes = 1024 * 1024, maxCacheBytes = 4 * 1024 * 1024,
-  maxDocumentBytes = 512 * 1024 * 1024, timeoutMs = 60000, retries = 2} = {}) {
+  maxDocumentBytes = 1024 * 1024 * 1024, timeoutMs = 60000, retries = 2} = {}) {
   checkConfig(url, signal, windowBytes, maxCacheBytes, maxDocumentBytes, timeoutMs, retries);
   const abortSignal = /** @type {AbortSignal} */ (signal), address = /** @type {string} */ (url);
   const owner = new AbortController(), cache = new Map(), active = new Map();

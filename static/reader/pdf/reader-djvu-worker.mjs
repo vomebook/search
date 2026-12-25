@@ -180,7 +180,7 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
   }
   /** @param {ArrayBuffer | undefined} bytes @param {AbortSignal} [signal] */
   async function open(bytes, signal) {
-    if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > 512 * 1024 * 1024)
+    if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > 1024 * 1024 * 1024)
       throw new Error('DJVU_DOCUMENT_INVALID');
     try {
       const value = await request('open', { bytes, cacheBytes }, { signal, transfer: [bytes] });
@@ -197,7 +197,7 @@ export function createDjvuWorkerAdapter(workerUrl, { maxPixels = 50_000_000, tim
   }
   /** @param {AbortSignal} [signal] */
   async function openRange(signal) {
-    if (!rangeReader || !Number.isSafeInteger(rangeReader.total) || rangeReader.total < 16 || rangeReader.total > 512*1024*1024)
+    if (!rangeReader || !Number.isSafeInteger(rangeReader.total) || rangeReader.total < 16 || rangeReader.total > 1024*1024*1024)
       throw new Error('DJVU_DOCUMENT_INVALID');
     try {
       const value=await request('open-range',{total:rangeReader.total,cacheBytes},{signal});

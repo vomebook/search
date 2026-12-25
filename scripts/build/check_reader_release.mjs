@@ -85,10 +85,10 @@ function checkDjvuAssets(output) {
   const metadata = {
     "LICENSE.txt": "9b634d974fb7ccacccc877fa6b36016eb48884b09732485d7ad92b6294699163",
     "THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt": "0c39a078075183d9a5706cc0cb7d0849658eaa1d37f961d4578c7f45aef968bd",
-    "release-8f3e6feaf646-1d6e6b1f3e32/scalar/djvu_rs.d.ts": "e018b660bc21d4570d349d8616d21593295a71294042e953fb5ea01ff5dd0c45",
-    "release-8f3e6feaf646-1d6e6b1f3e32/scalar/djvu_rs_bg.wasm.d.ts": "d6e009de429e1fac0f354d51d16e8380d19478318af452abbd6b24f7a0616c49",
-    "release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs.d.ts": "e018b660bc21d4570d349d8616d21593295a71294042e953fb5ea01ff5dd0c45",
-    "release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs_bg.wasm.d.ts": "d6e009de429e1fac0f354d51d16e8380d19478318af452abbd6b24f7a0616c49"
+    "release-c8bf09e52729-dd9b02611c46/scalar/djvu_rs.d.ts": "e018b660bc21d4570d349d8616d21593295a71294042e953fb5ea01ff5dd0c45",
+    "release-c8bf09e52729-dd9b02611c46/scalar/djvu_rs_bg.wasm.d.ts": "d6e009de429e1fac0f354d51d16e8380d19478318af452abbd6b24f7a0616c49",
+    "release-c8bf09e52729-dd9b02611c46/simd128/djvu_rs.d.ts": "e018b660bc21d4570d349d8616d21593295a71294042e953fb5ea01ff5dd0c45",
+    "release-c8bf09e52729-dd9b02611c46/simd128/djvu_rs_bg.wasm.d.ts": "d6e009de429e1fac0f354d51d16e8380d19478318af452abbd6b24f7a0616c49"
   };
   for (const [file, digest] of Object.entries(metadata))
     assert(hash(path.join(output, "vendor/djvu-rs-reader", file)) === digest,
@@ -97,8 +97,8 @@ function checkDjvuAssets(output) {
   assert(fs.statSync(noticePath).isFile(), "missing DjVu decoder notice");
   const notice = fs.readFileSync(noticePath, "utf8");
   for (const marker of ["djvu-rs 1.0.0-rc.3", "729069df443749be408571294273bcb629163e2e",
-    "range-source-v1.0.0-rc.3-large-pages.zip", "THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt",
-    "b9417a555ddc79c2959a90a0dc38c63f817f79feeae1a64deb008b694e166cf2",
+    "range-source-v1.0.0-rc.3-large-pages-1g-r2.zip", "THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt",
+    "d34a187b4a5908ffd09727278cadb25a3185b61b8ad272cb77a830552757daee",
     ...Object.values(release.files)])
     assert(notice.includes(marker), `DjVu decoder notice missing marker: ${marker}`);
 }
@@ -512,10 +512,10 @@ async function crossCheck(githubRoot, hfRoot) {
     "reader/pdf/reader-djvu-adapter.mjs", "reader/pdf/reader-djvu-identity.mjs",
     "vendor/djvu-rs-reader/LICENSE.txt", "vendor/djvu-rs-reader/NOTICE.txt",
     "vendor/djvu-rs-reader/THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt",
-    "vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/scalar/djvu_rs.d.ts",
-    "vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/scalar/djvu_rs_bg.wasm.d.ts",
-    "vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs.d.ts",
-    "vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32/simd128/djvu_rs_bg.wasm.d.ts",
+    "vendor/djvu-rs-reader/release-c8bf09e52729-dd9b02611c46/scalar/djvu_rs.d.ts",
+    "vendor/djvu-rs-reader/release-c8bf09e52729-dd9b02611c46/scalar/djvu_rs_bg.wasm.d.ts",
+    "vendor/djvu-rs-reader/release-c8bf09e52729-dd9b02611c46/simd128/djvu_rs.d.ts",
+    "vendor/djvu-rs-reader/release-c8bf09e52729-dd9b02611c46/simd128/djvu_rs_bg.wasm.d.ts",
     "reader/search/reader-search-controller.mjs",
     "reader/search/reader-dom-search.mjs",
     "reader/formats/reader-image-loader.mjs",

@@ -56,6 +56,25 @@ test('reads reject invalid lengths and offsets without dispatching new windows',
 });
 
 
+test('default document bound admits one GiB totals and rejects larger totals', async () => {
+  const oneGiB = 1024 * 1024 * 1024;
+  for (const [total, accepted] of [[oneGiB, true], [oneGiB + 1, false]]) {
+    let reads = 0;
+    const opening = openDjvuRange({url, signal:new AbortController().signal, windowBytes, maxCacheBytes:windowBytes,
+      readBytes:async response => { reads++; return new Uint8Array(await response.arrayBuffer()); },
+      fetchResponse:async() => new Response(new Uint8Array(windowBytes), {status:206, headers:{ETag:etag,
+        'Content-Range':`bytes 0-${windowBytes - 1}/${total}`, 'Content-Length':String(windowBytes)}})});
+    if (accepted) {
+      const range = await opening;
+      try { assert.equal(range.total, total); assert.equal(reads, 1); }
+      finally { range.close(); }
+    } else {
+      await assert.rejects(opening, rangeError('DJVU_RANGE_INVALID'));
+      assert.equal(reads, 0);
+    }
+  }
+});
+
 test('Content-Range decimal coordinates are bounded and identity-pinned', async () => {
   const values = [
     ['bytes 0-15/16', true], ['bytes 00-00015/00016', true],

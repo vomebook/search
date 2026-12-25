@@ -79,7 +79,7 @@ try {
   // Large totals stay range-based and must not affect the non-PDF limit.
   {
     const security=globalThis.VoiceOfMLReaderSecurity, limit=2*1024*1024*1024;
-    assert.equal(security.LIMITS.documentBytes,512*1024*1024);
+    assert.equal(security.LIMITS.documentBytes,1024*1024*1024);
     assert.equal(security.LIMITS.pdfDocumentBytes,limit);
     const fixture={PDFDataRangeTransport:Transport,getDocument:parameters=>({
       promise:Promise.resolve(parameters),destroy:async()=>{}})};

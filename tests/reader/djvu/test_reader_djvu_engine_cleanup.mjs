@@ -180,6 +180,22 @@ test('eager render exposes oversized metadata but bounds every raster path', asy
   assert.deepEqual(calls.splice(0), ['free', 'reply']);
 });
 
+test('range documents admit totals up to one GiB and reject larger totals before decoding', async t => {
+  for (const [total, expectedError] of [[1024 ** 3, null], [1024 ** 3 + 1, 'DJVU_DOCUMENT_INVALID']]) {
+    const replies = [];
+    t.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array([0,97,115,109,1,0,0,0]),
+      {headers: {'Content-Type': 'application/wasm'}}));
+    globalThis.djvuNative = {page_count: () => 2, reader_outline_needs_full_source: () => true};
+    globalThis.VoiceOfMLReaderResources = {djvuSupportsSIMD: () => true};
+    globalThis.self = {postMessage(reply) { replies.push(reply); }};
+    await import(`../../../static/reader/pdf/reader-djvu-engine-worker.mjs?range-limit-${total}`);
+    await globalThis.self.onmessage({data: {id: 1, operation: 'open-range', total, cacheBytes: 4096}});
+    assert.equal(replies.length, 1);
+    assert.deepEqual(replies[0], expectedError ? {id: 1, ok: false, error: expectedError}
+      : {id: 1, ok: true, count: 2, outlineNeedsFullSource: true});
+  }
+});
+
 test.after(() => {
   hooks.deregister();
   delete globalThis.djvuNative;

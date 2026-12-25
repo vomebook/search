@@ -334,6 +334,10 @@ for(const type of ['error','messageerror','cancel']) {
   const worker=createDjvuWorkerAdapter('/worker',{createWorker});
   await assert.rejects(worker.open(undefined),/DJVU_DOCUMENT_INVALID/);
   await assert.rejects(worker.openRange(),/DJVU_DOCUMENT_INVALID/);
+  const oversized = new Proxy(new ArrayBuffer(16), {get(target, key) {
+    return key === 'byteLength' ? 1024 * 1024 * 1024 + 1 : Reflect.get(target, key);
+  }});
+  await assert.rejects(worker.open(oversized),/DJVU_DOCUMENT_INVALID/);
   await worker.open(bytes());
   for (const call of [()=>worker.page(3),()=>worker.geometry(0),()=>worker.text(3)])
     await assert.rejects(call(),/DJVU_PAGE_INVALID/);
@@ -341,6 +345,18 @@ for(const type of ['error','messageerror','cancel']) {
   await assert.rejects(worker.stats(),/DJVU_WORKER_PROTOCOL/);
   assert.equal(worker.closed,false);worker.close();assert.equal(worker.closed,true);
   await assert.rejects(worker.prepare(),{name:'AbortError'});assert.equal(instance.terminated,true);
+}
+{
+  for (const [total, accepted] of [[1024 * 1024 * 1024, true], [1024 * 1024 * 1024 + 1, false]]) {
+    let closed = 0;
+    const rangeReader={total,close(){closed++},async read(){throw Error('must not read')}};
+    const worker=createDjvuWorkerAdapter('/worker',{rangeReader,createWorker:()=>({postMessage(message){
+      if(message.operation==='open-range')queueMicrotask(()=>this.onmessage({data:{id:message.id,ok:true,count:1}}));
+    },terminate(){}})});
+    if (accepted) assert.equal(await worker.openRange(),1);
+    else await assert.rejects(worker.openRange(),/DJVU_DOCUMENT_INVALID/);
+    worker.close();assert.equal(closed,1);
+  }
 }
 {
   const fake=fakeEngine({hang:true}),worker=createDjvuWorkerAdapter('/worker',{createWorker:fake.createWorker});

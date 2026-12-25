@@ -6,7 +6,7 @@ import {resolveDjvuSource} from '../../../static/reader/pdf/reader-djvu-identity
 Object.defineProperty(globalThis, 'crypto', {configurable: true, value: webcrypto});
 globalThis.matchMedia = () => ({matches: false});
 globalThis.VoiceOfMLReaderSecurity = {
-  LIMITS: {documentBytes: 512 * 1024 * 1024, manifestBytes: 1024 * 1024},
+  LIMITS: {documentBytes: 1024 * 1024 * 1024, manifestBytes: 1024 * 1024},
   async readBytes(response, limit) {
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.length > limit) throw new Error('READER_RESOURCE_LIMIT');
@@ -471,6 +471,31 @@ for (const engineFails of [false,true]) {
   Object.assign(value,{sourceUrl:url,ocrManifestUrl:'',readerDownloadApiUrl:x=>x,readerContentUrl:x=>x,READER_PROXY_TIMEOUT_MS:1000,
     fetchWithReaderTimeout:async()=>{rangeReads++;return new Response(bytes,{status:206,headers:{'ETag':'"stable"',
       'Content-Range':`bytes 0-${bytes.length-1}/${bytes.length}`,'Content-Length':String(bytes.length)}})},
+    trackReaderResource:fn=>cleanup=fn});
+  const document=await openNativeDjvu(value);assert.equal(document.numPages,1);
+  assert.equal(rangeReads,1);assert.equal(fullReads,0);cleanup();assert.equal(worker.terminated,true);
+}
+// A large microfilm volume above the former 512 MiB ceiling still opens as a
+// bounded Range source; its total is metadata, not a full-source allocation.
+{
+  const total=648267506,firstWindow=new Uint8Array(1024*1024);firstWindow.set(bytes);
+  let worker,cleanup,rangeReads=0,fullReads=0;
+  globalThis.Worker=class {
+    constructor(){worker=this;this.terminated=false;}
+    postMessage(message){
+      if(message.operation==='prepare')queueMicrotask(()=>this.onmessage({data:{id:message.id,ok:true}}));
+      else if(message.operation==='open-range')queueMicrotask(()=>this.onmessage({data:{id:message.id,operation:'range',rangeId:1,offset:0,length:8}}));
+      else if(message.operation==='range-result'){
+        assert.equal(message.ok,true);assert.deepEqual([...new Uint8Array(message.bytes)],[...bytes.slice(0,8)]);
+        queueMicrotask(()=>this.onmessage({data:{id:message.id,ok:true,count:1}}));
+      }
+    }
+    terminate(){this.terminated=true;}
+  };
+  const value=context(async()=>{fullReads++;throw Error('must not use full source')});
+  Object.assign(value,{sourceUrl:url,ocrManifestUrl:'',readerDownloadApiUrl:x=>x,readerContentUrl:x=>x,READER_PROXY_TIMEOUT_MS:1000,
+    fetchWithReaderTimeout:async()=>{rangeReads++;return new Response(firstWindow,{status:206,headers:{'ETag':'"stable"',
+      'Content-Range':`bytes 0-${firstWindow.length-1}/${total}`,'Content-Length':String(firstWindow.length)}})},
     trackReaderResource:fn=>cleanup=fn});
   const document=await openNativeDjvu(value);assert.equal(document.numPages,1);
   assert.equal(rangeReads,1);assert.equal(fullReads,0);cleanup();assert.equal(worker.terminated,true);

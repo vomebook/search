@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {openNativeDjvu} from '../../../static/reader/pdf/reader-djvu-loader.mjs';
 
 globalThis.matchMedia=()=>({matches:false});
-globalThis.VoiceOfMLReaderSecurity={LIMITS:{documentBytes:512*1024*1024},
+globalThis.VoiceOfMLReaderSecurity={LIMITS:{documentBytes:1024*1024*1024},
   readText:async r=>r.text(),readBytes:async r=>new Uint8Array(await r.arrayBuffer())};
 let workers=0,terminated=0;
 globalThis.Worker=class {

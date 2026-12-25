@@ -237,12 +237,12 @@
   // Downloaded into the static build from the public bucket; never committed.
   const djvuRelease = Object.freeze({
     url: "https://huggingface.co/buckets/vomebook/search-static/resolve/",
-    directory: "vendor/djvu-rs-reader/release-8f3e6feaf646-1d6e6b1f3e32",
+    directory: "vendor/djvu-rs-reader/release-c8bf09e52729-dd9b02611c46",
     files: Object.freeze({
       "scalar/djvu_rs.js": "402148001e7d5ad9336eef18ddc4665b60748552375ef03bfd1ee5e8d2adf65d",
-      "scalar/djvu_rs_bg.wasm": "8f3e6feaf6461c622becbf8e4870c0623f9ce66da1d72a576663ac847cb3dc2b",
+      "scalar/djvu_rs_bg.wasm": "c8bf09e5272949da55ddba85da1ef1c18e3bf7bdff7bcfeb6da53294245460c2",
       "simd128/djvu_rs.js": "402148001e7d5ad9336eef18ddc4665b60748552375ef03bfd1ee5e8d2adf65d",
-      "simd128/djvu_rs_bg.wasm": "1d6e6b1f3e32b5e8ffb9d5929fdf470538a938905cf3c7c11c1edfa1e3cbe187"
+      "simd128/djvu_rs_bg.wasm": "dd9b02611c465821bb47145627f9abcdd1721eccc64c4fe307e52ccdfc3d3385"
     })
   });
   /** @param {string} base */

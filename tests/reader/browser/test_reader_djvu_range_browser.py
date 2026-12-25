@@ -114,6 +114,58 @@ class DjvuRangeBrowserTests(unittest.TestCase):
         self.assertEqual(lazy['ranges'][0]['offset'], 0)
         self.assertTrue(any(row['offset'] >= 2 * 1024 * 1024 for row in lazy['ranges']), lazy['ranges'])
 
+
+    def test_lazy_open_accepts_microfilm_totals_up_to_one_gib(self):
+        # The real WASM lazy reader must accept the 1 GiB document bound at
+        # both the glue and Rust layers, not only the JS range/worker checks.
+        source_url = self.origin + '/microfilm-total-synthetic.djvu'
+        self.page.route(source_url, lambda route: route.fulfill(body=separated_pages()))
+        self.page.goto(self.origin + PREFIX + '/static/manifest.json')
+        result = self.page.evaluate(r"""async ({prefix, sourceUrl}) => {
+          const source = new Uint8Array(await (await fetch(sourceUrl)).arrayBuffer());
+          const totals = [648_267_506, 1024 ** 3];
+          const results = [];
+          for (const total of totals) {
+            const worker = new Worker(`${prefix}/static/reader/pdf/reader-djvu-engine-worker.mjs`, {type: 'module'});
+            let id = 0;
+            async function send(operation, fields = {}) {
+              const current = ++id;
+              let timer;
+              try {
+                return await new Promise((resolve, reject) => {
+                  timer = setTimeout(() => reject(Error(`no reply for ${operation}`)), 5000);
+                  worker.onerror = reject;
+                  worker.onmessage = ({data}) => {
+                    if (data.id !== current) { reject(Error('unexpected reply id')); return; }
+                    if (data.operation !== 'range') { resolve(data); return; }
+                    const {rangeId, offset, length} = data;
+                    if (!(offset >= 0 && length > 0 && offset + length <= total)) {
+                      reject(Error('unexpected range')); return;
+                    }
+                    const bytes = new Uint8Array(length);
+                    if (offset < source.length)
+                      bytes.set(source.slice(offset, Math.min(source.length, offset + length)));
+                    const buffer = bytes.buffer;
+                    worker.postMessage({id: current, operation: 'range-result', rangeId, ok: true, bytes: buffer}, [buffer]);
+                  };
+                  worker.postMessage({id: current, operation, ...fields});
+                });
+              } finally { clearTimeout(timer); }
+            }
+            try {
+              const opened = await send('open-range', {total, cacheBytes: 4096});
+              const geometry = await send('geometry', {page: 3});
+              results.push({total, opened, geometry});
+            } finally { worker.terminate(); }
+          }
+          return results;
+        }""", {'prefix': PREFIX, 'sourceUrl': source_url})
+        for row in result:
+            self.assertTrue(row['opened']['ok'], row)
+            self.assertEqual(row['opened']['count'], 3)
+            self.assertEqual({key: row['geometry'][key] for key in ('ok', 'width', 'height', 'dpi', 'rotation')},
+                             {'ok': True, 'width': 96, 'height': 128, 'dpi': 100, 'rotation': 0})
+
     def test_large_page_metadata_and_scaled_raster_stay_bounded(self):
         source_url = self.origin + '/large-geometry-synthetic.djvu'
         self.page.route(source_url, lambda route: route.fulfill(body=oversized_geometry()))

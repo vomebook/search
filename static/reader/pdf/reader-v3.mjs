@@ -53,7 +53,7 @@ function validDatasetPrimaryPath(ref) {
 function validDatasetPrimaryPins(ref) {
   return typeof ref.revision === "string" && /^[0-9a-f]{40}$/.test(ref.revision) &&
     sha(ref.sha256) && integer(ref.bytes) &&
-    ref.bytes <= (/\.pdf$/i.test(ref.path) ? 2 * 1024 * 1024 * 1024 : 512 * 1024 * 1024);
+    ref.bytes <= (/\.pdf$/i.test(ref.path) ? 2 * 1024 * 1024 * 1024 : 1024 * 1024 * 1024);
 }
 /** @param {DatasetPrimary} ref @param {string | undefined} sourceKey @param {string | undefined} sourceSha @param {string | undefined} expectedKind */
 function matchesDatasetPrimary(ref, sourceKey, sourceSha, expectedKind) {
@@ -289,7 +289,7 @@ function validateManifestHeader(manifest, maxPages) {
 /** @param {Resource} primary @param {ReadingManifest} manifest */
 function validateBucketDjvu(primary, manifest) {
   if (primary.bucket !== "vomebook/reader-assets-v2" || primary.sha256 !== manifest.source_sha256 ||
-      primary.bytes > 512 * 1024 * 1024 ||
+      primary.bytes > 1024 * 1024 * 1024 ||
       !primary.path.startsWith(`objects/${manifest.source_sha256.slice(0, 2)}/${manifest.source_sha256}/`) ||
       !primary.path.endsWith("/document.djvu")) invalid();
 }
