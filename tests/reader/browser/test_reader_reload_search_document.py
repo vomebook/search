@@ -370,6 +370,8 @@ class ReaderReloadSearchDocumentCases:
         search_url = self.page.url
         target = self.reader_target('Shared history book') + '&nav=secret'
         shared = self.shared_overlay_url(target, search_url)
+        requests = []
+        self.page.on('request', lambda request: requests.append(request.url))
         self.page.goto(shared, wait_until='domcontentloaded')
         self.page.wait_for_function("() => location.pathname.endsWith('/static/reader.html')")
         self.page.locator('.reader-text').wait_for(state='visible')
@@ -382,6 +384,7 @@ class ReaderReloadSearchDocumentCases:
         self.assertEqual(query.get('title'), ['Shared history book'])
         self.assertEqual(query.get('return'), [search_url])
         self.assertNotIn('nav', query)
+        self.assertFalse(any('/static/search/app/' in url or '/static/app.js' in url or '/api/search' in url for url in requests), requests)
         self.assertEqual(self.page.locator('iframe.reader-overlay').count(), 0)
         self.page.locator('#back').click()
         self.page.wait_for_url(search_url, wait_until='domcontentloaded')

@@ -8,6 +8,23 @@
 <meta name="search-data-generation" content="development">
 <script>
 (() => {
+  try {
+    const state = history.state;
+    if (state && typeof state === "object" && state.voiceReaderOverlay === true) return;
+    const current = new URL(location.href);
+    const raw = current.searchParams.get("reader");
+    if (!raw) return;
+    const reader = new URL(raw, location.origin);
+    if (reader.origin !== location.origin || reader.pathname !== "/search/static/reader.html") return;
+    reader.searchParams.delete("nav");
+    current.searchParams.delete("reader");
+    reader.searchParams.set("return", current.href);
+    location.replace(reader.href);
+  } catch (_) {}
+})();
+</script>
+<script>
+(() => {
   if (!navigator.onLine || navigator.connection?.saveData) return;
   const entries = new Map();
   const global = fetch("/search/data/sidebar/global.json")
