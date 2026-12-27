@@ -23,7 +23,7 @@ const extensions = ['pdf', 'djvu', 'txt', 'md', 'epub', 'mobi', 'azw', 'azw3', '
   'doc', 'docx', 'odt', 'rtf', 'wps', 'caj', 'kdh', 'nh', 'pdz', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'pps',
   'odp', 'ps', 'jpg', 'jpeg', 'png', 'gif', 'bmp', 'tif', 'tiff', 'webp', 'psd', 'html', 'htm', 'mht',
   'mhtml', 'markdown', 'vcf', 'ini', 'mp3', 'wav', 'm4a', 'aac', 'flac', 'mpga', 'wma', 'asf', 'ape', 'amr',
-  'mp4', 'mov', 'flv', 'f4v', 'rm', 'rmvb', 'mkv', 'avi', 'mpg', 'mpeg', 'mts', 'ts', 'wmv', 'asx', 'swf'];
+  'mp4', 'm4v', 'mov', 'flv', 'f4v', 'rm', 'rmvb', 'mkv', 'avi', 'mpg', 'mpeg', 'mts', 'ts', 'wmv', 'asx', 'swf'];
 const expectedIcons = {
   pdf: 'pdf', txt: 'text', mht: 'text', epub: 'book', mobi: 'book', azw: 'book',
   azw3: 'book', fb2: 'book', fbz: 'book', djvu: 'pdf', djv: 'pdf', chm: 'book',
@@ -33,7 +33,7 @@ const expectedIcons = {
   jpeg: 'image', png: 'image', gif: 'image', tif: 'image', tiff: 'image', bmp: 'image',
   webp: 'image', svg: 'image', psd: 'image', html: 'code', htm: 'code', mhtml: 'text',
   aspx: 'code', css: 'code', js: 'code', xml: 'code', json: 'code', ini: 'code',
-  bat: 'code', mp4: 'video', mov: 'video', flv: 'video', swf: 'video', asx: 'video',
+  bat: 'code', mp4: 'video', m4v: 'video', mov: 'video', flv: 'video', swf: 'video', asx: 'video',
   rm: 'video', rmvb: 'video', wmv: 'video', mpg: 'video', mpeg: 'video', mkv: 'video',
   avi: 'video', mts: 'video', ts: 'video', f4v: 'video', mp3: 'audio', wav: 'audio',
   wma: 'audio', asf: 'audio', ape: 'audio', m4a: 'audio', aac: 'audio', amr: 'audio', flac: 'audio',
@@ -47,16 +47,16 @@ const expectedIcons = {
   vcf: 'text', hhc: 'text', ps: 'pdf', md: 'markdown', markdown: 'markdown',
 };
 
-test('all 70 ordered filter extensions are pinned, including case-sensitive lookup', () => {
-  assert.equal(extensions.length, 70);
+test('all 71 ordered filter extensions are pinned, including case-sensitive lookup', () => {
+  assert.equal(extensions.length, 71);
   assert.deepEqual(local(evaluate('ORDERED_EXTENSIONS')), extensions);
   assert.equal(evaluate(`ORDERED_EXTENSIONS.indexOf('pdf')`), 0);
   assert.equal(evaluate(`ORDERED_EXTENSIONS.indexOf('PDF')`), -1);
   assert.equal(evaluate(`ORDERED_EXTENSIONS.indexOf('new-format')`), -1);
 });
 
-test('all 122 icon mappings and their case-insensitive lookup are pinned', () => {
-  assert.equal(Object.keys(expectedIcons).length, 122);
+test('all 123 icon mappings and their case-insensitive lookup are pinned', () => {
+  assert.equal(Object.keys(expectedIcons).length, 123);
   assert.deepEqual(local(evaluate('FILE_ICON_MAP')), expectedIcons);
   for (const [extension, icon] of Object.entries(expectedIcons)) {
     context.input = extension;
@@ -97,7 +97,7 @@ test('original lexical inventories cannot be reassigned or shadowed through glob
 
 test('const bindings retain their original mutable array and map contents', () => {
   evaluate("ORDERED_EXTENSIONS.push('probe-extension'); FILE_ICON_MAP['probe-extension'] = 'audio'");
-  assert.equal(evaluate("ORDERED_EXTENSIONS.indexOf('probe-extension')"), 70);
+  assert.equal(evaluate("ORDERED_EXTENSIONS.indexOf('probe-extension')"), 71);
   assert.equal(evaluate("getFileIconType('PROBE-EXTENSION')"), 'audio');
   evaluate("ORDERED_EXTENSIONS.pop(); delete FILE_ICON_MAP['probe-extension']");
 });
@@ -106,7 +106,7 @@ test('inventory data is isolated between script evaluations', () => {
   const other = vm.createContext({});
   vm.runInContext(fs.readFileSync(filename, 'utf8'), other, {filename});
   evaluate("ORDERED_EXTENSIONS.push('temporary'); FILE_ICON_MAP.temporary = 'audio'");
-  assert.equal(vm.runInContext('VoiceOfMLSearchFileTypes.orderedExtensions.length', other), 70);
+  assert.equal(vm.runInContext('VoiceOfMLSearchFileTypes.orderedExtensions.length', other), 71);
   assert.equal(vm.runInContext("Object.hasOwn(VoiceOfMLSearchFileTypes.fileIconMap, 'temporary')", other), false);
   evaluate("ORDERED_EXTENSIONS.pop(); delete FILE_ICON_MAP.temporary");
 });

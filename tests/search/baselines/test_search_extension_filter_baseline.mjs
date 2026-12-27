@@ -58,6 +58,14 @@ test('known order, unknown grouping, selected-only entries and change callbacks'
   assert.deepEqual(f.changes, ['save', 'buttons', 'search']);
 });
 
+test('m4v is ordered with video formats instead of the other group', async () => {
+  const f = fixture([{name: 'other-format', count: 1}, {name: 'm4v', count: 4},
+    {name: 'mov', count: 3}, {name: 'mp4', count: 5}]);
+  await f.run();
+  assert.deepEqual(f.c.capture.items.map(item => item.key), ['mp4', 'm4v', 'mov']);
+  assert.deepEqual(f.c.capture.rest.map(item => item.name), ['other-format']);
+});
+
 test('empty input follows each original rendering path', async () => {
   const f = fixture([]);
   await f.run();

@@ -11,7 +11,7 @@
     "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "psd",
     "html", "htm", "mht", "mhtml", "markdown", "vcf", "ini",
     "mp3", "wav", "m4a", "aac", "flac", "mpga", "wma", "asf", "ape", "amr",
-    "mp4", "mov", "flv", "f4v", "rm", "rmvb", "mkv", "avi", "mpg", "mpeg", "mts", "ts", "wmv", "asx", "swf",
+    "mp4", "m4v", "mov", "flv", "f4v", "rm", "rmvb", "mkv", "avi", "mpg", "mpeg", "mts", "ts", "wmv", "asx", "swf",
   ];
   const fileIconMap = /** @type {Record<string, string | object>} */ ({
     pdf: "pdf", txt: "text", mht: "text",
@@ -23,7 +23,7 @@
     bmp: "image", webp: "image", svg: "image", psd: "image",
     html: "code", htm: "code", mhtml: "text", aspx: "code", css: "code", js: "code", xml: "code",
     json: "code", ini: "code", bat: "code",
-    mp4: "video", mov: "video", flv: "video", swf: "video", asx: "video", rm: "video", rmvb: "video",
+    mp4: "video", m4v: "video", mov: "video", flv: "video", swf: "video", asx: "video", rm: "video", rmvb: "video",
     wmv: "video", mpg: "video", mpeg: "video", mkv: "video", avi: "video", mts: "video", ts: "video", f4v: "video",
     mp3: "audio", wav: "audio", wma: "audio", asf: "audio", ape: "audio", m4a: "audio", aac: "audio", amr: "audio", flac: "audio", mpga: "audio",
     iso: "archive", msi: "archive", dat: "archive", zip: "archive", rar: "archive", "7z": "archive", tar: "archive", gz: "archive", tgz: "archive", bz2: "archive", tbz: "archive", tbz2: "archive", xz: "archive", txz: "archive", zst: "archive", lz: "archive", lzma: "archive", lzh: "archive", lha: "archive", ace: "archive", arj: "archive", cab: "archive", cpio: "archive", z: "archive", jar: "archive", war: "archive", apk: "archive", xpi: "archive", crx: "archive", deb: "archive", rpm: "archive", dmg: "archive", pkg: "archive", xar: "archive", zipx: "archive", alz: "archive", egg: "archive",
