@@ -421,6 +421,43 @@ class PagingRecoveryTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('STATE.page'), 2)
         self.assertEqual(self.errors, [])
 
+    def test_replacement_pending_keeps_old_rows_without_composited_opacity(self):
+        self.page.evaluate(r'''() => {
+          const previous = window.fetch;
+          window.releaseReplacement = null;
+          window.fetch = (input, options) => {
+            let body = {};
+            try { body = JSON.parse(options && options.body || '{}'); } catch (_) {}
+            if (!String(input).includes('/api/search') || body.q !== 'replacement-pending-layer')
+              return previous(input, options);
+            return new Promise(resolve => {
+              window.releaseReplacement = () => resolve(new Response(JSON.stringify({
+                page: 1, page_size: body.page_size, total: 1,
+                results: [{ID: 'replacement', Repo: 'VoiceOfML/Test', File: 'replacement',
+                  Extension: 'txt', Folder: [], Size: 1, HasTxt: false}]
+              }), {headers: {'Content-Type': 'application/json'}}));
+            });
+          };
+        }''')
+        self.page.locator('#search-input').fill('replacement-pending-layer')
+        self.page.wait_for_function(
+            "STATE.isLoading && STATE.query === 'replacement-pending-layer' && "
+            "typeof releaseReplacement === 'function'", timeout=5000)
+        pending = self.page.evaluate('''() => {
+          const list = DOM.resultsList, row = list.querySelector('.result-item');
+          return {rows: list.querySelectorAll('.result-item').length,
+            opacity: getComputedStyle(list).opacity,
+            rowContain: row ? getComputedStyle(row).contain : null};
+        }''')
+        self.assertGreater(pending['rows'], 0)
+        self.assertEqual(pending['opacity'], '1')
+        self.assertEqual(pending['rowContain'], 'none')
+        self.page.evaluate('releaseReplacement()')
+        self.page.wait_for_function(
+            "STATE.query === 'replacement-pending-layer' && !STATE.isLoading && STATE.results[0]?.ID === 'replacement'",
+            timeout=5000)
+        self.assertEqual(self.errors, [])
+
     def test_enter_same_pending_query_does_not_restart_first_page(self):
         self.page.evaluate(r'''() => {
           const previous = window.fetch;
