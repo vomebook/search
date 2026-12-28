@@ -458,6 +458,47 @@ class PagingRecoveryTests(unittest.TestCase):
             timeout=5000)
         self.assertEqual(self.errors, [])
 
+    def test_multiselect_checkbox_replaces_file_icon_without_layout_shift(self):
+        def geometry():
+            return self.page.evaluate('''() => {
+          const row = DOM.resultsList.querySelector('.result-item');
+          const rect = node => { const r = node.getBoundingClientRect(); return {left: r.left, right: r.right, width: r.width, height: r.height, visible: !!node.getClientRects().length}; };
+          const icon = rect(row.querySelector('.result-file-icon'));
+          const checkbox = rect(row.querySelector('.result-checkbox'));
+          const title = rect(row.querySelector('.result-title'));
+          const actions = rect(row.querySelector('.result-actions'));
+          const rowBox = row.getBoundingClientRect();
+          const style = getComputedStyle(row);
+          return {rowLeft: rowBox.left, rowRight: rowBox.right, rowHeight: rowBox.height,
+            paddingLeft: parseFloat(style.paddingLeft), paddingRight: parseFloat(style.paddingRight),
+            icon, checkbox, titleLeft: title.left, actionsRight: actions.right};
+        }''')
+        for width, mobile in ((1280, False), (375, True)):
+            self.page.set_viewport_size({'width': width, 'height': 800})
+            self.page.evaluate('(mobile) => { STATE.isMobile = mobile; applyMobileMode(); }', mobile)
+            if self.page.locator('#multi-select-toggle').is_checked():
+                self.page.locator('#multi-select-toggle').uncheck()
+            self.page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+            normal = geometry()
+            self.assertTrue(normal['icon']['visible'])
+            self.assertFalse(normal['checkbox']['visible'])
+            self.assertEqual(normal['paddingLeft'], normal['paddingRight'])
+            self.assertAlmostEqual(normal['icon']['left'] - normal['rowLeft'], normal['rowRight'] - normal['actionsRight'], delta=0.5)
+            title_left = normal['titleLeft']
+            row_height = normal['rowHeight']
+            icon_center = normal['icon']['left'] + normal['icon']['width'] / 2
+            self.page.locator('#multi-select-toggle').check()
+            self.page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+            multi = geometry()
+            self.assertFalse(multi['icon']['visible'])
+            self.assertTrue(multi['checkbox']['visible'])
+            self.assertAlmostEqual(multi['checkbox']['left'] + multi['checkbox']['width'] / 2, icon_center, delta=0.5)
+            self.assertAlmostEqual(multi['checkbox']['left'] - multi['rowLeft'], multi['paddingLeft'] + 4, delta=0.5)
+            self.assertAlmostEqual(multi['titleLeft'], title_left, delta=0.5)
+            self.assertAlmostEqual(multi['rowHeight'], row_height, delta=0.5)
+            self.assertAlmostEqual(multi['rowRight'] - multi['actionsRight'], multi['paddingRight'], delta=0.5)
+        self.assertEqual(self.errors, [])
+
     def test_enter_same_pending_query_does_not_restart_first_page(self):
         self.page.evaluate(r'''() => {
           const previous = window.fetch;
