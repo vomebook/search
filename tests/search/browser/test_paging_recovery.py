@@ -478,6 +478,8 @@ class PagingRecoveryTests(unittest.TestCase):
             self.page.evaluate('(mobile) => { STATE.isMobile = mobile; applyMobileMode(); }', mobile)
             if self.page.locator('#multi-select-toggle').is_checked():
                 self.page.locator('#multi-select-toggle').uncheck()
+            # Mode switches animate action-button height; measure the settled layout.
+            self.page.wait_for_timeout(300)
             self.page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
             normal = geometry()
             self.assertTrue(normal['icon']['visible'])
