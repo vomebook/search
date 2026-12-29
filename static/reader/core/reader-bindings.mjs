@@ -333,11 +333,13 @@ export function createReaderBindings(readerContext) {
         const target = new URL(readerContext.normalizeReaderReturnUrl(readerContext.returnUrl), location.origin);
         if (isSearchReturn(target)) {
           readerContext.clearReturnNavigation();
+          readerContext.disposeReader();
           location.replace(target.href);
           return;
         }
       } catch (_) {}
       readerContext.clearReturnNavigation();
+      readerContext.disposeReader();
       location.replace("/search/");
     });
     // Replay a Back tap made before this handler was bound.

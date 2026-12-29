@@ -9,8 +9,27 @@
     const sidebarDirectoryCache = new BoundedResponseCache(128, 5 * 60 * 1000);
     /** @type {Map<string, Promise<CatalogSidebarDirectoryRecord | null>>} */
     const sidebarDirectoryPending = new Map();
+    const SIDEBAR_BUNDLE_CACHE_LIMIT = 24;
     /** @type {Map<string, {repo: string, generation: string, entries: Record<string, unknown>}>} */
     const sidebarBundleCache = new Map();
+    /** @param {string} key @returns {{repo: string, generation: string, entries: Record<string, unknown>} | undefined} */
+    function cachedSidebarBundle(key) {
+      const bundle = sidebarBundleCache.get(key);
+      if (!bundle) return undefined;
+      sidebarBundleCache.delete(key);
+      sidebarBundleCache.set(key, bundle);
+      return bundle;
+    }
+    /** @param {string} key @param {{repo: string, generation: string, entries: Record<string, unknown>}} bundle */
+    function storeSidebarBundle(key, bundle) {
+      sidebarBundleCache.delete(key);
+      sidebarBundleCache.set(key, bundle);
+      while (sidebarBundleCache.size > SIDEBAR_BUNDLE_CACHE_LIMIT) {
+        const oldest = sidebarBundleCache.keys().next().value;
+        if (oldest === undefined) break;
+        sidebarBundleCache.delete(oldest);
+      }
+    }
     /** @type {Map<string, Promise<boolean>>} */
     const sidebarBundlePending = new Map();
     /** @type {Set<string>} */
@@ -272,7 +291,7 @@
       if (!path) return null;
       const top = path.split("/")[0];
       if (!top) return null;
-      const bundle = sidebarBundleCache.get(short + "|" + top);
+      const bundle = cachedSidebarBundle(short + "|" + top);
       if (!bundle) return null;
       const entry = bundle.entries[path];
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
@@ -288,7 +307,7 @@
       const top = normalizeDirectoryPath(topPath).split("/")[0] || "";
       if (!short || !top) return false;
       const bundleKey = short + "|" + top;
-      if (sidebarBundleCache.has(bundleKey)) return true;
+      if (cachedSidebarBundle(bundleKey)) return true;
       const active = sidebarBundlePending.get(bundleKey);
       if (active) return active;
       const url = sidebarBundleUrl(repo, top);
@@ -305,7 +324,7 @@
           const expected = staticDataGeneration();
           if (expected && expected !== "development" && generation !== expected) return false;
           if (!Object.keys(entries).length) return false;
-          sidebarBundleCache.set(bundleKey, {repo: typeof data.repo === "string" && data.repo ? data.repo : repo,
+          storeSidebarBundle(bundleKey, {repo: typeof data.repo === "string" && data.repo ? data.repo : repo,
             generation, entries});
           return true;
         })
@@ -435,7 +454,7 @@
       if (!top) return;
       const bundleKey = short + "|" + top;
       const key = short + "|bundle|" + top;
-      if (sidebarBundleCache.has(bundleKey) || sidebarBundlePending.has(bundleKey) ||
+      if (cachedSidebarBundle(bundleKey) || sidebarBundlePending.has(bundleKey) ||
           sidebarPrefetchQueued.has(key) || sidebarPrefetchDone.has(key)) return;
       if (!sidebarBundleUrl(repo, top)) return;
       sidebarPrefetchQueued.add(key);

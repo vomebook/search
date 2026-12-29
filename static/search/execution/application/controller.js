@@ -204,6 +204,14 @@
           void local({ ...params, signal: deps.signal(false) }, append, id, allowFallback, staticSearch);
           return;
         }
+        // Interactive searches should not wait for or compete with a cold local corpus
+        // download; use the API immediately when available, and fall back to the local
+        // loader only if the API request fails.
+        if (!append && interactive && allowFallback && view.apiAvailable &&
+            (typeof navigator === "undefined" || navigator.onLine !== false)) {
+          api(params, append, id, intent, allowFallback);
+          return;
+        }
         waitForLocalCorpus(params, append, id, intent, allowFallback, interactive);
         return;
       }

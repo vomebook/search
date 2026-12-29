@@ -148,6 +148,7 @@ async function init() {
   window.addEventListener("focus", function() { scheduleScrollRecovery(); warmConnection(); });
   window.addEventListener("online", function() { scheduleScrollRecovery(); warmConnection(true); });
   lastKeepaliveAt = Date.now();
+  warmConnection(true);
   document.addEventListener("visibilitychange", resumeResultRecovery);
   window.addEventListener("pageshow", resumeResultRecovery);
   window.addEventListener("online", resumeResultRecovery);

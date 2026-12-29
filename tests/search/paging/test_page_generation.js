@@ -85,6 +85,22 @@ for (const {name: project, root} of searchTestProjects()) {
     assert.strictEqual(paging.readRecovery().failures,2);assert.strictEqual(attempts,1);
   });
   if(pages) {
+    test(project + ' interactive cold search uses API without waiting for or starting the local corpus', async()=>{
+      const f=executionFixture(root,true);
+      Object.assign(f.view,{page:1,_loadedPage:0,_resultBackend:null,useLocalMode:true,dataLoaded:false});
+      f.deps.retry=(append,allowFallback)=>{
+        f.view.searchId++; f.view.intent++; f.view.isLoading=true; f.view._pendingPage=1;
+        f.service.execute({page:1},append,f.view.searchId,f.view.intent,allowFallback);
+      };
+      f.service.execute({page:1},false,f.view.searchId,f.view.intent,true,true);
+      assert.deepStrictEqual(f.effects,['api']);
+      assert.strictEqual(f.view._resultBackend,'api');
+      assert.strictEqual(f.view.isLoading,true);
+      assert.strictEqual(f.view.dataLoaded,false);
+      // A failed API request still falls back to loading the local corpus.
+      f.calls[0].reject(Error('API_TIMEOUT')); await f.flush();
+      assert(f.effects.includes('load-local'));
+    });
     test(project + ' failed cold API search retains retry after its local fallback fails', async()=>{
       const f=executionFixture(root,true);Object.assign(f.view,{page:1,_loadedPage:0});
       f.start(false);f.calls[0].reject(Error('API_TIMEOUT'));await f.flush();

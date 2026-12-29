@@ -293,6 +293,42 @@ test(label + ' offline navigation still requests Service Worker cached static si
   const result = await pending;
   assert.deepEqual(plain(result).files.map(file => file.name), ['cached']);
 });
+test(label + ' sidebar bundle cache keeps a bounded LRU of recent subtrees', async () => {
+  if (baseline) return;
+  const f = fixture(false);
+  const load = path => space ? f.c.owner.loadStaticContents('VoiceOfML/A', path) : f.c.catalog.loadStaticContents('VoiceOfML/A', path);
+  const read = path => space ? f.c.owner.browserContents('VoiceOfML/A', path) : f.c.catalog.browserContents('VoiceOfML/A', path);
+  const bundleFor = top => ({repo: 'VoiceOfML/A', path: top, generation: 'g1', entries: {
+    [top]: {folders: [], files: [{n: 'book', e: 'pdf', s: 1}],
+      node: {name: top, path: top, count: 1, hasDirectFiles: true, hasChildren: false, showSelfToggle: true, children: []}},
+    [top + '/sub']: {folders: [], files: [{n: 'subbook', e: 'txt', s: 2}],
+      node: {name: 'sub', path: top + '/sub', count: 1, hasDirectFiles: true, hasChildren: false, showSelfToggle: true, children: []}},
+    [top + '/other']: {folders: [], files: [{n: 'otherbook', e: 'txt', s: 3}],
+      node: {name: 'other', path: top + '/other', count: 1, hasDirectFiles: true, hasChildren: false, showSelfToggle: true, children: []}},
+  }});
+  for (let i = 0; i < 24; i++) {
+    const pending = load('top' + i);
+    await turn();
+    f.reply(f.calls.length - 1, bundleFor('top' + i));
+    assert.notEqual(await pending, null, 'top' + i);
+  }
+  assert.equal(f.calls.length, 24);
+  assert.notEqual(read('top0/sub'), null);
+  const added = load('top24');
+  await turn();
+  f.reply(f.calls.length - 1, bundleFor('top24'));
+  assert.notEqual(await added, null);
+  assert.equal(f.calls.length, 25);
+  assert.notEqual(read('top0/other'), null, 'recently used bundle is retained');
+  assert.equal(read('top1/other'), null, 'least recently used bundle is evicted');
+  const before = f.calls.length;
+  const reloaded = load('top1/other');
+  await turn();
+  assert.equal(f.calls.length, before + 1, 'evicted bundle reloads on demand');
+  f.reply(f.calls.length - 1, bundleFor('top1'));
+  assert.notEqual(await reloaded, null);
+  assert.equal(f.calls.length, before + 1);
+});
 }
 
 test('production sidebar directory payloads require the exact data generation', async () => {
