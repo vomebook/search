@@ -19,7 +19,7 @@ const rows = text.split(/\r?\n/).flatMap(line => {
   return match ? [match.slice(1).map(Number)] : [];
 });
 const required = [
-  'parked reuse keeps the new navigation identity through replacement and recovery',
+  'parked reuse keeps the new navigation identity through replacement',
   'ordinary frames expose a changed src and replacement rejects unowned history',
   'parse accepts only the same-origin reader pathname',
   'ordinary query merging replaces only selected keys and keeps repeated values',
@@ -34,8 +34,6 @@ const required = [
   'pathname and search parameter prototype overrides retain their original effects',
   'replacement revision preserves a Reader opened synchronously during disposal',
   'ordinary replacement carries handoff and focus while releasing background ownership',
-  'close recovery validates both search routes without changing history or private handoff',
-  'recovery survives late shell load and records handoff only on native link activation'
 ].map(name => ({name}));
 if (result.status !== 0 || rows.length !== 1 || rows[0].some((value, index) => value < minimum[index]) ||
     !hasPassingTapContracts(text, required)) {

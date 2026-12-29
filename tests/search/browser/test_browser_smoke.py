@@ -1326,6 +1326,7 @@ class BrowserBehaviorTest(unittest.TestCase):
             reader.locator(".reader-text").wait_for()
             exit_reader(reader)
             self.page.locator("iframe.reader-overlay").wait_for(state="detached")
+            self.page.wait_for_function("source => location.href === source", arg=source)
             self.assertEqual(self.page.url, source)
             self.assertTrue(self.page.locator("#left-sidebar").evaluate("el => el.classList.contains('open') && !el.inert"))
             self.assertEqual(self.page.evaluate("STATE.browserPath"), "docs")

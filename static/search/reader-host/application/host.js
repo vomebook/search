@@ -291,10 +291,31 @@
       }
       // Restore the search view immediately instead of waiting for Back or
       // exposing a recovery interstitial if the browser delays history traversal.
+      const savedPosition = position.scroll;
       closeReaderOverlay();
+      let focusRestored = false;
+      const onClosePopState = () => {
+        if (!restoreClosedFocus()) return;
+        cleanupClosedFocus();
+      };
+      const cleanupClosedFocus = () => {
+        if (typeof window !== "undefined" && typeof window.removeEventListener === "function")
+          window.removeEventListener("popstate", onClosePopState);
+      };
+      const restoreClosedFocus = () => {
+        if (focusRestored || overlay || !savedPosition || savedPosition.route !== location.href) return false;
+        focusRestored = true;
+        position.restoreFocus(savedPosition);
+        return true;
+      };
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function")
+        window.addEventListener("popstate", onClosePopState);
       history.back();
       const pending = { searchState, returnUrl };
       pendingClose = pending;
+      setTimeout(() => {
+        if (restoreClosedFocus() || !overlay) cleanupClosedFocus();
+      }, 250);
       setTimeout(() => {
         if (pendingClose === pending) repairPendingClose();
       }, 1000);
