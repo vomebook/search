@@ -907,7 +907,7 @@ if (typeof document !== "undefined") /** @type {Window & {CCRDSpeech?: unknown}}
   function requestJob(value, job) {
     if (job.id) return request(`/tts/jobs/${job.id}?after=${job.parts.length}`, {}, value);
     return request("/tts/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: job.batch.text, voice: "zf_001", speed: 1.2, pitch_semitones: value.pitch,
+      body: JSON.stringify({ text: job.batch.text, voice: "auto", speed: 1.2, pitch_semitones: value.pitch,
         unsupported_policy: "pause", progressive: true, segment_ends: job.batch.segment_ends, wait_first: job.batch.first,
         inline_first: job.batch.first && value.part === 0,
         cache_only: job.restore === true,

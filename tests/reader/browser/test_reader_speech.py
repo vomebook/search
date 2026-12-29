@@ -515,6 +515,7 @@ class ReaderSpeechTest(unittest.TestCase):
         context, page, posts, errors = self.open("txt", (sentence + "下一句不应该起播。" * 40).encode(), "text/plain; charset=utf-8")
         try:
             job = self.play(page, posts)
+            self.assertEqual(job["voice"], "auto")
             self.assertEqual(job["text"][:job["segment_ends"][0]], sentence)
             page.locator("#speech-timer").select_option("clip")
             wait(page, "() => document.querySelector('#speech-status').textContent === '本句已读完，睡眠定时结束'", 8000)
