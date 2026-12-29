@@ -346,7 +346,34 @@ export function createReaderBindings(readerContext) {
     if (window.__VOICE_READER_EARLY_BACK__?.()) /** @type {HTMLButtonElement} */ (document.querySelector("#back")).click();
   }
 
+  function bindResponsiveToolbarControls() {
+    const toolbarActions = document.querySelector(".reader-actions");
+    const panelTools = document.querySelector("#reader-panel-tools");
+    if (!(toolbarActions instanceof HTMLElement) || !(panelTools instanceof HTMLElement)) return;
+    const pageControls = toolbarActions.querySelector(".page-controls");
+    const zoomControls = toolbarActions.querySelector(".zoom-controls");
+    if (!(pageControls instanceof HTMLElement) || !(zoomControls instanceof HTMLElement)) return;
+    const anchor = document.createComment("reader-toolbar-controls");
+    toolbarActions.insertBefore(anchor, pageControls);
+    const media = matchMedia("(max-width: 600px)");
+    const sync = () => {
+      if (media.matches) {
+        if (pageControls.parentElement !== panelTools || zoomControls.parentElement !== panelTools)
+          panelTools.append(pageControls, zoomControls);
+        return;
+      }
+      if (pageControls.parentElement !== toolbarActions || zoomControls.parentElement !== toolbarActions) {
+        toolbarActions.insertBefore(pageControls, anchor);
+        toolbarActions.insertBefore(zoomControls, anchor);
+      }
+    };
+    sync();
+    media.addEventListener("change", sync);
+    readerContext.trackReaderResource(() => media.removeEventListener("change", sync));
+  }
+
   function bindZoomAndPageControls() {
+    bindResponsiveToolbarControls();
     const toolbarActions = document.querySelector(".reader-actions");
     if (toolbarActions instanceof HTMLElement) {
       toolbarActions.addEventListener("focusin", (event) => {

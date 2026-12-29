@@ -97,6 +97,8 @@ class ReaderAccessibilityTests(unittest.TestCase):
         self.page.goto(self.origin + support.PREFIX + '/static/reader.html?' + urlencode(dict(
             url='https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/accessible.pdf', ext='pdf')))
         self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
+        self.page.locator('#history').click()
+        self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
         outline = '''node => [node.matches(':focus-visible'), getComputedStyle(node).outlineStyle]'''
         for mode in (dict(forced_colors='none', contrast='no-preference'),
                      dict(forced_colors='none', contrast='more'), dict(forced_colors='active', contrast='no-preference')):
@@ -235,6 +237,8 @@ class ReaderAccessibilityTests(unittest.TestCase):
         self.page.goto(htm)
         self.assert_html_zoom(100)
         zoom = self.page.locator('#zoom')
+        self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+        self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
         zoom.fill('80')
         zoom.press('Enter')
         self.page.goto(mht)
@@ -248,6 +252,8 @@ class ReaderAccessibilityTests(unittest.TestCase):
 
         self.page.goto(htm)
         self.assert_html_zoom(80)
+        self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+        self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
         zoom.fill('100')
         zoom.press('Enter')
         self.assert_html_zoom(100)

@@ -280,8 +280,17 @@ class ReaderRefactorTest(unittest.TestCase):
         for width, zoom in ((320, 100), (390, 150), (1200, 100)):
             with self.subTest(width=width, zoom=zoom):
                 self.page.set_viewport_size({'width': width, 'height': 780})
+                self.page.wait_for_function(
+                    "mobile => mobile ? !!document.querySelector('#zoom').closest('#reader-panel-tools') : !!document.querySelector('#zoom').closest('.reader-actions')",
+                    arg=width < 600)
+                if width < 600:
+                    self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+                    self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
                 self.page.locator('#zoom').fill(str(zoom))
                 self.page.locator('#zoom').dispatch_event('change')
+                if width < 600:
+                    self.page.locator('#history-close').click()
+                    self.page.wait_for_function("() => document.querySelector('#history-panel').hidden")
                 metrics = article.evaluate('''article => {
                     const v = document.querySelector('#viewport');
                     const [a,b] = article.querySelectorAll('pre');
@@ -4572,7 +4581,9 @@ class ReaderRefactorTest(unittest.TestCase):
         })) + ")")
         self.serve("Folder document")
         self.open(self.origin + "/search/static/reader.html?id=mobile-folder&ext=txt")
-        self.assertTrue(self.page.locator('#reader-path').is_hidden())
+        self.assertTrue(self.page.locator('#reader-path').is_visible())
+        self.assertEqual(self.page.locator('#reader-path').text_content(), 'Test/docs/子')
+        self.assertTrue(self.page.locator('#title').is_visible())
         self.assertEqual(self.page.locator('.reader-toolbar').bounding_box()['height'], 36)
         self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
         self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)

@@ -266,8 +266,17 @@ class EbookFlowTests(unittest.TestCase):
                 self.page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'")
                 for width, zoom in [(320,100),(390,150),(980,100),(1440,150)]:
                     self.page.set_viewport_size({'width':width,'height':750})
+                    self.page.wait_for_function(
+                        "mobile => mobile ? !!document.querySelector('#zoom').closest('#reader-panel-tools') : !!document.querySelector('#zoom').closest('.reader-actions')",
+                        arg=width <= 600)
+                    if width <= 600:
+                        self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+                        self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
                     self.page.locator('#zoom').fill(str(zoom))
                     self.page.locator('#zoom').dispatch_event('change')
+                    if width <= 600:
+                        self.page.locator('#history-close').click()
+                        self.page.wait_for_function("() => document.querySelector('#history-panel').hidden")
                     result = self.page.locator('#line').evaluate('''line=>{
                       const root=line.getRootNode(), box=line.closest('.reader-epub-chapter');
                       const bounds=box.getBoundingClientRect(), viewport=document.querySelector('#viewport');

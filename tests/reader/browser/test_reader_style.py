@@ -89,6 +89,7 @@ class ReaderStyleTests(unittest.TestCase):
         self.assertEqual(text.evaluate('e=>getComputedStyle(e).fontSize'), '17px')
         self.page.set_viewport_size({'width':390,'height':740})
         self.assertEqual(text.evaluate('e=>getComputedStyle(e).fontSize'), '14px')
+        self.page.locator('#history').click()
         self.page.locator('#zoom').fill('150')
         self.page.locator('#zoom').dispatch_event('change')
         self.assertEqual(text.evaluate('e=>getComputedStyle(e).fontSize'), '21px')
@@ -96,7 +97,6 @@ class ReaderStyleTests(unittest.TestCase):
         self.assertEqual(dark, 'rgb(32, 34, 36)')
         self.assertEqual(viewport.evaluate('e=>getComputedStyle(e).backgroundImage'), 'none')
         self.assert_contrast('.reader-text')
-        self.page.locator('#history').click()
         self.page.locator('#theme-toggle').click()
         self.settle()
         light = viewport.evaluate('e=>getComputedStyle(e).backgroundColor')
@@ -560,8 +560,11 @@ class ReaderStyleTests(unittest.TestCase):
             with self.subTest(width=width, height=height):
                 self.page.set_viewport_size({'width': width, 'height': height})
                 self.assertEqual(self.page.locator('.reader-toolbar').bounding_box()['height'], 36 if width <= 600 else 44)
-                self.assertEqual(self.page.locator('#reader-path').is_visible(), width > 600)
-                self.assertEqual(self.page.locator('#title').is_visible(), width > 600)
+                self.assertTrue(self.page.locator('#reader-path').is_visible())
+                self.assertTrue(self.page.locator('#title').is_visible())
+                if width <= 600:
+                    self.assertEqual(self.page.locator('#title').evaluate('e=>getComputedStyle(e).fontSize'), '12px')
+                    self.assertEqual(self.page.locator('#reader-path').evaluate('e=>getComputedStyle(e).fontSize'), '10px')
                 self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
                 self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
                 self.page.locator('#history').click()
@@ -584,109 +587,184 @@ class ReaderStyleTests(unittest.TestCase):
     def test_mobile_title_and_controls_fit_all_formats(self):
         self.page.emulate_media(reduced_motion='reduce')
         actions = self.page.locator('.reader-actions')
-        # The speech button loads asynchronously, even after the Reader is ready.
         actions.locator('[data-speech-toggle]').wait_for()
         self.page.evaluate("""() => {
           document.querySelector('#title').textContent = '标题很长的书名'.repeat(15);
+          const path = document.querySelector('#reader-path');
+          path.textContent = 'Test/一级目录/二级目录/' + '很长的路径'.repeat(12);
+          path.hidden = false;
           document.querySelector('#page-total').textContent = '/ 12345';
-          const ocr = document.createElement('a');
-          ocr.id = 'ocr'; ocr.className = 'text-button'; ocr.textContent = 'OCR'; ocr.href = '#ocr-fixture';
-          document.querySelector('.reader-actions [data-speech-toggle]').after(ocr);
         }""")
         cases = [(width, pagination, zoom) for width in (320, 390, 600)
                  for pagination, zoom in ((False, False), (False, True), (True, True))]
-        # At 280px, even the fixed-width controls alone are wider than the strip.
         for width, pagination, zoom in [*cases, (280, True, True)]:
             with self.subTest(width=width, pagination=pagination, zoom=zoom):
                 self.page.set_viewport_size({'width': width, 'height': 700})
+                self.page.wait_for_function("() => document.querySelector('.page-controls').parentElement.id === 'reader-panel-tools'")
                 self.page.evaluate('''([pagination, zoom]) => {
                   document.querySelector('.page-controls').hidden = !pagination;
                   document.querySelector('.zoom-controls').hidden = !zoom;
-                  document.querySelector('.reader-actions').scrollLeft = 0;
                 }''', [pagination, zoom])
-                layout = actions.evaluate('''actions => {
+                layout = self.page.evaluate('''() => {
                   const rect = node => node.getBoundingClientRect().toJSON();
-                  const controls = [...actions.querySelectorAll('button, input, a')]
-                    .filter(node => node.getClientRects().length)
-                    .map(node => ({selector: node.id ? '#' + node.id : '[data-speech-toggle]', ...rect(node)}));
-                  return {controls, toolbar: rect(actions.closest('header')), strip: rect(actions),
-                    back: rect(document.querySelector('#back')), menu: rect(document.querySelector('#history')),
-                    scroll: actions.scrollWidth > actions.clientWidth};
+                  const actions = document.querySelector('.reader-actions');
+                  const toolbar = actions.closest('header');
+                  const title = document.querySelector('#title');
+                  const path = document.querySelector('#reader-path');
+                  return {
+                    toolbar: rect(toolbar), back: rect(document.querySelector('#back')),
+                    heading: rect(title.parentElement), menu: rect(document.querySelector('#history')),
+                    strip: rect(actions), stripScroll: [actions.scrollWidth, actions.clientWidth],
+                    children: [...actions.querySelectorAll('button, input, a')]
+                      .filter(node => node.getClientRects().length)
+                      .map(node => node.id ? '#' + node.id : '[data-speech-toggle]'),
+                    title: {visible: !!title.getClientRects().length, font: getComputedStyle(title).fontSize,
+                      overflow: getComputedStyle(title).textOverflow, clipped: title.scrollWidth > title.clientWidth,
+                      box: rect(title)},
+                    path: {visible: !!path.getClientRects().length, font: getComputedStyle(path).fontSize,
+                      overflow: getComputedStyle(path).textOverflow, clipped: path.scrollWidth > path.clientWidth,
+                      box: rect(path)},
+                    titlePath: title.parentElement === path.parentElement,
+                    pageParent: document.querySelector('.page-controls').parentElement.id,
+                    zoomParent: document.querySelector('.zoom-controls').parentElement.id,
+                  };
                 }''')
-                toolbar, strip, back, menu = (layout[key] for key in ('toolbar', 'strip', 'back', 'menu'))
+                toolbar, strip = layout['toolbar'], layout['strip']
                 self.assertEqual(toolbar['height'], 36)
-                self.assertTrue(self.page.locator('#title').is_hidden())
-                self.assertGreaterEqual(back['left'], toolbar['left'])
-                self.assertGreaterEqual(strip['left'], back['right'])
-                self.assertLessEqual(strip['right'], menu['left'])
-                self.assertLessEqual(menu['right'], toolbar['right'])
-                expected = ['[data-speech-toggle]', '#ocr']
+                self.assertEqual(toolbar['width'], width)
+                self.assertTrue(layout['title']['visible'])
+                self.assertTrue(layout['path']['visible'])
+                self.assertEqual(layout['title']['font'], '12px')
+                self.assertEqual(layout['path']['font'], '10px')
+                self.assertEqual(layout['title']['overflow'], 'ellipsis')
+                self.assertEqual(layout['path']['overflow'], 'ellipsis')
+                self.assertTrue(layout['title']['clipped'])
+                self.assertTrue(layout['path']['clipped'])
+                self.assertTrue(layout['titlePath'])
+                self.assertLessEqual(layout['title']['box']['right'], layout['heading']['right'] + 0.5)
+                self.assertLessEqual(layout['path']['box']['right'], layout['heading']['right'] + 0.5)
+                self.assertGreaterEqual(layout['back']['left'], toolbar['left'])
+                self.assertGreaterEqual(layout['heading']['left'], layout['back']['right'] - 0.5)
+                self.assertLessEqual(layout['heading']['right'], strip['left'] + 0.5)
+                self.assertLessEqual(strip['right'], layout['menu']['left'] + 0.5)
+                self.assertLessEqual(layout['menu']['right'], toolbar['right'])
+                self.assertLessEqual(layout['stripScroll'][0], layout['stripScroll'][1] + 0.5)
+                self.assertNotIn('#page-prev', layout['children'])
+                self.assertNotIn('#zoom-out', layout['children'])
+                self.assertIn('#download', layout['children'])
+                self.assertEqual(layout['children'][-1], '#download')
+                for box in (layout['back'], layout['heading'], strip, layout['menu']):
+                    self.assertGreaterEqual(box['top'], toolbar['top'] - 0.5)
+                    self.assertLessEqual(box['bottom'], toolbar['bottom'] + 0.5)
+                self.assertEqual(layout['pageParent'], 'reader-panel-tools')
+                self.assertEqual(layout['zoomParent'], 'reader-panel-tools')
+
+                self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+                self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+                tools = self.page.evaluate('''() => {
+                  const rect = node => node.getBoundingClientRect().toJSON();
+                  const row = document.querySelector('#reader-panel-tools');
+                  return {
+                    row: rect(row), display: getComputedStyle(row).display,
+                    scroll: [row.scrollWidth, row.clientWidth],
+                    headerBottom: document.querySelector('#history-panel > header').getBoundingClientRect().bottom,
+                    tabsTop: document.querySelector('.reader-panel-tabs').getBoundingClientRect().top,
+                    controls: [...row.querySelectorAll('button, input')]
+                      .filter(n => n.getClientRects().length)
+                      .map(n => ({id: n.id, ...rect(n)})),
+                  };
+                }''')
+                expected_ids = []
                 if pagination:
-                    expected += ['#page-prev', '#page-number', '#page-next']
+                    expected_ids += ['page-prev', 'page-number', 'page-next']
                 if zoom:
-                    expected += ['#zoom-out', '#zoom', '#zoom-in']
-                expected += ['#download']
-                controls = layout['controls']
-                self.assertEqual([box['selector'] for box in controls], expected)
-                for box in (back, strip, *controls, menu):
-                    self.assertGreaterEqual(box['top'], toolbar['top'], box)
-                    self.assertLessEqual(box['bottom'], toolbar['bottom'], box)
-                for previous, following in zip(controls, controls[1:]):
-                    self.assertLessEqual(previous['right'], following['left'] + 0.5, (previous, following))
-                if width == 280:
-                    self.assertTrue(layout['scroll'], layout)
-                if not layout['scroll']:
-                    for box in controls:
-                        self.assertGreaterEqual(box['left'], strip['left'], box)
-                        self.assertLessEqual(box['right'], strip['right'], box)
+                    expected_ids += ['zoom-out', 'zoom', 'zoom-in']
+                self.assertEqual([item['id'] for item in tools['controls']], expected_ids)
+                if expected_ids:
+                    self.assertEqual(tools['display'], 'flex')
+                    self.assertLessEqual(tools['headerBottom'], tools['row']['top'] + 1)
+                    self.assertLessEqual(tools['row']['bottom'], tools['tabsTop'] + 1)
+                    self.assertLessEqual(tools['scroll'][0], tools['scroll'][1] + 1)
+                    for item in tools['controls']:
+                        self.assertGreaterEqual(item['left'], tools['row']['left'] - 0.5, item)
+                        self.assertLessEqual(item['right'], tools['row']['right'] + 0.5, item)
+                    first = '#page-prev' if pagination else '#zoom-out'
+                    self.page.locator(first).focus()
+                    self.assertEqual(self.page.evaluate('() => document.activeElement.id'), first[1:])
+                else:
+                    self.assertEqual(tools['display'], 'none')
+                self.page.locator('#history-close').click()
+                self.page.wait_for_function("() => document.querySelector('#history-panel').hidden")
 
-                # Tab must reach every control, including those clipped by the scrolling strip.
-                self.page.locator('#back').focus()
-                self.page.keyboard.press('Tab')
-                # Some browsers give the scroll container its own tab stop.
-                if actions.evaluate('node => node === document.activeElement'):
-                    self.page.keyboard.press('Tab')
-                for selector in expected:
-                    focus = actions.locator(selector).evaluate('''node => {
-                      const box = node.getBoundingClientRect();
-                      const strip = node.closest('.reader-actions').getBoundingClientRect();
-                      return {focused: node.matches(':focus-visible'), outline: getComputedStyle(node).outlineStyle,
-                        left: box.left - strip.left, right: strip.right - box.right};
-                    }''')
-                    self.assertTrue(focus['focused'], (selector, focus))
-                    outline = 'none' if selector in ('#page-number', '#zoom') else 'solid'
-                    self.assertEqual(focus['outline'], outline, (selector, focus))
-                    self.assertGreaterEqual(focus['left'], -0.5, (selector, focus))
-                    self.assertGreaterEqual(focus['right'], -0.5, (selector, focus))
-                    self.page.keyboard.press('Tab')
-                if layout['scroll']:
-                    self.assertGreater(actions.evaluate('node => node.scrollLeft'), 0)
-                self.assertTrue(self.page.locator('#history').evaluate("node => node.matches(':focus-visible')"))
-                self.assertEqual(self.page.locator('#back').bounding_box()['x'], back['left'])
-                self.assertEqual(self.page.locator('#history').bounding_box()['x'], menu['left'])
+        self.page.set_viewport_size({'width': 700, 'height': 700})
+        self.page.wait_for_function("() => document.querySelector('.page-controls').parentElement.classList.contains('reader-actions')")
+        desktop = self.page.evaluate('''() => ({
+          pageParent: document.querySelector('.page-controls').parentElement.className,
+          panelToolsDisplay: getComputedStyle(document.querySelector('#reader-panel-tools')).display,
+          titleFont: getComputedStyle(document.querySelector('#title')).fontSize,
+          pathFont: getComputedStyle(document.querySelector('#reader-path')).fontSize,
+        })''')
+        self.assertIn('reader-actions', desktop['pageParent'])
+        self.assertEqual(desktop['panelToolsDisplay'], 'none')
+        self.assertEqual(desktop['titleFont'], '14px')
+        self.assertEqual(desktop['pathFont'], '12px')
 
-    def test_mobile_overflowing_toolbar_supports_touch_swipe(self):
-        context=self.browser.new_context(viewport={'width':280,'height':700},is_mobile=True,has_touch=True)
+    def test_mobile_controls_relocate_without_toolbar_scroll(self):
+        context = self.browser.new_context(viewport={'width': 280, 'height': 700}, is_mobile=True, has_touch=True)
         try:
-            page=context.new_page()
-            page.route('**/api/reader-content**',lambda route:route.fulfill(content_type='text/plain',body='Readable text'))
-            source=urllib.parse.quote('https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/touch.txt',safe='')
-            page.goto(f'{self.origin}/search/static/reader.html?url={source}&ext=txt&title=Touch')
-            page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'")
-            page.evaluate('''()=>{document.querySelector('.page-controls').hidden=false;
-              const ocr=document.createElement('a');ocr.className='text-button';ocr.textContent='OCR';
-              document.querySelector('.reader-actions').prepend(ocr)}''')
-            actions=page.locator('.reader-actions')
-            self.assertGreater(actions.evaluate('n=>n.scrollWidth'),actions.evaluate('n=>n.clientWidth'))
-            box=actions.bounding_box();session=context.new_cdp_session(page)
-            x,y=box['x']+box['width']-15,box['y']+box['height']/2
-            session.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]})
-            for delta in (25,50,75,100):
-                session.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x-delta,'y':y}]})
-                page.wait_for_timeout(25)
-            session.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
-            page.wait_for_function("()=>document.querySelector('.reader-actions').scrollLeft>0")
-            self.assertEqual(page.locator('.reader-toolbar').bounding_box()['height'],36)
+            page = context.new_page()
+            page.route('**/api/reader-content**', lambda route: route.fulfill(content_type='text/plain', body='Readable text'))
+            source = urllib.parse.quote('https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/touch.txt', safe='')
+            page.goto(f'{self.origin}/search/static/reader.html?url={source}&ext=txt&title=Touch&path=Test/Touch', wait_until='domcontentloaded')
+            page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
+            page.evaluate("""() => {
+              document.querySelector('.page-controls').hidden = false;
+              document.querySelector('.zoom-controls').hidden = false;
+            }""")
+            initial = page.evaluate("""() => {
+              const actions = document.querySelector('.reader-actions'), toolbar = document.querySelector('.reader-toolbar');
+              return {
+                actionsScroll: [actions.scrollWidth, actions.clientWidth],
+                toolbarWidth: toolbar.getBoundingClientRect().width,
+                controlsParent: [document.querySelector('.page-controls').parentElement.id,
+                  document.querySelector('.zoom-controls').parentElement.id],
+                titleVisible: !!document.querySelector('#title').getClientRects().length,
+                pathVisible: !!document.querySelector('#reader-path').getClientRects().length,
+              };
+            }""")
+            self.assertLessEqual(initial['actionsScroll'][0], initial['actionsScroll'][1] + 0.5)
+            self.assertEqual(initial['toolbarWidth'], 280)
+            self.assertEqual(initial['controlsParent'], ['reader-panel-tools', 'reader-panel-tools'])
+            self.assertTrue(initial['titleVisible'])
+            self.assertTrue(initial['pathVisible'])
+            page.locator('#history').evaluate('b => b.click()')
+            page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+            panel = page.evaluate("""() => {
+              const row = document.querySelector('#reader-panel-tools'), aside = document.querySelector('#history-panel');
+              const r = node => node.getBoundingClientRect().toJSON();
+              return {
+                row: r(row), panel: r(aside), scroll: [row.scrollWidth, row.clientWidth],
+                controls: [...row.querySelectorAll('button, input')]
+                  .filter(node => node.getClientRects().length).map(r),
+              };
+            }""")
+            self.assertGreaterEqual(panel['row']['left'], panel['panel']['left'] - 0.5)
+            self.assertLessEqual(panel['row']['right'], panel['panel']['right'] + 0.5)
+            self.assertLessEqual(panel['scroll'][0], panel['scroll'][1] + 0.5)
+            for box in panel['controls']:
+                self.assertGreaterEqual(box['left'], panel['row']['left'] - 0.5, box)
+                self.assertLessEqual(box['right'], panel['row']['right'] + 0.5, box)
+            page.locator('#history-close').click()
+            page.wait_for_function("() => document.querySelector('#history-panel').hidden")
+            page.set_viewport_size({'width': 700, 'height': 700})
+            page.wait_for_function("() => document.querySelector('.page-controls').parentElement.classList.contains('reader-actions')")
+            desktop = page.evaluate("""() => [...document.querySelectorAll('.reader-actions .control-group')]
+              .map(node => node.className.split(' ').pop()).sort()""")
+            self.assertEqual(desktop, ['page-controls', 'zoom-controls'])
+            page.set_viewport_size({'width': 280, 'height': 700})
+            page.wait_for_function("() => document.querySelector('.page-controls').parentElement.id === 'reader-panel-tools'")
+            self.assertEqual(page.evaluate("() => document.querySelector('.zoom-controls').parentElement.id"),
+                             'reader-panel-tools')
         finally:
             context.close()
 
@@ -709,7 +787,7 @@ class ReaderStyleTests(unittest.TestCase):
         self.page.emulate_media(reduced_motion='reduce')
         self.page.locator('#history').click()
         self.assertEqual(self.page.get_by_role('button',name='文件信息',exact=True).count(), 0)
-        self.assertTrue(self.page.locator('#title').is_hidden())
+        self.assertTrue(self.page.locator('#title').is_visible())
         self.assertEqual(self.page.locator('#reader-panel-location').count(), 0)
         self.assertEqual(self.page.locator('#reader-panel-path').count(), 0)
         self.page.locator('#history-tab').click()

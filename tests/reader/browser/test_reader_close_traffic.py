@@ -51,6 +51,8 @@ class ReaderCloseTrafficTests(unittest.TestCase):
                         ranges = state['requests'][:]
                     if expected == 1:
                         self.assertEqual(ranges[0], (0, 262143))
+                        frame.locator('#history').click()
+                        frame.locator('#history-panel').wait_for(state='visible')
                         control = frame.locator('#page-number')
                         control.fill('19')
                         control.dispatch_event('change')

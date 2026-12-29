@@ -545,6 +545,8 @@ class PdfFollowupTests(unittest.TestCase):
             self.page.locator('#full-search-input').fill('needle')
         else:
             fail_ranges[0] = True
+            self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+            self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
             self.page.locator('#page-number').fill('10')
             self.page.locator('#page-number').press('Enter')
         fail_ranges[0] = True

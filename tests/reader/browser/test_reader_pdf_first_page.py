@@ -213,6 +213,12 @@ class PdfFirstPageTests(unittest.TestCase):
         prefix = "/static" if os.environ.get('READER_BUILT_PROJECT') == 'hf' else "/search/static"
         page.goto(source + prefix + "/reader.html?" + urlencode({"url": SOURCE, "ext": "pdf"}), wait_until="domcontentloaded")
 
+    def open_controls(self, page):
+        # Mobile page/zoom controls live at the top of the reading options panel.
+        if page.evaluate("() => innerWidth <= 600"):
+            page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+            page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+
     def test_long_retry_after_on_initial_range_never_retries_early(self):
         payload=sparse_pdf()
         with range_source(payload) as (source,state,_lock):
@@ -246,7 +252,7 @@ class PdfFirstPageTests(unittest.TestCase):
             opening.locator("canvas.ready").wait_for(timeout=15000)
             self.assertIn("正在检查文档", page.locator("#status").text_content())
             self.assertEqual(page.locator("#page-total").text_content(), "")
-            if page.locator('.page-controls').is_visible():
+            if not page.locator('.page-controls').evaluate('node => node.hidden'):
                 self.assertTrue(page.locator('#page-number').is_hidden())
             self.assertTrue(page.locator("#bookmark-ribbon").is_disabled())
             page.wait_for_function("()=>document.querySelector('.reader-pdf-opening .reader-pdf-text')?.textContent.includes('Page 1')")
@@ -265,6 +271,7 @@ class PdfFirstPageTests(unittest.TestCase):
             self.assertFalse(page.locator("#bookmark-ribbon").is_disabled())
             self.assertTrue(page.evaluate("() => window.__opening===document.querySelector('.reader-page[data-page=\"1\"]')"))
             self.assertIn("Page 1", page.evaluate("() => getSelection().toString()"))
+            self.open_controls(page)
             page.locator("#page-number").fill("130");page.locator("#page-number").dispatch_event("change")
             page.locator('.reader-page[data-page="130"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('''()=>document.querySelector('.reader-page[data-page="130"]')?.dataset.textReady==='1' ''')
@@ -311,7 +318,7 @@ class PdfFirstPageTests(unittest.TestCase):
                 self.assertLess(len(state["requests"]), 15)
                 self.assertGreater(state["active"],1)
                 self.assertLessEqual(state["peak"],26)  # 24 demand reads plus initial/tail
-            if page.locator('.page-controls').is_visible():
+            if not page.locator('.page-controls').evaluate('node => node.hidden'):
                 self.assertTrue(page.locator('#page-number').is_hidden())
             state["block"].set()
             page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'",timeout=30000)
@@ -324,7 +331,7 @@ class PdfFirstPageTests(unittest.TestCase):
             context=self.browser.new_context(service_workers="block");self.addCleanup(context.close)
             page=context.new_page();self.open(page,source)
             page.locator('.reader-page[data-preview-ready="1"] canvas.ready').wait_for(timeout=15000)
-            if page.locator('.page-controls').is_visible():
+            if not page.locator('.page-controls').evaluate('node => node.hidden'):
                 self.assertTrue(page.locator('#page-number').is_hidden())
             self.assertEqual(page.locator('#page-total').text_content(),'')
             state['block'].set()
@@ -345,6 +352,7 @@ class PdfFirstPageTests(unittest.TestCase):
             self.assertNotEqual(page.locator('html').get_attribute('data-reader-phase'),'ready')
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in (2,3,4):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             state['block'].set()
@@ -392,6 +400,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden",timeout=15000)
             self.assertIn('正在检查文档',page.locator('#status').text_content())
             self.assertTrue(page.locator('#page-number').is_hidden())
+            self.open_controls(page)
             page.locator('#page-next').click()
             shell=page.locator('.reader-page[data-page="2"]')
             shell.locator('canvas.ready').wait_for(timeout=15000)
@@ -415,6 +424,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=30000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,8):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 shell=page.locator(f'.reader-page[data-page="{number}"]')
                 shell.locator('canvas.ready').wait_for(timeout=15000)
@@ -448,8 +458,10 @@ class PdfFirstPageTests(unittest.TestCase):
             self.open(page,source)
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             page.locator('.reader-page[data-page="2"] canvas.ready').wait_for(timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             self.assertIn('正在加载下一页',page.locator('#status').text_content())
             self.assertEqual(page.locator('.reader-page[data-page="3"]').count(),0)
@@ -466,6 +478,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,6):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 shell=page.locator(f'.reader-page[data-page="{number}"]')
                 shell.locator('canvas.ready').wait_for(timeout=15000)
@@ -486,6 +499,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,6):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             page.evaluate('''()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))''')
@@ -503,6 +517,7 @@ class PdfFirstPageTests(unittest.TestCase):
             self.open(page,source);page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,6):
+                self.open_controls(page)
                 page.locator('#page-next').click();page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             page.evaluate('''()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))''')
             entry=page.evaluate('async source=>await VoiceOfMLReaderStore.get(source)',SOURCE)
@@ -531,6 +546,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,5):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             viewport=page.locator('#viewport')
@@ -556,7 +572,9 @@ class PdfFirstPageTests(unittest.TestCase):
             self.open(page,source)
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click();page.locator('.reader-page[data-page="2"] canvas.ready').wait_for(timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click();self.assertIn('正在加载下一页',page.locator('#status').text_content())
             page.locator('#viewport').dispatch_event('wheel',{'deltaY':-100})
             page.locator('.reader-page[data-page="1"]').scroll_into_view_if_needed()
@@ -572,6 +590,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,5):
+                self.open_controls(page)
                 page.locator('#page-next').click();page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             page.locator('#viewport').evaluate('node=>node.tabIndex=0')
             page.locator('#viewport').focus();page.keyboard.press('PageUp')
@@ -598,9 +617,11 @@ class PdfFirstPageTests(unittest.TestCase):
             self.open(page,source)
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             page.wait_for_function('''()=>document.querySelector('.reader-page[data-page="2"]')?.dataset.renderState==='rendering' ''',timeout=15000)
             page.locator('.reader-page[data-page="3"]').wait_for(timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             page.locator('.reader-page[data-page="3"] canvas.ready').wait_for(timeout=5000)
             self.assertNotEqual(page.locator('html').get_attribute('data-reader-phase'),'ready')
@@ -625,9 +646,11 @@ class PdfFirstPageTests(unittest.TestCase):
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in (2,3,4):
                 if page.locator('html').get_attribute('data-reader-phase')=='failed':break
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.wait_for_function('''n=>!!document.querySelector(`.reader-page[data-page="${n}"] canvas.ready`) ||
                     document.documentElement.dataset.readerPhase==='failed' ''',arg=number,timeout=15000)
+            self.open_controls(page)
             if page.locator('html').get_attribute('data-reader-phase')!='failed':page.locator('#page-next').click()
             page.wait_for_function("()=>document.querySelector('#status')?.textContent.includes('下一页暂不可用') || document.documentElement.dataset.readerPhase==='failed'",timeout=15000)
             self.assertEqual(page.locator('.reader-page[data-page="5"] canvas.ready').count(),0)
@@ -643,6 +666,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,6):
+                self.open_controls(page)
                 page.locator('#page-next').click();page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             with lock:state['changed']=True
             state['block'].set();page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='failed'",timeout=30000)
@@ -666,7 +690,9 @@ class PdfFirstPageTests(unittest.TestCase):
             self.open(page,source)
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click();page.locator('.reader-page[data-page="2"] canvas.ready').wait_for(timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             self.assertIn('正在加载下一页',page.locator('#status').text_content())
             state['block'].set()
@@ -692,6 +718,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,5):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('()=>window.__promoted?.length>0',timeout=10000)
@@ -710,6 +737,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,7):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=10000)
                 self.assertNotEqual(page.locator('html').get_attribute('data-reader-phase'),'ready',f'page {number} arrived only after validation')
@@ -749,6 +777,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.route('**/static/reader/pdf/reader-pdf-renderer.mjs*',delay)
             self.open(page,source)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             page.locator('#viewport').evaluate('node=>node.scrollTop=0')
             page.wait_for_timeout(100)
@@ -764,6 +793,7 @@ class PdfFirstPageTests(unittest.TestCase):
             context=self.browser.new_context(viewport={'width':390,'height':844},service_workers='block');self.addCleanup(context.close)
             page=context.new_page();self.open(page,source)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             page.locator('.reader-page[data-page="2"] canvas.ready').wait_for(timeout=15000)
             page.evaluate('''()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}))''')
@@ -1010,7 +1040,9 @@ class PdfFirstPageTests(unittest.TestCase):
               await VoiceOfMLReaderStore.put({url:source,page:1,pageOffset:0,pageCount:130,zoom:100});}''',SOURCE)
             self.open(page,source)
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').wait_for(state='visible',timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             page.locator('.reader-page[data-page="2"] canvas.ready').wait_for(timeout=15000)
             state['block'].set()
@@ -1023,14 +1055,17 @@ class PdfFirstPageTests(unittest.TestCase):
             context=self.browser.new_context(viewport={'width':390,'height':844},service_workers='block');self.addCleanup(context.close)
             page=context.new_page();self.open(page,source)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             shell=page.locator('.reader-page[data-page="2"]');shell.locator('canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('''()=>document.querySelector('.reader-page[data-page="2"]')?.dataset.textReady==='1' ''')
             state['block'].set()
             page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'",timeout=30000)
+            self.open_controls(page)
             page.locator('#page-number').fill('299');page.locator('#page-number').dispatch_event('change')
             page.locator('.reader-page[data-page="299"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('''()=>!document.querySelector('.reader-page[data-page="2"]')''',timeout=15000)
+            self.open_controls(page)
             page.locator('#page-number').fill('2');page.locator('#page-number').dispatch_event('change')
             shell=page.locator('.reader-page[data-page="2"]');shell.locator('canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('''()=>document.querySelector('.reader-page[data-page="2"]')?.dataset.textReady==='1' ''')
@@ -1095,6 +1130,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.route('**/static/reader/pdf/reader-pdf-page-window.mjs*',delay)
             self.open(page,source)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden",timeout=15000)
+            self.open_controls(page)
             page.locator('#page-next').click()
             page.locator('.reader-page[data-page="2"] canvas.ready').wait_for(timeout=15000)
             self.assertNotEqual(page.locator('html').get_attribute('data-reader-phase'),'ready')
@@ -1298,6 +1334,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,6):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             before=page.locator('.reader-page[data-page="5"]').evaluate('node=>node.getBoundingClientRect().top')
@@ -1316,6 +1353,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in (2,3,4,5):
+                self.open_controls(page)
                 page.locator('#page-next').click();page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('''()=>document.querySelector('.reader-page[data-page="5"]')?.dataset.textReady==='1' ''',timeout=15000)
             page.evaluate('''()=>{window.__selectedShells=[document.querySelector('.reader-page[data-page="4"]'),document.querySelector('.reader-page[data-page="5"]')]}''')
@@ -1339,6 +1377,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in (2,3,4,5):
+                self.open_controls(page)
                 page.locator('#page-next').click();page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('''()=>document.querySelector('.reader-page[data-page="5"]')?.dataset.textReady==='1' ''',timeout=15000)
             page.evaluate('''()=>{const layer=document.querySelector('.reader-page[data-page="4"] .reader-pdf-text');
@@ -1359,6 +1398,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=20000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,34):
+                self.open_controls(page)
                 page.locator('#page-next').click();page.locator(f'.reader-page[data-page="{number}"] canvas.ready').wait_for(timeout=15000)
             page.wait_for_function('''()=>[32,33].every(n=>document.querySelector(`.reader-page[data-page="${n}"]`)?.dataset.textReady==='1')''',timeout=15000)
             page.evaluate('''()=>{const a=document.querySelector('.reader-page[data-page="32"] .reader-pdf-text');
@@ -1379,6 +1419,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=20000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,36):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 shell=page.locator(f'.reader-page[data-page="{number}"]')
                 shell.locator('canvas.ready').wait_for(timeout=15000)
@@ -1412,6 +1453,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=20000)
             page.wait_for_function("()=>document.querySelector('#page-number')?.hidden && !document.querySelector('.page-controls').hidden",timeout=15000)
             for number in range(2,135):
+                self.open_controls(page)
                 page.locator('#page-next').click()
                 page.wait_for_function('''n=>!!document.querySelector(`.reader-page[data-page="${n}"]`) || document.documentElement.dataset.readerPhase==='failed' ''',arg=number,timeout=15000)
                 self.assertNotEqual(page.locator('html').get_attribute('data-reader-phase'),'failed',
@@ -1422,11 +1464,13 @@ class PdfFirstPageTests(unittest.TestCase):
             state['block'].set();page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'",timeout=30000)
             page.wait_for_timeout(500)
             self.assertEqual(page.locator('#page-number').input_value(),'134')
+            self.open_controls(page)
             page.locator('#page-number').fill('1');page.locator('#page-number').dispatch_event('change')
             page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=15000)
             numbers=page.locator('.reader-page').evaluate_all('xs=>xs.map(x=>Number(x.dataset.page))')
             self.assertEqual(numbers,sorted(set(numbers)))
             self.assertEqual(page.locator('.reader-page[data-page="134"]').count(),0,'old offscreen preview must be virtualized')
+            self.open_controls(page)
             page.locator('#page-number').fill('134');page.locator('#page-number').dispatch_event('change')
             shell=page.locator('.reader-page[data-page="134"]')
             try:shell.locator('canvas.ready').wait_for(timeout=15000)
@@ -1459,6 +1503,7 @@ class PdfFirstPageTests(unittest.TestCase):
             page=context.new_page();self.open(page,source)
             page.locator('.reader-page[data-preview-ready="1"] canvas.ready').wait_for(timeout=15000)
             before=page.locator('.reader-page[data-page="1"] canvas.ready').evaluate('node=>node.width')
+            self.open_controls(page)
             page.locator('#zoom').fill('150');page.locator('#zoom').dispatch_event('change')
             page.wait_for_function('width=>document.querySelector(\'.reader-page[data-page="1"] canvas.ready\')?.width>width',arg=before,timeout=5000)
             state["block"].set()

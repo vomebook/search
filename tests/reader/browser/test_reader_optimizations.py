@@ -937,6 +937,9 @@ class ReaderOptimizationTests(unittest.TestCase):
             with self.subTest(width=width):
                 self.page.set_viewport_size(dict(width=width,height=844))
                 self.open(self.reader_url('pdf','loading-'+str(width)))
+                if width <= 600:
+                    self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+                    self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
                 self.page.locator('#page-number').fill('2')
                 self.page.locator('#page-number').press('Enter')
                 self.page.wait_for_function('() => !!window.__releaseLoadingPage')

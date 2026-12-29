@@ -265,6 +265,17 @@ body {
   font-size: 12px;
   white-space: nowrap;
 }
+.reader-panel-tools {
+  display: none;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-bottom: 1px solid #34383d;
+  background: inherit;
+}
 #page-invert-toggle[hidden] {
   display: none;
 }
@@ -1325,6 +1336,7 @@ body {
   background: #e9ecef;
 }
 :root[data-theme="light"] .reader-panel-tabs,
+:root[data-theme="light"] .reader-panel-tools,
 :root[data-theme="light"] .reader-panel > header,
 :root[data-theme="light"] .reader-panel > footer {
   border-color: #d7dadd;
@@ -1502,7 +1514,7 @@ body {
 }
 /* The compact number editors share their visible border with the unit label. */
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
-  .reader-toolbar :is(#page-number, #zoom):focus-visible {
+  :is(.reader-toolbar, .reader-panel-tools) :is(#page-number, #zoom):focus-visible {
     outline: none;
   }
 }
@@ -1680,21 +1692,37 @@ body {
     max-width: 100%;
   }
   .reader-heading {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
+    gap: 0;
+    overflow: hidden;
+  }
+  .reader-heading strong {
+    max-width: 100%;
+    font-size: 12px;
+    line-height: 14px;
+    font-weight: 600;
+  }
+  .reader-heading #status {
     display: none;
   }
+  .reader-heading .reader-path {
+    display: block;
+    align-self: stretch;
+    max-width: 100%;
+    font-size: 10px;
+    line-height: 11px;
+  }
   .reader-actions {
-    flex: 1;
-    justify-content: flex-start;
+    flex: none;
+    justify-content: flex-end;
     gap: 1px;
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
+    overflow: visible;
   }
-  .reader-actions::-webkit-scrollbar { display: none; }
   .reader-actions > * { flex-shrink: 0; }
-  .reader-actions::before { content: ""; margin-left: auto; }
   .reader-actions .control-group {
     gap: 0;
   }
@@ -1718,6 +1746,35 @@ body {
   }
   .zoom-controls .compact-input input {
     width: 32px;
+  }
+  .reader-panel-tools {
+    display: flex;
+  }
+  .reader-panel-tools:not(:has(.control-group:not([hidden]))) {
+    display: none;
+  }
+  .reader-panel-tools .control-group {
+    gap: 0;
+  }
+  .reader-panel-tools .icon-button {
+    width: 24px;
+    height: 28px;
+  }
+  .reader-panel-tools .icon-button svg {
+    width: 15px;
+    height: 15px;
+  }
+  .reader-panel-tools .compact-input {
+    height: 28px;
+    padding-right: 2px;
+    font-size: 10px;
+  }
+  .reader-panel-tools .compact-input input {
+    width: 20px;
+    height: 26px;
+  }
+  .reader-panel-tools .zoom-controls .compact-input input {
+    width: 28px;
   }
   .bookmark-ribbon {
     left: 4px;

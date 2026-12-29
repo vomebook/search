@@ -141,6 +141,9 @@ class TocNavigationTests(unittest.TestCase):
 
     def test_page_input_blur_refreshes_untouched_value_but_commits_an_edit(self):
         support.PdfFollowupTests.open(self)
+        self.page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'")
+        self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+        self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
         field = self.page.locator('#page-number')
         self.page.locator('#page-next').click()
         self.page.wait_for_function("()=>document.querySelector('#page-number').value==='2'")

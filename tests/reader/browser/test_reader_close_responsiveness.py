@@ -63,7 +63,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         self.page.wait_for_function("()=>document.title==='bb_204.html'")
         self.assertEqual(frame.locator('iframe.html-frame').content_frame.locator('h1').inner_text(),'文章标题')
         self.assertEqual(frame.locator('#title').text_content(),'bb_204.html')
-        self.assertTrue(frame.locator('#title').is_hidden())
+        self.assertTrue(frame.locator('#title').is_visible())
         self.assertEqual(frame.locator('.reader-toolbar').bounding_box()['height'],36)
         frame.locator('#back').click()
         self.page.locator('iframe.reader-overlay').wait_for(state='detached')
@@ -77,7 +77,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         self.page.goto(self.fixture.origin+'/search/static/reader.html?'+urlencode(dict(url=source,ext='html',title='bb_204.html')))
         self.page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'")
         self.assertEqual(self.page.title(),'bb_204.html')
-        self.assertTrue(self.page.locator('#title').is_hidden())
+        self.assertTrue(self.page.locator('#title').is_visible())
         self.assertEqual(self.page.locator('.reader-toolbar').bounding_box()['height'],36)
 
     def test_slow_old_write_cannot_delay_close_or_overwrite_last_position(self):
