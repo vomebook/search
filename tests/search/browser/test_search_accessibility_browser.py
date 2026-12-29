@@ -1215,3 +1215,38 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.page.evaluate("showToast('复制失败，请重试')")
         self.page.wait_for_function('()=>document.querySelector("#search-announcement").textContent.includes("复制失败")')
         self.assertEqual(self.page.evaluate('document.querySelector("#results-container").getAttribute("aria-busy")'), 'false')
+
+    def test_theme_and_history_motion_animations(self):
+        self.page.emulate_media(reduced_motion='no-preference')
+        self.page.evaluate("saveHistory(['旧查询'])")
+        self.page.locator('#search-input').focus()
+        self.page.wait_for_timeout(60)
+        result = self.page.evaluate("""() => {
+            const dropdown = document.querySelector('#search-history-dropdown');
+            const dropdownStyle = getComputedStyle(dropdown);
+            const dropdownAnimations = dropdown.getAnimations().map(animation => ({
+                name: animation.animationName || '',
+                duration: animation.effect ? animation.effect.getTiming().duration : null,
+            }));
+            toggleTheme();
+            const themeAnimations = [...document.querySelectorAll('#theme-btn svg')]
+                .flatMap(icon => icon.getAnimations())
+                .map(animation => ({
+                    duration: animation.effect ? animation.effect.getTiming().duration : null,
+                    firstTransform: animation.effect ? animation.effect.getKeyframes()[0]?.transform || '' : '',
+                }));
+            return {
+                visible: dropdownStyle.display !== 'none',
+                animationName: dropdownStyle.animationName,
+                animationDuration: dropdownStyle.animationDuration,
+                dropdownAnimations,
+                themeAnimations,
+                isDark: STATE.isDark,
+            };
+        }""")
+        self.assertTrue(result["visible"])
+        self.assertEqual(result["animationName"], "menu-enter")
+        self.assertEqual(result["animationDuration"], "0.42s")
+        self.assertTrue(any(animation["name"] == "menu-enter" and animation["duration"] == 420 for animation in result["dropdownAnimations"]), result)
+        self.assertFalse(result["isDark"])
+        self.assertTrue(any(animation["duration"] == 520 and "rotate(-160deg)" in animation["firstTransform"] for animation in result["themeAnimations"]), result)

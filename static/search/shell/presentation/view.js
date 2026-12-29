@@ -35,6 +35,20 @@
     }
 
     /** @param {boolean} isDark */
+    function animateThemeIcon(isDark) {
+      const el = elements();
+      const icon = isDark ? el.themeIconDark : el.themeIconLight;
+      if (typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (!icon || typeof icon.animate !== 'function') return;
+      if (typeof icon.getAnimations === 'function') icon.getAnimations().forEach(animation => animation.cancel());
+      icon.animate([
+        { opacity: 0.15, transform: 'rotate(-160deg) scale(0.5)' },
+        { opacity: 1, transform: 'rotate(14deg) scale(1.16)', offset: 0.64 },
+        { opacity: 1, transform: 'rotate(0) scale(1)' },
+      ], { duration: 520, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' });
+    }
+
+    /** @param {boolean} isDark */
     function applyTheme(isDark) {
       const el = elements();
       document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
@@ -100,7 +114,7 @@
       if (focusCovered) focusSearchSidebar(state.rightSidebarOpen ? el.rightSidebar : el.leftSidebar);
     }
 
-    return { startThemeTransition, finishThemeTransition, applyTheme, applyMobileMode, finishMobileMode,
+    return { startThemeTransition, finishThemeTransition, animateThemeIcon, applyTheme, applyMobileMode, finishMobileMode,
       collapseLeftSidebar, focusSidebar, updateSidebarVisibility };
   }
   globalThis.VoiceOfMLShellView = { create };

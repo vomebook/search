@@ -20,7 +20,12 @@ function fixture() {
   function element(name, parent = null) {
     const classes = new Set(), attributes = {}, listeners = {};
     const node = {name, parent, classes, attributes, listeners, disabled: false, hidden: false, inert: false,
-      style: {}, controls: [],
+      style: {}, controls: [], animations: [],
+      animate(keyframes, options) {
+        const animation = {keyframes, options, cancelled: false, cancel() { this.cancelled = true; }};
+        node.animations.push(animation); return animation;
+      },
+      getAnimations() { return node.animations; },
       classList: {add: value => classes.add(value), remove: value => classes.delete(value),
         toggle(value, on) { if (on) classes.add(value); else classes.delete(value); }},
       setAttribute(key, value) { attributes[key] = value; events.push([name, key, value]); },
@@ -102,6 +107,9 @@ test('theme ripple, reader message, persistence and animation cleanup retain ord
   assert.equal(f.document.documentElement.attributes['data-theme'], 'light');
   assert.equal(f.themeColor.attributes.content, '#fdfbff');
   assert.equal(f.DOM.themeIconDark.style.display, 'none');
+  assert.equal(f.DOM.themeIconLight.animations.length, 1);
+  assert.equal(f.DOM.themeIconLight.animations[0].keyframes[0].transform, 'rotate(-160deg) scale(0.5)');
+  assert.equal(f.DOM.themeIconLight.animations[0].options.duration, 520);
   assert.deepEqual(f.messages, [[{type: 'voice-reader-theme-state', theme: 'light'}, 'https://shell.test']]);
   assert.deepEqual(f.events.slice(-3), [['reader', 'light'], ['preference', 'theme', 'light'], ['listen', 'animationend']]);
   const ripple = f.nodes[0];
@@ -114,6 +122,9 @@ test('theme ripple, reader message, persistence and animation cleanup retain ord
   assert.ok(!f.events.some(event => event[0] === 'preference'));
   f.c.toggleTheme(); assert.equal(f.c.STATE.isDark, true);
   assert.equal(f.nodes[1].style.background, '#1a1c1e');
+  assert.equal(f.DOM.themeIconDark.animations.length, 1);
+  assert.equal(f.DOM.themeIconDark.animations[0].keyframes[0].transform, 'rotate(-160deg) scale(0.5)');
+  assert.equal(f.DOM.themeIconDark.animations[0].options.duration, 520);
   assert.equal(f.document.body.classes.has('light'), false);
   assert.equal(f.document.documentElement.attributes['data-theme'], 'dark');
   assert.equal(f.themeColor.attributes.content, '#1a1c1e');

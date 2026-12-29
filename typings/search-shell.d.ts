@@ -11,6 +11,7 @@ interface VoiceOfMLShellElements {
 interface VoiceOfMLShellViewInstance {
   startThemeTransition(isDark: boolean): HTMLElement;
   finishThemeTransition(ripple: HTMLElement): void;
+  animateThemeIcon(isDark: boolean): void;
   applyTheme(isDark: boolean): void;
   applyMobileMode(isMobile: boolean): void;
   finishMobileMode(): void;

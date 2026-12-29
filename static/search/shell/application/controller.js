@@ -14,6 +14,7 @@
       const ripple = view.startThemeTransition(deps.readState().isDark);
       deps.setDark(!deps.readState().isDark);
       applyTheme();
+      view.animateThemeIcon(deps.readState().isDark);
       deps.writePreference("theme", deps.readState().isDark ? "dark" : "light");
       view.finishThemeTransition(ripple);
     }
