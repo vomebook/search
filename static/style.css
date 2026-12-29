@@ -72,6 +72,12 @@ body.reader-overlay-open {
 }
 
 .reader-overlay-pending { visibility: hidden; }
+.reader-overlay:not(.reader-overlay-pending):not(.reader-overlay-parked) {
+  animation: reader-overlay-enter 180ms ease-out;
+}
+@keyframes reader-overlay-enter {
+  from { opacity: 0.85; }
+}
 .reader-overlay-opening {
   position: fixed;
   inset: 0;
@@ -84,6 +90,10 @@ body.reader-overlay-open {
   padding: 8px 10px;
   font-size: 14px;
   line-height: 32px;
+  animation: reader-opening-enter 140ms ease-out;
+}
+@keyframes reader-opening-enter {
+  from { opacity: 0; }
 }
 .reader-overlay-opening button {
   flex: 0 0 32px;

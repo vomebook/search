@@ -153,6 +153,7 @@ export function createReaderLifecycle(readerContext) {
     if (readerContext.capability?.mode === "epub-chapters" && readerContext.loadingIndicator.isConnected)
       readerContext.chapterScrollAnchors.preserve(() => readerContext.loadingIndicator.remove());
     else readerContext.loadingIndicator.remove();
+    if (!readerContext.readerContentReady) readerContext.content?.classList?.add("reader-content-ready");
     readerContext.readerContentReady = true;
   }
 

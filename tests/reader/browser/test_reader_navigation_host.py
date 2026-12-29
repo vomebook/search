@@ -679,6 +679,27 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         }''')
         self.assertTrue(all(result.values()), result)
 
+    def test_reader_overlay_reveal_animations(self):
+        held = []
+        self.page.unroute('**/static/reader.html?**')
+        self.page.route('**/static/reader.html?**', lambda route: held.append(route))
+        with self.page.expect_request('**/static/reader.html?**'):
+            self.page.evaluate("navigateToReader('/search/static/reader.html?ext=txt')")
+        opening = self.page.locator('.reader-overlay-opening')
+        opening.wait_for()
+        self.assertEqual(opening.evaluate("e => getComputedStyle(e).animationName"), 'reader-opening-enter')
+        self.assertEqual(opening.evaluate("e => getComputedStyle(e).animationDuration"), '0.14s')
+        held.pop().fulfill(
+            content_type='text/html',
+            body='<body><script>parent.postMessage({type:"voice-reader-shell"}, location.origin)</script></body>')
+        self.page.wait_for_function("() => !document.querySelector('.reader-overlay-opening')")
+        frame = self.page.locator('.reader-overlay')
+        self.assertEqual(frame.evaluate("e => getComputedStyle(e).animationName"), 'reader-overlay-enter')
+        self.assertEqual(frame.evaluate("e => getComputedStyle(e).animationDuration"), '0.18s')
+        self.page.emulate_media(reduced_motion='reduce')
+        reduced = frame.evaluate("e => parseFloat(getComputedStyle(e).animationDuration)")
+        self.assertLess(reduced, 0.001)
+
     def test_pending_shell_has_immediate_feedback_and_rejects_unowned_reveal(self):
         held = []
         self.context = self.fixture.context

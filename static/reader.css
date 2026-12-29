@@ -78,6 +78,7 @@ body {
   gap: 4px;
 }
 #download-feedback:not([hidden]) {
+  animation: reader-fade-in 160ms ease-out;
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
@@ -183,6 +184,22 @@ body {
 .text-button:hover {
   background: #292d31;
 }
+.icon-button,
+.text-button,
+.theme-toggle,
+.text-action,
+.panel-item-main,
+.panel-item-remove,
+.panel-item-edit,
+.reader-panel-tabs button,
+.full-search-result,
+.reader-page-state button {
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    opacity 120ms ease;
+}
 /* Drawer, tabs and reading progress */
 .reader-panel {
   position: fixed;
@@ -275,6 +292,9 @@ body {
   min-height: 0;
   flex: 1;
   overflow: auto;
+}
+.reader-panel-view:not([hidden]) {
+  animation: reader-fade-in 140ms ease-out;
 }
 .reader-progress-tools {
   flex: none;
@@ -940,6 +960,7 @@ body {
   gap: 12px;
   color: #9ba3aa;
   font-size: 13px;
+  animation: reader-fade-in 180ms ease-out;
 }
 .reader-loading-spinner {
   width: 24px;
@@ -979,6 +1000,7 @@ body {
   -webkit-user-select: none;
   /* Ordinary image pages become visible once their decoder finishes. */
   opacity: 0;
+  transition: opacity 160ms ease;
 }
 .reader-content[data-mode="image-pages"] .reader-page > img.ready {
   opacity: 1;
@@ -1418,6 +1440,20 @@ body {
     border-color 260ms ease;
 }
 
+/* Reader entrance fades. Opacity-only keeps geometry stable for scroll and toolbar controls. */
+@keyframes reader-fade-in {
+  from { opacity: 0; }
+}
+.reader-shell-revealed .reader-toolbar {
+  animation: reader-fade-in 200ms ease-out;
+}
+.reader-content.reader-content-ready {
+  animation: reader-fade-in 180ms ease-out;
+}
+.bookmark-popover {
+  animation: reader-fade-in 140ms ease-out;
+}
+
 /* Keyboard focus and accessibility preferences */
 .reader-skip-link {
   position: fixed;
@@ -1456,7 +1492,24 @@ body {
   .reader-page canvas,
   :root.theme-transition,
   :root.theme-transition *,
-  .theme-toggle.is-changing svg {
+  .theme-toggle.is-changing svg,
+  .reader-shell-revealed .reader-toolbar,
+  .reader-loading-indicator,
+  .reader-content.reader-content-ready,
+  .reader-panel-view:not([hidden]),
+  .bookmark-popover,
+  #download-feedback:not([hidden]),
+  .icon-button,
+  .text-button,
+  .theme-toggle,
+  .text-action,
+  .panel-item-main,
+  .panel-item-remove,
+  .panel-item-edit,
+  .reader-panel-tabs button,
+  .full-search-result,
+  .reader-page-state button,
+  .reader-content[data-mode="image-pages"] .reader-page > img {
     transition-duration: 0s !important;
     transition-delay: 0s !important;
     animation-duration: 0s !important;

@@ -53,6 +53,36 @@ class ReaderStyleTests(unittest.TestCase):
             !document.getAnimations().some(animation => animation.playState === 'running')
         """)
 
+    def test_reader_entrance_and_panel_fades_respect_reduced_motion(self):
+        self.page.wait_for_function("() => document.documentElement.classList.contains('reader-shell-revealed')")
+        state = self.page.evaluate("""() => ({
+            shell: document.documentElement.classList.contains('reader-shell-revealed'),
+            toolbar: getComputedStyle(document.querySelector('.reader-toolbar')).animationName,
+            contentReady: document.querySelector('#content').classList.contains('reader-content-ready'),
+            content: getComputedStyle(document.querySelector('#content')).animationName,
+        })""")
+        self.assertEqual(state, { 'shell': True, 'toolbar': 'reader-fade-in',
+                                  'contentReady': True, 'content': 'reader-fade-in' })
+        self.assertEqual(self.page.evaluate("""() => {
+            const node = document.createElement('div');
+            node.className = 'reader-loading-indicator';
+            document.querySelector('#content').append(node);
+            const name = getComputedStyle(node).animationName;
+            node.remove();
+            return name;
+        }"""), 'reader-fade-in')
+        self.page.locator('#history').click()
+        self.assertEqual(self.page.locator('#toc-panel').evaluate(
+            "e => getComputedStyle(e).animationName"), 'reader-fade-in')
+        self.page.locator('#bookmarks-tab').click()
+        self.assertEqual(self.page.locator('#bookmarks-panel').evaluate(
+            "e => getComputedStyle(e).animationName"), 'reader-fade-in')
+        self.page.emulate_media(reduced_motion="reduce")
+        for selector in ('.reader-toolbar', '#content', '#bookmarks-panel'):
+            duration = self.page.locator(selector).evaluate(
+                "e => getComputedStyle(e).animationDuration")
+            self.assertEqual(duration, '0s', selector)
+
     def test_default_paper_follows_theme_and_mobile_prose_scales_with_zoom(self):
         viewport = self.page.locator('#viewport')
         text = self.page.locator('.reader-text').first

@@ -550,6 +550,8 @@
       })();
       if (window.parent !== window)
         window.parent.postMessage({ type: "voice-reader-shell" }, location.origin);
+      else
+        requestAnimationFrame(() => document.documentElement.classList.add("reader-shell-revealed"));
     </script>
     <section id="speech-panel" class="speech-panel" aria-label="朗读设置" hidden>
       <div class="speech-heading"><span id="speech-title">朗读</span><button type="button" id="speech-collapse" class="icon-button" aria-label="收起设置，继续播放" title="收起，继续播放"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 12h14"/></svg></button><button type="button" id="speech-stop" class="icon-button" aria-label="停止朗读" title="停止朗读"><svg class="close-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>

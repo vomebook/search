@@ -511,6 +511,7 @@
     /** @param {HTMLIFrameElement} next */
     function revealMountedFrame(next) {
       if (frame !== next || !opening || titleDismissed) return;
+      try { next.contentDocument?.documentElement.classList.add("reader-shell-revealed"); } catch (_) {}
       next.classList.remove("reader-overlay-pending");
       opening?.remove();
       opening = null;
