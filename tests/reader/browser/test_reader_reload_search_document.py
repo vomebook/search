@@ -386,7 +386,12 @@ class ReaderReloadSearchDocumentCases:
         self.assertEqual(query.get('title'), ['Shared history book'])
         self.assertEqual(query.get('return'), [search_url])
         self.assertNotIn('nav', query)
-        self.assertFalse(any('/static/search/app/' in url or '/static/app.js' in url or '/api/search' in url for url in requests), requests)
+        # Firefox's speculative preloader can fetch scripts from the initial search
+        # HTML while the head redirect is navigating; assert the search application
+        # never initialized or queried its API instead.
+        self.assertFalse(any('/api/search' in url for url in requests), requests)
+        self.assertTrue(self.page.evaluate("() => typeof STATE === 'undefined' && typeof DOM === 'undefined'"))
+        self.assertEqual(self.page.locator('#search-input').count(), 0)
         self.assertEqual(self.page.locator('iframe.reader-overlay').count(), 0)
         self.page.locator('#back').click()
         self.page.wait_for_url(search_url, wait_until='domcontentloaded')

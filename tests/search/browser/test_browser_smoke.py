@@ -675,6 +675,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.wait_for_function("() => document.querySelector('#right-sidebar')?.classList.contains('open')")
         self.page.evaluate("() => { DOM.searchInput.focus(); addHistoryItem('图标对齐'); getSearchHistoryController().renderDropdown(); }")
         self.page.locator(".history-del").wait_for(state="visible")
+        self.page.wait_for_timeout(500)  # menu-enter animation is 420ms
         result = self.page.evaluate("""() => {
           const center = (element) => {
             const rect = element.getBoundingClientRect();
