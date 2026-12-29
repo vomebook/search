@@ -166,6 +166,8 @@ class ReaderStyleTests(unittest.TestCase):
           };
           const historyClose = document.querySelector('#history-close');
           const history = measure(historyClose, historyClose?.querySelector('svg.close-icon'));
+          const themeCenter = center(document.querySelector('#theme-toggle'));
+          history.headerCenterDeltaY = Math.abs(center(historyClose).y - themeCenter.y);
           const speechPanel = document.querySelector('#speech-panel');
           const wasHidden = speechPanel.hidden;
           speechPanel.hidden = false;
@@ -197,6 +199,7 @@ class ReaderStyleTests(unittest.TestCase):
                 self.assertAlmostEqual(item['width'], 18, delta=0.5)
                 self.assertAlmostEqual(item['height'], 18, delta=0.5)
         self.assertLessEqual(abs(result['speech']['iconButtonCenterY'] - result['speech']['collapseCenterY']), 0.5)
+        self.assertLessEqual(result['history']['headerCenterDeltaY'], 0.5)
         self.assertEqual(result['literalXButtons'], 0)
 
     def test_search_result_uses_full_width_five_line_excerpt(self):
