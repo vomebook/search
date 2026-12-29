@@ -24,6 +24,9 @@
   --shadow-md: 0 2px 8px rgba(0,0,0,0.4);
   --shadow-lg: 0 4px 16px rgba(0,0,0,0.5);
   --transition: 150ms ease;
+  --motion-standard-easing: cubic-bezier(0.2, 0, 0, 1);
+  --motion-emphasized-easing: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --motion-standard: 220ms var(--motion-standard-easing);
   --sidebar-w: 280px;
   --sidebar-expanded-w: 100vw;
   color-scheme: dark;
@@ -1757,26 +1760,28 @@ body.mobile .sidebar {
   z-index: 95;
   width: 85vw !important;
   max-width: 320px;
-  transition: transform var(--transition), opacity var(--transition);
+  transition: transform 520ms var(--motion-emphasized-easing), opacity var(--motion-standard);
   will-change: transform;
 }
 
 body.mobile .left-sidebar {
   left: 0;
-  transform: translateX(-100%);
+  transform: translateX(-100%) scaleX(0.92);
+  transform-origin: left center;
   border-right: 1px solid var(--outline-variant);
   border-left: none;
 }
 
 body.mobile .right-sidebar {
   right: 0;
-  transform: translateX(100%);
+  transform: translateX(100%) scaleX(0.92);
+  transform-origin: right center;
   border-left: 1px solid var(--outline-variant);
   border-right: none;
 }
 
 body.mobile .sidebar.open {
-  transform: translateX(0);
+  transform: translateX(0) scaleX(1);
   box-shadow: var(--shadow-lg);
 }
 
@@ -1822,8 +1827,8 @@ body.mobile .result-path {
 }
 
 @media (max-width: 768px) {
-  html.mobile-boot .left-sidebar { transform: translateX(-100%); transition: none !important; }
-  html.mobile-boot .right-sidebar { transform: translateX(100%); transition: none !important; }
+  html.mobile-boot .left-sidebar { transform: translateX(-100%) scaleX(0.92); transform-origin: left center; transition: none !important; }
+  html.mobile-boot .right-sidebar { transform: translateX(100%) scaleX(0.92); transform-origin: right center; transition: none !important; }
   body:not(.force-desktop) .sidebar {
     position: fixed;
     top: var(--header-h);
@@ -1831,26 +1836,28 @@ body.mobile .result-path {
     z-index: 95;
     width: 85vw !important;
     max-width: 320px;
-    transition: transform var(--transition), opacity var(--transition);
+    transition: transform 520ms var(--motion-emphasized-easing), opacity var(--motion-standard);
     will-change: transform;
   }
 
   body:not(.force-desktop) .left-sidebar {
     left: 0;
-    transform: translateX(-100%);
+    transform: translateX(-100%) scaleX(0.92);
+    transform-origin: left center;
     border-right: 1px solid var(--outline-variant);
     border-left: none;
   }
 
   body:not(.force-desktop) .right-sidebar {
     right: 0;
-    transform: translateX(100%);
+    transform: translateX(100%) scaleX(0.92);
+    transform-origin: right center;
     border-left: 1px solid var(--outline-variant);
     border-right: none;
   }
 
   body:not(.force-desktop) .sidebar.open {
-    transform: translateX(0);
+    transform: translateX(0) scaleX(1);
     box-shadow: var(--shadow-lg);
   }
 

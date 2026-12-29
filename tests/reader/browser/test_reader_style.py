@@ -197,6 +197,7 @@ class ReaderStyleTests(unittest.TestCase):
     def test_close_icons_use_centered_svg_and_align_with_icon_buttons(self):
         self.page.locator('#history').click()
         self.page.wait_for_function("() => document.querySelector('#history-panel')?.classList.contains('is-open')")
+        self.settle()
         result = self.page.evaluate("""() => {
           const center = (element) => {
             const rect = element.getBoundingClientRect();
@@ -786,7 +787,7 @@ class ReaderStyleTests(unittest.TestCase):
             return style.transitionDelay.split(',')[style.transitionProperty.split(',')
                 .findIndex(value => value.trim() === 'visibility')].trim();
         }""")
-        self.assertEqual(delay, "0.18s")
+        self.assertEqual(delay, "0.52s")
         self.page.emulate_media(reduced_motion="reduce")
         for selector in ("#history-panel", "#bookmarks-panel .panel-search"):
             values = self.page.locator(selector).evaluate("""element => {
@@ -795,6 +796,42 @@ class ReaderStyleTests(unittest.TestCase):
             }""")
             self.assertTrue(all(float(value.strip().removesuffix('s')) == 0
                                 for group in values for value in group.split(',')), values)
+
+    def test_reader_panel_uses_ccrd_sidebar_motion(self):
+        self.page.emulate_media(reduced_motion="no-preference")
+        panel = self.page.locator("#history-panel")
+        closed = panel.evaluate("""node => {
+            const hidden = node.hidden, inert = node.inert;
+            node.hidden = false;
+            node.inert = false;
+            const style = getComputedStyle(node);
+            const result = {
+                duration: style.transitionDuration,
+                timing: style.transitionTimingFunction,
+                origin: style.transformOrigin,
+                width: parseFloat(style.width),
+                transform: style.transform,
+            };
+            node.hidden = hidden;
+            node.inert = inert;
+            return result;
+        }""")
+        self.assertIn("0.52s", closed["duration"], closed)
+        self.assertIn("cubic-bezier(0.05, 0.7, 0.1, 1)", closed["timing"], closed)
+        origin_x = float(closed["origin"].split()[0].removesuffix("px"))
+        self.assertAlmostEqual(origin_x, closed["width"], delta=1, msg=closed)
+        closed_matrix = [float(value) for value in closed["transform"][len("matrix("):-1].split(",")]
+        self.assertAlmostEqual(closed_matrix[0], 0.92, places=3)
+        self.page.locator("#history").click()
+        self.page.wait_for_function("""() => {
+            const panel = document.querySelector('#history-panel');
+            return panel.classList.contains('is-open')
+              && !panel.getAnimations().some(animation => animation.playState === 'running');
+        }""")
+        opened = panel.evaluate("node => getComputedStyle(node).transform")
+        opened_matrix = [float(value) for value in opened[len("matrix("):-1].split(",")]
+        self.assertAlmostEqual(opened_matrix[0], 1.0, places=3)
+        self.assertAlmostEqual(opened_matrix[4], 0.0, delta=1)
 
     def test_high_contrast_overrides_light_borders(self):
         self.page.emulate_media(contrast="more")

@@ -103,7 +103,7 @@ class ReaderTocLatencyTests(unittest.TestCase):
         self.open_text()
         self.page.locator('#history').click()
         panel = self.page.locator('#history-panel')
-        self.assertTrue(panel.evaluate('n => getComputedStyle(n).transitionDuration.includes("0.18s")'))
+        self.assertTrue(panel.evaluate('n => getComputedStyle(n).transitionDuration.includes("0.52s")'))
         self.page.evaluate('''() => {document.querySelector('#history-close').click();
           document.querySelector('#history').click();}''')
         self.page.wait_for_timeout(250)

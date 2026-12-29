@@ -322,7 +322,7 @@ export function createReaderUi(readerContext) {
     panel.inert = true;
     readerContext.panelAnimationTimer = setTimeout(() => {
       if (!panel.classList.contains("is-open")) panel.hidden = true;
-    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 190);
+    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 520);
     readerContext.readerUiHistoryState = "base";
     if (restoreFocus || focusWasInside)
       /** @type {HTMLElement} */ (document.querySelector("#history")).focus({ preventScroll: true });

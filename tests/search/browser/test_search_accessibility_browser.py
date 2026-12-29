@@ -1258,3 +1258,60 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertTrue(any(animation["name"] == "menu-enter" and animation["duration"] == 420 for animation in result["dropdownAnimations"]), result)
         self.assertFalse(result["isDark"])
         self.assertTrue(any(animation["duration"] == 520 and "rotate(-160deg)" in animation["firstTransform"] for animation in result["themeAnimations"]), result)
+
+    def test_mobile_sidebars_open_with_ccrd_motion(self):
+        self.page.emulate_media(reduced_motion='no-preference')
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        self.page.evaluate('STATE.isMobile=true;applyMobileMode();closeLeftSidebar();closeRightSidebar()')
+        self.assertTrue(self.page.locator('body').evaluate('node=>node.classList.contains("mobile")'))
+
+        def settle():
+            self.page.wait_for_function("""() => [...document.querySelectorAll('#left-sidebar, #right-sidebar')]
+              .every(node => !node.getAnimations().some(animation => animation.playState === 'running'))""")
+
+        def motion(selector):
+            return self.page.locator(selector).evaluate("""node => {
+              const style = getComputedStyle(node);
+              return {duration: style.transitionDuration, timing: style.transitionTimingFunction,
+                origin: style.transformOrigin, width: parseFloat(style.width),
+                transform: style.transform, open: node.classList.contains('open')};
+            }""")
+
+        def matrix(style):
+            values = [float(value) for value in style['transform'][len('matrix('):-1].split(',')]
+            return values[0], values[4]
+
+        settle()
+        for selector, closed_x, trigger in (
+            ('#left-sidebar', '-', '#hamburger-btn'),
+            ('#right-sidebar', '+', '#settings-btn'),
+        ):
+            with self.subTest(selector=selector):
+                closed = motion(selector)
+                self.assertFalse(closed['open'], closed)
+                self.assertIn('0.52s', closed['duration'], closed)
+                self.assertIn('cubic-bezier(0.05, 0.7, 0.1, 1)', closed['timing'], closed)
+                origin_x = float(closed['origin'].split()[0].removesuffix('px'))
+                self.assertAlmostEqual(origin_x, 0.0 if selector == '#left-sidebar' else closed['width'], delta=1, msg=closed)
+                scale, translate = matrix(closed)
+                self.assertAlmostEqual(scale, 0.92, places=3)
+                self.assertTrue(translate < 0 if closed_x == '-' else translate > 0, closed)
+                self.page.locator(trigger).click()
+                self.page.wait_for_function("selector => document.querySelector(selector).classList.contains('open')", arg=selector)
+                settle()
+                opened = motion(selector)
+                self.assertTrue(opened['open'], opened)
+                scale, translate = matrix(opened)
+                self.assertAlmostEqual(scale, 1.0, places=3)
+                self.assertAlmostEqual(translate, 0.0, delta=1)
+                self.page.locator(trigger).click()
+                self.page.wait_for_function("selector => !document.querySelector(selector).classList.contains('open')", arg=selector)
+                settle()
+        self.page.emulate_media(reduced_motion='reduce')
+        for selector in ('#left-sidebar', '#right-sidebar'):
+            values = self.page.locator(selector).evaluate("""node => {
+              const style = getComputedStyle(node);
+              return [style.transitionDuration, style.transitionDelay];
+            }""")
+            self.assertTrue(all(float(value.strip().removesuffix('s')) <= 0.0001
+                                for group in values for value in group.split(',')), values)
