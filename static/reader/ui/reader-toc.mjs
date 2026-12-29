@@ -246,7 +246,8 @@ export function createReaderToc(readerContext) {
     const mark = document.createElement("span");
     mark.className = "toc-current-mark";
     mark.setAttribute("aria-hidden", "true");
-    mark.textContent = "✓";
+    mark.innerHTML =
+      '<svg class="toc-current-mark-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg>';
     mark.hidden = true;
     row.append(link, mark);
     if (entry.group) {

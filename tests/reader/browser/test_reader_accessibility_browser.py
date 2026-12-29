@@ -297,7 +297,10 @@ class ReaderAccessibilityTests(unittest.TestCase):
         self.open_book()
         current = self.page.locator('#toc-list [aria-current="location"]')
         self.assertEqual(current.count(), 0, 'the opening viewport is before the first chapter')
-        self.assertEqual(self.page.locator('.toc-current-mark[aria-hidden="true"]').count(), 2)
+        marks = self.page.locator('.toc-current-mark[aria-hidden="true"]')
+        self.assertEqual(marks.count(), 2)
+        self.assertEqual(self.page.locator('.toc-current-mark[aria-hidden="true"] svg.toc-current-mark-icon').count(), 2)
+        self.assertEqual(marks.first.text_content(), '')
         link = self.page.locator('#toc-list [role="link"]').first
         link.focus()
         before = self.page.locator('#viewport').evaluate('node=>node.scrollTop')

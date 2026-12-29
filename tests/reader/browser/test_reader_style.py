@@ -217,7 +217,19 @@ class ReaderStyleTests(unittest.TestCase):
           if (view) view.hidden = viewHidden;
           if (clear) clear.hidden = clearHidden;
           const literalXButtons = [...document.querySelectorAll('button')].filter(button => button.textContent.trim() === '×').length;
-          return {history, speech, fullSearch, literalXButtons};
+          const pageControls = [...document.querySelectorAll('.page-controls, .zoom-controls')];
+          const priorHidden = pageControls.map(element => element.hidden);
+          pageControls.forEach(element => { element.hidden = false; });
+          const toolbarIcons = ['#back', '#page-prev', '#page-next', '#zoom-out', '#zoom-in', '#download', '#history'].map(selector => {
+            const button = document.querySelector(selector);
+            const icon = button?.querySelector('svg');
+            const b = center(button), i = icon ? center(icon) : null;
+            return {selector, text: button?.textContent.trim(), hasIcon: !!icon,
+              dx: i ? Math.abs(i.x - b.x) : null, dy: i ? Math.abs(i.y - b.y) : null,
+              width: i?.width ?? 0, height: i?.height ?? 0};
+          });
+          pageControls.forEach((element, index) => { element.hidden = priorHidden[index]; });
+          return {history, speech, fullSearch, literalXButtons, toolbarIcons};
         }""")
         for key in ('history', 'speech', 'fullSearch'):
             with self.subTest(button=key):
@@ -231,6 +243,14 @@ class ReaderStyleTests(unittest.TestCase):
         self.assertLessEqual(abs(result['speech']['iconButtonCenterY'] - result['speech']['collapseCenterY']), 0.5)
         self.assertLessEqual(result['history']['headerCenterDeltaY'], 0.5)
         self.assertEqual(result['literalXButtons'], 0)
+        for item in result['toolbarIcons']:
+            with self.subTest(toolbar=item['selector']):
+                self.assertEqual(item['text'], '')
+                self.assertTrue(item['hasIcon'])
+                self.assertLessEqual(item['dx'], 0.5)
+                self.assertLessEqual(item['dy'], 0.5)
+                self.assertAlmostEqual(item['width'], 18, delta=0.5)
+                self.assertAlmostEqual(item['height'], 18, delta=0.5)
 
     def test_search_result_uses_full_width_five_line_excerpt(self):
         self.page.locator("#history").click()
@@ -691,7 +711,7 @@ class ReaderStyleTests(unittest.TestCase):
         self.page.emulate_media(reduced_motion='reduce')
         self.page.evaluate('''()=>{
           document.querySelector('#toc-list').innerHTML=Array.from({length:40},(_,i)=>
-            `<div class="panel-item toc-item"><div class="panel-item-main">${i===1?'长标题可以换行'.repeat(16):`目录第${i+1}项`}</div>${i===0?'<span class="toc-current-mark">✓</span>':''}</div>`).join('');
+            `<div class="panel-item toc-item"><div class="panel-item-main">${i===1?'长标题可以换行'.repeat(16):`目录第${i+1}项`}</div>${i===0?'<span class="toc-current-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span>':''}</div>`).join('');
           document.querySelector('#history-list').innerHTML='<div class="panel-item"><button class="panel-item-main">历史</button></div>';
         }''')
         for width in (320, 390, 600):

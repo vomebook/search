@@ -789,6 +789,22 @@ body {
 .toc-current-mark {
   color: #8ab4f8;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+}
+.toc-current-mark[hidden] {
+  display: none;
+}
+.toc-current-mark svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .theme-toggle {
   width: 32px;
