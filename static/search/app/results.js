@@ -82,11 +82,12 @@ function redrawResults(animate = false) {
 }
 
 function animateVisibleResultRows() {
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   let order = 0;
   DOM.resultsList.querySelectorAll(".result-item[data-index]").forEach(function(element) {
+    if (order >= 15) return;
     const row = /** @type {HTMLElement} */ (element);
-    if (Number(row.dataset.index) >= 30) return;
-    row.style.setProperty("--result-enter-delay", (order * 3) + "ms");
+    row.style.setProperty("--result-enter-delay", Math.round(24 * Math.sqrt(order)) + "ms");
     row.classList.add("result-enter");
     row.addEventListener("animationend", function() {
       row.classList.remove("result-enter");

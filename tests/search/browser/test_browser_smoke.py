@@ -475,6 +475,72 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertFalse(any("/api/search" in request[1] for request in self.api_requests))
         self.assertEqual(self.page_errors, [])
 
+    def test_search_results_enter_with_staggered_motion(self):
+        self.load()
+        self.wait_for_local_results()
+        self.page.evaluate("""() => {
+            document.querySelectorAll('#results-list .result-item.result-enter').forEach(row => row.dispatchEvent(new Event('animationend')));
+        }""")
+        self.page.locator("#search-input").fill("目录")
+        self.page.locator("#search-input").press("Enter")
+        self.page.wait_for_function("STATE.query === '目录' && !STATE.isLoading", timeout=10000)
+        self.page.locator("#results-list .result-item.result-enter").first.wait_for(timeout=10000)
+        integration = self.page.evaluate("""() => {
+            const rows = [...document.querySelectorAll('#results-list .result-item')];
+            const animated = rows.filter(row => row.classList.contains('result-enter'));
+            const style = animated[0] ? getComputedStyle(animated[0]) : null;
+            const result = {
+                animated: animated.length,
+                names: [...new Set(animated.map(row => getComputedStyle(row).animationName))],
+                duration: style?.animationDuration || '',
+                delays: animated.map(row => row.style.getPropertyValue('--result-enter-delay')),
+            };
+            animated.forEach(row => row.dispatchEvent(new Event('animationend')));
+            return result;
+        }""")
+        self.assertGreater(integration["animated"], 0)
+        self.assertEqual(integration["names"], ["result-enter"])
+        self.assertEqual(integration["duration"], "0.32s")
+        self.assertEqual(integration["delays"][0], "0ms")
+        self.assertEqual(self.page.locator("#results-list .result-item.result-enter").count(), 0)
+        self.assertEqual(self.page.evaluate("() => [...document.querySelectorAll('#results-list .result-item')].filter(row => row.style.getPropertyValue('--result-enter-delay')).length"), 0)
+
+        stagger = self.page.evaluate("""() => {
+            STATE.results = Array.from({length: 20}, (_, index) => ({
+                Repo: 'VoiceOfML/Test', Source: 'Test', SourceName: 'Test',
+                File: '结果-' + index + '.txt', Extension: 'txt', Folder: [],
+                Size: 100 + index, HasTxt: true,
+                Link: 'https://example.com/result-' + index + '.txt',
+                Path: 'https://example.com/result-' + index,
+            }));
+            STATE.total = 20;
+            STATE.page = 1;
+            renderResults(true);
+            const rows = [...document.querySelectorAll('#results-list .result-item')];
+            const animated = rows.filter(row => row.classList.contains('result-enter'));
+            const result = {
+                rows: rows.length,
+                animated: animated.length,
+                names: [...new Set(animated.map(row => getComputedStyle(row).animationName))],
+                durations: [...new Set(animated.map(row => getComputedStyle(row).animationDuration))],
+                delays: animated.map(row => row.style.getPropertyValue('--result-enter-delay')),
+                beyond: rows.slice(15).filter(row => row.classList.contains('result-enter')).length,
+            };
+            animated.forEach(row => row.dispatchEvent(new Event('animationend')));
+            result.after = rows.filter(row => row.classList.contains('result-enter')).length;
+            result.leftoverDelays = rows.filter(row => row.style.getPropertyValue('--result-enter-delay')).length;
+            return result;
+        }""")
+        self.assertGreater(stagger["rows"], 15, stagger)
+        self.assertEqual(stagger["animated"], 15, stagger)
+        self.assertEqual(stagger["names"], ["result-enter"])
+        self.assertEqual(stagger["durations"], ["0.32s"])
+        self.assertEqual(stagger["delays"][:4], ["0ms", "24ms", "34ms", "42ms"])
+        self.assertEqual(stagger["beyond"], 0)
+        self.assertEqual(stagger["after"], 0)
+        self.assertEqual(stagger["leftoverDelays"], 0)
+        self.assertEqual(self.page_errors, [])
+
     def test_search_clear_control_tracks_query_state(self):
         self.load()
         search = self.page.locator("#search-input")
