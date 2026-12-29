@@ -54,12 +54,6 @@
       Array.from(text.matchAll(/[^，,。！？!?；;：:\n]+[，,。！？!?；;：:\n]?/gu), value => ({ end: value.index + value[0].length, word: "" }));
     return values.filter(value => !atoms.some(atom => atom.start < value.end && value.end < atom.end));
   }
-  // First-batch clip sizes (goal, ceiling characters), like ElevenLabs'
-  // chunk_length_schedule. Production CPU synthesis runs at ~0.65-0.72 s per
-  // second of audio (2026-10-20 cold CW:0), so a clip may be at most ~1.4x the
-  // previous one or it is not ready when the previous clip's speech ends.
-  /** @type {[number, number][]} */
-  const RAMP = [[16, 30], [24, 40], [34, 56], [50, 78], [72, 110]];
   /** @typedef {{end: number, word: string}} WordCut */
   /** @typedef {{text: string, cuts: WordCut[], offsets: number[]}} PhraseSource */
   /** @param {Iterable<string>} chars @param {number} start */
@@ -67,55 +61,6 @@
     const offsets = [start];
     for (const char of chars) { start += char.length; offsets.push(start); }
     return offsets;
-  }
-  /** @param {PhraseSource} source @param {number} start @param {boolean} short
-   * @param {number} previous @param {boolean} ramping */
-  function findPhraseMarks({ text, cuts, offsets }, start, short, previous, ramping) {
-    const position = offsets.indexOf(start), last = offsets.length - 1;
-    /** @param {number} goal @param {number} limit */
-    const marks = (goal, limit) => {
-      const ceiling = offsets[Math.min(last, position + limit)] ?? text.length;
-      const inRange = cuts.filter(value => value.end > start && value.end <= ceiling);
-      return { target: offsets[Math.min(last, position + goal)] ?? text.length,
-        hard: inRange.find(value => endsSentence(text, value.end)),
-        natural: inRange.filter(value => value.end > start + (short ? 5 : Math.min(20, goal / 2)) &&
-          /[，,：:、—…][”’"'」』）)\t \r]*$/u.test(text.slice(start, value.end)) && !connectorOnly(text.slice(start, value.end).trim())),
-        // A run of book titles (《甲》《乙》) has no comma; between titles is a weak mark.
-        weak: inRange.filter(value => value.end > start + (short ? 5 : 8) && text[value.end - 1] === "》" && text[value.end] === "《") };
-    };
-    // Keep the ramp's preferred ceiling near 1.45x the previous clip length.
-    // Without a punctuation mark, widen the window: a mid-phrase cut fades its last words.
-    const index = !previous ? 0 : previous < 72 ? Math.max(1, RAMP.findIndex(([, limit]) => previous * 1.45 <= limit)) : -1;
-    const size = ramping && index >= 0 ? RAMP[index] : undefined;
-    if (!size) return marks(90, 120);
-    const [goal, limit] = size;
-    let found = marks(goal, previous ? Math.min(limit, Math.max(goal + 4, Math.round(previous * 1.45))) : limit);
-    /** @type {[number, number][]} */
-    const widerSizes = [...RAMP.slice(index + 1), [90, 120]];
-    for (const size of widerSizes) {
-      if (found.hard || found.natural.length) break;
-      const wider = marks(...size);
-      // Prefer a nearer title boundary to a much longer clip.
-      const previousWeak = found.weak.at(-1);
-      if (previousWeak && !wider.natural.some(value => value.end <= previousWeak.end + 8)) break;
-      found = wider;
-    }
-    return found;
-  }
-  /** @param {PhraseSource} source @param {number} start @param {number} target */
-  function wholeWordEnd({ text, cuts }, start, target) {
-    const any = cuts.filter(value => value.end > start && value.end <= target);
-    const choices = any.filter(value => !dangling.has(value.word));
-    return choices.at(-1)?.end ?? any.at(-1)?.end ?? cuts.find(value => value.end > start)?.end ?? text.length;
-  }
-  /** @param {PhraseSource} source @param {number} start @param {boolean} short
-   * @param {ReturnType<typeof findPhraseMarks>} marks */
-  function selectPhraseEnd(source, start, short, { target, hard, natural, weak }) {
-    const preferred = natural.length ? natural : weak, firstMark = preferred[0];
-    if (short && firstMark && (!hard || firstMark.end < hard.end)) return firstMark.end; // First audio starts sooner.
-    if (hard) return hard.end; // Never merge different spoken sentences in one part.
-    const lastMark = preferred.at(-1);
-    return lastMark ? lastMark.end : wholeWordEnd(source, start, target);
   }
   /** @param {PhraseSource} source @param {number} start @param {number} end */
   function finishPhrase({ text, cuts }, start, end) {
@@ -129,20 +74,39 @@
     if (end < text.length && !/[\p{L}\p{N}]/u.test(text.slice(end))) return text.length;
     return end;
   }
-  /** @param {string} text */
-  function phraseEnds(text, first = false, carry = 0) {
+  const MAX_CLIP = 140;
+  // Complete-sentence synthesis clips. Earlier builds ramp-sliced commas to
+  // start audio sooner, which makes every comma sound like a new utterance.
+  // Split only at sentence ends; a sentence longer than MAX_CLIP characters
+  // falls back to its nearest clause mark near the ceiling.
+  /** @param {string} text @returns {number[]} */
+  function phraseEnds(text) {
     const source = { text, cuts: wordEnds(text), offsets: codePointOffsets(text, 0) }, ends = [];
-    // Re-enter the ramp after a short preceding clip: its playback time is all
-    // the time the next clip has to be synthesized.
-    let ramping = first || (carry > 0 && carry < 72);
-    let start = 0, previous = first ? 0 : carry;
+    let start = 0;
     while (start < text.length) {
-      const short = first && !ends.length;
-      const marks = findPhraseMarks(source, start, short, previous, ramping);
-      const end = finishPhrase(source, start, selectPhraseEnd(source, start, short, marks));
-      ends.push(end);
-      previous = end - start; start = end;
-      if (previous >= 72) ramping = false;
+      const { cuts, offsets } = source;
+      const position = offsets.indexOf(start), last = offsets.length - 1;
+      const ceiling = offsets[Math.min(last, position + MAX_CLIP)] ?? text.length;
+      const sentenceEnd = cuts.find(value => value.end > start && value.end <= ceiling && endsSentence(text, value.end));
+      /** @type {number} */ let end;
+      if (sentenceEnd) {
+        end = sentenceEnd.end;
+      } else {
+        const clauseCuts = cuts.filter(value => value.end > start && value.end <= ceiling
+          && value.end - start >= 24
+          && /[，,：:、—…][”’"'」』）)\t \r]*$/u.test(text.slice(start, value.end))
+          && !connectorOnly(text.slice(start, value.end).trim()) && !dangling.has(value.word));
+        const lastClause = clauseCuts.at(-1);
+        if (lastClause) {
+          end = lastClause.end;
+        } else {
+          const wordCuts = cuts.filter(value => value.end > start && value.end <= ceiling && !dangling.has(value.word));
+          const anyCuts = cuts.filter(value => value.end > start && value.end <= ceiling);
+          end = wordCuts.at(-1)?.end ?? anyCuts.at(-1)?.end ?? cuts.find(value => value.end > start)?.end ?? text.length;
+        }
+      }
+      end = finishPhrase(source, start, end);
+      ends.push(end); start = end;
     }
     return ends;
   }
@@ -294,12 +258,11 @@
     return lastCandidate && stop < text.length && !punctuated ? start + lastCandidate.end : stop;
   }
   /** @param {string} text @param {number} offset */
-  function batch(text, offset, first = false, carry = 0, exact = false) {
-    // The first batch holds the whole short-to-long clip ramp (see RAMP).
+  function batch(text, offset, first = false, _carry = 0, exact = false) {
     const start = first && !exact ? clauseStart(text, offset) : safe(text, offset);
     if (start >= text.length) return null;
     let stop = batchStop(text, start, first ? 260 : 480);
-    let body = text.slice(start, stop), ends = phraseEnds(body, first, carry);
+    let body = text.slice(start, stop), ends = phraseEnds(body);
     const finalClip = ends[63];
     if (ends.length > 64 && finalClip !== undefined) { stop = start + finalClip; body = text.slice(start, stop); ends = ends.slice(0, 64); }
     return { start, end: stop, text: body, first, segment_ends: ends,
