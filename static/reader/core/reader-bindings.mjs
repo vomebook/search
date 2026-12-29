@@ -345,6 +345,21 @@ export function createReaderBindings(readerContext) {
   }
 
   function bindZoomAndPageControls() {
+    const toolbarActions = document.querySelector(".reader-actions");
+    if (toolbarActions instanceof HTMLElement) {
+      toolbarActions.addEventListener("focusin", (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target || !toolbarActions.contains(target)) return;
+        const strip = toolbarActions.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        const inset = 2;
+        // Chromium leaves a partially clipped toolbar control clipped on focus.
+        if (box.left < strip.left + inset)
+          toolbarActions.scrollLeft -= strip.left + inset - box.left;
+        else if (box.right > strip.right - inset)
+          toolbarActions.scrollLeft += box.right - (strip.right - inset);
+      });
+    }
     readerContext.setZoom(readerContext.documentState.zoom * 100, false);
     for (const [id, delta] of /** @type {[string, number][]} */ ([
       ["#zoom-out", -10],

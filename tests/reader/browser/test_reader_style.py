@@ -117,9 +117,22 @@ class ReaderStyleTests(unittest.TestCase):
                 }''', [mode,markup])
                 self.assertEqual(self.page.locator(surface).evaluate('e=>getComputedStyle(e).backgroundColor'), light)
                 self.assertEqual(self.page.locator('#content article').evaluate('e=>getComputedStyle(e).fontSize'), '21px')
-        for mode in ('pdf','pdf-pages','image','html','video'):
+        self.page.locator('#content').evaluate('''e => {
+          e.dataset.mode = 'html';
+          e.innerHTML = '<div class="html-frame"></div>';
+        }''')
+        self.assertEqual(viewport.evaluate('e=>getComputedStyle(e).backgroundColor'), light)
+        self.assertEqual(self.page.locator('.html-frame').evaluate('e=>getComputedStyle(e).backgroundColor'), light)
+        for mode in ('pdf','pdf-pages','image','video'):
             self.page.locator('#content').evaluate('(e,mode)=>e.dataset.mode=mode', mode)
             self.assertEqual(viewport.evaluate('e=>getComputedStyle(e).backgroundColor'), 'rgb(233, 236, 239)', mode)
+        self.page.locator('#content').evaluate('''e => {
+          e.className = 'reader-content reader-content--spreadsheet';
+          e.dataset.mode = 'html';
+          e.innerHTML = '<div class="html-frame spreadsheet-html-frame"></div>';
+        }''')
+        self.assertEqual(viewport.evaluate('e=>getComputedStyle(e).backgroundColor'), 'rgb(233, 236, 239)', 'html-spreadsheet')
+        self.assertEqual(self.page.locator('.html-frame').evaluate('e=>getComputedStyle(e).backgroundColor'), 'rgb(255, 255, 255)', 'html-spreadsheet')
 
     def test_back_and_download_icons_have_stable_browser_independent_geometry(self):
         self.page.evaluate("""() => {
