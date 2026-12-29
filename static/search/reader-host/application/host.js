@@ -8,6 +8,10 @@
     let revision = 0, closing = false;
     /** @type {URLSearchParams | null} */
     let openedSearchParams = null;
+    /** @type {unknown} */
+    let openedSearchState = null;
+    /** @type {{searchState: unknown; returnUrl: string} | null} */
+    let pendingClose = null;
     /** @type {string | null} */
     let openedSearchBaseUrl = null;
     /** @type {string | null} */
@@ -71,6 +75,8 @@
       revision++;
       closing = false;
       openedSearchParams = null;
+      openedSearchState = null;
+      pendingClose = null;
       openedSearchBaseUrl = null;
       openedSearchBaseToken = null;
       overlay = null;
@@ -86,8 +92,18 @@
       }
       return true;
     }
+    function repairPendingClose() {
+      const pending = pendingClose;
+      if (!pending) return;
+      pendingClose = null;
+      if (!navigation.isOwnedReaderState(history.state)) return;
+      try { history.replaceState(pending.searchState, "", pending.returnUrl); } catch (_) { return; }
+      deps.reconcile();
+      deps.syncSearchURL?.();
+    }
     /** @param {URL} url @param {boolean} [addHistory] @param {boolean} [fromSidebar] */
     function openReaderOverlay(url, addHistory = true, fromSidebar = false) {
+      repairPendingClose();
       void fromSidebar;
       if (deps.hashRoute) addHistory = addHistory !== false;
       const owner = ++revision;
@@ -105,6 +121,7 @@
       openedSearchParams = params;
       if (addHistory) {
         const current = history.state && typeof history.state === "object" ? history.state : null;
+        openedSearchState = current && current.voiceReaderOverlay !== true ? { ...current } : null;
         const baseToken = current && typeof current.voiceSearchBaseToken === "string" ? current.voiceSearchBaseToken : null;
         const baseUrl = location.href;
         openedSearchBaseUrl = baseUrl;
@@ -257,27 +274,29 @@
     function closeFromReader(message) {
       if (closing) return;
       navigation.persistProgress(message.progress);
-      closing = true;
-      navigation.dismiss();
       const returnUrl = resolveReaderCloseUrl(deps.hashRoute ? "/search/" : "/");
+      const searchState = openedSearchState;
       try {
         const current = navigation.readerUrl;
         if (current) navigation.clear(new URL(current, location.origin));
       } catch (_) {}
       if (!navigation.isOwnedReaderState(history.state)) {
+        closing = true;
+        navigation.dismiss();
         const returnFocus = navigation.returnFocus;
         history.replaceState(history.state, "", returnUrl);
         deps.reconcile();
         if (deps.hashRoute && returnFocus && returnFocus.isConnected) returnFocus.focus();
         return;
       }
-      const previous = overlay, owner = revision;
+      // Restore the search view immediately instead of waiting for Back or
+      // exposing a recovery interstitial if the browser delays history traversal.
+      closeReaderOverlay();
       history.back();
-      // A delayed Back still owns its Reader entry for Forward. Reopening the
-      // parked iframe advances the revision for the next close.
+      const pending = { searchState, returnUrl };
+      pendingClose = pending;
       setTimeout(() => {
-        if (!closing || overlay !== previous || revision !== owner) return;
-        navigation.showCloseRecovery(returnUrl);
+        if (pendingClose === pending) repairPendingClose();
       }, 1000);
     }
     /** @param {ReaderHostMessage} event */

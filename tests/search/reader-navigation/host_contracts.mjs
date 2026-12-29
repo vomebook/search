@@ -89,39 +89,57 @@ test('handoff requires the matching session token and yields to input ownership'
   }
 });
 
-test('a stale close watchdog cannot recover a later close of the same parked frame', () => {
+test('a stale close watchdog cannot repair a later reader entry', () => {
   const location = new URL('https://example.test/search/');
-  const history = {state: {voiceReaderOverlay: true}, back() {}};
-  const timers = [], recoveries = [];
+  const history = {state: null, backCalls: 0, replaceCalls: [], back(){history.backCalls++;},
+    replaceState(state, unused, url){history.state=state;history.replaceCalls.push({state,url});location.href=url;}};
+  const timers = [], reconciles = [], syncs = [];
   const c = context({location, history, setTimeout: callback => timers.push(callback)});
   const frame = {src: '', contentWindow: {}};
+  let host;
   const navigation = {
     mount(url) { frame.src = url.href; return frame; },
-    unmount() {}, persistProgress() {}, dismiss() {},
+    unmount() { return null; }, persistProgress() {}, dismiss() {},
     accepts: event => event.origin === location.origin && event.source === frame.contentWindow,
-    showCloseRecovery: url => recoveries.push(url),
     isOwnedReaderState: state => !!state?.voiceReaderOverlay,
     defaultSearchUrl: () => location.origin + '/search/',
-    stripReaderParam: raw => raw, readerParamUrl: () => null, pruneStaleSession() {}
+    stripReaderParam: raw => raw, readerParamUrl: () => null, pruneStaleSession() {},
+    remember(url, scroll, replace, options) {
+      history.state = {voiceReaderOverlay: true, readerUrl: url.href, searchUrl: options?.searchBaseUrl};
+    }
   };
-  const host = c.VoiceOfMLReaderHost.create({hashRoute:true, position:{}, createNavigation:() => navigation});
+  const deps = {hashRoute:true, position:{get scroll(){return null;}, setScroll(){}},
+    createNavigation:() => navigation, getViewKey:() => 'view',
+    currentParams:() => new URLSearchParams(), captureScroll:() => null, saveSnapshot:() => null,
+    restoreScroll(){}, openOverlay:(...args)=>host.openReaderOverlay(...args), closeOverlay:(...args)=>host.closeReaderOverlay(...args),
+    reconcile(){reconciles.push(history.state);}, syncSearchURL(){syncs.push(history.state);},
+    routeChanged:()=>false, applyTheme(){}};
+  host = c.VoiceOfMLReaderHost.create(deps);
   const message = {origin: location.origin, source: frame.contentWindow, data: {type: 'voice-reader-close'}};
-  const reader = new URL('/search/static/reader.html', location);
-  const readerEntry = query => {
-    reader.searchParams.set('return', '/search/?q=' + query);
-    host.openReaderOverlay(reader, false);
-    host.handleReaderMessage(message);
+  const open = query => {
+    const url = new URL('/search/static/reader.html', location);
+    url.searchParams.set('return', '/search/?q=' + query);
+    host.openReaderOverlay(url, true);
   };
-  readerEntry('old');
-  host.closeReaderOverlay(false, false);
-  readerEntry('current');
-  assert.equal(host.overlay, frame);
-  assert.equal(host.closing, true);
-  assert.equal(timers.length, 2);
-  timers[0]();
-  assert.deepEqual(recoveries, []);
-  timers[1]();
-  assert.deepEqual(recoveries, ['https://example.test/search/?q=current']);
+  open('old');
+  host.handleReaderMessage(message);
+  const oldTimer = timers.pop();
+  assert.equal(host.overlay, null);
+  assert.equal(history.backCalls, 1);
+  open('current');
+  host.handleReaderMessage(message);
+  const currentTimer = timers.pop();
+  assert.equal(host.overlay, null);
+  assert.equal(history.backCalls, 2);
+  oldTimer();
+  assert.deepEqual(history.replaceCalls, [{state: null, url: 'https://example.test/search/?q=old'}]);
+  assert.deepEqual([reconciles.length, syncs.length], [1, 1]);
+  currentTimer();
+  assert.deepEqual(history.replaceCalls, [
+    {state: null, url: 'https://example.test/search/?q=old'},
+    {state: null, url: 'https://example.test/search/?q=current'}
+  ]);
+  assert.deepEqual([reconciles.length, syncs.length], [2, 2]);
 });
 
 test('host release is synchronous and disposal reentry keeps the newer reader', () => {

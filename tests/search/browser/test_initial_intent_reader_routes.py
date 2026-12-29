@@ -452,16 +452,25 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
                 }''')
                 self.page.wait_for_function("readerHost.overlay?.contentDocument?.body?.textContent === 'controlled reader'")
                 self.page.evaluate('''() => {
-                  const back = history.back;
+                  const back = history.back, native = window.setTimeout;
+                  window.__watchdog = [];
                   history.back = () => {};
+                  window.setTimeout = (fn, ms, ...args) => {
+                    if (ms === 1000) { __watchdog.push(fn); return 1; }
+                    return native(fn, ms, ...args);
+                  };
                   try {
                     handleReaderMessage({origin:location.origin, source:readerHost.overlay.contentWindow,
                       data:{type:'voice-reader-close'}});
-                  } finally { history.back = back; }
+                  } finally { history.back = back; window.setTimeout = native; }
                   releaseOwnedPage();
                 }''')
                 self.page.wait_for_function("!STATE.isLoading && STATE.results[0]?.File === ownedSearch.query + '-0'")
-                self.assertTrue(self.page.evaluate('readerHost.closing && history.state.voiceReaderOverlay'))
+                self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
+                self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
+                self.assertEqual(self.page.get_by_role('link', name='直接打开搜索页').count(), 0)
+                self.assertFalse(self.page.evaluate('readerHost.closing'))
+                self.assertTrue(self.page.evaluate('history.state.voiceReaderOverlay'))
                 self.page.evaluate('history.back()')
                 self.page.wait_for_function('!readerHost.overlay')
                 self.assertTrue(self.page.evaluate('''location.href === ownedSearch.url &&
@@ -513,17 +522,23 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
           readerHost.overlay.src = src.href;
         }''')
         self.page.wait_for_function("readerHost.overlay?.contentDocument?.body?.textContent === 'controlled reader'")
-        self.page.evaluate('''() => {
+        self.page.evaluate("""() => {
           history.back = () => {};
+          window.__nativeTimeout=window.setTimeout; window.__watchdog=[];
+          window.setTimeout=(fn,ms,...args)=>{if(ms===1000){__watchdog.push(fn);return 1;}return __nativeTimeout(fn,ms,...args);};
           handleReaderMessage({origin:location.origin,source:readerHost.overlay.contentWindow,
             data:{type:'voice-reader-close'}});
-        }''')
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=5000)
-        self.assertTrue(self.page.evaluate('!!readerHost.overlay && history.state.voiceReaderOverlay'))
+          window.setTimeout=window.__nativeTimeout;
+        }""")
+        self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
+        self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
+        self.assertEqual(self.page.get_by_role('link', name='直接打开搜索页').count(), 0)
+        self.assertTrue(self.page.locator('#search-input').is_visible())
         self.assertEqual(self.page.evaluate('STATE.query'), 'paging-B')
         self.assertEqual(self.page.evaluate('routeApplications'), 0)
-        with self.page.expect_navigation(wait_until='domcontentloaded'):
-            recovery.click()
+        self.assertTrue(self.page.evaluate('!!history.state.voiceReaderOverlay'))
+        self.page.evaluate('() => { __watchdog.forEach(fn => fn()); }')
         self.page.wait_for_function("!readerHost.overlay && STATE.query === 'paging-A' && !STATE.isLoading", timeout=5000)
         self.assertEqual(self.page.locator('#search-input').input_value(), 'paging-A')
+        self.assertFalse(self.page.evaluate('!!history.state?.voiceReaderOverlay'))
+        self.assertEqual(self.page.get_by_role('link', name='直接打开搜索页').count(), 0)

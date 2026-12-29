@@ -126,8 +126,8 @@ function parkSpeakingReader(nav, url) {
   return {frame, reveals: () => reveals};
 }
 
-test('parked reuse keeps the new navigation identity through replacement and recovery', () => {
-  const {nav, context, input, shell} = shellFixture();
+test('parked reuse keeps the new navigation identity through replacement', () => {
+  const {nav, context, input} = shellFixture();
   const first = new URL(origin + readerPath + '?id=book&nav=old&return=%2Fold');
   const parked = parkSpeakingReader(nav, first);
   const resumes = [];
@@ -144,10 +144,6 @@ test('parked reuse keeps the new navigation identity through replacement and rec
   assert.equal(parked.reveals(), 1);
   nav.remember(fresh, {});
   nav.dismiss();
-  nav.showCloseRecovery('/search/?q=latest');
-  const link = shell().children[1];
-  link.dispatchEvent(new Event('click'));
-  assert.equal(JSON.parse(context.sessionStorage.getItem('reader-navigation-restore')).readerUrl, fresh.href);
   const next = nav.replace(readerPath + '?id=next', {});
   const nextUrl = new URL(next.src);
   assert.equal(nextUrl.searchParams.get('nav'), 'new');
@@ -426,73 +422,6 @@ test('ordinary replacement carries handoff and focus while releasing background 
   assert.equal(input.hasAttribute('aria-hidden'), false);
   assert.equal(hidden.hasAttribute('inert'), true);
   assert.equal(hidden.getAttribute('aria-hidden'), 'false');
-});
-
-test('close recovery validates both search routes without changing history or private handoff', () => {
-  for (const destination of [readerPath, '/static/reader.html']) {
-    const {nav, document, input, shell, data, calls} = shellFixture(destination);
-    const search = destination === readerPath ? '/search/' : '/';
-    nav.showCloseRecovery(search);
-    assert.equal(shell(), undefined, 'no recovery without an active Reader');
-    const url = nav.prepare(destination + '?id=book&title=Book', origin + search);
-    nav.mount(url);
-    nav.remember(url, {top: 50});
-    const saved = data.get('reader-navigation-current');
-    nav.showCloseRecovery(search);
-    assert.equal(shell().children.some(child => child.tagName === 'a'), false, 'no recovery before close');
-    nav.dismiss();
-    assert.equal(document.title, 'Search');
-    const valid = destination === readerPath ? '/search/#/Repo?q=book' : '/Repo?q=book';
-    for (const [raw, expected] of [
-      [valid, valid], ...(destination === readerPath ? [['/search/index.html#/Repo', '/search/index.html#/Repo']] : []),
-      ['https://other.example/', search], ['javascript:alert(1)', search],
-      ['/static/reader.html', search], ['/elsewhere/page', search], ['http://[', search],
-      ['https://user:password@search.example' + search, search]
-    ]) {
-      nav.showCloseRecovery(raw);
-      const link = shell().children.find(child => child.tagName === 'a');
-      assert.equal(link.href, origin + expected);
-      assert.equal(shell().parent, document.body);
-      assert.equal(shell().hasAttribute('inert'), false);
-      assert.equal(shell().styles.has('opacity'), false);
-      assert.equal(shell().styles.has('pointer-events'), false);
-      assert.equal(document.activeElement, link);
-      assert.equal(input.hasAttribute('inert'), true);
-    }
-    assert.equal(calls.length, 1, 'recovery must not push or replace history');
-    assert.equal(data.get('reader-navigation-current'), saved);
-    assert.equal(data.has('reader-navigation-restore'), false, 'handoff waits for explicit activation');
-    assert.equal(nav.returnFocus, input);
-    nav.unmount(false);
-    assert.equal(shell(), undefined);
-  }
-});
-
-test('recovery survives late shell load and records handoff only on native link activation', () => {
-  const {nav, document, shell, data, calls, storage} = shellFixture();
-  const target = origin + '/search/#/?q=book';
-  const url = nav.prepare(readerPath + '?id=book', target);
-  const frame = nav.mount(url);
-  frame.contentDocument.URL = frame.src;
-  frame.dispatchEvent(new Event('load'));
-  assert.equal(shell(), undefined);
-  nav.dismiss();
-  nav.showCloseRecovery(target);
-  const recovery = shell();
-  const link = recovery.children.find(child => child.tagName === 'a');
-  frame.dispatchEvent(new Event('load'));
-  assert.equal(shell(), recovery);
-  assert.equal(document.activeElement, link);
-  const click = new Event('click', {cancelable: true});
-  link.dispatchEvent(click);
-  assert.equal(click.defaultPrevented, false, 'native href remains the navigation action');
-  assert.deepEqual(JSON.parse(data.get('reader-navigation-restore')), {readerUrl: url.href, returnUrl: target});
-  storage.setItem = () => { throw new Error('quota'); };
-  assert.doesNotThrow(() => link.dispatchEvent(new Event('click')));
-  assert.deepEqual(calls, []);
-  assert.equal(nav.unmount(false).tagName, 'input');
-  nav.showCloseRecovery(target);
-  assert.equal(shell(), undefined);
 });
 
 test('parse accepts only the same-origin reader pathname', () => {

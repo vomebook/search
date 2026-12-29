@@ -171,7 +171,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
             read.onsuccess=()=>resolve(read.result||null);read.onerror=()=>reject(read.error);};
         })''', source))
 
-    def test_stalled_history_hides_reader_immediately_then_recovers(self):
+    def test_stalled_history_returns_directly_and_repairs_url(self):
         source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/history.txt'
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body='history fallback'))
@@ -179,28 +179,30 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         self.page.evaluate('url => navigateToReader(url)', url)
         frame = self.page.frame_locator('iframe.reader-overlay')
         frame.locator('html[data-reader-phase="ready"]').wait_for()
+        target = self.page.evaluate('new URL(readerHost.overlay.src).searchParams.get("return")')
         self.page.evaluate('''() => {
           window.__nativeBack=history.back;history.back=()=>{};
           window.__hiddenOnMessage=false;
           addEventListener('message', event=>{if(event.data?.type==='voice-reader-close')
-            window.__hiddenOnMessage=getComputedStyle(readerHost.overlay).opacity==='0';});
+            window.__hiddenOnMessage=!document.querySelector('iframe.reader-overlay') &&
+              !document.querySelector('.reader-overlay-opening');});
         }''')
         frame.locator('#back').click()
         self.page.wait_for_function('() => window.__hiddenOnMessage', timeout=1000)
         reader_url = self.page.url
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=3000)
-        self.assertEqual(self.page.url, reader_url)
-        self.assertTrue(self.page.evaluate('history.state.voiceReaderOverlay && readerHost.closing'))
-        self.assertFalse(recovery.evaluate('link => !!link.closest("[inert]")'))
-        target = recovery.get_attribute('href')
-        self.page.evaluate('() => { history.back=window.__nativeBack; }')
-        with self.page.expect_navigation(wait_until='domcontentloaded'):
-            recovery.click()
-        self.assertEqual(self.page.url, target)
-        self.page.locator('#search-input').wait_for(state='visible')
         self.assertEqual(self.page.locator('iframe.reader-overlay').count(), 0)
+        self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
+        self.assertFalse(self.page.get_by_role('link', name='直接打开搜索页').count())
+        self.assertTrue(self.page.locator('#search-input').is_visible())
         self.assertFalse(self.page.evaluate('readerHost.closing'))
+        self.assertEqual(self.page.url, reader_url)
+        self.assertTrue(self.page.evaluate('!!(history.state && history.state.voiceReaderOverlay)'))
+        self.page.evaluate('() => { history.back=window.__nativeBack; }')
+        self.page.wait_for_function('target => location.href === target', arg=target, timeout=3000)
+        self.page.wait_for_function('() => !history.state?.voiceReaderOverlay')
+        self.assertEqual(self.page.locator('iframe.reader-overlay').count(), 0)
+        self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
+        self.assertEqual(self.page.locator('#search-input').is_visible(), True)
 
     def test_host_updates_store_when_a_new_reader_version_closes(self):
         first = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/version-a.txt'

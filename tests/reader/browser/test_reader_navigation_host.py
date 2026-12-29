@@ -385,7 +385,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertTrue(result['reused'])
         self.assertTrue(result['freshNav'])
 
-    def test_parked_reuse_uses_new_identity_for_replace_and_close_recovery(self):
+    def test_parked_reuse_uses_new_identity_for_replace_and_close_return(self):
         self.page.evaluate('navigateToReader("/search/static/reader.html?id=parked-nav&ext=txt")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         self.page.wait_for_function('() => !document.querySelector(".reader-overlay-opening")')
@@ -398,24 +398,27 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           navigateToReader(old);
           const reused=readerHost.overlay===frame, fresh=history.state.readerUrl;
           const different=new URL(fresh).searchParams.get('nav')!==new URL(old).searchParams.get('nav');
-          const originalBack=history.back; history.back=()=>{};
-          handleReaderMessage({origin:location.origin,source:frame.contentWindow,data:{type:'voice-reader-close'}});
-          history.back=originalBack;
-          return {reused,different,search,fresh,old};
+          const originalBack=history.back;
+          history.back=()=>{};
+          try {
+            handleReaderMessage({origin:location.origin,source:frame.contentWindow,data:{type:'voice-reader-close'}});
+          } finally { history.back=originalBack; }
+          return {reused,different,search,fresh,old,overlay:!!readerHost.overlay,
+            opening:!!document.querySelector('.reader-overlay-opening'),
+            recovery:!!document.querySelector('.reader-overlay-opening a'),
+            closing:readerHost.closing,owned:!!(history.state && history.state.voiceReaderOverlay)};
         }''')
         self.assertTrue(result['reused'])
         self.assertTrue(result['different'])
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=3000)
-        self.assertEqual(recovery.get_attribute('href'), result['search'])
-        # Capture the native recovery handoff without leaving this test page.
-        handoff = recovery.evaluate('''link => {
-          link.addEventListener('click', event => event.preventDefault()); link.click();
-          return JSON.parse(sessionStorage.getItem('reader-navigation-restore'));
-        }''')
-        self.assertEqual(handoff['readerUrl'], result['fresh'])
-        self.assertEqual(handoff['returnUrl'], result['search'])
-        self.page.evaluate('closeReaderOverlay(); readerNavigation.disposeBackground()')
+        self.assertFalse(result['overlay'])
+        self.assertFalse(result['opening'])
+        self.assertFalse(result['recovery'])
+        self.assertFalse(result['closing'])
+        self.assertTrue(result['owned'])
+        self.page.wait_for_function('target => !history.state?.voiceReaderOverlay && new URL(location.href).pathname === new URL(target, location.origin).pathname', arg=result['search'], timeout=3000)
+        self.assertEqual(self.page.locator('.reader-overlay:not(.reader-overlay-parked)').count(), 0)
+        self.assertEqual(self.page.get_by_role('link', name='直接打开搜索页').count(), 0)
+        self.page.evaluate('readerNavigation.disposeBackground()')
 
     def test_parked_reuse_inherits_new_token_when_opening_another_book(self):
         path = '/search/static/reader.html' if self.page.evaluate("location.pathname.startsWith('/search/')") else '/static/reader.html'
@@ -572,23 +575,29 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
 
     def test_explicit_close_ignores_late_reader_open_before_history_pop(self):
         before = self.page.url
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-1")')
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=nav-1")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
-        untouched = self.page.evaluate('''() => {
+        result = self.page.evaluate('''() => {
           const frame=readerHost.overlay, back=history.back, href=location.href;
           history.back=()=>{};
           try {
             handleReaderMessage({origin:location.origin,source:frame.contentWindow,data:{type:'voice-reader-close'}});
+            const closed={overlay:!!readerHost.overlay,
+              opening:!!document.querySelector('.reader-overlay-opening'),
+              recovery:!!document.querySelector('.reader-overlay-opening a'),
+              closing:readerHost.closing, url:location.href===href};
             handleReaderMessage({origin:location.origin,source:frame.contentWindow,
               data:{type:'voice-reader-open',url:'/search/static/reader.html?ext=txt&id=explicit-next&title=next'}});
-            return readerHost.closing && readerHost.overlay===frame && location.href===href;
+            return {...closed, lateOverlay:!!readerHost.overlay,
+              lateFrame:readerHost.overlay===frame};
           } finally { history.back=back; }
         }''')
-        self.assertTrue(untouched)
+        self.assertEqual(result, dict(overlay=False, opening=False, recovery=False,
+            closing=False, url=True, lateOverlay=False, lateFrame=False))
         self.page.evaluate('history.back()')
-        self.page.locator('.reader-overlay').wait_for(state='detached')
-        self.assertEqual(self.page.url, before)
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-2")')
+        self.page.wait_for_function('url => location.href === url && !history.state?.voiceReaderOverlay', arg=before)
+        self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=nav-2")')
         replaced = self.page.evaluate('''()=>{
           const frame=readerHost.overlay;
           handleReaderMessage({origin:location.origin,source:frame.contentWindow,
@@ -618,34 +627,35 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertEqual(self.page.url, before)
         self.assertEqual(self.page.evaluate('history.state'), {'foreign': {'nested': {'items': ['keep', 7]}}})
 
-    def test_back_tap_recovers_when_history_traversal_never_arrives(self):
+    def test_back_tap_returns_directly_when_history_traversal_never_arrives(self):
         self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-3")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         target = self.page.evaluate('new URL(readerHost.overlay.src).searchParams.get("return")')
-        self.page.evaluate("""() => {
-          window.__backCalls = 0;
+        immediate = self.page.evaluate('''() => {
+          window.__backCalls = 0; window.__marker = true;
+          window.__nativeBack = history.back;
           history.back = () => { __backCalls++; };
           handleReaderMessage({origin:location.origin,source:readerHost.overlay.contentWindow,data:{type:'voice-reader-close'}});
-        }""")
-        # Automatic replacement destroyed the Reader entry when Back was late.
-        # The stalled contract now requires a visible, usable explicit recovery.
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=3000)
-        self.assertEqual(recovery.get_attribute('href'), target)
-        self.assertFalse(recovery.evaluate('link => !!link.closest("[inert]")'))
-        self.assertEqual(self.page.evaluate('__backCalls'), 1)
-        self.assertTrue(self.page.evaluate('readerHost.closing && history.state.voiceReaderOverlay'))
-        with self.page.expect_navigation(wait_until='domcontentloaded'):
-            recovery.click()
+          return {overlay:!!readerHost.overlay,
+            opening:!!document.querySelector('.reader-overlay-opening'),
+            recovery:!!document.querySelector('.reader-overlay-opening a'),
+            closing:readerHost.closing, backCalls:__backCalls,
+            state:!!(history.state && history.state.voiceReaderOverlay)};
+        }''')
+        self.assertEqual(immediate, dict(overlay=False, opening=False, recovery=False,
+            closing=False, backCalls=1, state=True))
+        self.assertTrue(self.page.locator('#search-input').is_visible())
+        self.page.evaluate('() => { history.back = window.__nativeBack; }')
+        self.page.wait_for_function('() => !history.state?.voiceReaderOverlay', timeout=3000)
+        self.assertEqual(self.page.evaluate('window.__marker'), True)
+        self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
+        self.assertEqual(self.page.get_by_role('link', name='直接打开搜索页').count(), 0)
         self.assertEqual(self.page.url, target)
         self.page.wait_for_function('STATE.results.length > 0 && !STATE.isLoading')
-        self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
-        self.assertFalse(self.page.evaluate('readerHost.closing'))
-        self.assertFalse(self.page.evaluate('!!history.state?.voiceReaderOverlay'))
         self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-4")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         self.page.evaluate('history.back()')
-        self.page.locator('.reader-overlay').wait_for(state='detached')
+        self.page.locator('.reader-overlay').wait_for(state='detached', timeout=3000)
 
     def test_close_without_overlay_entry_never_traverses_history_for_a_foreign_return(self):
         self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=foreign-return", "/elsewhere/page")')
@@ -718,42 +728,6 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         for route in held:
             route.fulfill(content_type='text/html', body='<body>cancelled</body>')
 
-    def _deliver_late_reader_shell(self, route, recovery):
-        # Observe the real iframe load and child message while Back is still stalled.
-        # The body must belong to the routed document, not the initial about:blank.
-        recovery.evaluate('''link => {
-          const frame = readerHost.overlay;
-          const late = window.__lateReader = {frame, link, loaded:false, delivered:false};
-          frame.addEventListener('load', function onLoad() {
-            if (frame.contentDocument?.body?.id !== 'late-reader-shell') return;
-            late.loaded = true;
-            frame.removeEventListener('load', onLoad);
-          });
-          window.addEventListener('message', function onShell(event) {
-            if (event.origin !== location.origin || event.source !== frame.contentWindow ||
-                event.data?.type !== 'voice-reader-shell') return;
-            late.delivered = true;
-            window.removeEventListener('message', onShell);
-          });
-        }''')
-        route.fulfill(content_type='text/html', body='<body id="late-reader-shell">late reader shell</body>')
-        body = route.request.frame.locator('body#late-reader-shell')
-        body.wait_for(state='attached')
-        self.page.wait_for_function('__lateReader.loaded')
-        body.evaluate('() => parent.postMessage({type:"voice-reader-shell"}, location.origin)')
-        self.page.wait_for_function('__lateReader.delivered')
-        self.assertEqual(recovery.evaluate('''link => {
-          const {frame, link: originalLink} = __lateReader;
-          const style = getComputedStyle(frame);
-          return {owned:readerHost.overlay === frame && frame.isConnected,
-                  pending:frame.classList.contains('reader-overlay-pending'),
-                  visibility:style.visibility, pointerEvents:style.pointerEvents,
-                  sameLink:link === originalLink, focused:document.activeElement === link,
-                  inert:!!link.closest('[inert]')};
-        }'''), dict(owned=True, pending=True, visibility='hidden', pointerEvents='none',
-                    sameLink=True, focused=True, inert=False))
-        self.assertTrue(recovery.is_visible(), 'late load and shell message must not dismiss recovery')
-
     def test_pending_shell_can_leave_even_when_history_traversal_stalls(self):
         held = []
         self.page.unroute('**/static/reader.html?**')
@@ -763,15 +737,19 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
               navigateToReader('/search/static/reader.html?ext=txt&id=pending-shell');
               const button=document.querySelector('.reader-overlay-opening button');button?.click();return !!button;}''')
         self.assertTrue(present)
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=3000)
         self.assertEqual(len(held), 1)
-        self._deliver_late_reader_shell(held.pop(), recovery)
-        with self.page.expect_navigation(wait_until='domcontentloaded'):
-            recovery.click()
-        self.page.wait_for_function('STATE.results.length > 0 && !STATE.isLoading')
-        self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
         self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
+        self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
+        self.assertEqual(self.page.get_by_role('link', name='直接打开搜索页').count(), 0)
+        self.assertFalse(self.page.evaluate('readerHost.closing'))
+        self.assertTrue(self.page.locator('#search-input').is_visible())
+        held.pop().fulfill(content_type='text/html', body='<body id="late-reader-shell">late reader shell</body>')
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
+        self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
+        self.assertEqual(self.page.get_by_role('link', name='直接打开搜索页').count(), 0)
+        self.page.wait_for_function('() => !history.state?.voiceReaderOverlay && !new URL(location.href).searchParams.has("reader")', timeout=3000)
+        self.page.wait_for_function('STATE.results.length > 0 && !STATE.isLoading')
         self.assertFalse(self.page.evaluate('readerHost.closing'))
 
     def test_closing_a_speech_reader_does_not_leave_the_reopened_frame_hidden(self):
@@ -1227,7 +1205,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
     def _assert_reader_frame_identity(self, url):
         self.assertEqual(self.page.evaluate('[readerHost.overlay.src, readerHost.overlay.contentDocument.URL]'), [url, url])
 
-    def test_watchdog_late_back_preserves_reader_forward_and_foreign_state(self):
+    def test_late_back_preserves_reader_forward_and_foreign_state(self):
         history_snapshot = self._watchdog_history_probe()
         self.page.locator('#search-input').focus()
         before = self.page.evaluate('''() => {
@@ -1245,7 +1223,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         opened = self.page.evaluate('({url:location.href,state:history.state})')
         reader_history = history_snapshot()
         self._assert_reader_added_one_entry(search_history, reader_history, opened['url'])
-        self.page.evaluate('''() => {
+        immediate = self.page.evaluate('''() => {
           const back=history.back.bind(history);
           window.__releaseBack=()=>{history.back=back;back();};
           window.__backCalls=0; window.__historyWrites=0;
@@ -1254,27 +1232,42 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             const original=history[name].bind(history);
             history[name]=(...args)=>{__historyWrites++;return original(...args);};
           }
-          window.__returnSnapshot=readerHost.returnSnapshot;
-          window.__closingFrame=readerHost.overlay;
-          handleReaderMessage({origin:location.origin,source:readerHost.overlay.contentWindow,data:{type:'voice-reader-close'}});
+          window.__nativeTimeout=window.setTimeout; window.__watchdog=[];
+          window.setTimeout=(fn,ms,...args)=>{if(ms===1000){__watchdog.push(fn);return 1;}return __nativeTimeout(fn,ms,...args);};
+          const frame=readerHost.overlay;
+          handleReaderMessage({origin:location.origin,source:frame.contentWindow,data:{type:'voice-reader-close'}});
+          window.setTimeout=window.__nativeTimeout;
+          return {url:location.href,state:history.state,overlay:!!readerHost.overlay,
+            opening:!!document.querySelector('.reader-overlay-opening'),
+            recovery:!!document.querySelector('.reader-overlay-opening a'),
+            closing:readerHost.closing, frameConnected:frame.isConnected,
+            calls:__backCalls, writes:__historyWrites, watchdogs:__watchdog.length,
+            active:document.activeElement && document.activeElement.id || ''};
         }''')
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=3000)
-        self.assertEqual(self.page.evaluate('({url:location.href,state:history.state})'), opened)
+        self.assertEqual(immediate['url'], opened['url'])
+        self.assertEqual(immediate['state'], opened['state'])
+        self.assertEqual(immediate['overlay'], False)
+        self.assertEqual(immediate['opening'], False)
+        self.assertEqual(immediate['recovery'], False)
+        self.assertEqual(immediate['closing'], False)
+        self.assertEqual(immediate['frameConnected'], False)
+        self.assertEqual(immediate['calls'], 1)
+        self.assertEqual(immediate['writes'], 0)
+        self.assertEqual(immediate['watchdogs'], 1)
+        self.assertEqual(immediate['active'], 'search-input')
+        self.assertTrue(self.page.locator('#search-input').is_visible())
         self.assertEqual(history_snapshot(), reader_history)
-        self.assertEqual(self.page.evaluate('[__backCalls,__historyWrites]'), [1, 0])
-        self.assertTrue(self.page.evaluate('readerHost.closing && readerHost.returnSnapshot === __returnSnapshot'))
-        self.assertTrue(self.page.evaluate('readerHost.overlay === __closingFrame && __closingFrame.isConnected'))
-        # Release the sole requested traversal only after the watchdog has run.
         self.page.evaluate('__releaseBack()')
-        self.page.locator('.reader-overlay').wait_for(state='detached')
-        self.assertEqual(self.page.url, before['url'])
+        self.page.wait_for_function("url => location.href === url && !history.state?.voiceReaderOverlay", arg=before['url'])
         self.assertEqual(self.page.evaluate('history.state'), before['state'])
         self.assertEqual(self.page.evaluate('STATE.results.map(getResultStableId)'), before['rows'])
         self.assertEqual(self.page.evaluate('document.activeElement.id'), 'search-input')
+        self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
         self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
         self._assert_reader_back_history(history_snapshot, search_history, reader_history)
         writes_before_forward = self.page.evaluate('__historyWrites')
+        self.page.evaluate('__watchdog.forEach(fn => fn())')
+        self.assertEqual(self.page.evaluate('__historyWrites'), writes_before_forward)
         self.page.evaluate('history.forward()')
         self.page.frame_locator('.reader-overlay').locator('body', has_text='reader').wait_for()
         self.assertEqual(self.page.evaluate('({url:location.href,state:history.state})'), opened)
@@ -1284,7 +1277,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertFalse(self.page.evaluate('readerHost.closing'))
         self.assertEqual(self.page.locator('.reader-overlay-opening a').count(), 0)
 
-    def test_pending_watchdog_late_frame_and_back_preserve_history(self):
+    def test_pending_late_frame_and_back_preserve_history(self):
         history_snapshot = self._watchdog_history_probe()
         held = []
         self.page.unroute('**/static/reader.html?**')
@@ -1309,7 +1302,6 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
                 const original=history[name].bind(history);
                 history[name]=(...args)=>{__historyWrites++;return original(...args);};
               }
-              window.__returnSnapshot=readerHost.returnSnapshot;
             }''')
         opening = self.page.locator('.reader-overlay-opening')
         opening.wait_for(state='visible')
@@ -1317,22 +1309,36 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         pending = self.page.evaluate('({url:location.href,state:history.state})')
         reader_history = history_snapshot()
         self._assert_reader_added_one_entry(search_history, reader_history, pending['url'])
-        opening.locator('button').click()
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=3000)
-        self.assertFalse(recovery.evaluate('link => !!link.closest("[inert]")'))
-        self.assertEqual(self.page.evaluate('[__backCalls,__historyWrites]'), [1, 0])
-        self.assertTrue(self.page.evaluate('readerHost.closing && readerHost.returnSnapshot === __returnSnapshot'))
-        self.assertEqual(self.page.evaluate('({url:location.href,state:history.state})'), pending)
+        immediate = self.page.evaluate('''() => {
+          window.__nativeTimeout=window.setTimeout; window.__watchdog=[];
+          window.setTimeout=(fn,ms,...args)=>{if(ms===1000){__watchdog.push(fn);return 1;}return __nativeTimeout(fn,ms,...args);};
+          document.querySelector('.reader-overlay-opening button').click();
+          window.setTimeout=window.__nativeTimeout;
+          return {url:location.href,state:history.state,overlay:!!readerHost.overlay,
+            opening:!!document.querySelector('.reader-overlay-opening'),
+            recovery:!!document.querySelector('.reader-overlay-opening a'),
+            closing:readerHost.closing, calls:__backCalls, writes:__historyWrites,
+            active:document.activeElement && document.activeElement.id || ''};
+        }''')
+        self.assertEqual(immediate['url'], pending['url'])
+        self.assertEqual(immediate['state'], pending['state'])
+        self.assertEqual(immediate['overlay'], False)
+        self.assertEqual(immediate['opening'], False)
+        self.assertEqual(immediate['recovery'], False)
+        self.assertEqual(immediate['closing'], False)
+        self.assertEqual(immediate['calls'], 1)
+        self.assertEqual(immediate['writes'], 0)
+        self.assertEqual(immediate['active'], 'search-input')
         self.assertEqual(history_snapshot(), reader_history)
-        self._deliver_late_reader_shell(held.pop(), recovery)
-        self.assertEqual(self.page.evaluate('[__backCalls,__historyWrites]'), [1, 0])
-        self.assertTrue(self.page.evaluate('readerHost.closing && readerHost.returnSnapshot === __returnSnapshot'))
-        self.assertEqual(self.page.evaluate('({url:location.href,state:history.state})'), pending)
-        self.assertEqual(history_snapshot(), reader_history)
+        held.pop().fulfill(content_type='text/html', body='<body id="late-reader-shell">late reader shell</body>')
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
+        self.assertEqual(self.page.locator('.reader-overlay-opening').count(), 0)
+        self.assertEqual(self.page.evaluate('__historyWrites'), 0)
         self.page.evaluate('__releaseBack()')
-        self.page.locator('.reader-overlay').wait_for(state='detached')
-        self.assertEqual(self.page.url, before['url'])
+        self.page.wait_for_function("url => location.href === url && !history.state?.voiceReaderOverlay", arg=before['url'])
+        self.page.evaluate('__watchdog.forEach(fn => fn())')
+        self.assertEqual(self.page.evaluate('__historyWrites'), 0)
         self.assertEqual(self.page.evaluate('history.state'), before['state'])
         self.assertEqual(self.page.evaluate('STATE.results.map(getResultStableId)'), before['rows'])
         self.assertEqual(self.page.evaluate('document.activeElement.id'), 'search-input')
@@ -1351,21 +1357,29 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertFalse(self.page.evaluate('readerHost.closing'))
         self.assertEqual(self.page.locator('.reader-overlay-opening a').count(), 0)
 
-    def test_watchdog_recovery_rejects_foreign_and_non_search_targets(self):
-        self.page.evaluate('''() => {
-          const path=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src)
-            .pathname.replace('search/reader-host/application/navigation.js','reader.html');
-          navigateToReader(path+'?ext=txt&id=watchdog-reject');
-        }''')
-        self.page.frame_locator('.reader-overlay').locator('body').wait_for()
-        self.page.evaluate('''() => {
-          history.back=()=>{};
-          handleReaderMessage({origin:location.origin,source:readerHost.overlay.contentWindow,data:{type:'voice-reader-close'}});
-        }''')
-        recovery = self.page.get_by_role('link', name='直接打开搜索页')
-        recovery.wait_for(state='visible', timeout=3000)
-        safe = self.page.evaluate('new URL(new URL(readerHost.overlay.src).pathname.startsWith("/search/")?"/search/":"/",location.origin).href')
+    def test_close_return_target_rejects_foreign_and_non_search_targets(self):
+        path = self.page.evaluate('''() => new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src)
+          .pathname.replace('search/reader-host/application/navigation.js','reader.html')''')
+        safe_path = '/search/' if path.startswith('/search/') else '/'
         for target in ('https://invalid.example/', 'javascript:alert(1)', '/static/reader.html', '/elsewhere/page', 'http://['):
-            self.page.evaluate('target => readerNavigation.showCloseRecovery(target)', target)
-            self.assertEqual(recovery.get_attribute('href'), safe)
-            self.assertFalse(recovery.evaluate('link => !!link.closest("[inert]")'))
+            with self.subTest(target=target):
+                state = self.page.evaluate('''([path, target]) => {
+                  navigateToReader(path+'?ext=txt&id=watchdog-reject');
+                  const frame=readerHost.overlay;
+                  const src=new URL(frame.src);
+                  src.searchParams.set('return', target);
+                  frame.src=src.href;
+                  const back=history.back.bind(history), native=window.setTimeout, watchdogs=[];
+                  history.back=()=>{};
+                  window.setTimeout=(fn,ms,...args)=>{if(ms===1000){watchdogs.push(fn);return 1;}return native(fn,ms,...args);};
+                  try {
+                    handleReaderMessage({origin:location.origin,source:frame.contentWindow,data:{type:'voice-reader-close'}});
+                    watchdogs.forEach(fn=>fn());
+                  } finally { history.back=back; window.setTimeout=native; }
+                  return {path:new URL(location.href).pathname, reader:new URL(location.href).searchParams.has('reader'),
+                    overlay:!!readerHost.overlay, opening:!!document.querySelector('.reader-overlay-opening'),
+                    recovery:!!document.querySelector('.reader-overlay-opening a'), closing:readerHost.closing,
+                    owned:!!(history.state && history.state.voiceReaderOverlay)};
+                }''', [path, target])
+                self.assertEqual(state, dict(path=safe_path, reader=False, overlay=False, opening=False,
+                    recovery=False, closing=False, owned=False))

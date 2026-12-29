@@ -609,43 +609,6 @@
       if (revision !== owner) return frame;
       return mountNewFrame(url, deferTitle, owner);
     }
-    /** @param {string} raw */
-    function showCloseRecovery(raw) {
-      if (!frame || !titleDismissed) return;
-      const searchPath = readerPath.slice(0, -"static/reader.html".length) || "/";
-      let target = new URL(searchPath, location.origin);
-      try {
-        const candidate = new URL(raw, location.origin);
-        if (candidate.origin === location.origin && !candidate.username && !candidate.password &&
-            (searchPath === "/" ? candidate.pathname.split("/").filter(Boolean).length <= 1 :
-              candidate.pathname === searchPath || candidate.pathname === searchPath + "index.html"))
-          target = candidate;
-      } catch (_) {}
-      if (!opening) {
-        opening = document.createElement("div");
-        opening.className = "reader-overlay-opening";
-        document.body.append(opening);
-      }
-      const status = document.createElement("span");
-      status.setAttribute("role", "status");
-      status.textContent = "仍在等待返回搜索，可直接打开搜索页。";
-      const link = document.createElement("a");
-      link.textContent = "直接打开搜索页";
-      link.href = target.href;
-      link.addEventListener("click", () => {
-        // Native navigation is an explicit recovery choice, not cancellation
-        // of the outstanding Back. Reuse the validated focus/scroll handoff.
-        try {
-          sessionStorage.setItem("reader-navigation-restore", JSON.stringify({
-            readerUrl: (reusedMount ? titleMount?.url : frame?.src) || frame?.src, returnUrl: target.href
-          }));
-        } catch (_) {}
-      });
-      opening.replaceChildren(status, link);
-      opening.style.removeProperty("opacity");
-      opening.style.removeProperty("pointer-events");
-      link.focus();
-    }
     function dismiss() {
       // Visually return immediately; popstate still owns the actual close.
       titleDismissed = true;
@@ -807,7 +770,6 @@
       pruneStaleSession,
       mount,
       dismiss,
-      showCloseRecovery,
       unmount,
       persistProgress,
       replace,
