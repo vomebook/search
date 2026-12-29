@@ -15,7 +15,7 @@ interface ReaderReturnDependencies {
 interface ReaderReturnController {
   capture(): ReaderReturnPosition | null; ready(saved: ReaderReturnPosition): boolean;
   restore(windowRendered?: boolean, restoreTop?: boolean): void;
-  restoreFocus(saved: ReaderReturnPosition): void;
+  restoreFocus(saved: ReaderReturnPosition, allowRouteMismatch?: boolean, force?: boolean): void;
   restoreHandoff(navigation: ReturnType<SearchReaderNavigationApi['createNavigation']>): void;
   readonly scroll: ReaderReturnPosition | null;
   setScroll(value: ReaderReturnPosition | null): void; invalidate(): void; cancelOnScroll(): void;
@@ -46,6 +46,7 @@ declare var VoiceOfMLReaderHost: { create(deps: ReaderHostDependencies): {
   readonly navigation: ReturnType<SearchReaderNavigationApi['createNavigation']>;
   readonly keys: readonly string[]; readonly overlay: HTMLIFrameElement | null;
   readonly closing: boolean; readonly returnSnapshot: ReaderHostSnapshot | null;
+  readonly pendingCloseRestore: boolean;
   currentReaderSearchParams(): URLSearchParams; normalizeReaderReturnUrl(raw: string): string;
   syncReaderFolderFilter(raw: string): string;
   closeReaderOverlay(focus?: boolean, scroll?: boolean): boolean;

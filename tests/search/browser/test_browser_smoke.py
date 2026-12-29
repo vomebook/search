@@ -1450,6 +1450,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertGreater(self.page.locator("body > [inert]").count(), 0)
         reader.locator("#back").click()
         self.page.locator("iframe.reader-overlay").wait_for(state="detached")
+        self.page.wait_for_function("expected => location.href === expected", arg=search_url)
         self.assertEqual(self.page.url, search_url)
         self.assertEqual(self.page.evaluate("() => window.__readerReturnMarker"), marker)
         self.assertTrue(self.page.locator("#search-input").evaluate("el => el === document.activeElement"))
@@ -1463,6 +1464,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.frame_locator("iframe.reader-overlay").locator("#back").click()
         self.page.locator("iframe.reader-overlay").wait_for(state="detached")
         self.page.locator("#search-input").wait_for(state="visible")
+        self.page.wait_for_function("expected => location.href === expected", arg=search_url)
         self.assertEqual(self.page.url, search_url)
         self.page.wait_for_function("() => typeof STATE !== 'undefined' && STATE.query === '目录' && STATE.filterExtensions.includes('txt') && STATE.rightSidebarOpen")
         self.assertEqual(self.page.evaluate("() => Object.keys(sessionStorage).filter(key => key.startsWith('reader-return:')).length"), 0)
@@ -1607,6 +1609,7 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.frame_locator("iframe.reader-overlay").locator("#title").filter(has_text="第二本.txt").wait_for()
         self.page.frame_locator("iframe.reader-overlay").locator("#back").click()
         self.page.locator("iframe.reader-overlay").wait_for(state="detached")
+        self.page.wait_for_function("expected => location.href === expected", arg=search_url)
         self.assertEqual(self.page.url, search_url)
         self.assertEqual(self.page_errors, [])
 

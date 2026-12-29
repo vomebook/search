@@ -102,6 +102,7 @@ declare const readerHost: {
     readonly overlay: HTMLIFrameElement | null;
     readonly closing: boolean;
     readonly returnSnapshot: ReaderHostSnapshot | null;
+    readonly pendingCloseRestore: boolean;
     currentReaderSearchParams(): URLSearchParams;
     normalizeReaderReturnUrl(raw: string): string;
     syncReaderFolderFilter(raw: string): string;

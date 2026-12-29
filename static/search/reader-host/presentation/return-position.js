@@ -86,12 +86,12 @@
       }
     }
 
-    /** @param {ReaderReturnPosition} saved */
-    function restoreReaderReturnFocus(saved) {
-      if (saved.route !== location.href || saved.viewKey !== deps.getViewKey()) return;
+    /** @param {ReaderReturnPosition} saved @param {boolean} [allowRouteMismatch] @param {boolean} [force] */
+    function restoreReaderReturnFocus(saved, allowRouteMismatch = false, force = false) {
+      if ((!allowRouteMismatch && saved.route !== location.href) || saved.viewKey !== deps.getViewKey()) return;
       const { focus, resultFocus } = saved;
       const element = readerReturnFocusElement(focus, resultFocus);
-      if (!element || (document.activeElement !== document.body && document.activeElement !== element)) return;
+      if (!element || (!force && document.activeElement !== document.body && document.activeElement !== element)) return;
       element.focus({ preventScroll: true });
       if (!resultFocus) restoreReturnSelection(element, focus);
     }

@@ -117,7 +117,7 @@ async function init() {
     }
     // Closing a Reader returns to one owned search entry: reconcile it before
     // the generic drawer/route traversal handlers inspect the destination.
-    if (readerHost.overlay) {
+    if (readerHost.overlay || readerHost.pendingCloseRestore) {
       reconcileSearchDestination(true);
       return;
     }

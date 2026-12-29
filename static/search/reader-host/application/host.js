@@ -12,6 +12,8 @@
     let openedSearchState = null;
     /** @type {{searchState: unknown; returnUrl: string} | null} */
     let pendingClose = null;
+    /** @type {{saved: ReaderReturnPosition | null; returnFocus: HTMLElement | null; restoreFocus: boolean} | null} */
+    let deferredCloseRestore = null;
     /** @type {string | null} */
     let openedSearchBaseUrl = null;
     /** @type {string | null} */
@@ -92,6 +94,19 @@
       }
       return true;
     }
+    function restoreDeferredClose() {
+      const pending = deferredCloseRestore;
+      if (!pending) return;
+      deferredCloseRestore = null;
+      const saved = pending.saved;
+      if (saved && saved.route === location.href) position.setScroll(saved);
+      restoreOverlayScroll(position.scroll);
+      if (!pending.restoreFocus) return;
+      if (saved?.resultFocus || saved?.focus) position.restoreFocus(saved, false, true);
+      if ((typeof document === "undefined" || document.activeElement === document.body ||
+          document.activeElement === null) && pending.returnFocus?.isConnected)
+        pending.returnFocus.focus({ preventScroll: true });
+    }
     function repairPendingClose() {
       const pending = pendingClose;
       if (!pending) return;
@@ -100,10 +115,12 @@
       try { history.replaceState(pending.searchState, "", pending.returnUrl); } catch (_) { return; }
       deps.reconcile();
       deps.syncSearchURL?.();
+      restoreDeferredClose();
     }
     /** @param {URL} url @param {boolean} [addHistory] @param {boolean} [fromSidebar] */
     function openReaderOverlay(url, addHistory = true, fromSidebar = false) {
       repairPendingClose();
+      deferredCloseRestore = null;
       void fromSidebar;
       if (deps.hashRoute) addHistory = addHistory !== false;
       const owner = ++revision;
@@ -156,6 +173,7 @@
       if (deps.routeChanged()) deps.applyRoute(deps.hashRoute || !!previous);
       if (overlay !== previous || (deps.hashRoute && revision !== owner)) return;
       deps.closeOverlay();
+      if (deferredCloseRestore) restoreDeferredClose();
     }
     function discardStaleReaderEntry() {
       try {
@@ -291,31 +309,19 @@
       }
       // Restore the search view immediately instead of waiting for Back or
       // exposing a recovery interstitial if the browser delays history traversal.
-      const savedPosition = position.scroll;
-      closeReaderOverlay();
-      let focusRestored = false;
-      const onClosePopState = () => {
-        if (!restoreClosedFocus()) return;
-        cleanupClosedFocus();
-      };
-      const cleanupClosedFocus = () => {
-        if (typeof window !== "undefined" && typeof window.removeEventListener === "function")
-          window.removeEventListener("popstate", onClosePopState);
-      };
-      const restoreClosedFocus = () => {
-        if (focusRestored || overlay || !savedPosition || savedPosition.route !== location.href) return false;
-        focusRestored = true;
-        position.restoreFocus(savedPosition);
-        return true;
-      };
-      if (typeof window !== "undefined" && typeof window.addEventListener === "function")
-        window.addEventListener("popstate", onClosePopState);
+      // Focus and scroll restore once the URL reaches the search entry.
+      const savedReturn = position.scroll;
+      const returnFocus = navigation.returnFocus;
+      closeReaderOverlay(false, false);
+      deferredCloseRestore = { saved: savedReturn, returnFocus, restoreFocus: true };
+      // Keep the search shell immediately focusable while the URL catches up.
+      if (savedReturn) position.restoreFocus(savedReturn, true, true);
+      if ((typeof document === "undefined" || document.activeElement === document.body ||
+          document.activeElement === null) && returnFocus?.isConnected)
+        returnFocus.focus({ preventScroll: true });
       history.back();
       const pending = { searchState, returnUrl };
       pendingClose = pending;
-      setTimeout(() => {
-        if (restoreClosedFocus() || !overlay) cleanupClosedFocus();
-      }, 250);
       setTimeout(() => {
         if (pendingClose === pending) repairPendingClose();
       }, 1000);
@@ -376,6 +382,7 @@
       closeReaderOverlay, openReaderOverlay, reconcileSearchDestination, restoreReaderOverlay,
       restoreReaderFromLocation, handleReaderMessage, navigateToReader, restoreReaderFromSession,
       get overlay() { return overlay; }, get closing() { return closing; },
+      get pendingCloseRestore() { return !!deferredCloseRestore; },
       get returnSnapshot() { return snapshot; }
     });
   }
