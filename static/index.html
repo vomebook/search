@@ -50,13 +50,13 @@
 :root { color-scheme: dark; background: #1a1c1e; }
 :root[data-theme="light"] { color-scheme: light; background: #fdfbff; }
 </style>
-<title>马列之声ebook</title>
+<title>马列之声</title>
 <link rel="canonical" href="https://vomebook.github.io/search/">
 <link rel="manifest" href="/search/manifest.json">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="马列之声ebook">
+<meta name="apple-mobile-web-app-title" content="马列之声">
 <link rel="apple-touch-icon" href="/search/icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/search/icons/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/search/icons/icon-512.png">
@@ -74,7 +74,7 @@ if (!document.hidden && navigator.onLine) {
 <body>
 <a class="skip-link" href="#results-container">跳转到搜索结果</a>
 <h1 class="sr-only">马列之声ebook 资料全文搜索</h1>
-<noscript><meta http-equiv="refresh" content="0; url=https://voiceofml-search.hf.space/nojs/"><p class="noscript-note">此站点搜索需要启用 JavaScript；正在前往 <a href="https://voiceofml-search.hf.space/nojs/">VoiceOfML 无 JavaScript 搜索</a>；也可以直接浏览 <a href="/search/catalog/">马列之声ebook 文库目录</a>。</p></noscript>
+<noscript><meta http-equiv="refresh" content="0; url=https://voiceofml-search.hf.space/nojs/"><p class="noscript-note">此站点搜索需要启用 JavaScript；正在前往 <a href="https://voiceofml-search.hf.space/nojs/">VoiceOfML 无 JavaScript 搜索</a>；也可以直接浏览 <a href="/search/catalog/">马列之声 文库目录</a>。</p></noscript>
 <div id="search-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <header id="header">
@@ -235,7 +235,7 @@ if (!document.hidden && navigator.onLine) {
       </div>
     </div>
     <div id="multi-action-bar" class="multi-action-bar" style="display:none">
-      <button id="multi-select-all" class="multi-action-btn" aria-label="全选或取消全选已加载的结果" title="只选择已加载的结果">全选已加载</button>
+      <button id="multi-select-all" class="multi-action-btn" aria-label="全选或取消全选当前已加载的结果" title="只选择当前已加载的结果">全选当前结果</button>
       <button id="multi-deselect" class="multi-action-btn">取消选择</button>
       <button id="multi-copy-links" class="multi-action-btn">复制链接</button>
       <button id="multi-batch-download" class="multi-action-btn primary">批量下载</button>
@@ -260,7 +260,6 @@ if (!document.hidden && navigator.onLine) {
       </div>
     </div>
     <div id="load-info" class="load-info" style="display:none">
-      <span id="mobile-selected-count" class="mobile-selected-count" style="display:none"></span>
       <span class="result-position-count">当前第 <button id="edit-result-position" class="current-result-position" type="button" aria-label="跳转到指定结果" title="双击或按回车编辑条目号"><span id="result-position-display" aria-hidden="true">1</span></button><input id="current-result-position" class="current-result-position" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="跳转条目号" title="回车跳转，退出键取消" hidden> / <span id="total-count">0</span> 条</span>
       <span class="result-position-actions">
         <button id="restart-position-btn" class="text-btn" type="button" hidden>回到顶部</button>
@@ -282,13 +281,6 @@ if (!document.hidden && navigator.onLine) {
       <button id="close-filters-btn" class="icon-btn-sm" aria-label="关闭过滤"><svg class="close-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
         <div class="sidebar-content">
-      <div class="filter-section" id="mirror-links-section">
-        <label class="toggle-row">
-          <span class="toggle-label">镜像链接</span>
-          <input type="checkbox" id="mirror-links-toggle" checked>
-          <span class="toggle-switch"></span>
-        </label>
-      </div>
       <div class="filter-section" id="history-toggle-section">
         <label class="toggle-row">
           <span class="toggle-label">记录搜索历史</span>

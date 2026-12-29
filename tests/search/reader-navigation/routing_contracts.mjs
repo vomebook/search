@@ -19,7 +19,7 @@ function fixture(route = '', overrides = {}) {
     leftSidebarOpen:false, rightSidebarOpen:true, isMobile:false, page:4, results:[{}], total:9, ...overrides};
   const classes = new Set(['expanded-wide']);
   const dom = {sortSelect:{value:'name'},leftSidebar:{classList:{contains:value=>classes.has(value),toggle(value,on){if(on) classes.add(value);else classes.delete(value);}}}};
-  for (const name of ['filterMinSize','filterMinUnit','filterMaxSize','filterMaxUnit','searchFoldersToggle','exactSearchToggle','localModeToggle','historyToggle','mirrorLinksToggle']) dom[name]={};
+  for (const name of ['filterMinSize','filterMinUnit','filterMaxSize','filterMaxUnit','searchFoldersToggle','exactSearchToggle','localModeToggle','historyToggle']) dom[name]={};
   const history = {state:{entry:7},replaceState(data,unused,url){events.push(['replace',data,url]);location.href=new URL(url,location).href;},
     pushState(data,unused,url){events.push(['push',data,url]);location.href=new URL(url,location).href;}};
   const c = vm.createContext({URLSearchParams,window:{location},location,history,STATE:state,DOM:dom,readerHost:{overlay:null},
@@ -71,6 +71,16 @@ test('routing modules are in HTML, composition, resources, service worker and st
     for(const site of ['github','huggingface']) assert.ok(c.VoiceOfMLReaderResources.buildFiles(site).includes(path));
     for(const config of ['check','strict','search-exact']) assert.ok(fs.readFileSync('config/types/jsconfig.'+config+'.json','utf8').includes(path));
   }
+});
+
+test('default drawer state respects mobile without overriding an explicit URL',()=>{
+  const f=fixture();
+  const route=f.c.VoiceOfMLRoute;
+  const params=query=>Object.fromEntries(new URLSearchParams(query));
+  assert.equal(route.project(params(''),'global',true,false).leftSidebarOpen,true);
+  assert.equal(route.project(params(''),'global',true,true).leftSidebarOpen,false);
+  assert.equal(route.project(params('sidebar=1'),'global',true,true).leftSidebarOpen,true);
+  assert.equal(route.project(params('sidebar=0'),'global',true,false).leftSidebarOpen,false);
 });
 
 test('global URL serialization preserves site ordering, encoding, size and filter repositories',()=>{

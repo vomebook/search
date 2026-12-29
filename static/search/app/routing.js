@@ -235,12 +235,11 @@ function applyRouteToggles(projected) {
   STATE.recordHistory = projected.recordHistory;
   if (DOM.historyToggle) DOM.historyToggle.checked = STATE.recordHistory;
   STATE.useMirrorLinks = projected.useMirrorLinks;
-  if (DOM.mirrorLinksToggle) DOM.mirrorLinksToggle.checked = STATE.useMirrorLinks;
 }
 
 /** @param {VoiceOfMLRouteParams} params */
 function applyRouteSearchParams(params) {
-  const projected = VoiceOfMLRoute.project(params, STATE.mode, routeInitialized);
+  const projected = VoiceOfMLRoute.project(params, STATE.mode, routeInitialized, STATE.isMobile);
   STATE.query = projected.query;
   if (projected.queryTruncated) showToast("搜索内容已限制为 256 个字符");
   STATE.filterRepos = projected.filterRepos;

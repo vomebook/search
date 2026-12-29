@@ -226,7 +226,7 @@ class SearchSessionBrowserTests(unittest.TestCase):
 
 
 class FilterSnapshotBrowserTests(unittest.TestCase):
-    def test_mirror_toggle_does_not_restore_pdf_for_txt_filter(self):
+    def test_mirror_link_mode_does_not_restore_pdf_for_txt_filter(self):
         root = Path(__file__).resolve().parents[3]
         origin = 'https://search-fixture.test'
         prefix = '/search'
@@ -277,15 +277,16 @@ class FilterSnapshotBrowserTests(unittest.TestCase):
             txt = page.locator('#filter-ext-list input[value="txt"]')
             txt.wait_for(state='attached', timeout=5000)
             pdf_row = page.locator('.result-item[aria-label="ownership.pdf"]')
-            pdf_copy = pdf_row.locator('[data-action="copy"]')
-            self.assertIn('hf-mirror.com', pdf_copy.get_attribute('data-link', timeout=5000))
+            pdf_download = pdf_row.locator('[data-action="download"]')
+            self.assertEqual(urlsplit(pdf_download.get_attribute('data-link', timeout=5000)).hostname, 'huggingface.co')
 
             page.clock.install()
             page.clock.pause_at(page.evaluate('Date.now() + 100'))
             txt.evaluate('input => input.click()')
             self.assertTrue(page.evaluate('filterSearchTimer !== null'))
-            page.locator('#mirror-links-toggle').evaluate('input => input.click()')
-            self.assertEqual(urlsplit(pdf_copy.get_attribute('data-link')).hostname, 'huggingface.co')
+            page.evaluate('STATE.useMirrorLinks=false; redrawResults()')
+            pdf_download = page.locator('.result-item[aria-label="ownership.pdf"]').locator('[data-action="download"]')
+            self.assertEqual(urlsplit(pdf_download.get_attribute('data-link')).hostname, 'huggingface.co')
             self.assertEqual(requests, [[]])
 
             page.clock.run_for(200)

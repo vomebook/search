@@ -39,10 +39,10 @@ class ScrollStabilityTests(unittest.TestCase):
           STATE.total=50000;STATE._loadedPage=500;STATE.page=500;STATE.hasMore=false;STATE.isLoading=false;
           resetVirtualScrollState();renderResults();
           DOM.multiSelectToggle.checked=true;updateSelectionUI();DOM.multiSelectAll.click();
-          const countLabel=()=>STATE.isMobile?DOM.mobileSelectedCount.textContent:DOM.multiSelectedCount.textContent;
+          const countLabel=()=>DOM.multiSelectedCount.textContent;
           const selectedCount=countLabel(),original=Object.keys;let scans=0;
           const observer=new MutationObserver(()=>{});
-          for(const node of [DOM.multiSelectedCount,DOM.mobileSelectedCount,DOM.multiCopyLinks,DOM.multiDeselect])
+          for(const node of [DOM.multiSelectedCount,DOM.multiCopyLinks,DOM.multiDeselect])
             if(node) observer.observe(node,{childList:true,characterData:true,subtree:true});
           Object.keys=value=>{if(value===selectedIndices) scans++;return original(value)};
           let toolbarWrites;

@@ -224,7 +224,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           const send=(source,title,origin=location.origin)=>window.dispatchEvent(new MessageEvent('message',
             {origin,source,data:{type:'voice-reader-title',title}}));
           navigateToReader(path+'?ext=txt'); const first=readerHost.overlay;
-          send(first.contentWindow,'第一本.txt - 马列之声 Reader');
+          send(first.contentWindow,'第一本.txt - 马列之声');
           const firstTitle=document.title, frameTitle=first.title;
           send(window,'错误来源');send(first.contentWindow,'错误域名','https://example.invalid');
           const rejected=document.title;
@@ -233,7 +233,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           const second=readerHost.overlay, duringReplace=document.title;
           send(first.contentWindow,'迟到的旧标题');
           const stale=document.title;
-          send(second.contentWindow,'第二本.pdf - 马列之声 Reader');
+          send(second.contentWindow,'第二本.pdf - 马列之声');
           const next=document.title;
           readerNavigation.dismiss();
           send(second.contentWindow,'关闭后的迟到标题');
@@ -241,9 +241,9 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           closeReaderOverlay();
           return {firstTitle,frameTitle,rejected,duringReplace,stale,next,dismissed,closed:document.title};
         }''')
-        self.assertEqual(result, dict(firstTitle='第一本.txt - 马列之声 Reader',
-          frameTitle='第一本.txt - 马列之声 Reader', rejected='第一本.txt - 马列之声 Reader',
-          duringReplace='second', stale='second', next='第二本.pdf - 马列之声 Reader',
+        self.assertEqual(result, dict(firstTitle='第一本.txt - 马列之声',
+          frameTitle='第一本.txt - 马列之声', rejected='第一本.txt - 马列之声',
+          duringReplace='second', stale='second', next='第二本.pdf - 马列之声',
           dismissed='搜索原始标题', closed='搜索原始标题'))
 
     def test_connected_host_precedes_history_and_filename_follows_it(self):
@@ -366,7 +366,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.wait_for_function('() => !document.querySelector(".reader-overlay-opening")')
         result = self.page.evaluate('''() => {
           const frame=readerHost.overlay, url=frame.src;
-          frame.contentDocument.title='朗读中.txt - 马列之声 Reader';
+          frame.contentDocument.title='朗读中.txt - 马列之声';
           frame.contentWindow.CCRDSpeech={state:()=>({active:true,playing:true}),reveal:()=>{}};
           window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:frame.contentWindow,
             data:{type:'voice-reader-title',title:frame.contentDocument.title}}));
@@ -378,9 +378,9 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           readerNavigation.disposeBackground();closeReaderOverlay();
           return {playing,parked,late,reopened,reused,freshNav};
         }''')
-        self.assertEqual(result['playing'], '朗读中.txt - 马列之声 Reader')
-        self.assertEqual(result['parked'], '马列之声ebook')
-        self.assertEqual(result['late'], '马列之声ebook')
+        self.assertEqual(result['playing'], '朗读中.txt - 马列之声')
+        self.assertEqual(result['parked'], '马列之声')
+        self.assertEqual(result['late'], '马列之声')
         self.assertEqual(result['reopened'], result['playing'])
         self.assertTrue(result['reused'])
         self.assertTrue(result['freshNav'])
@@ -446,7 +446,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.wait_for_function('() => !document.querySelector(".reader-overlay-opening")')
         result = self.page.evaluate('''() => {
           const first=readerHost.overlay;
-          first.contentDocument.title='第一本 - 马列之声 Reader';
+          first.contentDocument.title='第一本 - 马列之声';
           first.contentWindow.CCRDSpeech={state:()=>({active:true,playing:true}),reveal:()=>{}};
           window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:first.contentWindow,
             data:{type:'voice-reader-title',title:first.contentDocument.title}}));
@@ -454,13 +454,13 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           navigateToReader('/search/static/reader.html?id=second-book&ext=txt');
           const second=readerHost.overlay;
           window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:second.contentWindow,
-            data:{type:'voice-reader-title',title:'第二本 - 马列之声 Reader'}}));
+            data:{type:'voice-reader-title',title:'第二本 - 马列之声'}}));
           navigateToReader(first.src);
           const reopened=document.title;
           closeReaderOverlay();return {search,reopened,restored:document.title};
         }''')
-        self.assertEqual(result['search'], '马列之声ebook')
-        self.assertEqual(result['reopened'], '第一本 - 马列之声 Reader')
+        self.assertEqual(result['search'], '马列之声')
+        self.assertEqual(result['reopened'], '第一本 - 马列之声')
         self.assertEqual(result['restored'], result['search'])
 
     def test_click_replenishes_evicted_reader_metadata(self):

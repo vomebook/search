@@ -387,7 +387,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_brand_and_display_paths_use_the_new_name(self):
         self.assertEqual(seo.BRAND, "马列之声")
-        self.assertEqual(seo.SITE_TITLE, "马列之声ebook")
+        self.assertEqual(seo.SITE_TITLE, "马列之声")
         self.assertEqual(seo.display_repo("VoiceOfML/Alpha"), "马列之声/Alpha")
         result = self.build()
         catalog = Facts(result["files"]["catalog/index.html"])

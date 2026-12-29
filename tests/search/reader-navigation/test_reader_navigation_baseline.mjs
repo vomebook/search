@@ -81,7 +81,7 @@ class ShellElement extends EventTarget {
     if (tagName === 'iframe') {
       this.contentWindow = new EventTarget();
       this.contentWindow.postMessage = () => {};
-      this.contentDocument = {title: '马列之声 Reader', URL: 'about:blank', querySelector: () => null};
+      this.contentDocument = {title: '马列之声', URL: 'about:blank', querySelector: () => null};
     }
   }
   append(...children) {

@@ -102,9 +102,7 @@ function cacheDOM() {
   DOM.resultCount = $("#result-count");
   DOM.clearFiltersBtn = $("#clear-filters-btn");
   DOM.sortSelect = $("#sort-select");
-  DOM.mirrorLinksToggle = $("#mirror-links-toggle");
   DOM.loadInfo = $("#load-info");
-  DOM.mobileSelectedCount = $("#mobile-selected-count");
   DOM.totalCount = $("#total-count");
   DOM.currentResultPosition = $("#current-result-position");
   DOM.resultPositionDisplay = $("#result-position-display");

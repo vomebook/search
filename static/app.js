@@ -44,12 +44,6 @@ async function init() {
     if (!STATE.recordHistory) saveHistory([]);
     syncStateToURL();
   });
-  if (DOM.mirrorLinksToggle) DOM.mirrorLinksToggle.addEventListener("change", function() {
-    STATE.useMirrorLinks = DOM.mirrorLinksToggle.checked;
-    syncStateToURL();
-    clearResultTemplateCache();
-    if (STATE.results.length > 0) redrawResults();
-  });
   getResultInteractions().installSelection();
   DOM.hamburgerBtn.addEventListener("click", toggleLeftSidebar);
   DOM.settingsBtn.addEventListener("click", toggleRightSidebar);

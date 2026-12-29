@@ -70,8 +70,8 @@
     return query ? "#/?" + query : "#/";
   }
 
-  /** @param {VoiceOfMLRouteParams} params @param {string} _mode @param {boolean} initialized */
-  function project(params, _mode, initialized) {
+  /** @param {VoiceOfMLRouteParams} params @param {string} _mode @param {boolean} initialized @param {boolean} [isMobile] */
+  function project(params, _mode, initialized, isMobile = false) {
     const query = /** @type {string} */ (params.q ?? "");
     /** @param {string} key @returns {string[]} */
     const list = key => {
@@ -86,7 +86,7 @@
       sort: params.sort === "name" || params.sort === "size" ? params.sort : "relevance",
       searchFolders: params.search_folders !== "false", exact: params.exact !== "0",
       useLocalMode: params.local !== "0", recordHistory: params.history !== "0", useMirrorLinks: params.mirror !== "0",
-      leftSidebarOpen: params.sidebar !== "0", rightSidebarOpen: params.filters === "1", wide: params.wide === "1",
+      leftSidebarOpen: params.sidebar !== undefined ? params.sidebar !== "0" : !isMobile, rightSidebarOpen: params.filters === "1", wide: params.wide === "1",
       browserRepo: /** @type {string | null} */ (params.view || null),
       browserPath: typeof params.view_path === "string" ? params.view_path : "",
     };

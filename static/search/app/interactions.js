@@ -2,8 +2,14 @@
 function updateSelectionUI() {
   if (!DOM.multiSelectToggle || !DOM.multiActionBar) return;
   var count = Object.keys(selectedIndices).length;
-  DOM.multiSelectedCount.textContent = count > 0 ? (STATE.isMobile ? "" : ("已选" + count + "项")) : "";
-  updateMobileSelectedCount(count);
+  DOM.multiSelectedCount.textContent = count > 0 ? (STATE.isMobile ? ("已选" + count) : ("已选" + count + "项")) : "";
+  var loadedCount = STATE.results.filter(Boolean).length;
+  var selectAllLabel = "全选当前 " + loadedCount + " 项";
+  if (DOM.multiSelectAll) {
+    DOM.multiSelectAll.textContent = selectAllLabel;
+    DOM.multiSelectAll.setAttribute("aria-label", "全选或取消全选" + selectAllLabel.replace(/^全选/, ""));
+    DOM.multiSelectAll.title = "只选择当前已加载的 " + loadedCount + " 项";
+  }
   DOM.multiActionBar.style.display = DOM.multiSelectToggle.checked ? "" : "none";
   if (DOM.multiSelectToggle.checked) {
     document.body.classList.add("multiselect");
@@ -13,13 +19,6 @@ function updateSelectionUI() {
     lastSelectedIndex = -1;
   }
   updateVisibleSelection();
-}
-
-/** @param {number} count */
-function updateMobileSelectedCount(count) {
-  if (!DOM.mobileSelectedCount) return;
-  DOM.mobileSelectedCount.textContent = count > 0 ? "已选" + count : "";
-  DOM.mobileSelectedCount.style.display = (STATE.isMobile && DOM.multiSelectToggle.checked && count > 0) ? "inline-block" : "none";
 }
 
 function updateVisibleSelection() {
@@ -80,4 +79,4 @@ function getResultInteractions() {
 function setupResultDelegation() { getResultInteractions().installDelegation(); }
 
 // Keep declarations visible to later classic host scripts under isolated type checking.
-void { updateSelectionUI, updateMobileSelectedCount, updateVisibleSelection, resultInteractions, getResultInteractions, setupResultDelegation };
+void { updateSelectionUI, updateVisibleSelection, resultInteractions, getResultInteractions, setupResultDelegation };

@@ -528,9 +528,20 @@
       back.setAttribute("aria-label", "返回搜索");
       back.textContent = "\u2190";
       back.addEventListener("click", returnToSearch);
-      const status = document.createElement("span");
+      const status = document.createElement("div");
+      status.className = "reader-opening-status";
       status.setAttribute("role", "status");
-      status.textContent = "正在打开阅读器...";
+      const statusTitle = document.createElement("span");
+      statusTitle.className = "reader-opening-title";
+      statusTitle.textContent = "正在打开阅读器…";
+      status.append(statusTitle);
+      const openingTitle = titleMount?.frame === frame ? titleMount.title : "";
+      if (openingTitle) {
+        const statusName = document.createElement("span");
+        statusName.className = "reader-opening-name";
+        statusName.textContent = openingTitle;
+        status.append(statusName);
+      }
       cover.append(back, status);
       return {cover, back};
     }
@@ -544,7 +555,7 @@
       if (next.contentDocument?.URL === "about:blank") return;
       try {
         const title = next.contentDocument?.title;
-        if (title && title !== "马列之声 Reader") showTitle(next, title);
+        if (title && title !== "马列之声") showTitle(next, title);
       } catch (_) {}
       revealMountedFrame(next);
     }

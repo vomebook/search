@@ -96,9 +96,6 @@
         if (actionBtn) {
           e.preventDefault();
           const action = actionBtn.dataset.action;
-          if (action === "copy") {
-            return copyLinks(/** @type {string} */ (actionBtn.dataset.link), "链接已复制");
-          }
           if (action === "download") {
             deps.downloadFile(actionBtn.dataset.filename || "file", actionBtn.dataset.link || "", { button: actionBtn });
             return undefined;

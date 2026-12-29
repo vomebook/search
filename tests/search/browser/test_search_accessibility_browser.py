@@ -61,7 +61,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.page.locator('#settings-btn').click()
         self.assertEqual(self.page.locator('#right-sidebar details').count(), 0)
         sections = self.page.locator('#right-sidebar .filter-section')
-        self.assertGreaterEqual(sections.count(), 8)
+        self.assertGreaterEqual(sections.count(), 7)
         for index in range(sections.count()):
             self.assertTrue(sections.nth(index).is_visible())
         self.assertEqual(self.page.locator('#filter-folder-section').count(), 1)
@@ -754,7 +754,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertTrue(self.page.locator('#multi-toggle-label').is_hidden())
         self.assertFalse(self.page.locator('#multi-select-toggle').is_checked())
         self.assertTrue(self.page.locator('#multi-action-bar').is_hidden())
-        self.assertTrue(self.page.locator('#mobile-selected-count').is_hidden())
+        self.assertEqual(self.page.locator('#multi-selected-count').inner_text(), '')
         self.assertFalse(self.page.evaluate('document.body.classList.contains("multiselect")'))
         self.assertEqual(self.page.evaluate('Object.keys(selectedIndices).length'), 0)
 
@@ -769,24 +769,32 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.page.set_viewport_size({'width': 320, 'height': 700})
         self.page.evaluate('STATE.isMobile=true;applyMobileMode()')
         self.page.locator('#multi-select-toggle').check()
-        button = self.page.get_by_role('button', name='全选或取消全选已加载的结果', exact=True)
-        self.assertEqual(button.inner_text(), '全选已加载')
+        button = self.page.locator('#multi-select-all')
+        self.assertEqual(button.inner_text(), '全选当前 100 项')
+        self.assertEqual(button.get_attribute('aria-label'), '全选或取消全选当前 100 项')
         bar = self.page.locator('#multi-action-bar')
         buttons = bar.locator('button').all()
         boxes = [item.bounding_box() for item in buttons]
         self.assertTrue(all(boxes), boxes)
         for left, right in zip(boxes, boxes[1:]):
-            self.assertLessEqual(left['x'] + left['width'], right['x'] + 0.5, boxes)
-        self.assertLessEqual(boxes[-1]['x'] + boxes[-1]['width'], 320)
+            same_row = right['x'] >= left['x'] + left['width'] - 0.5
+            next_row = right['y'] >= left['y'] + left['height'] - 0.5
+            self.assertTrue(same_row or next_row, boxes)
+        for box in boxes:
+            self.assertGreaterEqual(box['x'], 0, boxes)
+            self.assertLessEqual(box['x'] + box['width'], 320, boxes)
         self.assertEqual(bar.evaluate('node=>node.scrollWidth'), bar.evaluate('node=>node.clientWidth'))
         button.click()
         self.assertEqual(self.page.evaluate('[STATE.total, STATE.results.filter(Boolean).length, Object.keys(selectedIndices).length]'), [301, 100, 100])
-        self.assertEqual(self.page.locator('#mobile-selected-count').inner_text(), '已选100')
+        self.assertEqual(self.page.locator('#multi-selected-count').inner_text(), '已选100')
+        self.assertTrue(self.page.locator('#multi-selected-count').is_visible())
         self.page.evaluate("window.pagingMode='normal';maybeLoadNextPage(false, true);releaseStalePage()")
         self.page.wait_for_function('STATE._loadedPage===2 && !STATE.isLoading')
         self.assertEqual(self.page.evaluate('[STATE.results.filter(Boolean).length, Object.keys(selectedIndices).length]'), [200, 100])
+        self.assertEqual(button.inner_text(), '全选当前 200 项')
         button.click()
         self.assertEqual(self.page.evaluate('Object.keys(selectedIndices).length'), 200)
+        self.assertEqual(self.page.locator('#multi-selected-count').inner_text(), '已选200')
         button.click()
         self.assertEqual(self.page.evaluate('Object.keys(selectedIndices).length'), 0)
 
@@ -808,7 +816,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertFalse(section.evaluate('node=>node.inert'))
         for theme in ('dark', 'light'):
             self.page.evaluate("dark=>{STATE.isDark=dark;applyTheme()}", theme == 'dark')
-            for selector in ('#mirror-links-toggle', '#history-toggle', '#search-folders-toggle', '#exact-search-toggle'):
+            for selector in ('#history-toggle', '#search-folders-toggle', '#exact-search-toggle'):
                 control = self.page.locator(selector)
                 before = control.is_checked()
                 control.focus()
@@ -1187,7 +1195,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(row.get_attribute('role'), 'listitem')
         self.assertEqual(row.get_attribute('aria-posinset'), '1')
         self.assertEqual(row.get_attribute('aria-setsize'), '301')
-        for label in ('选择文件：paging-0.txt', '复制链接：paging-0.txt', '下载：paging-0.txt', '在线阅读：paging-0.txt'):
+        for label in ('选择文件：paging-0.txt', '下载：paging-0.txt', '在线阅读：paging-0.txt'):
             self.assertEqual(self.page.get_by_label(label, exact=True).count(), 1)
         self.page.get_by_role('link', name='跳转到搜索结果').press('Enter')
         self.page.keyboard.press('ArrowDown')

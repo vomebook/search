@@ -272,6 +272,7 @@ function appendSearchResults(page, results = STATE._pageCache[page]) {
   delete STATE._pageCache[page];
   STATE._loadedPage = page;
   STATE.hasMore = STATE.results.length < STATE.total;
+  if (typeof updateSelectionUI === "function" && DOM.multiSelectToggle?.checked) updateSelectionUI();
   return true;
 }
 

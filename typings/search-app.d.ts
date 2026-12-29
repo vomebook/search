@@ -45,8 +45,8 @@ interface PagesSearchDOM {
 sidebarExpandBtn: HTMLButtonElement;
   resultsList: HTMLElement; resultsContainer: HTMLElement; emptyState: HTMLElement; emptyDesc: HTMLElement;
   emptyRandomBtn: HTMLButtonElement; resultCount: HTMLElement; clearFiltersBtn: HTMLButtonElement;
-  sortSelect: HTMLSelectElement; mirrorLinksToggle: HTMLInputElement; loadInfo: HTMLElement;
-  mobileSelectedCount: HTMLElement; totalCount: HTMLElement;
+  sortSelect: HTMLSelectElement; loadInfo: HTMLElement;
+  totalCount: HTMLElement;
   currentResultPosition: HTMLInputElement; resultPositionDisplay: HTMLElement | null;
   scrollTrack: HTMLElement; scrollThumb: HTMLElement;
   hitokoto: HTMLElement; randomBookBtn: HTMLButtonElement; randomTxtBtn: HTMLButtonElement;

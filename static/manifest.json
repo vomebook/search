@@ -1,6 +1,6 @@
 {
-  "name": "马列之声ebook",
-  "short_name": "马列之声ebook",
+  "name": "马列之声",
+  "short_name": "马列之声",
   "description": "搜索 马列之声 文库资料",
   "start_url": "/search/",
   "scope": "/search/",

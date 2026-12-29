@@ -3,7 +3,7 @@
   /** @param {VoiceOfMLResultRowDependencies} deps */
   function create(deps) {
     const { escapeHTML, highlightText, getFileIconType, formatSize, getRecordLink,
-      getCopyableLink, getRecordPath, getPreviewLink, readerAction, icons } = deps;
+      readerAction, icons } = deps;
     /** @param {VoiceOfMLResultRecord} rec */
     function recordFileName(rec) {
       return rec.File + (rec.Extension ? '.' + rec.Extension : '');
@@ -49,10 +49,8 @@
           '</div>' +
         '</div>' +
         '<div class="result-actions">' +
-          '<button class="result-action-btn" aria-label="复制链接：' + fileName + '" data-action="copy" data-link="' + escapeHTML(getCopyableLink(recordLink)) + '">复制链接</button>' +
-          '<button class="result-action-btn primary" aria-label="下载：' + fileName + '" data-action="download" data-filename="' + fileName + '" data-link="' + escapeHTML(recordLink) + '">下载</button>' +
-          '<a href="' + escapeHTML(getPreviewLink(getRecordPath(rec))) + '" aria-label="仓库查看：' + fileName + '（新窗口）" class="result-action-btn" target="_blank" rel="noopener noreferrer">仓库查看</a>' +
           (readerActionUrl ? '<button class="result-action-btn" aria-label="' + action.label + '：' + fileName + '" data-action="read" data-reader-url="' + escapeHTML(readerActionUrl) + '">' + action.label + '</button>' : '') +
+          '<button class="result-action-btn primary" aria-label="下载：' + fileName + '" data-action="download" data-filename="' + fileName + '" data-link="' + escapeHTML(recordLink) + '">下载</button>' +
         '</div>'
       );
     }

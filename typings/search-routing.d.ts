@@ -28,7 +28,7 @@ declare var VoiceOfMLRoute: {
   buildParams(state: VoiceOfMLRouteState, formatSize: (value: number) => string | null, options?: VoiceOfMLRouteOptions): URLSearchParams;
   repoParamValue(repo: string): string;
   url(params: URLSearchParams): string;
-  project(params: VoiceOfMLRouteParams, mode: string, initialized: boolean): VoiceOfMLRouteProjection;
+  project(params: VoiceOfMLRouteParams, mode: string, initialized: boolean, isMobile?: boolean): VoiceOfMLRouteProjection;
 };
 declare var VoiceOfMLRouter: { create(deps: VoiceOfMLRouterDependencies): {
   sync(): void;

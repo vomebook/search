@@ -15,7 +15,6 @@ function renderResultsSkeleton(count) {
       '</div>' +
       '<div class="result-skeleton-actions">' +
         '<div class="result-skeleton-btn skeleton-shimmer"></div>' +
-        '<div class="result-skeleton-btn skeleton-shimmer"></div>' +
         '<div class="result-skeleton-btn skeleton-shimmer short"></div>' +
       '</div>' +
     '</div>';
@@ -193,7 +192,8 @@ function syncResultReaderButton(row, record, button, action) {
     button = document.createElement("button");
     button.className = "result-action-btn";
     button.dataset.action = "read";
-    row.querySelector(".result-actions")?.appendChild(button);
+    const actions = row.querySelector(".result-actions");
+    if (actions) actions.insertBefore(button, actions.firstChild);
   }
   const url = getResultReaderLink(action);
   if (button.dataset.readerUrl !== url) button.dataset.readerUrl = url;

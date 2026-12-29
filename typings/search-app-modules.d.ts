@@ -295,7 +295,6 @@ declare function hideSearchHistory(restoreFocus?: boolean): void;
 declare function setupSearchHistory(): void;
 declare function updateSelectionUI(): void;
 /** @param {number} count */
-declare function updateMobileSelectedCount(count: number): void;
 declare function updateVisibleSelection(): void;
 declare function loadData(): Promise<boolean>;
 /** @param {PagesCorpusMetadata} metadata */

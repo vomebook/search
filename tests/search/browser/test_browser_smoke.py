@@ -109,7 +109,7 @@ class BrowserBehaviorTest(unittest.TestCase):
     def test_desktop_loads_real_assets_and_local_initial_data(self):
         self.load()
         self.wait_for_local_results()
-        self.assertEqual(self.page.title(), "马列之声ebook")
+        self.assertEqual(self.page.title(), "马列之声")
         self.assertGreater(self.page.locator("#results-list .result-item").count(), 0)
         self.assertEqual(self.page.locator("link[href='static/style.css']").count(), 1)
         self.assertFalse(self.page.locator("body").evaluate("el => el.classList.contains('mobile')"))
@@ -316,14 +316,76 @@ class BrowserBehaviorTest(unittest.TestCase):
           const actions = row.querySelector('.result-actions').getBoundingClientRect();
           const buttons = [...row.querySelectorAll('.result-action-btn')].map(item => {
             const rect = item.getBoundingClientRect();
-            return {height: rect.height, top: rect.top};
+            return {text: item.innerText.trim(), height: rect.height, top: rect.top, width: rect.width};
           });
-          return {height: actions.height, buttons};
+          return {height: actions.height, buttons, html: row.querySelector('.result-actions').innerHTML,
+            primary: (row.querySelector('.result-action-btn.primary') || {innerText: ''}).innerText.trim()};
         }""")
-        self.assertEqual(len(layout["buttons"]), 4)
-        self.assertTrue(all(abs(button["height"] - 20) < 0.1 for button in layout["buttons"]))
-        self.assertLessEqual(layout["height"], 83)
-        self.assertEqual(len({round(button["top"], 1) for button in layout["buttons"]}), 4)
+        self.assertEqual([button["text"] for button in layout["buttons"]], ["在线阅读", "下载"])
+        self.assertEqual(layout["primary"], "下载")
+        self.assertTrue(all(abs(button["height"] - 24) < 0.1 for button in layout["buttons"]))
+        self.assertTrue(all(button["width"] <= 68 for button in layout["buttons"]))
+        self.assertAlmostEqual(layout["buttons"][1]["top"] - layout["buttons"][0]["top"], 28, delta=1)
+        self.assertLess(layout["buttons"][0]["top"], layout["buttons"][1]["top"])
+        self.assertNotIn("复制链接", layout["html"])
+        self.assertNotIn("仓库查看", layout["html"])
+        self.assertEqual(self.page_errors, [])
+
+    def test_mobile_initial_drawer_closed_and_explicit_sidebar_url_opens_it(self):
+        self.context.close()
+        self.context = self.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
+        self.page = self.context.new_page()
+        self.page_errors = []
+        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
+        self.install_routes(self.page)
+        self.load()
+        self.page.wait_for_function("STATE.isMobile && STATE.dataLoaded")
+        self.assertFalse(self.page.evaluate("STATE.leftSidebarOpen"))
+        self.assertFalse(self.page.locator("#left-sidebar").evaluate("node => node.classList.contains('open')"))
+        self.assertEqual(self.page.locator("#hamburger-btn").get_attribute("aria-label"), "打开仓库导航")
+        self.page.goto(self.origin + "/search/#/?sidebar=1", wait_until="domcontentloaded")
+        self.page.wait_for_function("STATE.isMobile && STATE.leftSidebarOpen")
+        self.assertTrue(self.page.locator("#left-sidebar").evaluate("node => node.classList.contains('open')"))
+        self.assertEqual(self.page_errors, [])
+
+    def test_mobile_reader_loading_bar_has_large_back_target_and_title(self):
+        self.context.close()
+        self.context = self.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, service_workers="block")
+        self.page = self.context.new_page()
+        self.page_errors = []
+        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
+        self.install_routes(self.page)
+        self.load()
+        self.page.wait_for_function("STATE.isMobile && STATE.dataLoaded")
+        held = []
+        self.page.route("**/static/reader.html?**", lambda route: held.append(route))
+        self.page.evaluate("navigateToReader('/search/static/reader.html?id=loading&ext=txt&title=加载中的书.txt')")
+        opening = self.page.locator(".reader-overlay-opening")
+        opening.wait_for(state="visible")
+        box = opening.locator("button").bounding_box()
+        self.assertGreaterEqual(box["width"], 43.5)
+        self.assertGreaterEqual(box["height"], 43.5)
+        self.assertIn("正在打开阅读器…", opening.inner_text())
+        self.assertIn("加载中的书.txt", opening.inner_text())
+        opening.locator("button").click()
+        self.page.wait_for_function("!document.querySelector('.reader-overlay-opening')")
+        self.assertEqual(self.page_errors, [])
+
+    def test_mobile_position_counter_does_not_reserve_total_digit_width(self):
+        self.context.close()
+        self.context = self.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
+        self.page = self.context.new_page()
+        self.page_errors = []
+        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
+        self.install_routes(self.page)
+        self.load()
+        self.page.wait_for_function("STATE.isMobile && STATE.dataLoaded && STATE.results.length > 0")
+        self.page.evaluate("STATE.total=7846; updateLoadInfo()")
+        width = self.page.locator("#edit-result-position").evaluate("node => node.getBoundingClientRect().width")
+        input_width = self.page.locator("#current-result-position").evaluate("node => parseFloat(getComputedStyle(node).width)")
+        self.assertLess(width, 30)
+        self.assertGreater(input_width, 40)
+        self.assertLess(input_width, 48)
         self.assertEqual(self.page_errors, [])
 
     def test_mobile_long_folder_uses_remaining_path_line(self):
@@ -1162,7 +1224,7 @@ class BrowserBehaviorTest(unittest.TestCase):
                         lambda route: route.fulfill(content_type="text/plain", body="Reader navigation",
                                                   headers={"Access-Control-Allow-Origin": "*"}))
         self.load()
-        self.page.wait_for_function("() => STATE.leftSidebarOpen")
+        self.page.wait_for_function("() => !STATE.leftSidebarOpen")
         url = "/search/static/reader.html?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FVoiceOfML%2FTest%2Fresolve%2Fmain%2Fback.txt&ext=txt"
         self.assertTrue(self.page.evaluate("url => navigateToReader(url)", url))
         self.page.frame_locator("iframe.reader-overlay").locator(".reader-text").wait_for()

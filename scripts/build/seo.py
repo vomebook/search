@@ -40,7 +40,7 @@ class CatalogEntry(NamedTuple):
 PAGES = "https://vomebook.github.io/search/"
 HF_NOJS_SEARCH = "https://voiceofml-search.hf.space/nojs/search"
 BRAND = "马列之声"
-SITE_TITLE = f"{BRAND}ebook"
+SITE_TITLE = BRAND
 RESERVED_ROUTES = frozenset({"catalog", "book", "folders", "static", "data", "api", "icons"})
 SITEMAP_LIMIT = 45000
 FOLDER_PAGE_SIZE = 500

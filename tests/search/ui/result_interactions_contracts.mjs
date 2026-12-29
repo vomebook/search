@@ -70,7 +70,6 @@ function fixture() {
   for (const name of names) vm.runInContext(fs.readFileSync('static/' + name, 'utf8'), c);
   installHost(c, ['getResultRows', 'resultReaderRecord', 'selectResultReaderRecord', 'resultReaderLabel',
     'getResultReaderAction', 'getResultReaderLink', 'getResultInteractions', 'setupResultDelegation', 'updateSelectionUI', 'updateVisibleSelection', 'getSelectedFiles']);
-  if (!space) installHost(c, ['updateMobileSelectedCount']);
   c.getResultInteractions().installSelection(); c.setupResultDelegation();
   async function click(host, target, shiftKey = false) {
     const event = {target, shiftKey, preventDefault() {}, stopPropagation() { this.stopped = true; }};
@@ -104,7 +103,8 @@ test('row clone identity, live hooks, escaping, cache LRU and placeholders retai
   assert.equal(second.dataset.readerReturnKey, 'VoiceOfML/R&\0a<&".txt');
   assert.equal(second.role, 'listitem'); assert.equal(second.tabIndex, -1);
   assert.match(second.innerHTML, /a&lt;&amp;&quot;/); assert.match(second.innerHTML, /data-folder="x&quot;\/y&amp;"/);
-  assert.match(second.innerHTML, /data-link="copy:link:a&lt;&amp;&quot;"/);
+  assert.match(second.innerHTML, /data-action="download"[^>]*data-link="link:a&lt;&amp;&quot;"/);
+  assert.doesNotMatch(second.innerHTML, /复制链接|仓库查看/);
   assert.match(second.innerHTML, /reader:a&lt;&amp;&quot;:old/);
   c.highlightText = () => 'live-highlight'; c.asset = 'fresh';
   assert.match(rows.buildHTML(rec, 1), /live-highlight/); assert.match(rows.buildHTML(rec, 1), /:fresh/);
@@ -166,7 +166,7 @@ test('deep breadcrumb builds each escaped path prefix once without slicing folde
   for (const prefix of prefixes) assert.equal(calls.filter(value => value === prefix).length, 1, prefix);
 });
 
-test('result actions retain current Reader asset, clipboard failures and shared download button identity', async () => {
+test('result actions retain current Reader asset, shared download button identity and row ordering', async () => {
   const f = fixture(), {c, DOM, click} = f;
   const row = node(), record = {File: 'fresh', Extension: 'txt'}; c.resultRowRecords.set(row, record);
   const button = node({action: 'read', readerUrl: 'stale'}, {'.result-item': row});
@@ -177,23 +177,19 @@ test('result actions retain current Reader asset, clipboard failures and shared 
   assert.equal(button.focused, true);
   button.dataset = {action: 'download', filename: 'name', link: 'url'}; await click(DOM.resultsList, button);
   assert.equal(f.downloads[0][2].button, button);
-  button.dataset = {action: 'copy', link: 'copy-me'}; await click(DOM.resultsList, button);
-  assert.equal(f.copied.at(-1), 'copy-me'); assert.equal(f.toasts.at(-1), '链接已复制');
-  c.navigator.clipboard.writeText = () => Promise.reject(Error('denied')); await click(DOM.resultsList, button);
-  assert.equal(f.toasts.at(-1), '复制失败');
+  const html = c.getResultRows().buildHTML(record, 0);
+  assert.ok(html.indexOf('data-action="read"') < html.indexOf('data-action="download"'));
+  assert.doesNotMatch(html, /data-action="copy"|仓库查看|复制链接/);
 });
 
-test('single and bulk copy report an unavailable clipboard or synchronous failure', async () => {
+test('bulk copy reports an unavailable clipboard or synchronous failure', async () => {
   const f = fixture(), {c, DOM, click} = f;
-  const button = node({action: 'copy', link: 'copy-me'});
-  button.closest = selector => selector === '[data-action]' ? button : null;
   c.selectedIndices = {0: true};
   for (const clipboard of [undefined, {writeText() { throw new Error('disabled'); }}]) {
     c.navigator.clipboard = clipboard;
     f.toasts.length = 0;
-    await click(DOM.resultsList, button);
     await click(DOM.multiCopyLinks, DOM.multiCopyLinks);
-    assert.deepEqual(f.toasts, ['复制失败', '复制失败']);
+    assert.deepEqual(f.toasts, ['复制失败']);
     assert.deepEqual(f.copied, []);
   }
 });
