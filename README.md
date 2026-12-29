@@ -1,4 +1,4 @@
-- 此仓库用于部署 VoiceOfML 静态网页：https://github.com/vomebook/search/
+- 此仓库用于部署 VoiceOfML 静态网页：https://github.com/vomebook/search
 - 网页链接：https://vomebook.github.io/search/
 - 电报地址：https://t.me/vomebook
 - 问题反馈：https://github.com/vomebook/search/issues
@@ -6,7 +6,7 @@
 - 报纸全文查询网页：https://vomebook-search.hf.space/
 - 我们维护的和谐历史档案馆网页：https://vomebook-bha-search.hf.space/
 
-### 本地开发流程
+### 本地开发
 
 克隆仓库并安装检查依赖：
 
