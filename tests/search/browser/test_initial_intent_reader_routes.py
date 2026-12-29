@@ -74,7 +74,7 @@ class InitialIntentReaderRouteTests(unittest.TestCase):
           window.searchUrl = query => location.pathname.startsWith('/search/')
             ? '/search/#/?q=' + query + '&local=0' : '/?q=' + query;
           window.readerUrl = location.pathname.startsWith('/search/')
-            ? '/search/static/reader.html?ext=txt' : '/static/reader.html?ext=txt';
+            ? '/search/static/reader.html?ext=txt&id=intent-reader' : '/static/reader.html?ext=txt&id=intent-reader';
         }''')
 
     def tearDown(self):

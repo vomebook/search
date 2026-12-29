@@ -22,7 +22,7 @@ class ReaderHostHistoryRaceTests(unittest.TestCase):
           window.historySearchUrl = (query, extra = '') => location.pathname.startsWith('/search/')
             ? '/search/#/?q=' + query + '&local=0' + extra : '/?q=' + query + extra;
           window.historyReaderUrl = () => location.pathname.startsWith('/search/')
-            ? '/search/static/reader.html?ext=txt' : '/static/reader.html?ext=txt';
+            ? '/search/static/reader.html?ext=txt&id=history-race' : '/static/reader.html?ext=txt&id=history-race';
         }''')
 
     def tearDown(self):

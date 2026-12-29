@@ -156,7 +156,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             for current in (self.page, page):
                 links = current.evaluate('rec => [buildRecordRelativePath(rec), buildRecordLink(rec), buildRecordPath(rec)]', record)
                 self.assertEqual(links, ['目录/sub dir/a #?%.jpg.jpg', base + 'resolve/main/' + encoded, base + 'blob/main/' + encoded])
-            self.assertTrue(page.evaluate('navigateToReader("/search/static/reader.html?ext=txt")'))
+            self.assertTrue(page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=probe")'))
             self.assertTrue(page.evaluate('closeReaderOverlay()'))
 
     def test_replace_preserves_return_focus_session_and_background_attributes(self):
@@ -165,12 +165,12 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           const existing=document.createElement('div');existing.setAttribute('inert','');
           existing.setAttribute('aria-hidden','false');document.body.append(existing);
           const readerPath=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src).pathname.replace('search/reader-host/application/navigation.js','reader.html');
-          const target=readerPath+'?ext=txt&url=https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/a.txt';
+          const target=readerPath+'?ext=txt&id=replace-one&url=https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/a.txt';
           const returnUrl=location.href;
           navigateToReader(target);const first=readerHost.overlay;
           const token=new URL(first.src).searchParams.get('nav');
           const hidden=trigger.hasAttribute('inert') && trigger.getAttribute('aria-hidden')==='true';
-          handleReaderMessage({origin:location.origin,source:first.contentWindow,data:{type:'voice-reader-open',url:target+'&title=next'}});
+          handleReaderMessage({origin:location.origin,source:first.contentWindow,data:{type:'voice-reader-open',url:target.replace('id=replace-one','id=replace-two')+'&title=next'}});
           const next=readerHost.overlay, saved=JSON.parse(sessionStorage.getItem('reader-navigation-current'));
           const state=history.state;
           const nextUrl=new URL(next.src);
@@ -223,13 +223,13 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           const path=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src).pathname.replace('search/reader-host/application/navigation.js','reader.html');
           const send=(source,title,origin=location.origin)=>window.dispatchEvent(new MessageEvent('message',
             {origin,source,data:{type:'voice-reader-title',title}}));
-          navigateToReader(path+'?ext=txt'); const first=readerHost.overlay;
+          navigateToReader(path+'?ext=txt&id=title-one'); const first=readerHost.overlay;
           send(first.contentWindow,'第一本.txt - 马列之声');
           const firstTitle=document.title, frameTitle=first.title;
           send(window,'错误来源');send(first.contentWindow,'错误域名','https://example.invalid');
           const rejected=document.title;
           handleReaderMessage({origin:location.origin,source:first.contentWindow,
-            data:{type:'voice-reader-open',url:path+'?ext=txt&title=second'}});
+            data:{type:'voice-reader-open',url:path+'?ext=txt&id=title-two&title=second'}});
           const second=readerHost.overlay, duringReplace=document.title;
           send(first.contentWindow,'迟到的旧标题');
           const stale=document.title;
@@ -264,7 +264,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertTrue(result['seen'][0]['connected'])
         self.assertTrue(result['seen'][0]['shaded'])
         share_reader = parse_qs(urlsplit(result['share']).query).get('reader', [''])[0]
-        self.assertIn('title=bb_204.html', share_reader)
+        self.assertEqual(share_reader, 'sample')
         self.assertEqual(result['restored'], result['before'])
 
     def test_search_history_entry_keeps_its_title_across_reader_back_and_forward(self):
@@ -572,7 +572,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
 
     def test_explicit_close_ignores_late_reader_open_before_history_pop(self):
         before = self.page.url
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt")')
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-1")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         untouched = self.page.evaluate('''() => {
           const frame=readerHost.overlay, back=history.back, href=location.href;
@@ -580,7 +580,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           try {
             handleReaderMessage({origin:location.origin,source:frame.contentWindow,data:{type:'voice-reader-close'}});
             handleReaderMessage({origin:location.origin,source:frame.contentWindow,
-              data:{type:'voice-reader-open',url:'/search/static/reader.html?ext=txt&title=next'}});
+              data:{type:'voice-reader-open',url:'/search/static/reader.html?ext=txt&id=explicit-next&title=next'}});
             return readerHost.closing && readerHost.overlay===frame && location.href===href;
           } finally { history.back=back; }
         }''')
@@ -588,14 +588,13 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.evaluate('history.back()')
         self.page.locator('.reader-overlay').wait_for(state='detached')
         self.assertEqual(self.page.url, before)
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt")')
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-2")')
         replaced = self.page.evaluate('''()=>{
           const frame=readerHost.overlay;
           handleReaderMessage({origin:location.origin,source:frame.contentWindow,
-            data:{type:'voice-reader-open',url:'/search/static/reader.html?ext=txt&title=next'}});
+            data:{type:'voice-reader-open',url:'/search/static/reader.html?ext=txt&id=explicit-next&title=next'}});
           const shared=new URL(location.href).searchParams.get('reader');
-          return readerHost.overlay!==frame && !!shared &&
-            new URL(shared, location.origin).searchParams.get('title')==='next';
+          return readerHost.overlay!==frame && shared==='explicit-next';
         }''')
         self.assertTrue(replaced, 'a new Reader must still be able to switch books')
 
@@ -607,7 +606,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             content_type='text/plain', body='Reader document', headers={'Access-Control-Allow-Origin': '*'}))
         before = self.page.url
         self.page.evaluate('url => navigateToReader(url)',
-                           '/search/static/reader.html?ext=txt&url=https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/back.txt')
+                           '/search/static/reader.html?ext=txt&id=back-panel&url=https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/back.txt')
         reader = self.page.frame_locator('.reader-overlay')
         expect(reader.locator('.reader-text')).to_contain_text('Reader document')
         reader.locator('#history').click()
@@ -620,7 +619,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertEqual(self.page.evaluate('history.state'), {'foreign': {'nested': {'items': ['keep', 7]}}})
 
     def test_back_tap_recovers_when_history_traversal_never_arrives(self):
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt")')
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-3")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         target = self.page.evaluate('new URL(readerHost.overlay.src).searchParams.get("return")')
         self.page.evaluate("""() => {
@@ -643,13 +642,13 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertEqual(self.page.locator('.reader-overlay').count(), 0)
         self.assertFalse(self.page.evaluate('readerHost.closing'))
         self.assertFalse(self.page.evaluate('!!history.state?.voiceReaderOverlay'))
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt")')
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-4")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         self.page.evaluate('history.back()')
         self.page.locator('.reader-overlay').wait_for(state='detached')
 
     def test_close_without_overlay_entry_never_traverses_history_for_a_foreign_return(self):
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt", "/elsewhere/page")')
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=foreign-return", "/elsewhere/page")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         traversed = self.page.evaluate("""() => {
           let calls = 0; const back = history.back; history.back = () => { calls++; };
@@ -666,7 +665,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.assertFalse(self.page.evaluate('readerHost.closing'))
 
     def test_close_disposes_child_synchronously_before_detachment(self):
-        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt")')
+        self.page.evaluate('navigateToReader("/search/static/reader.html?ext=txt&id=pnav-5")')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         result = self.page.evaluate('''() => {
           const child=readerHost.overlay.contentWindow, frame=readerHost.overlay;
@@ -684,7 +683,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.unroute('**/static/reader.html?**')
         self.page.route('**/static/reader.html?**', lambda route: held.append(route))
         with self.page.expect_request('**/static/reader.html?**'):
-            self.page.evaluate("navigateToReader('/search/static/reader.html?ext=txt')")
+            self.page.evaluate("navigateToReader('/search/static/reader.html?ext=txt&id=reveal-motion')")
         opening = self.page.locator('.reader-overlay-opening')
         opening.wait_for()
         self.assertEqual(opening.evaluate("e => getComputedStyle(e).animationName"), 'reader-opening-enter')
@@ -761,7 +760,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.route('**/static/reader.html?**', lambda route: held.append(route))
         with self.page.expect_request('**/static/reader.html?**'):
             present = self.page.evaluate('''() => {history.back=()=>{};
-              navigateToReader('/search/static/reader.html?ext=txt');
+              navigateToReader('/search/static/reader.html?ext=txt&id=pending-shell');
               const button=document.querySelector('.reader-overlay-opening button');button?.click();return !!button;}''')
         self.assertTrue(present)
         recovery = self.page.get_by_role('link', name='直接打开搜索页')
@@ -792,7 +791,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
 
     def test_toolbar_back_closes_the_same_speech_frame_after_reopen(self):
         self.page.unroute('**/static/reader.html?**')
-        target = '/search/static/reader.html?ext=txt&url=https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/speech-back.txt'
+        target = '/search/static/reader.html?ext=txt&id=speech-back&url=https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/speech-back.txt'
         self.page.route('**/api/reader-content?**', lambda route: route.fulfill(
             content_type='text/plain', body='Speech Back regression', headers={'Access-Control-Allow-Origin': '*'}))
         search_url = self.page.url
@@ -1012,7 +1011,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           };
           try {
             const path=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src).pathname.replace('search/reader-host/application/navigation.js','reader.html');
-            navigateToReader(path+'?ext=txt');closeReaderOverlay();history.replaceState(null,'',previousUrl);
+            navigateToReader(path+'?ext=txt&id=random-timeout');closeReaderOverlay();history.replaceState(null,'',previousUrl);
             await randomTxt();await new Promise(resolve=>originalTimer(resolve,100));
             const recovered=aborted&&!!readerHost.overlay;
             closeReaderOverlay();history.replaceState(null,'',previousUrl);
@@ -1101,7 +1100,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
                   getFolderContents=async (_repo,path)=>({folders:[],files:[{name:path || 'root',ext:'txt',size:1}]});
                   fetchFolderTree=async()=>[];loadSidebarInitial=async()=>null;
                   const target=getReaderFolderUrl({Repo:'VoiceOfML/Test',Folder:['a%2F &','#书?']});
-                  navigateToReader('/search/static/reader.html?ext=txt');
+                  navigateToReader('/search/static/reader.html?ext=txt&id=js-nav-2');
                   const frame=readerHost.overlay;
                   handleReaderMessage({origin:location.origin,source:frame.contentWindow,data:{type:'voice-reader-navigate',url:target}});
                   return {target,reader:!!readerHost.overlay,hash:location.hash};
@@ -1126,7 +1125,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
           try {
             submitSearchQuery('', {clearResults: true, updateInput: true});
             const current = location.href;
-            navigateToReader('/search/static/reader.html?ext=txt');
+            navigateToReader('/search/static/reader.html?ext=txt&id=js-nav-3');
             const saved = JSON.parse(sessionStorage.getItem('reader-navigation-current'));
             history.back();
             return {current, route: new URL(saved.readerUrl).searchParams.get('return'),
@@ -1169,7 +1168,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
     def test_untrusted_and_stale_messages_cannot_change_active_reader(self):
         result = self.page.evaluate('''() => {
           const readerPath=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src).pathname.replace('search/reader-host/application/navigation.js','reader.html');
-          const target=readerPath+'?ext=txt';navigateToReader(target);
+          const target=readerPath+'?ext=txt&id=stale-message';navigateToReader(target);
           const first=readerHost.overlay, oldSource=first.contentWindow, theme=STATE.isDark;
           const message={type:'voice-reader-open',url:target+'&title=bad'};
           handleReaderMessage({origin:'https://invalid.example',source:oldSource,data:message});
@@ -1186,7 +1185,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
     def test_unavailable_session_storage_does_not_block_replacement(self):
         result = self.page.evaluate('''() => {
           const readerPath=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src).pathname.replace('search/reader-host/application/navigation.js','reader.html');
-          const target=readerPath+'?ext=txt';navigateToReader(target);const first=readerHost.overlay;
+          const target=readerPath+'?ext=txt&id=stale-message';navigateToReader(target);const first=readerHost.overlay;
           const original=Storage.prototype.setItem;
           try {
             Storage.prototype.setItem=()=>{throw new DOMException('Full','QuotaExceededError');};
@@ -1239,7 +1238,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.evaluate('''() => {
           const path=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src)
             .pathname.replace('search/reader-host/application/navigation.js','reader.html');
-          navigateToReader(path+'?ext=txt&title=Delayed');
+          navigateToReader(path+'?ext=txt&id=watchdog-late&title=Delayed');
           history.replaceState({...history.state, foreignReader:{keep:2}}, '', location.href);
         }''')
         self.page.frame_locator('.reader-overlay').locator('body', has_text='reader').wait_for()
@@ -1300,7 +1299,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
             self.page.evaluate('''() => {
               const path=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src)
                 .pathname.replace('search/reader-host/application/navigation.js','reader.html');
-              navigateToReader(path+'?ext=txt&title=Pending');
+              navigateToReader(path+'?ext=txt&id=watchdog-pending&title=Pending');
               history.replaceState({...history.state, foreignReader:{keep:2}}, '', location.href);
               const back=history.back.bind(history);
               window.__releaseBack=()=>{history.back=back;back();};
@@ -1356,7 +1355,7 @@ process.stdout.write(stripBundledScripts(readFileSync('static/index.html','utf8'
         self.page.evaluate('''() => {
           const path=new URL(document.querySelector('script[src*="search/reader-host/application/navigation.js"]').src)
             .pathname.replace('search/reader-host/application/navigation.js','reader.html');
-          navigateToReader(path+'?ext=txt');
+          navigateToReader(path+'?ext=txt&id=watchdog-reject');
         }''')
         self.page.frame_locator('.reader-overlay').locator('body').wait_for()
         self.page.evaluate('''() => {

@@ -187,7 +187,7 @@ class BrowserBehaviorTest(unittest.TestCase):
                         lambda route: route.fulfill(content_type="text/plain", body="find-me in the book",
                                                   headers={"Access-Control-Allow-Origin": "*"}))
         self.load("#/")
-        url = "/search/static/reader.html?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FVoiceOfML%2FTest%2Fresolve%2Fmain%2Fback.txt&ext=txt"
+        url = "/search/static/reader.html?id=system-back&url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FVoiceOfML%2FTest%2Fresolve%2Fmain%2Fback.txt&ext=txt"
         # Use Chromium's joint History, not the renderer's cached history.length.
         cdp = self.context.new_cdp_session(self.page)
         for view in ("panel", "full-search"):
@@ -1291,7 +1291,7 @@ class BrowserBehaviorTest(unittest.TestCase):
                                                   headers={"Access-Control-Allow-Origin": "*"}))
         self.load()
         self.page.wait_for_function("() => !STATE.leftSidebarOpen")
-        url = "/search/static/reader.html?url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FVoiceOfML%2FTest%2Fresolve%2Fmain%2Fback.txt&ext=txt"
+        url = "/search/static/reader.html?id=search-mobile&url=https%3A%2F%2Fhuggingface.co%2Fdatasets%2FVoiceOfML%2FTest%2Fresolve%2Fmain%2Fback.txt&ext=txt"
         self.assertTrue(self.page.evaluate("url => navigateToReader(url)", url))
         self.page.frame_locator("iframe.reader-overlay").locator(".reader-text").wait_for()
         self.page.evaluate("history.back()")
@@ -1491,7 +1491,7 @@ class BrowserBehaviorTest(unittest.TestCase):
             return DOM.resultsContainer.scrollTop;
         }""")
         self.assertGreater(before, 0)
-        self.page.evaluate("url => navigateToReader(url)", "/search/static/reader.html?title=返回滚动")
+        self.page.evaluate("url => navigateToReader(url)", "/search/static/reader.html?id=return-scroll&title=返回滚动")
         self.page.locator("iframe.reader-overlay").wait_for(state="attached")
         self.page.evaluate("history.back()")
         self.page.locator("iframe.reader-overlay").wait_for(state="detached")
@@ -1600,7 +1600,8 @@ class BrowserBehaviorTest(unittest.TestCase):
         reader_frame.wait_for_function("() => document.querySelector('#history-panel').classList.contains('is-open')")
         reader_frame.locator('.reader-panel-tabs button[data-panel="history"]').click()
         reader_frame.locator("#history-list .panel-item-main").filter(has_text="第二本.txt").click()
-        self.page.wait_for_function("""() => { const raw = new URL(location.href).searchParams.get('reader'); return !!raw && new URL(raw, location.origin).searchParams.get('title') === '第二本.txt'; }""")
+        second_id = self.page.evaluate("url => new URL(url).searchParams.get('id')", second_url)
+        self.page.wait_for_function("id => new URL(location.href).searchParams.get('reader') === id", arg=second_id)
         self.assertEqual(self.page.evaluate("() => new URL(history.state.readerUrl).searchParams.get('title')"), "第二本.txt")
         self.page.frame_locator("iframe.reader-overlay").locator("#title").filter(has_text="第二本.txt").wait_for()
         self.page.frame_locator("iframe.reader-overlay").locator("#back").click()

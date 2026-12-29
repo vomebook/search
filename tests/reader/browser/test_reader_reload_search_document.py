@@ -138,7 +138,7 @@ class ReaderReloadSearchDocumentCases:
 
     def reader_target(self, title='History book'):
         return PREFIX + '/static/reader.html?' + urlencode({
-            'ext': 'txt', 'url': SOURCE, 'title': title})
+            'id': 'historybook01', 'ext': 'txt', 'url': SOURCE, 'title': title})
 
     def wait_search(self, page, query):
         page.locator('#search-input').wait_for(state='visible')
@@ -308,7 +308,7 @@ class ReaderReloadSearchDocumentCases:
         for pattern in ('**/api/reader-content**', source):
             self.page.route(pattern, lambda route: route.fulfill(
                 content_type='text/markdown', body=markdown, headers={'Access-Control-Allow-Origin': '*'}))
-        target = PREFIX + '/static/reader.html?' + urlencode({'ext': 'md', 'url': source})
+        target = PREFIX + '/static/reader.html?' + urlencode({'id': 'anchorbook001', 'ext': 'md', 'url': source})
         self.assertTrue(self.page.evaluate('target => navigateToReader(target)', target))
         reader_url = self.page.url
         article = self.overlay().locator('.reader-markdown')
@@ -358,20 +358,24 @@ class ReaderReloadSearchDocumentCases:
         self.page.wait_for_url(reader_url, wait_until='domcontentloaded')
         self.overlay().locator('.reader-error').wait_for(state='visible')
 
-    def shared_overlay_url(self, reader_target, search_url):
+    def shared_overlay_url(self, reader_id, search_url):
         if PREFIX:
-            return (self.origin + '/search/?reader=' + quote(reader_target, safe='') +
+            return (self.origin + '/search/?reader=' + quote(reader_id, safe='') +
                     '#' + urlsplit(search_url).fragment)
         parts = urlsplit(search_url)
         query = parse_qs(parts.query, keep_blank_values=True)
         pairs = [(key, value) for key, values in query.items() for value in values]
-        pairs.append(('reader', reader_target))
+        pairs.append(('reader', reader_id))
         return self.origin + parts.path + '?' + urlencode(pairs)
 
     def test_shared_reader_link_without_owned_history_opens_standalone(self):
         search_url = self.page.url
-        target = self.reader_target('Shared history book') + '&nav=secret'
-        shared = self.shared_overlay_url(target, search_url)
+        self.page.route('**/api/reader-resolve?id=historybook01', lambda route: route.fulfill(
+            content_type='application/json',
+            body='{"url":"' + SOURCE + '","download":"' + SOURCE + '","extension":"txt",'
+                 '"original_extension":"txt","title":"Shared history book"}',
+            headers={'Access-Control-Allow-Origin': '*'}))
+        shared = self.shared_overlay_url('historybook01', search_url)
         requests = []
         self.page.on('request', lambda request: requests.append(request.url))
         self.page.goto(shared, wait_until='domcontentloaded')
@@ -381,10 +385,11 @@ class ReaderReloadSearchDocumentCases:
         current = urlsplit(self.page.url)
         self.assertEqual(current.path, PREFIX + '/static/reader.html')
         query = parse_qs(current.query)
-        self.assertEqual(query.get('url'), [SOURCE])
-        self.assertEqual(query.get('ext'), ['txt'])
-        self.assertEqual(query.get('title'), ['Shared history book'])
+        self.assertEqual(query.get('id'), ['historybook01'])
         self.assertEqual(query.get('return'), [search_url])
+        self.assertNotIn('url', query)
+        self.assertNotIn('ext', query)
+        self.assertNotIn('title', query)
         self.assertNotIn('nav', query)
         # Firefox's speculative preloader can fetch scripts from the initial search
         # HTML while the head redirect is navigating; assert the search application
@@ -437,7 +442,7 @@ class ReaderReloadSearchDocumentCases:
 
     def test_stale_overlay_state_still_blocks_shared_reader_link(self):
         search_url = self.page.url
-        shared = self.shared_overlay_url(self.reader_target('Stale shared book'), search_url)
+        shared = self.shared_overlay_url('historybook01', search_url)
         self.page.add_init_script("""(() => {
           if (new URL(location.href).searchParams.has('reader'))
             history.replaceState({voiceReaderOverlay:true}, '', location.href);

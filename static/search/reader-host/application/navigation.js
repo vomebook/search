@@ -74,18 +74,31 @@
       url.searchParams.delete("reader");
       return url.href;
     }
-    /** @param {string | undefined} baseSearchUrl @param {string} shareHref */
-    function readerEntryUrl(baseSearchUrl, shareHref) {
+    const readerIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+    /** @param {URL} url */
+    function readerShareId(url) {
+      const id = url.searchParams.get("id");
+      return id && readerIdPattern.test(id) ? id : "";
+    }
+    /** @param {string} readerId */
+    function readerUrlForId(readerId) {
+      const url = new URL(readerPath, location.origin);
+      url.searchParams.set("id", readerId);
+      return url;
+    }
+    /** @param {string | undefined} baseSearchUrl @param {string} readerId */
+    function readerEntryUrl(baseSearchUrl, readerId) {
+      if (!readerIdPattern.test(readerId)) throw new Error("Invalid reader share id");
       const base = new URL(baseSearchUrl || defaultSearchUrl(), location.origin);
       base.searchParams.delete("reader");
-      base.searchParams.set("reader", shareHref);
+      base.searchParams.set("reader", readerId);
       return base.href;
     }
     function readerParamUrl() {
       try {
         const raw = new URL(location.href).searchParams.get("reader");
-        if (!raw) return null;
-        return parse(raw);
+        if (!raw || !readerIdPattern.test(raw)) return null;
+        return readerUrlForId(raw);
       } catch (_) { return null; }
     }
     /** @param {unknown} state */
@@ -98,12 +111,12 @@
       try {
         if (!topLocationIsSearchDocument()) return false;
         const reader = parse(candidate.readerUrl);
+        const readerId = readerShareId(reader);
         const locationReader = readerParamUrl();
-        const share = shareLocation(reader);
-        if (!locationReader || share.href !== shareLocation(locationReader).href) return false;
+        if (!readerId || !locationReader || readerShareId(locationReader) !== readerId) return false;
         const base = new URL(candidate.searchUrl, location.origin);
         if (base.origin !== location.origin || base.pathname === readerPath) return false;
-        return readerEntryUrl(candidate.searchUrl, share.href) === location.href;
+        return readerEntryUrl(candidate.searchUrl, readerId) === location.href;
       } catch (_) { return false; }
     }
     /** @param {string | null} [entryId] */
@@ -381,6 +394,8 @@
     /** @param {URL} url @param {object} returnScroll @param {boolean} [replace] @param {{searchUrl?: string; searchBaseUrl?: string; searchBaseToken?: string | null}} [options] */
     function remember(url, returnScroll, replace = false, options = {}) {
       const pending = titleMount;
+      const readerId = readerShareId(url);
+      if (!readerId) throw new Error("Invalid reader destination");
       const share = shareLocation(url);
       const current = history.state && typeof history.state === "object" ? history.state : null;
       const searchUrl = typeof options.searchUrl === "string" ? options.searchUrl
@@ -417,7 +432,7 @@
           })
         );
       } catch (_) {}
-      const topUrl = readerEntryUrl(typeof searchUrl === "string" ? searchUrl : stripReaderParam(location.href), share.href);
+      const topUrl = readerEntryUrl(typeof searchUrl === "string" ? searchUrl : stripReaderParam(location.href), readerId);
       history[replace ? "replaceState" : "pushState"](
         state,
         "",

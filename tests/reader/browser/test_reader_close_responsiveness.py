@@ -28,7 +28,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body='readable title test'))
         original = self.page.title()
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', title='真实书名'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', title='真实书名', id='close-book'))
         self.page.evaluate('url => navigateToReader(url)', url)
         frame = self.page.frame_locator('iframe.reader-overlay')
         frame.locator('html[data-reader-phase="ready"]').wait_for()
@@ -51,7 +51,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(content_type='text/html',
             body='<html><head><title>页面文章标题</title></head><body><h1>文章标题</h1><p>正文</p></body></html>'))
         original = self.page.title()
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='html', title='bb_204.html'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='html', title='bb_204.html', id='close-book'))
         state=self.page.evaluate('''url=>{
           const native=history.pushState;let atPush=null;
           history.pushState=function(...args){atPush=document.title;return native.apply(this,args)};
@@ -84,7 +84,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/responsive.txt'
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body=('a reading line\n' * 1200)))
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', title='Responsive'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', title='Responsive', id='close-book'))
         self.page.evaluate('url => navigateToReader(url)', url)
         frame = self.page.frame_locator('iframe.reader-overlay')
         frame.locator('html[data-reader-phase="ready"]').wait_for()
@@ -118,7 +118,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         self.fixture.context.route('**/static/reader.js*', instrument)
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body='hello'))
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', id='close-book'))
         self.page.evaluate('url => navigateToReader(url)', url)
         frame = self.page.frame_locator('iframe.reader-overlay')
         frame.locator('html[data-reader-phase="ready"]').wait_for()
@@ -139,7 +139,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/full-history.txt'
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body='history capacity'))
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', id='close-book'))
         self.page.evaluate('url => navigateToReader(url)', url)
         frame = self.page.frame_locator('iframe.reader-overlay')
         frame.locator('html[data-reader-phase="ready"]').wait_for()
@@ -154,7 +154,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/cleared.txt'
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body='history clear'))
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', id='close-book'))
         self.page.evaluate('url => navigateToReader(url)', url)
         frame = self.page.frame_locator('iframe.reader-overlay')
         frame.locator('html[data-reader-phase="ready"]').wait_for()
@@ -175,7 +175,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/history.txt'
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body='history fallback'))
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', id='close-book'))
         self.page.evaluate('url => navigateToReader(url)', url)
         frame = self.page.frame_locator('iframe.reader-overlay')
         frame.locator('html[data-reader-phase="ready"]').wait_for()
@@ -218,7 +218,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         self.fixture.context.route('**/static/reader.html?**', lambda route: route.fulfill(
             content_type='text/html', body='<head><script type="application/x-test" src="/search/static/reader/core/reader-store.aaaaaaaaaaaa.js"></script></head><body>reader</body>'))
         for version, source in [('aaaaaaaaaaaa', first), ('bbbbbbbbbbbb', second)]:
-            url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt'))
+            url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', id='close-book'))
             self.page.evaluate('url => navigateToReader(url)', url)
             self.page.frame_locator('iframe.reader-overlay').locator('body').wait_for()
             self.page.evaluate('''([version, source]) => {
@@ -240,7 +240,7 @@ class ReaderCloseResponsivenessTests(unittest.TestCase):
         source = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/rapid-reopen.txt'
         self.page.route('**/api/reader-content**', lambda route: route.fulfill(
             content_type='text/plain', body=('reading line\n' * 400)))
-        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt'))
+        url = '/search/static/reader.html?' + urlencode(dict(url=source, ext='txt', id='close-book'))
         self.page.evaluate('''() => { window.__pendingStoreScript=null;
           window.__hadProgress=null;
           addEventListener('message', e => {if(e.data?.type==='voice-reader-close')

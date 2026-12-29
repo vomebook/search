@@ -216,7 +216,7 @@ test('mini-player resumes the live Reader even when its iframe src contains open
   assert.equal(parked.frame.src, url.href, 'resuming must not reload the live iframe');
   const resumeUrl = new URL(calls[0][3]);
   assert.equal(resumeUrl.pathname, '/search/');
-  assert.equal(resumeUrl.searchParams.get('reader'), ordinary.href, 'mini-player history must not carry stale position requests');
+  assert.equal(resumeUrl.searchParams.get('reader'), 'book', 'mini-player history carries only the short reader id');
   assert.equal(nav.backgroundReader, null);
   assert.equal(mini(), undefined);
   nav.unmount(false);
@@ -275,7 +275,7 @@ test('handoff ignores expired and foreign navigation targets', () => {
 
 test('a targeted Reader replacement keeps parked speech until the new Reader starts speaking', () => {
   const {nav, context} = shellFixture();
-  const raw = readerPath + '?url=https%3A%2F%2Ffiles.example%2Fbook.md&ext=md';
+  const raw = readerPath + '?id=book&ext=md';
   const parked = parkSpeakingReader(nav, nav.parse(raw));
   nav.mount(nav.parse(readerPath + '?id=other&nav=token'));
   const next = nav.replace(raw + '#heading', {});
@@ -562,17 +562,17 @@ test('prepare tolerates unavailable storage or token generation without skipping
 test('remember stores a private reader URL but exposes a sanitized history URL', () => {
   const {nav, data, calls, location} = fixture();
   const searchUrl = location.href;
-  const url = new URL(origin + readerPath + '?url=book&return=%2Fsearch%2F&nav=secret&ext=txt');
+  const url = new URL(origin + readerPath + '?id=book&return=%2Fsearch%2F&nav=secret&ext=txt');
   const scroll = {top: 125, key: 'entry'};
   nav.remember(url, scroll);
   nav.remember(url, scroll, true);
-  const share = origin + readerPath + '?url=book&ext=txt';
+  const share = origin + readerPath + '?id=book&ext=txt';
   assert.deepEqual(json(nav.saved()), {
     shareUrl: share, readerUrl: url.href, returnScroll: scroll, searchUrl,
     navVersion: 2, navTabId: 'fixed-token', navEntryId: 'fixed-token'
   });
   assert.equal(data.has('reader-navigation-current'), true);
-  const expectedTop = origin + '/search/?reader=' + encodeURIComponent(share) + '#/';
+  const expectedTop = origin + '/search/?reader=book#/';
   const expectedState = {
     voiceReaderOverlay: true, readerUrl: url.href, searchUrl, searchBaseUrl: searchUrl,
     navVersion: 2, navTabId: 'fixed-token', navEntryId: 'fixed-token'
@@ -597,11 +597,11 @@ test('remember still updates history when storage fails and saved rejects malfor
     assert.deepEqual(json(nav.saved()), value);
   }
   storage.setItem = () => { throw new Error('quota'); };
-  const url = new URL(origin + readerPath + '?nav=secret');
+  const url = new URL(origin + readerPath + '?id=book&nav=secret');
   nav.remember(url, {top: 2});
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], 'push');
-  assert.equal(new URL(calls[0][3]).searchParams.get('reader'), origin + readerPath);
+  assert.equal(new URL(calls[0][3]).searchParams.get('reader'), 'book');
 });
 
 test('clear removes only the matching session and selected return token', () => {
@@ -623,7 +623,7 @@ test('clear removes only the matching session and selected return token', () => 
 test('reader overlay ownership checks tab entry url and side path without stale session reuse', () => {
   const {nav, data, context, location, calls} = fixture();
   const searchUrl = origin + '/search/?q=paging';
-  const share = origin + readerPath + '?url=book&ext=txt';
+  const share = origin + readerPath + '?id=book&ext=txt';
   const url = new URL(share + '&return=%2Fsearch%2F%3Fq%3Dpaging&nav=token');
   nav.remember(url, {top: 7}, false, {searchUrl});
   const state = context.history.state;
@@ -631,10 +631,10 @@ test('reader overlay ownership checks tab entry url and side path without stale 
   assert.equal(nav.defaultSearchUrl(), origin + '/search/');
   assert.equal(nav.stripReaderParam(), searchUrl);
   assert.equal(nav.stripReaderParam('/other?reader=x&a=1'), origin + '/other?a=1');
-  assert.equal(nav.readerParamUrl().href, share);
+  assert.equal(nav.readerParamUrl().href, origin + readerPath + '?id=book');
   assert.equal(nav.isOwnedReaderState(state), true);
   assert.equal(nav.searchLocation()?.href, searchUrl);
-  assert.equal(location.href, searchUrl + '&reader=' + encodeURIComponent(share));
+  assert.equal(location.href, searchUrl + '&reader=book');
   nav.pruneStaleSession();
   nav.pruneStaleSession(state.navEntryId);
   assert.equal(data.has('reader-navigation-current'), true);
@@ -658,7 +658,7 @@ test('reader overlay ownership checks tab entry url and side path without stale 
     {...state, voiceReaderOverlay: false}, {...state, navVersion: 1},
     {...state, navTabId: 'other-tab'}, {...state, navEntryId: ''},
     {...state, readerUrl: 7}, {...state, searchUrl: 7},
-    {...state, readerUrl: origin + readerPath + '?url=other&ext=txt'},
+    {...state, readerUrl: origin + readerPath + '?id=other&ext=txt'},
     {...state, readerUrl: 'http://['},
     {...state, searchUrl: 'https://other.example/search/'},
     {...state, searchUrl: origin + readerPath}
@@ -678,8 +678,12 @@ test('reader overlay ownership checks tab entry url and side path without stale 
   assert.equal(root.nav.readerParamUrl(), null);
   root.location.href = origin + '/';
   assert.equal(root.nav.readerParamUrl(), null);
+  root.location.href = origin + '/search/?reader=' + encodeURIComponent(origin + readerPath + '?id=book');
+  assert.equal(root.nav.readerParamUrl(), null, 'old full-URL reader links are no longer accepted');
+  root.location.href = origin + '/search/?reader=book%2F..%2Fother';
+  assert.equal(root.nav.readerParamUrl(), null);
   const rootState = {voiceReaderOverlay: true, navVersion: 2, navTabId: 'fixed-token', navEntryId: 'entry',
-    readerUrl: origin + '/?url=book', searchUrl: origin + '/'};
+    readerUrl: origin + '/?id=book', searchUrl: origin + '/'};
   assert.equal(root.nav.isOwnedReaderState(rootState), false);
   root.location.href = origin + '/static';
   assert.equal(root.nav.isOwnedReaderState(rootState), false);
@@ -691,7 +695,7 @@ test('history tab identity falls back across crypto and unavailable storage', ()
   const first = fixture();
   first.crypto.randomUUID = undefined;
   first.crypto.getRandomValues = values => { for (let index = 0; index < values.length; index++) values[index] = index + 1; };
-  const url = new URL(origin + readerPath + '?url=book&ext=txt');
+  const url = new URL(origin + readerPath + '?id=book&ext=txt');
   first.nav.remember(url, {});
   assert.equal(first.context.history.state.navTabId, '00000001000000020000000300000004');
   assert.equal(first.context.history.state.navEntryId, '00000001000000020000000300000004');
