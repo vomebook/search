@@ -533,7 +533,11 @@ class ReaderPerformanceTest(unittest.TestCase):
             self.assertLessEqual(item["bottom"], mobile_layout["toolbar"]["bottom"] + 1)
         mobile_page.locator("#history").click()
         self.assertTrue(mobile_page.locator("#history-panel").evaluate("element => element.classList.contains('is-open')"))
-        mobile_page.wait_for_timeout(300)
+        mobile_page.wait_for_function("""() => {
+          const panel = document.querySelector('#history-panel');
+          return panel.classList.contains('is-open')
+            && !panel.getAnimations().some(animation => animation.playState === 'running');
+        }""")
         panel_box = mobile_page.locator("#history-panel").bounding_box()
         self.assertIsNotNone(panel_box)
         self.assertGreaterEqual(panel_box["x"], 0)
