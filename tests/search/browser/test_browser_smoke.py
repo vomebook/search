@@ -668,6 +668,47 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.page.locator("#close-filters-btn").click()
         self.assertTrue(right.evaluate("el => el.classList.contains('collapsed')"))
 
+    def test_literal_x_buttons_use_centered_svg_icons(self):
+        self.load()
+        self.wait_for_local_results()
+        self.page.locator("#settings-btn").click()
+        self.page.wait_for_function("() => document.querySelector('#right-sidebar')?.classList.contains('open')")
+        self.page.evaluate("() => { DOM.searchInput.focus(); addHistoryItem('图标对齐'); getSearchHistoryController().renderDropdown(); }")
+        self.page.locator(".history-del").wait_for(state="visible")
+        result = self.page.evaluate("""() => {
+          const center = (element) => {
+            const rect = element.getBoundingClientRect();
+            return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, width: rect.width, height: rect.height};
+          };
+          const measure = (button) => {
+            const icon = button?.querySelector('svg.close-icon');
+            if (!button || !icon) return null;
+            const b = center(button), i = center(icon);
+            return {text: button.textContent.trim(), dx: Math.abs(i.x - b.x), dy: Math.abs(i.y - b.y), width: i.width, height: i.height};
+          };
+          const filters = measure(document.querySelector('#close-filters-btn'));
+          const history = measure(document.querySelector('.history-del'));
+          const searchClear = document.querySelector('#search-clear');
+          const searchClearIcon = searchClear?.querySelector('svg');
+          const literalXButtons = [...document.querySelectorAll('button')].filter(button => button.textContent.trim() === '×').length;
+          return {filters, history, searchClearHasSvg: !!searchClearIcon, literalXButtons};
+        }""")
+        self.assertIsNotNone(result["filters"])
+        self.assertEqual(result["filters"]["text"], "")
+        self.assertLessEqual(result["filters"]["dx"], 0.5)
+        self.assertLessEqual(result["filters"]["dy"], 0.5)
+        self.assertAlmostEqual(result["filters"]["width"], 18, delta=0.5)
+        self.assertAlmostEqual(result["filters"]["height"], 18, delta=0.5)
+        self.assertIsNotNone(result["history"])
+        self.assertEqual(result["history"]["text"], "")
+        self.assertLessEqual(result["history"]["dx"], 0.5)
+        self.assertLessEqual(result["history"]["dy"], 0.5)
+        self.assertAlmostEqual(result["history"]["width"], 14, delta=0.5)
+        self.assertAlmostEqual(result["history"]["height"], 14, delta=0.5)
+        self.assertTrue(result["searchClearHasSvg"])
+        self.assertEqual(result["literalXButtons"], 0)
+        self.assertEqual(self.page_errors, [])
+
     def test_viewer_navigation_reuses_repo_cache_without_rerunning_search(self):
         self.load("#/?q=keep&ext=txt")
         self.page.wait_for_function("STATE.dataLoaded === true && STATE.query === 'keep' && !STATE.isLoading", timeout=30000)

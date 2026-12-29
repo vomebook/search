@@ -151,6 +151,54 @@ class ReaderStyleTests(unittest.TestCase):
         }""")
         self.assertGreaterEqual(result["ratio"], 4.5, (selector, result))
 
+    def test_close_icons_use_centered_svg_and_align_with_icon_buttons(self):
+        self.page.locator('#history').click()
+        self.page.wait_for_function("() => document.querySelector('#history-panel')?.classList.contains('is-open')")
+        result = self.page.evaluate("""() => {
+          const center = (element) => {
+            const rect = element.getBoundingClientRect();
+            return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, width: rect.width, height: rect.height};
+          };
+          const measure = (button, icon) => {
+            if (!button || !icon) return null;
+            const b = center(button), i = center(icon);
+            return {text: button.textContent.trim(), dx: Math.abs(i.x - b.x), dy: Math.abs(i.y - b.y), width: i.width, height: i.height};
+          };
+          const historyClose = document.querySelector('#history-close');
+          const history = measure(historyClose, historyClose?.querySelector('svg.close-icon'));
+          const speechPanel = document.querySelector('#speech-panel');
+          const wasHidden = speechPanel.hidden;
+          speechPanel.hidden = false;
+          const stop = document.querySelector('#speech-stop');
+          const collapse = document.querySelector('#speech-collapse');
+          const speech = measure(stop, stop?.querySelector('svg.close-icon'));
+          speech.iconButtonCenterY = center(stop).y;
+          speech.collapseCenterY = center(collapse).y;
+          speechPanel.hidden = wasHidden;
+          const view = document.querySelector('#full-search-view');
+          const clear = document.querySelector('#full-search-clear');
+          const viewHidden = view?.hidden;
+          const clearHidden = clear?.hidden;
+          if (view) view.hidden = false;
+          if (clear) clear.hidden = false;
+          const fullSearch = measure(clear, clear?.querySelector('svg.close-icon'));
+          if (view) view.hidden = viewHidden;
+          if (clear) clear.hidden = clearHidden;
+          const literalXButtons = [...document.querySelectorAll('button')].filter(button => button.textContent.trim() === '×').length;
+          return {history, speech, fullSearch, literalXButtons};
+        }""")
+        for key in ('history', 'speech', 'fullSearch'):
+            with self.subTest(button=key):
+                item = result[key]
+                self.assertIsNotNone(item, result)
+                self.assertEqual(item['text'], '')
+                self.assertLessEqual(item['dx'], 0.5)
+                self.assertLessEqual(item['dy'], 0.5)
+                self.assertAlmostEqual(item['width'], 18, delta=0.5)
+                self.assertAlmostEqual(item['height'], 18, delta=0.5)
+        self.assertLessEqual(abs(result['speech']['iconButtonCenterY'] - result['speech']['collapseCenterY']), 0.5)
+        self.assertEqual(result['literalXButtons'], 0)
+
     def test_search_result_uses_full_width_five_line_excerpt(self):
         self.page.locator("#history").click()
         self.page.locator("#full-search-toggle").click()

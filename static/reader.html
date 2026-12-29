@@ -312,7 +312,7 @@
         <button id="full-search-toggle" class="text-action" type="button">全文搜索</button>
         <button id="page-invert-toggle" class="text-action" type="button" aria-pressed="false" hidden>页面反色</button>
         <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换主题"></button>
-        <button id="history-close" class="icon-button" type="button" aria-label="关闭阅读选项" title="关闭阅读选项">&times;</button>
+        <button id="history-close" class="icon-button" type="button" aria-label="关闭阅读选项" title="关闭阅读选项"><svg class="close-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </header>
       <nav class="reader-panel-tabs" role="tablist" aria-label="阅读面板">
         <button
@@ -552,7 +552,7 @@
         window.parent.postMessage({ type: "voice-reader-shell" }, location.origin);
     </script>
     <section id="speech-panel" class="speech-panel" aria-label="朗读设置" hidden>
-      <div class="speech-heading"><span id="speech-title">朗读</span><button type="button" id="speech-collapse" class="icon-button" aria-label="收起设置，继续播放" title="收起，继续播放"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 12h14"/></svg></button><button type="button" id="speech-stop" class="icon-button" aria-label="停止朗读" title="停止朗读">×</button></div>
+      <div class="speech-heading"><span id="speech-title">朗读</span><button type="button" id="speech-collapse" class="icon-button" aria-label="收起设置，继续播放" title="收起，继续播放"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 12h14"/></svg></button><button type="button" id="speech-stop" class="icon-button" aria-label="停止朗读" title="停止朗读"><svg class="close-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <p id="speech-status" class="speech-note" role="status">从当前阅读位置开始</p>
       <label class="speech-setting" for="speech-pitch"><span>音高</span><input id="speech-pitch" type="range" min="-3" max="3" step="1" value="0"><output id="speech-pitch-value">0</output></label>
       <label class="speech-setting" for="speech-speed"><span>语速</span><input id="speech-speed" type="range" min="0.5" max="2" step="0.05" value="1"><output id="speech-speed-value">1.0×</output></label>

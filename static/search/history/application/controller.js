@@ -24,7 +24,9 @@
       return '<div class="history-item" data-query="' + escapeHTML(query) + '">' +
         '<svg class="history-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>' +
         '<button type="button" class="history-text" aria-label="搜索：' + escapeHTML(query) + '">' + escapeHTML(query) + '</button>' +
-        '<button type="button" class="history-del" aria-label="删除搜索历史：' + escapeHTML(query) + '" data-del="' + escapeHTML(query) + '">&times;</button>' +
+        '<button type="button" class="history-del" aria-label="删除搜索历史：' + escapeHTML(query) + '" data-del="' + escapeHTML(query) + '">' +
+        '<svg class="close-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">' +
+        '<path d="M6 6l12 12M18 6 6 18"/></svg></button>' +
         '</div>';
     }
     /** @param {HTMLElement} historyDropdown @param {string[]} list @param {Element | null} row @param {HTMLElement | null} active @param {number} oldIndex */

@@ -433,18 +433,28 @@ ul, li {
 
 .search-history-dropdown .history-del {
   flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: none;
   border: none;
   color: var(--on-surface-variant);
   font-size: 16px;
   cursor: pointer;
-  padding: 0 6px;
+  padding: 0;
   opacity: 0.5;
 }
 
 .search-history-dropdown .history-del:hover {
   opacity: 1;
   color: var(--error);
+}
+
+.search-history-dropdown .history-del .close-icon {
+  width: 14px;
+  height: 14px;
 }
 
 .search-history-dropdown .history-footer {
@@ -504,6 +514,13 @@ ul, li {
 .icon-btn-sm:hover, .icon-btn-sm:focus-visible {
   background: var(--surface-variant);
   color: var(--on-surface);
+}
+
+.close-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .text-btn {
