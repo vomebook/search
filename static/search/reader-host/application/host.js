@@ -70,13 +70,13 @@
       snapshot = null;
     }
     function closeReaderOverlay(restoreFocus = true, restoreScroll = true) {
+      pendingClose = null;
       if (deps.hashRoute) { restoreFocus = restoreFocus !== false; restoreScroll = restoreScroll !== false; }
       if (!overlay) return false;
       revision++;
       closing = false;
       openedSearchParams = null;
       openedSearchState = null;
-      pendingClose = null;
       openedSearchBaseUrl = null;
       openedSearchBaseToken = null;
       overlay = null;
