@@ -264,6 +264,8 @@ class ReaderRefactorTest(unittest.TestCase):
         url = self.reader_url('md', 'responsive-markdown')
         self.open(url)
         panel_button = self.page.locator('#history')
+        self.assertEqual(panel_button.get_attribute('aria-expanded'), 'false')
+        panel_button.click()
         self.page.wait_for_function("() => document.querySelector('#history').getAttribute('aria-expanded') === 'true'")
         self.page.get_by_role('link', name='第二节', exact=True).click()
         self.page.locator('#history-panel').wait_for(state='hidden')
@@ -3445,6 +3447,8 @@ class ReaderRefactorTest(unittest.TestCase):
                 self.serve(raw)
                 url = self.reader_url('md', 'outline-with-title' if heading else 'outline-without-title')
                 self.open(url)
+                self.assertEqual(self.page.locator('#history').get_attribute('aria-expanded'), 'false')
+                self.page.locator('#history').click()
                 self.page.wait_for_function("() => document.querySelector('#history').getAttribute('aria-expanded') === 'true'")
                 toc = self.page.locator('#toc-list .toc-item')
                 expected = (['书名'] if heading else []) + ['第一章 始', '第二章　后续', '第三章 目标', '第四章 收尾']

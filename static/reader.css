@@ -1463,7 +1463,7 @@ body {
 .reader-shell-revealed .reader-toolbar {
   animation: reader-fade-in 200ms ease-out;
 }
-.reader-content.reader-content-ready {
+.reader-viewport:has(> .reader-content.reader-content-ready) {
   animation: reader-fade-in 180ms ease-out;
 }
 .bookmark-popover {
@@ -1511,7 +1511,7 @@ body {
   .theme-toggle.is-changing svg,
   .reader-shell-revealed .reader-toolbar,
   .reader-loading-indicator,
-  .reader-content.reader-content-ready,
+  .reader-viewport:has(> .reader-content.reader-content-ready),
   .reader-panel-view:not([hidden]),
   .bookmark-popover,
   #download-feedback:not([hidden]),

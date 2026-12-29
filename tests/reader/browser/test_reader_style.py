@@ -59,10 +59,10 @@ class ReaderStyleTests(unittest.TestCase):
             shell: document.documentElement.classList.contains('reader-shell-revealed'),
             toolbar: getComputedStyle(document.querySelector('.reader-toolbar')).animationName,
             contentReady: document.querySelector('#content').classList.contains('reader-content-ready'),
-            content: getComputedStyle(document.querySelector('#content')).animationName,
+            viewport: getComputedStyle(document.querySelector('#viewport')).animationName,
         })""")
         self.assertEqual(state, { 'shell': True, 'toolbar': 'reader-fade-in',
-                                  'contentReady': True, 'content': 'reader-fade-in' })
+                                  'contentReady': True, 'viewport': 'reader-fade-in' })
         self.assertEqual(self.page.evaluate("""() => {
             const node = document.createElement('div');
             node.className = 'reader-loading-indicator';
@@ -78,7 +78,7 @@ class ReaderStyleTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#bookmarks-panel').evaluate(
             "e => getComputedStyle(e).animationName"), 'reader-fade-in')
         self.page.emulate_media(reduced_motion="reduce")
-        for selector in ('.reader-toolbar', '#content', '#bookmarks-panel'):
+        for selector in ('.reader-toolbar', '#viewport', '#bookmarks-panel'):
             duration = self.page.locator(selector).evaluate(
                 "e => getComputedStyle(e).animationDuration")
             self.assertEqual(duration, '0s', selector)

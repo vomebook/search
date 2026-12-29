@@ -72,7 +72,7 @@ body.reader-overlay-open {
 }
 
 .reader-overlay-pending { visibility: hidden; }
-.reader-overlay:not(.reader-overlay-pending):not(.reader-overlay-parked) {
+.reader-overlay:not(.reader-overlay-pending):not(.reader-overlay-parked):not(.reader-overlay-reused) {
   animation: reader-overlay-enter 180ms ease-out;
 }
 @keyframes reader-overlay-enter {

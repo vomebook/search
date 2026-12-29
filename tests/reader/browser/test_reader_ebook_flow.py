@@ -215,6 +215,8 @@ class EbookFlowTests(unittest.TestCase):
         self.page.goto(self.origin + support.PREFIX + '/static/reader.html?' + urlencode(
             dict(url=source, ext='epub-chapters')), wait_until='domcontentloaded')
         self.page.locator('.reader-epub-chapter[data-chapter="3"]').wait_for(state='attached')
+        self.assertFalse(self.page.locator('#history-panel').evaluate('node=>node.classList.contains("is-open")'))
+        self.page.locator('#history').click()
         self.page.get_by_role('link', name='Target 15', exact=True).click()
         self.page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='prepare'")
         self.assertEqual(len(first), 1)
@@ -475,6 +477,8 @@ class EbookFlowTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('''() => __ebook.toc().map(({fragment, target}) =>
             [fragment, target?.isConnected && (target.id || target.getAttribute('name') || target.dataset.chapter)])
         '''), expected)
+        self.assertFalse(self.page.locator('#history-panel').evaluate('node=>node.classList.contains("is-open")'))
+        self.page.locator('#history').click()
         self.page.locator('#toc-list').get_by_role('link', name=f'Section {count - 1}', exact=True).click()
         self.page.wait_for_function('''count => {
           const anchor = document.querySelector(`.reader-epub-chapter [name="chm-page-${count - 1}"]`);

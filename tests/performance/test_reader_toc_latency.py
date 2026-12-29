@@ -10,7 +10,7 @@ class ReaderTocLatencyTests(unittest.TestCase):
     setUpClass = classmethod(support.PdfFollowupTests.setUpClass.__func__)
     setUp = support.PdfFollowupTests.setUp
 
-    def open_toc_book(self, held_chapters=None):
+    def open_toc_book(self, held_chapters=None, open_panel=True):
         manifest = chapter_manifest(14)
         for entry in manifest['toc']:
             entry['fragment'] = f"chapter-{entry['chapter']}"
@@ -38,7 +38,10 @@ class ReaderTocLatencyTests(unittest.TestCase):
                        wait_until='domcontentloaded')
         self.page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'")
         self.page.wait_for_function("()=>document.querySelectorAll('#toc-list .toc-item').length===14")
-        self.page.wait_for_function("()=>document.querySelector('#history-panel').classList.contains('is-open')", timeout=2500)
+        self.page.wait_for_function("()=>!document.querySelector('#history-panel').classList.contains('is-open')", timeout=2500)
+        if open_panel:
+            self.page.locator('#history').click()
+            self.page.wait_for_function("()=>document.querySelector('#history-panel').classList.contains('is-open')", timeout=2500)
 
     def toc_link(self, chapter):
         return self.page.locator(f'#toc-list [data-toc-index="{chapter - 1}"] .panel-item-main')
@@ -62,21 +65,25 @@ class ReaderTocLatencyTests(unittest.TestCase):
             url='https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/no-directory.txt',ext='txt')))
         self.page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'")
 
-    def test_toc_opens_panel_as_an_opening_hint_and_keeps_it_visible(self):
-        self.open_toc_book()
-        self.assertEqual(self.page.locator('#toc-tab').get_attribute('aria-selected'), 'true')
-        self.assertEqual(self.page.locator('#history').get_attribute('aria-expanded'), 'true')
+    def test_toc_stays_closed_until_opened_without_stealing_focus_or_scroll(self):
+        self.open_toc_book(open_panel=False)
         before = self.page.evaluate('''()=>({top:document.querySelector('#viewport').scrollTop,
             focus:document.activeElement.id})''')
         self.assertNotIn(before['focus'], ('history', 'toc-tab', 'history-close'))
-        self.page.wait_for_timeout(1800)
+        self.assertEqual(self.page.locator('#history').get_attribute('aria-expanded'), 'false')
+        self.assertFalse(self.page.locator('#history-panel').evaluate('node=>node.classList.contains("is-open")'))
+        self.page.locator('#history').click()
+        self.page.wait_for_function("()=>document.querySelector('#history-panel').classList.contains('is-open')")
+        self.assertEqual(self.page.locator('#toc-tab').get_attribute('aria-selected'), 'true')
+        self.assertEqual(self.page.locator('#history').get_attribute('aria-expanded'), 'true')
+        self.page.wait_for_timeout(300)
         self.assertTrue(self.page.locator('#history-panel').evaluate('node=>node.classList.contains("is-open")'))
         self.assertEqual(self.page.evaluate("document.querySelector('#viewport').scrollTop"), before['top'])
-        self.page.locator('#history').click()
+        self.page.locator('#history-close').click()
         self.page.wait_for_function("()=>document.querySelector('#history-panel').hidden")
         self.assertEqual(self.page.locator('#history').get_attribute('aria-expanded'), 'false')
 
-    def test_auto_open_toc_has_normal_close_and_escape(self):
+    def test_toc_has_normal_close_and_escape(self):
         # System back exits the whole Reader (host test), not just this panel.
         self.page.set_viewport_size({'width': 1200, 'height': 800})
         self.open_toc_book()
@@ -189,7 +196,7 @@ class ReaderTocLatencyTests(unittest.TestCase):
         self.page.wait_for_timeout(100)
         self.assertTrue(self.page.locator('#history-panel').evaluate('node=>node.hidden'))
 
-    def test_disposal_cancels_queued_directory_open(self):
+    def test_disposal_after_directory_update_keeps_panel_hidden(self):
         self.expose_toc()
         self.open_text()
         self.page.evaluate("""()=>{

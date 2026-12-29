@@ -152,7 +152,7 @@ def minimal_wav():
 
 
 def open_reader_panel(page):
-    # Workflow setup is idempotent now that TOC books open their drawer on load.
+    # Workflow setup is idempotent: open the drawer only when it is closed.
     # Real pointer/keyboard dismissal is tested in test_reader_toc_latency.
     page.locator('#history').evaluate("b=>{if(b.getAttribute('aria-expanded')!=='true')b.click()}")
 
@@ -418,9 +418,8 @@ class ReaderPerformanceTest(unittest.TestCase):
         self.assertIn("第 1 / 30 页", self.page.locator("#bookmark-prompt").text_content())
         self.page.wait_for_function("() => window.__savedReaderProgress && window.__savedReaderProgress.page === 1")
         self.page.locator("#bookmark-add").click()
-        # A TOC book opens the drawer as an opening hint, so a bare click here
-        # could toggle it closed. Normalize to closed first, then test the
-        # click-to-open path deterministically.
+        # Normalize to closed first, then test the click-to-open path
+        # deterministically.
         self.page.locator("#history").evaluate(
             "button => { if (button.getAttribute('aria-expanded') === 'true') button.click(); }"
         )

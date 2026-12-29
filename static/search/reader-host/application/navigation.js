@@ -461,6 +461,7 @@
       titleMount = { frame: kept, url: url.href, title: "", deferred: deferTitle };
       try { showTitle(kept, kept.contentDocument?.title); } catch (_) {}
       kept.classList.remove("reader-overlay-parked");
+      kept.classList.add("reader-overlay-reused");
       kept.style.removeProperty("opacity");
       kept.style.removeProperty("pointer-events");
       kept.removeAttribute("inert");
