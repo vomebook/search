@@ -83,9 +83,10 @@ function redrawResults(animate = false) {
 
 function animateVisibleResultRows() {
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  // Compact rows can put more than a dozen results in one viewport; stagger
+  // every rendered row instead of leaving lower rows static.
   let order = 0;
   DOM.resultsList.querySelectorAll(".result-item[data-index]").forEach(function(element) {
-    if (order >= 15) return;
     const row = /** @type {HTMLElement} */ (element);
     row.style.setProperty("--result-enter-delay", Math.round(24 * Math.sqrt(order)) + "ms");
     row.classList.add("result-enter");

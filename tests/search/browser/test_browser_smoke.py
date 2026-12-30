@@ -532,11 +532,15 @@ class BrowserBehaviorTest(unittest.TestCase):
             return result;
         }""")
         self.assertGreater(stagger["rows"], 15, stagger)
-        self.assertEqual(stagger["animated"], 15, stagger)
+        self.assertEqual(stagger["animated"], stagger["rows"], stagger)
         self.assertEqual(stagger["names"], ["result-enter"])
         self.assertEqual(stagger["durations"], ["0.32s"])
         self.assertEqual(stagger["delays"][:4], ["0ms", "24ms", "34ms", "42ms"])
-        self.assertEqual(stagger["beyond"], 0)
+        self.assertEqual(len(stagger["delays"]), stagger["rows"], stagger)
+        delays_ms = [int(value.removesuffix("ms")) for value in stagger["delays"]]
+        self.assertEqual(delays_ms, sorted(delays_ms))
+        self.assertGreater(delays_ms[-1], 0)
+        self.assertEqual(stagger["beyond"], stagger["rows"] - 15, stagger)
         self.assertEqual(stagger["after"], 0)
         self.assertEqual(stagger["leftoverDelays"], 0)
         self.assertEqual(self.page_errors, [])
