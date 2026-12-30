@@ -348,8 +348,11 @@ export function createReaderBindings(readerContext) {
 
   function bindResponsiveToolbarControls() {
     const toolbarActions = document.querySelector(".reader-actions");
-    const panelTools = document.querySelector("#reader-panel-tools");
-    if (!(toolbarActions instanceof HTMLElement) || !(panelTools instanceof HTMLElement)) return;
+    const panelHeader = document.querySelector("#history-panel > header");
+    const fullSearchToggle = document.querySelector("#full-search-toggle");
+    const progressRow = document.querySelector(".reader-progress-row");
+    if (!(toolbarActions instanceof HTMLElement) || !(panelHeader instanceof HTMLElement) ||
+        !(fullSearchToggle instanceof HTMLElement) || !(progressRow instanceof HTMLElement)) return;
     const pageControls = toolbarActions.querySelector(".page-controls");
     const zoomControls = toolbarActions.querySelector(".zoom-controls");
     if (!(pageControls instanceof HTMLElement) || !(zoomControls instanceof HTMLElement)) return;
@@ -358,8 +361,10 @@ export function createReaderBindings(readerContext) {
     const media = matchMedia("(max-width: 600px)");
     const sync = () => {
       if (media.matches) {
-        if (pageControls.parentElement !== panelTools || zoomControls.parentElement !== panelTools)
-          panelTools.append(pageControls, zoomControls);
+        if (zoomControls.parentElement !== panelHeader || zoomControls.nextElementSibling !== fullSearchToggle)
+          panelHeader.insertBefore(zoomControls, fullSearchToggle);
+        if (pageControls.parentElement !== progressRow || progressRow.firstElementChild !== pageControls)
+          progressRow.insertBefore(pageControls, progressRow.firstElementChild);
         return;
       }
       if (pageControls.parentElement !== toolbarActions || zoomControls.parentElement !== toolbarActions) {
@@ -373,7 +378,6 @@ export function createReaderBindings(readerContext) {
   }
 
   function bindZoomAndPageControls() {
-    bindResponsiveToolbarControls();
     const toolbarActions = document.querySelector(".reader-actions");
     if (toolbarActions instanceof HTMLElement) {
       toolbarActions.addEventListener("focusin", (event) => {
@@ -839,6 +843,7 @@ export function createReaderBindings(readerContext) {
     readerContext.progressTools.innerHTML =
       '<div class="reader-progress-row"><button class="reader-chapter-prev" type="button" aria-label="上一章" title="上一章"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button><input class="reader-progress-range" type="range" min="0" max="100" step="0.1" value="0" aria-label="阅读进度"><span class="reader-progress-percent">0.0%</span><button class="reader-progress-undo" type="button" aria-label="撤销进度调整" title="撤销进度调整"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path fill="currentColor" stroke="none" d="M22 50.5a28.5 28.5 0 1 1 11.4 22.8l-5.3 5.3A36 36 0 1 0 14.5 50.5H3l16 16 16-16z"/><circle cx="50.5" cy="50.5" r="8" fill="currentColor" stroke="none"/></svg></button><button class="reader-chapter-next" type="button" aria-label="下一章" title="下一章"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5 7 7-7 7"/></svg></button></div>';
     /** @type {Element} */ (document.querySelector("#history-panel")).appendChild(readerContext.progressTools);
+    bindResponsiveToolbarControls();
   }
 
   function mountProgressSummary() {

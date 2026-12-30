@@ -265,17 +265,6 @@ body {
   font-size: 12px;
   white-space: nowrap;
 }
-.reader-panel-tools {
-  display: none;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  padding: 4px 6px;
-  border-bottom: 1px solid #34383d;
-  background: inherit;
-}
 #page-invert-toggle[hidden] {
   display: none;
 }
@@ -1336,7 +1325,6 @@ body {
   background: #e9ecef;
 }
 :root[data-theme="light"] .reader-panel-tabs,
-:root[data-theme="light"] .reader-panel-tools,
 :root[data-theme="light"] .reader-panel > header,
 :root[data-theme="light"] .reader-panel > footer {
   border-color: #d7dadd;
@@ -1347,6 +1335,15 @@ body {
 }
 :root[data-theme="light"] .reader-progress-tools {
   border-color: #d7dadd;
+}
+:root[data-theme="light"] .reader-panel > header .zoom-controls {
+  border-color: #c7ccd0;
+  background: #f3f5f6;
+}
+:root[data-theme="light"] .reader-panel > header .zoom-controls .compact-input {
+  background: transparent;
+  border-color: transparent;
+  color: #202124;
 }
 :root[data-theme="light"] .reader-panel-tabs button[aria-selected="true"],
 :root[data-theme="light"] .panel-item-main {
@@ -1514,7 +1511,7 @@ body {
 }
 /* The compact number editors share their visible border with the unit label. */
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
-  :is(.reader-toolbar, .reader-panel-tools) :is(#page-number, #zoom):focus-visible {
+  :is(.reader-toolbar, .reader-panel > header, .reader-progress-tools) :is(#page-number, #zoom):focus-visible {
     outline: none;
   }
 }
@@ -1560,6 +1557,7 @@ body {
     :is(
       .reader-toolbar,
       .reader-panel,
+      .reader-panel > header .zoom-controls,
       .reader-panel-tabs,
       .reader-panel > header,
       .reader-page,
@@ -1616,11 +1614,12 @@ body {
   }
   .reader-panel > header {
     height: 42px;
+    justify-content: flex-end;
     gap: 2px;
     padding: 0 4px 0 8px;
   }
   .reader-panel > header > strong {
-    font-size: 12px;
+    display: none;
   }
   .reader-panel > header > .theme-toggle,
   .reader-panel > header > #history-close {
@@ -1630,6 +1629,43 @@ body {
     min-width: 0;
     padding: 4px 2px;
     font-size: 11px;
+  }
+  .reader-panel > header .zoom-controls {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    border: 1px solid #3b4147;
+    border-radius: 4px;
+    background: #25292d;
+    overflow: hidden;
+  }
+  .reader-panel > header .zoom-controls[hidden] {
+    display: none;
+  }
+  .reader-panel > header .zoom-controls .icon-button {
+    width: 22px;
+    height: 24px;
+    border-radius: 0;
+    background: transparent;
+  }
+  .reader-panel > header .zoom-controls .icon-button svg {
+    width: 13px;
+    height: 13px;
+  }
+  .reader-panel > header .zoom-controls .compact-input {
+    height: 24px;
+    padding-right: 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 9px;
+  }
+  .reader-panel > header .zoom-controls .compact-input input {
+    width: 22px;
+    height: 22px;
+    padding: 0 1px;
+    font-size: 10px;
   }
   .reader-panel-tabs button {
     min-height: 36px;
@@ -1666,8 +1702,42 @@ body {
   .reader-progress-tools {
     padding: 6px 8px 8px;
   }
-  .reader-progress-row {
+  .reader-progress-tools .reader-progress-row {
+    display: flex;
+    justify-content: flex-start;
     gap: 4px;
+    min-width: 0;
+  }
+  .reader-progress-row .reader-progress-range {
+    flex: 1 1 0;
+    min-width: 32px;
+    width: auto;
+  }
+  .reader-progress-row .reader-progress-percent {
+    min-width: 34px;
+    font-size: 10px;
+  }
+  .reader-progress-row .page-controls {
+    flex: none;
+    gap: 0;
+  }
+  .reader-progress-row .page-controls .icon-button {
+    width: 22px;
+    height: 26px;
+  }
+  .reader-progress-row .page-controls .icon-button svg {
+    width: 14px;
+    height: 14px;
+  }
+  .reader-progress-row .page-controls .compact-input {
+    height: 26px;
+    padding-right: 2px;
+    font-size: 10px;
+  }
+  .reader-progress-row .page-controls .compact-input input {
+    width: 24px;
+    height: 24px;
+    padding: 0 1px;
   }
   .panel-search-toggle {
     min-width: 42px;
@@ -1747,39 +1817,41 @@ body {
   .zoom-controls .compact-input input {
     width: 32px;
   }
-  .reader-panel-tools {
-    display: flex;
-  }
-  .reader-panel-tools:not(:has(.control-group:not([hidden]))) {
-    display: none;
-  }
-  .reader-panel-tools .control-group {
-    gap: 0;
-  }
-  .reader-panel-tools .icon-button {
-    width: 24px;
-    height: 28px;
-  }
-  .reader-panel-tools .icon-button svg {
-    width: 15px;
-    height: 15px;
-  }
-  .reader-panel-tools .compact-input {
-    height: 28px;
-    padding-right: 2px;
-    font-size: 10px;
-  }
-  .reader-panel-tools .compact-input input {
-    width: 20px;
-    height: 26px;
-  }
-  .reader-panel-tools .zoom-controls .compact-input input {
-    width: 28px;
-  }
   .bookmark-ribbon {
     left: 4px;
     width: 24px;
     height: 36px;
+  }
+}
+
+@media (max-width: 340px) {
+  .reader-progress-row .reader-progress-range {
+    min-width: 16px;
+  }
+  .reader-progress-row:has(.page-controls:not([hidden])) .reader-progress-percent {
+    display: none;
+  }
+  .reader-panel > header {
+    gap: 1px;
+    padding: 0 2px 0 4px;
+  }
+  .reader-panel > header > .text-action {
+    padding: 4px 1px;
+    font-size: 10px;
+  }
+  .reader-panel > header > .theme-toggle,
+  .reader-panel > header > #history-close {
+    width: 24px;
+  }
+  .reader-panel > header .zoom-controls .icon-button {
+    width: 20px;
+  }
+  .reader-panel > header .zoom-controls .compact-input {
+    padding-right: 0;
+    font-size: 8px;
+  }
+  .reader-panel > header .zoom-controls .compact-input input {
+    width: 19px;
   }
 }
 

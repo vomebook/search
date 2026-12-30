@@ -437,7 +437,9 @@ class ReaderStyleTests(unittest.TestCase):
               return {ids: buttons.map(node => node.id), fits: boxes.every(rect => rect.left >= bounds.left && rect.right <= bounds.right),
                 gaps: boxes.slice(1).map((rect, index) => rect.left - boxes[index].right), overflow: header.scrollWidth > header.clientWidth};
             }''')
-            expected=['full-search-toggle', 'page-invert-toggle', 'theme-toggle', 'history-close']
+            expected = (['zoom-out', 'zoom-in', 'full-search-toggle', 'page-invert-toggle',
+                         'theme-toggle', 'history-close'] if width <= 600 else
+                        ['full-search-toggle', 'page-invert-toggle', 'theme-toggle', 'history-close'])
             self.assertEqual(metrics['ids'], expected)
             self.assertTrue(metrics['fits'], metrics)
             self.assertFalse(metrics['overflow'], metrics)
@@ -600,7 +602,10 @@ class ReaderStyleTests(unittest.TestCase):
         for width, pagination, zoom in [*cases, (280, True, True)]:
             with self.subTest(width=width, pagination=pagination, zoom=zoom):
                 self.page.set_viewport_size({'width': width, 'height': 700})
-                self.page.wait_for_function("() => document.querySelector('.page-controls').parentElement.id === 'reader-panel-tools'")
+                self.page.wait_for_function(
+                    "() => document.querySelector('.page-controls').parentElement.classList.contains('reader-progress-row')"
+                    " && document.querySelector('.zoom-controls').closest('#history-panel > header')"
+                )
                 self.page.evaluate('''([pagination, zoom]) => {
                   document.querySelector('.page-controls').hidden = !pagination;
                   document.querySelector('.zoom-controls').hidden = !zoom;
@@ -625,8 +630,10 @@ class ReaderStyleTests(unittest.TestCase):
                       overflow: getComputedStyle(path).textOverflow, clipped: path.scrollWidth > path.clientWidth,
                       box: rect(path)},
                     titlePath: title.parentElement === path.parentElement,
-                    pageParent: document.querySelector('.page-controls').parentElement.id,
-                    zoomParent: document.querySelector('.zoom-controls').parentElement.id,
+                    pageParent: document.querySelector('.page-controls').parentElement.className,
+                    zoomParent: document.querySelector('.zoom-controls').closest('#history-panel > header') ? 'header' : '',
+                    zoomBeforeSearch: document.querySelector('.zoom-controls').nextElementSibling?.id === 'full-search-toggle',
+                    panelTitleVisible: !!document.querySelector('#reader-panel-title').getClientRects().length,
                   };
                 }''')
                 toolbar, strip = layout['toolbar'], layout['strip']
@@ -656,43 +663,67 @@ class ReaderStyleTests(unittest.TestCase):
                 for box in (layout['back'], layout['heading'], strip, layout['menu']):
                     self.assertGreaterEqual(box['top'], toolbar['top'] - 0.5)
                     self.assertLessEqual(box['bottom'], toolbar['bottom'] + 0.5)
-                self.assertEqual(layout['pageParent'], 'reader-panel-tools')
-                self.assertEqual(layout['zoomParent'], 'reader-panel-tools')
+                self.assertIn('reader-progress-row', layout['pageParent'])
+                self.assertEqual(layout['zoomParent'], 'header')
+                self.assertTrue(layout['zoomBeforeSearch'])
+                self.assertFalse(layout['panelTitleVisible'])
 
                 self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
                 self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-                tools = self.page.evaluate('''() => {
+                controls = self.page.evaluate('''() => {
                   const rect = node => node.getBoundingClientRect().toJSON();
-                  const row = document.querySelector('#reader-panel-tools');
+                  const header = document.querySelector('#history-panel > header');
+                  const row = document.querySelector('.reader-progress-row');
+                  const visible = node => !!node?.getClientRects().length;
+                  const inside = (node, bounds) => {
+                    if (!visible(node)) return true;
+                    const box = node.getBoundingClientRect();
+                    return box.left >= bounds.left - 0.5 && box.right <= bounds.right + 0.5 &&
+                      box.top >= bounds.top - 0.5 && box.bottom <= bounds.bottom + 0.5;
+                  };
+                  const headerBox = rect(header);
+                  const rowBox = rect(row);
+                  const zoom = document.querySelector('.zoom-controls');
                   return {
-                    row: rect(row), display: getComputedStyle(row).display,
-                    scroll: [row.scrollWidth, row.clientWidth],
-                    headerBottom: document.querySelector('#history-panel > header').getBoundingClientRect().bottom,
-                    tabsTop: document.querySelector('.reader-panel-tabs').getBoundingClientRect().top,
-                    controls: [...row.querySelectorAll('button, input')]
-                      .filter(n => n.getClientRects().length)
-                      .map(n => ({id: n.id, ...rect(n)})),
+                    header: headerBox, headerScroll: [header.scrollWidth, header.clientWidth],
+                    titleVisible: visible(document.querySelector('#reader-panel-title')),
+                    zoom: visible(zoom) ? rect(zoom) : null,
+                    zoomNext: zoom.nextElementSibling?.id || '',
+                    zoomInside: inside(zoom, headerBox),
+                    headerFits: [...header.querySelectorAll('button, .zoom-controls')].every(node => inside(node, headerBox)),
+                    row: rowBox, rowDisplay: getComputedStyle(row).display,
+                    rowScroll: [row.scrollWidth, row.clientWidth],
+                    rowFits: [...row.querySelectorAll('#page-prev, #page-number, #page-next, .reader-progress-range, .reader-progress-percent')]
+                      .every(node => inside(node, rowBox)),
+                    pagePrev: visible(document.querySelector('#page-prev')),
+                    pageNumber: visible(document.querySelector('#page-number')),
+                    pageNext: visible(document.querySelector('#page-next')),
+                    pageGroup: visible(document.querySelector('.page-controls')),
+                    range: visible(document.querySelector('.reader-progress-range')),
+                    zoomButtons: ['#zoom-out', '#zoom', '#zoom-in'].map(id => visible(document.querySelector(id))),
                   };
                 }''')
-                expected_ids = []
-                if pagination:
-                    expected_ids += ['page-prev', 'page-number', 'page-next']
+                self.assertFalse(controls['titleVisible'])
+                self.assertLessEqual(controls['headerScroll'][0], controls['headerScroll'][1] + 1)
+                self.assertTrue(controls['headerFits'])
+                self.assertTrue(controls['zoomInside'])
+                self.assertEqual(controls['zoomNext'], 'full-search-toggle')
                 if zoom:
-                    expected_ids += ['zoom-out', 'zoom', 'zoom-in']
-                self.assertEqual([item['id'] for item in tools['controls']], expected_ids)
-                if expected_ids:
-                    self.assertEqual(tools['display'], 'flex')
-                    self.assertLessEqual(tools['headerBottom'], tools['row']['top'] + 1)
-                    self.assertLessEqual(tools['row']['bottom'], tools['tabsTop'] + 1)
-                    self.assertLessEqual(tools['scroll'][0], tools['scroll'][1] + 1)
-                    for item in tools['controls']:
-                        self.assertGreaterEqual(item['left'], tools['row']['left'] - 0.5, item)
-                        self.assertLessEqual(item['right'], tools['row']['right'] + 0.5, item)
+                    self.assertIsNotNone(controls['zoom'])
+                    self.assertEqual(controls['zoomButtons'], [True, True, True])
+                else:
+                    self.assertIsNone(controls['zoom'])
+                    self.assertEqual(controls['zoomButtons'], [False, False, False])
+                self.assertEqual(controls['rowDisplay'], 'flex')
+                self.assertLessEqual(controls['rowScroll'][0], controls['rowScroll'][1] + 1)
+                self.assertTrue(controls['rowFits'])
+                self.assertTrue(controls['range'])
+                self.assertEqual([controls['pagePrev'], controls['pageNumber'], controls['pageNext'], controls['pageGroup']],
+                                 [pagination] * 4)
+                if pagination or zoom:
                     first = '#page-prev' if pagination else '#zoom-out'
                     self.page.locator(first).focus()
                     self.assertEqual(self.page.evaluate('() => document.activeElement.id'), first[1:])
-                else:
-                    self.assertEqual(tools['display'], 'none')
                 self.page.locator('#history-close').click()
                 self.page.wait_for_function("() => document.querySelector('#history-panel').hidden")
 
@@ -700,12 +731,14 @@ class ReaderStyleTests(unittest.TestCase):
         self.page.wait_for_function("() => document.querySelector('.page-controls').parentElement.classList.contains('reader-actions')")
         desktop = self.page.evaluate('''() => ({
           pageParent: document.querySelector('.page-controls').parentElement.className,
-          panelToolsDisplay: getComputedStyle(document.querySelector('#reader-panel-tools')).display,
+          zoomParent: document.querySelector('.zoom-controls').parentElement.className,
+          panelTitleDisplay: getComputedStyle(document.querySelector('#reader-panel-title')).display,
           titleFont: getComputedStyle(document.querySelector('#title')).fontSize,
           pathFont: getComputedStyle(document.querySelector('#reader-path')).fontSize,
         })''')
         self.assertIn('reader-actions', desktop['pageParent'])
-        self.assertEqual(desktop['panelToolsDisplay'], 'none')
+        self.assertIn('reader-actions', desktop['zoomParent'])
+        self.assertNotEqual(desktop['panelTitleDisplay'], 'none')
         self.assertEqual(desktop['titleFont'], '14px')
         self.assertEqual(desktop['pathFont'], '12px')
 
@@ -715,7 +748,8 @@ class ReaderStyleTests(unittest.TestCase):
             page = context.new_page()
             page.route('**/api/reader-content**', lambda route: route.fulfill(content_type='text/plain', body='Readable text'))
             source = urllib.parse.quote('https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/touch.txt', safe='')
-            page.goto(f'{self.origin}/search/static/reader.html?url={source}&ext=txt&title=Touch&path=Test/Touch', wait_until='domcontentloaded')
+            base = self.page.url.split('?', 1)[0]
+            page.goto(f'{base}?url={source}&ext=txt&title=Touch&path=Test/Touch', wait_until='domcontentloaded')
             page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
             page.evaluate("""() => {
               document.querySelector('.page-controls').hidden = false;
@@ -723,50 +757,158 @@ class ReaderStyleTests(unittest.TestCase):
             }""")
             initial = page.evaluate("""() => {
               const actions = document.querySelector('.reader-actions'), toolbar = document.querySelector('.reader-toolbar');
+              const pageControls = document.querySelector('.page-controls'), zoomControls = document.querySelector('.zoom-controls');
               return {
                 actionsScroll: [actions.scrollWidth, actions.clientWidth],
                 toolbarWidth: toolbar.getBoundingClientRect().width,
-                controlsParent: [document.querySelector('.page-controls').parentElement.id,
-                  document.querySelector('.zoom-controls').parentElement.id],
+                controlsParent: [pageControls.parentElement.className, zoomControls.parentElement.tagName,
+                  zoomControls.nextElementSibling?.id || '', !!document.querySelector('#reader-panel-title').getClientRects().length],
                 titleVisible: !!document.querySelector('#title').getClientRects().length,
                 pathVisible: !!document.querySelector('#reader-path').getClientRects().length,
               };
             }""")
             self.assertLessEqual(initial['actionsScroll'][0], initial['actionsScroll'][1] + 0.5)
             self.assertEqual(initial['toolbarWidth'], 280)
-            self.assertEqual(initial['controlsParent'], ['reader-panel-tools', 'reader-panel-tools'])
+            self.assertIn('reader-progress-row', initial['controlsParent'][0])
+            self.assertEqual(initial['controlsParent'][1:], ['HEADER', 'full-search-toggle', False])
             self.assertTrue(initial['titleVisible'])
             self.assertTrue(initial['pathVisible'])
             page.locator('#history').evaluate('b => b.click()')
             page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
             panel = page.evaluate("""() => {
-              const row = document.querySelector('#reader-panel-tools'), aside = document.querySelector('#history-panel');
+              const aside = document.querySelector('#history-panel'), header = aside.querySelector('header');
+              const row = document.querySelector('.reader-progress-row'), zoom = document.querySelector('.zoom-controls');
               const r = node => node.getBoundingClientRect().toJSON();
+              const inside = (box, bounds) => box.left >= bounds.left - 0.5 && box.right <= bounds.right + 0.5 &&
+                box.top >= bounds.top - 0.5 && box.bottom <= bounds.bottom + 0.5;
+              const p = r(aside), h = r(header), z = r(zoom), rw = r(row);
               return {
-                row: r(row), panel: r(aside), scroll: [row.scrollWidth, row.clientWidth],
-                controls: [...row.querySelectorAll('button, input')]
-                  .filter(node => node.getClientRects().length).map(r),
+                panel: p, header: h, row: rw, zoom: z,
+                headerFits: inside(z, h) && z.right <= r(document.querySelector('#full-search-toggle')).left + 0.5,
+                rowFits: inside(rw, p), scroll: [row.scrollWidth, row.clientWidth],
+                pageFits: [...row.querySelectorAll('#page-prev, #page-number, #page-next')]
+                  .filter(node => node.getClientRects().length).every(node => inside(r(node), rw)),
               };
             }""")
-            self.assertGreaterEqual(panel['row']['left'], panel['panel']['left'] - 0.5)
-            self.assertLessEqual(panel['row']['right'], panel['panel']['right'] + 0.5)
+            self.assertTrue(panel['headerFits'])
+            self.assertTrue(panel['rowFits'])
+            self.assertTrue(panel['pageFits'])
             self.assertLessEqual(panel['scroll'][0], panel['scroll'][1] + 0.5)
-            for box in panel['controls']:
-                self.assertGreaterEqual(box['left'], panel['row']['left'] - 0.5, box)
-                self.assertLessEqual(box['right'], panel['row']['right'] + 0.5, box)
             page.locator('#history-close').click()
             page.wait_for_function("() => document.querySelector('#history-panel').hidden")
             page.set_viewport_size({'width': 700, 'height': 700})
             page.wait_for_function("() => document.querySelector('.page-controls').parentElement.classList.contains('reader-actions')")
-            desktop = page.evaluate("""() => [...document.querySelectorAll('.reader-actions .control-group')]
-              .map(node => node.className.split(' ').pop()).sort()""")
-            self.assertEqual(desktop, ['page-controls', 'zoom-controls'])
+            desktop = page.evaluate("""() => ({
+              pageClass: document.querySelector('.page-controls').parentElement.className,
+              zoomClass: document.querySelector('.zoom-controls').parentElement.className,
+              titleDisplay: getComputedStyle(document.querySelector('#reader-panel-title')).display,
+            })""")
+            self.assertIn('reader-actions', desktop['pageClass'])
+            self.assertIn('reader-actions', desktop['zoomClass'])
+            self.assertNotEqual(desktop['titleDisplay'], 'none')
             page.set_viewport_size({'width': 280, 'height': 700})
-            page.wait_for_function("() => document.querySelector('.page-controls').parentElement.id === 'reader-panel-tools'")
-            self.assertEqual(page.evaluate("() => document.querySelector('.zoom-controls').parentElement.id"),
-                             'reader-panel-tools')
+            page.wait_for_function(
+                "() => document.querySelector('.page-controls').parentElement.classList.contains('reader-progress-row')"
+                " && document.querySelector('.zoom-controls').nextElementSibling?.id === 'full-search-toggle'"
+            )
         finally:
             context.close()
+
+    def test_mobile_page_controls_merge_with_progress_with_and_without_toc(self):
+        base = self.page.url.split('?', 1)[0]
+        def open_case(context, ext, body, label):
+            page = context.new_page()
+            page.emulate_media(reduced_motion='reduce')
+            page.route('**/api/reader-content**', lambda route: route.fulfill(
+                content_type='text/plain' if ext == 'txt' else 'text/markdown', body=body))
+            source = urllib.parse.quote(
+                f'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/{label}.{ext}', safe='')
+            page.goto(f'{base}?url={source}&ext={ext}&title={label}&path=Test/{label}', wait_until='domcontentloaded')
+            page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
+            page.evaluate("""() => {
+              document.querySelector('.page-controls').hidden = false;
+              document.querySelector('#page-total').textContent = '/ 120';
+              const input = document.querySelector('#page-number'); input.value = '12'; input.setAttribute('max', '120');
+            }""")
+            page.locator('#history').evaluate('b => b.click()')
+            page.wait_for_function("() => document.querySelector('#history-panel').classList.contains('is-open')")
+            page.wait_for_function("() => !document.querySelector('#history-panel').getAnimations().some(a => a.playState === 'running')")
+            return page
+
+        context1 = self.browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+        try:
+            page = open_case(context1, 'txt', '普通正文内容\n' * 20, 'plain')
+            without = page.evaluate("""() => {
+              const tools = document.querySelector('.reader-progress-tools');
+              const row = document.querySelector('.reader-progress-row');
+              const percent = document.querySelector('.reader-progress-percent');
+              return {
+                tabText: document.querySelector('#toc-tab').textContent.trim(),
+                tabVisible: !!document.querySelector('#toc-tab').getClientRects().length,
+                toolsParent: tools.parentElement.id,
+                noToc: tools.classList.contains('reader-no-toc'),
+                summaryVisible: !!document.querySelector('.reader-progress-summary-value').getClientRects().length,
+                rowDisplay: getComputedStyle(row).display,
+                rowScroll: [row.scrollWidth, row.clientWidth],
+                pageInRow: document.querySelector('.page-controls').parentElement === row,
+                pageVisible: !!document.querySelector('.page-controls').getClientRects().length,
+                percentVisible: !!percent.getClientRects().length,
+                rangeVisible: !!document.querySelector('.reader-progress-range').getClientRects().length,
+              };
+            }""")
+            self.assertTrue(without['tabVisible'])
+            self.assertEqual(without['tabText'], '阅读')
+            self.assertEqual(without['toolsParent'], 'toc-panel')
+            self.assertTrue(without['noToc'])
+            self.assertTrue(without['summaryVisible'])
+            self.assertEqual(without['rowDisplay'], 'flex')
+            self.assertLessEqual(without['rowScroll'][0], without['rowScroll'][1] + 1)
+            self.assertTrue(without['pageInRow'] and without['pageVisible'] and without['rangeVisible'])
+            self.assertFalse(without['percentVisible'])
+        finally:
+            context1.close()
+
+        context2 = self.browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+        try:
+            body = '# 第一章\n\n正文\n\n' + '段落\n\n' * 30 + '## 第二节\n\n末节\n'
+            page = open_case(context2, 'md', body, 'toc')
+            with_toc = page.evaluate("""() => {
+              const tools = document.querySelector('.reader-progress-tools');
+              const row = document.querySelector('.reader-progress-row');
+              const percent = document.querySelector('.reader-progress-percent');
+              const panel = document.querySelector('#history-panel').getBoundingClientRect();
+              const chapterPrev = document.querySelector('.reader-chapter-prev');
+              const chapterNext = document.querySelector('.reader-chapter-next');
+              return {
+                tocTabVisible: !!document.querySelector('#toc-tab').getClientRects().length,
+                tabText: document.querySelector('#toc-tab').textContent.trim(),
+                toolsParent: tools.parentElement.id,
+                noToc: tools.classList.contains('reader-no-toc'),
+                summaryVisible: !!document.querySelector('.reader-progress-summary-value').getClientRects().length,
+                rowDisplay: getComputedStyle(row).display,
+                rowScroll: [row.scrollWidth, row.clientWidth],
+                rowBottom: row.getBoundingClientRect().bottom,
+                panelBottom: panel.bottom,
+                pageInRow: document.querySelector('.page-controls').parentElement === row,
+                pageVisible: !!document.querySelector('.page-controls').getClientRects().length,
+                rangeVisible: !!document.querySelector('.reader-progress-range').getClientRects().length,
+                percentVisible: !!percent.getClientRects().length,
+                chaptersVisible: !!chapterPrev.getClientRects().length || !!chapterNext.getClientRects().length,
+              };
+            }""")
+            self.assertTrue(with_toc['tocTabVisible'])
+            self.assertEqual(with_toc['tabText'], '目录')
+            self.assertEqual(with_toc['toolsParent'], 'history-panel')
+            self.assertFalse(with_toc['noToc'])
+            self.assertFalse(with_toc['summaryVisible'])
+            self.assertEqual(with_toc['rowDisplay'], 'flex')
+            self.assertLessEqual(with_toc['rowScroll'][0], with_toc['rowScroll'][1] + 1)
+            self.assertLessEqual(with_toc['rowBottom'], with_toc['panelBottom'] + 0.5)
+            self.assertTrue(with_toc['pageInRow'] and with_toc['pageVisible'] and with_toc['rangeVisible'])
+            self.assertTrue(with_toc['percentVisible'])
+            self.assertTrue(with_toc['chaptersVisible'])
+        finally:
+            context2.close()
 
     def test_mobile_folder_action_has_contrast_and_stays_out_of_header(self):
         self.page.set_viewport_size({'width': 320, 'height': 568})
