@@ -489,11 +489,16 @@ class BrowserBehaviorTest(unittest.TestCase):
             const rows = [...document.querySelectorAll('#results-list .result-item')];
             const animated = rows.filter(row => row.classList.contains('result-enter'));
             const style = animated[0] ? getComputedStyle(animated[0]) : null;
+            const animation = animated[0]?.getAnimations().find(item => item.animationName === 'result-enter');
+            const keyframes = animation?.effect ? animation.effect.getKeyframes() : [];
             const result = {
                 animated: animated.length,
                 names: [...new Set(animated.map(row => getComputedStyle(row).animationName))],
                 duration: style?.animationDuration || '',
-                delays: animated.map(row => row.style.getPropertyValue('--result-enter-delay')),
+                delays: [...new Set(animated.map(row => getComputedStyle(row).animationDelay))],
+                transforms: [...new Set(animated.map(row => getComputedStyle(row).transform))],
+                properties: [...new Set(keyframes.flatMap(frame => Object.keys(frame)
+                    .filter(key => !['offset', 'computedOffset', 'easing', 'composite'].includes(key))))].sort(),
             };
             animated.forEach(row => row.dispatchEvent(new Event('animationend')));
             return result;
@@ -501,7 +506,9 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertGreater(integration["animated"], 0)
         self.assertEqual(integration["names"], ["result-enter"])
         self.assertEqual(integration["duration"], "0.32s")
-        self.assertEqual(integration["delays"][0], "0ms")
+        self.assertEqual(integration["delays"], ["0s"])
+        self.assertEqual(integration["transforms"], ["none"])
+        self.assertEqual(integration["properties"], ["opacity"])
         self.assertEqual(self.page.locator("#results-list .result-item.result-enter").count(), 0)
         self.assertEqual(self.page.evaluate("() => [...document.querySelectorAll('#results-list .result-item')].filter(row => row.style.getPropertyValue('--result-enter-delay')).length"), 0)
 
@@ -518,12 +525,18 @@ class BrowserBehaviorTest(unittest.TestCase):
             renderResults(true);
             const rows = [...document.querySelectorAll('#results-list .result-item')];
             const animated = rows.filter(row => row.classList.contains('result-enter'));
+            const animation = animated[0]?.getAnimations().find(item => item.animationName === 'result-enter');
+            const keyframes = animation?.effect ? animation.effect.getKeyframes() : [];
+            const properties = [...new Set(keyframes.flatMap(frame => Object.keys(frame)
+                .filter(key => !['offset', 'computedOffset', 'easing', 'composite'].includes(key))))].sort();
             const result = {
                 rows: rows.length,
                 animated: animated.length,
                 names: [...new Set(animated.map(row => getComputedStyle(row).animationName))],
                 durations: [...new Set(animated.map(row => getComputedStyle(row).animationDuration))],
-                delays: animated.map(row => row.style.getPropertyValue('--result-enter-delay')),
+                delays: [...new Set(animated.map(row => getComputedStyle(row).animationDelay))],
+                transforms: [...new Set(animated.map(row => getComputedStyle(row).transform))],
+                properties,
                 beyond: rows.slice(15).filter(row => row.classList.contains('result-enter')).length,
             };
             animated.forEach(row => row.dispatchEvent(new Event('animationend')));
@@ -535,11 +548,9 @@ class BrowserBehaviorTest(unittest.TestCase):
         self.assertEqual(stagger["animated"], stagger["rows"], stagger)
         self.assertEqual(stagger["names"], ["result-enter"])
         self.assertEqual(stagger["durations"], ["0.32s"])
-        self.assertEqual(stagger["delays"][:4], ["0ms", "24ms", "34ms", "42ms"])
-        self.assertEqual(len(stagger["delays"]), stagger["rows"], stagger)
-        delays_ms = [int(value.removesuffix("ms")) for value in stagger["delays"]]
-        self.assertEqual(delays_ms, sorted(delays_ms))
-        self.assertGreater(delays_ms[-1], 0)
+        self.assertEqual(stagger["delays"], ["0s"], stagger)
+        self.assertEqual(stagger["transforms"], ["none"], stagger)
+        self.assertEqual(stagger["properties"], ["opacity"], stagger)
         self.assertEqual(stagger["beyond"], stagger["rows"] - 15, stagger)
         self.assertEqual(stagger["after"], 0)
         self.assertEqual(stagger["leftoverDelays"], 0)

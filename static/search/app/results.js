@@ -83,18 +83,13 @@ function redrawResults(animate = false) {
 
 function animateVisibleResultRows() {
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  // Compact rows can put more than a dozen results in one viewport; stagger
-  // every rendered row instead of leaving lower rows static.
-  let order = 0;
+  // Fade every rendered row together; compact rows can exceed a dozen in one viewport.
   DOM.resultsList.querySelectorAll(".result-item[data-index]").forEach(function(element) {
     const row = /** @type {HTMLElement} */ (element);
-    row.style.setProperty("--result-enter-delay", Math.round(24 * Math.sqrt(order)) + "ms");
     row.classList.add("result-enter");
     row.addEventListener("animationend", function() {
       row.classList.remove("result-enter");
-      row.style.removeProperty("--result-enter-delay");
     }, { once: true });
-    order += 1;
   });
 }
 
