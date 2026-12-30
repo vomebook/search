@@ -709,7 +709,7 @@ class ReaderStyleTests(unittest.TestCase):
         self.assertEqual(desktop['titleFont'], '14px')
         self.assertEqual(desktop['pathFont'], '12px')
 
-    def test_mobile_controls_relocate_without_toolbar_scroll(self):
+    def test_mobile_overflowing_toolbar_supports_touch_swipe(self):
         context = self.browser.new_context(viewport={'width': 280, 'height': 700}, is_mobile=True, has_touch=True)
         try:
             page = context.new_page()
