@@ -924,7 +924,7 @@ export function createReaderBindings(readerContext) {
         readerContext.updateProgressTools();
         return;
       }
-      if (!readerContext.progressPercent.classList.contains("is-pages")) {
+      if (!readerContext.progressPercent.classList?.contains("is-pages")) {
         readerContext.progressPercent.textContent = `${Number(readerContext.progressRange.value).toFixed(1)}%`;
         readerContext.progressRange.setAttribute("aria-valuetext", readerContext.progressPercent.textContent);
       }
