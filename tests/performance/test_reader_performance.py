@@ -911,8 +911,7 @@ class ReaderPerformanceTest(unittest.TestCase):
         self.assertTrue(all(row['range'] is None for row in state['source']))
         page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
         page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-        page.locator('#page-number').fill('2')
-        page.locator('#page-number').dispatch_event('change')
+        page.locator('#page-number').evaluate("el => { el.value = '2'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
         page.locator('.reader-page[data-page="2"][data-text-ready="1"] canvas.ready').wait_for(timeout=10000)
         selected = page.locator('.reader-page[data-page="2"] .reader-pdf-text').evaluate("""node => {
           const range=document.createRange();range.selectNodeContents(node);
@@ -1661,6 +1660,8 @@ class ReaderPerformanceTest(unittest.TestCase):
                 self.assertNotEqual(frame.locator("#visible").evaluate("e => getComputedStyle(e).color"), "rgb(255, 255, 255)")
                 page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
                 page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+                page.locator('#zoom-toggle').click()
+                page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
                 page.locator("#zoom-in").click()
                 self.assertEqual(frame.locator("html").evaluate("e => e.style.zoom"), "1.1")
                 context.close()
