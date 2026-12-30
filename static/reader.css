@@ -201,7 +201,8 @@ body {
     background-color 120ms ease,
     color 120ms ease,
     border-color 120ms ease,
-    opacity 120ms ease;
+    opacity 120ms ease,
+    scale 110ms cubic-bezier(0.2, 0, 0, 1);
 }
 /* Drawer, tabs and reading progress */
 .reader-panel {
@@ -783,6 +784,7 @@ body {
 @keyframes reader-toc-pending {
   to { transform: rotate(360deg); }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .toc-item .panel-item-main.is-pending::after { animation: none; }
 }
@@ -1515,6 +1517,19 @@ body {
     outline: none;
   }
 }
+/* Subtle press feedback for button controls. */
+:where(button:not(:disabled), [role="button"]:not([aria-disabled="true"]), .text-action:not([aria-disabled="true"])) {
+  transition: scale 110ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+:where(button:not(:disabled), [role="button"]:not([aria-disabled="true"]), .text-action:not([aria-disabled="true"])):active {
+  scale: var(--press-scale, 0.97);
+}
+
+:where(.panel-item-main, .full-search-result, .reader-page-state button) {
+  --press-scale: 0.985;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .reader-panel,
   .panel-search,
