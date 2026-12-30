@@ -1045,6 +1045,73 @@ class ReaderStyleTests(unittest.TestCase):
         self.assertGreater(float(dragged['summary'].rstrip('%')), 50)
         self.assertEqual(dragged['aria'], f"{dragged['value']:.1f}%")
 
+    def test_mobile_progress_shows_page_count_instead_of_percent(self):
+        self.page.route('**/static/vendor/pdf.min.*.mjs', lambda route: route.fulfill(
+            content_type='text/javascript', body=support.PDF_MODULE))
+        self.page.route('**/api/reader-content**', lambda route: route.fulfill(
+            content_type='application/pdf', body=support.minimal_pdf()))
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        source = urllib.parse.quote(
+            'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/pages.pdf', safe='')
+        self.page.goto(f'{self.origin}/static/reader.html?url={source}&ext=pdf&title=PDF',
+                       wait_until='domcontentloaded')
+        self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
+        self.page.wait_for_function("() => /^\\d+\\/30$/.test(document.querySelector('.reader-progress-percent').textContent)")
+        self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+        self.page.wait_for_function("() => document.querySelector('#history-panel').classList.contains('is-open')")
+        metric = self.page.evaluate("""() => {
+          const percent = document.querySelector('.reader-progress-percent');
+          const row = document.querySelector('.reader-progress-row');
+          const range = document.querySelector('.reader-progress-range');
+          return {
+            text: percent.textContent,
+            aria: range.getAttribute('aria-valuetext'),
+            isPages: percent.classList.contains('is-pages'),
+            fontSize: getComputedStyle(percent).fontSize,
+            minWidth: getComputedStyle(percent).minWidth,
+            pageVisible: !!document.querySelector('.page-controls').getClientRects().length,
+            rangeWidth: range.getBoundingClientRect().width,
+            rowWidth: row.getBoundingClientRect().width,
+            summaryText: document.querySelector('.reader-progress-summary-value').textContent,
+            summaryFont: getComputedStyle(document.querySelector('.reader-progress-summary-value')).fontSize,
+          };
+        }""")
+        self.assertRegex(metric['text'], r'^\d+/30$')
+        self.assertEqual(metric['aria'], metric['text'])
+        self.assertTrue(metric['isPages'])
+        self.assertEqual(metric['fontSize'], '9px')
+        self.assertEqual(metric['minWidth'], '0px')
+        self.assertFalse(metric['pageVisible'])
+        self.assertGreater(metric['rangeWidth'], metric['rowWidth'] * 0.35)
+        self.assertEqual(metric['summaryText'], metric['text'])
+        self.assertEqual(metric['summaryFont'], '13px')
+        self.page.locator('#zoom-toggle').click()
+        self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
+        popover = self.page.locator('#zoom-popover').bounding_box()
+        self.assertIsNotNone(popover)
+        self.assertLessEqual(popover['width'], 82)
+        self.assertLessEqual(popover['height'], 30)
+        self.page.keyboard.press('Escape')
+        box = self.page.locator('.reader-progress-range').bounding_box()
+        self.assertIsNotNone(box)
+        y = box['y'] + box['height'] / 2
+        self.page.mouse.move(box['x'] + box['width'] * 0.1, y)
+        self.page.mouse.down()
+        self.page.mouse.move(box['x'] + box['width'] * 0.65, y, steps=5)
+        self.page.mouse.up()
+        self.page.wait_for_function(
+            "before => document.querySelector('.reader-progress-percent').textContent !== before"
+            " && /^\\d+\\/30$/.test(document.querySelector('.reader-progress-percent').textContent)",
+            arg=metric['text'])
+        dragged = self.page.evaluate("""() => ({
+          text: document.querySelector('.reader-progress-percent').textContent,
+          page: document.querySelector('#page-number').value,
+          scrollTop: document.querySelector('#viewport').scrollTop,
+        })""")
+        self.assertRegex(dragged['text'], r'^[2-9]\d*/30$|\d{2,}/30$')
+        self.assertEqual(dragged['text'], f"{dragged['page']}/30")
+        self.assertGreater(dragged['scrollTop'], 0)
+
     def test_mobile_folder_action_has_contrast_and_stays_out_of_header(self):
         self.page.set_viewport_size({'width': 320, 'height': 568})
         self.page.emulate_media(reduced_motion='reduce')

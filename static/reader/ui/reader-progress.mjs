@@ -425,13 +425,25 @@ export function createReaderProgress(readerContext) {
   }
 
   /** @param {number} [percent] */
+  function progressMetricLabel(percent) {
+    const count = readerContext.documentState.pageCount;
+    if (count > 0) {
+      const page = Math.min(count, Math.max(1, readerContext.documentState.page));
+      return `${page}/${count}`;
+    }
+    return `${(percent ?? readerContext.readerProgressPercent()).toFixed(1)}%`;
+  }
+
+  /** @param {number} [percent] */
   function updateReadingProgressSummary(percent) {
     const noToc = hasStandaloneProgress();
     if (readerContext.readingProgressSummary.hidden !== !noToc) readerContext.readingProgressSummary.hidden = !noToc;
     if (noToc) {
       const value = /** @type {HTMLElement} */
         (readerContext.readingProgressSummary.querySelector(".reader-progress-summary-value")),
-        label = `${(percent ?? readerContext.readerProgressPercent()).toFixed(1)}%`;
+        label = progressMetricLabel(percent);
+      const paged = readerContext.documentState.pageCount > 0;
+      if (value.classList.contains("is-pages") !== paged) value.classList.toggle("is-pages", paged);
       if (value.textContent !== label) value.textContent = label;
     }
   }
@@ -444,8 +456,11 @@ export function createReaderProgress(readerContext) {
 
   /** @param {number} percent */
   function updateProgressRange(percent) {
-    const value = String(percent), label = `${percent.toFixed(1)}%`;
+    const value = String(percent), label = progressMetricLabel(percent);
+    const paged = readerContext.documentState.pageCount > 0;
     if (readerContext.progressRange.value !== value) readerContext.progressRange.value = value;
+    if (readerContext.progressPercent.classList.contains("is-pages") !== paged)
+      readerContext.progressPercent.classList.toggle("is-pages", paged);
     if (readerContext.progressPercent.textContent !== label) readerContext.progressPercent.textContent = label;
     if (readerContext.progressRange.getAttribute("aria-valuetext") !== label)
       readerContext.progressRange.setAttribute("aria-valuetext", label);

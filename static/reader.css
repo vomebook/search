@@ -1658,42 +1658,42 @@ body {
   }
   .reader-panel > header .zoom-popover {
     position: absolute;
-    top: calc(100% + 4px);
-    right: 6px;
+    top: calc(100% + 2px);
+    right: 4px;
     z-index: 30;
     display: flex;
-    padding: 6px 8px;
+    padding: 2px 2px;
     border: 1px solid #3b4147;
-    border-radius: 6px;
+    border-radius: 4px;
     background: #25292d;
-    box-shadow: 0 6px 18px #0009;
+    box-shadow: 0 3px 10px #0008;
   }
   .reader-panel > header .zoom-popover[hidden] {
     display: none;
   }
   .reader-panel > header .zoom-popover .zoom-controls {
-    height: 30px;
+    height: 22px;
     border: 0;
     background: transparent;
     overflow: visible;
   }
   .reader-panel > header .zoom-popover .zoom-controls .icon-button {
-    width: 30px;
-    height: 30px;
+    width: 20px;
+    height: 22px;
   }
   .reader-panel > header .zoom-popover .zoom-controls .icon-button svg {
-    width: 15px;
-    height: 15px;
+    width: 11px;
+    height: 11px;
   }
   .reader-panel > header .zoom-popover .zoom-controls .compact-input {
-    height: 28px;
-    padding-right: 2px;
-    font-size: 11px;
+    height: 20px;
+    padding-right: 1px;
+    font-size: 8px;
   }
   .reader-panel > header .zoom-popover .zoom-controls .compact-input input {
-    width: 32px;
-    height: 26px;
-    font-size: 12px;
+    width: 22px;
+    height: 20px;
+    font-size: 9px;
   }
   :root[data-theme="light"] .reader-panel > header .zoom-popover {
     border-color: #c7ccd0;
@@ -1800,6 +1800,15 @@ body {
   .reader-progress-row .reader-progress-percent {
     min-width: 34px;
     font-size: 10px;
+  }
+  .reader-progress-row .reader-progress-percent.is-pages {
+    min-width: 0;
+    font-size: 9px;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+  .reader-no-toc .reader-progress-summary-value.is-pages {
+    font-size: 13px;
   }
   .reader-progress-row .page-controls {
     display: none;

@@ -924,8 +924,10 @@ export function createReaderBindings(readerContext) {
         readerContext.updateProgressTools();
         return;
       }
-      readerContext.progressPercent.textContent = `${Number(readerContext.progressRange.value).toFixed(1)}%`;
-      readerContext.progressRange.setAttribute("aria-valuetext", readerContext.progressPercent.textContent);
+      if (!readerContext.progressPercent.classList.contains("is-pages")) {
+        readerContext.progressPercent.textContent = `${Number(readerContext.progressRange.value).toFixed(1)}%`;
+        readerContext.progressRange.setAttribute("aria-valuetext", readerContext.progressPercent.textContent);
+      }
       seekChanged = true;
     });
     for (const type of ["pointerup", "pointercancel"])
