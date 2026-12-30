@@ -252,7 +252,7 @@ class ReaderOptimizationTests(unittest.TestCase):
             percent:c.progressPercent.textContent,input:c.pageInput.value,offset:entry.pageOffset};
         }''')
         self.assertEqual((result['page'],result['count'],result['chapter']), (4,4,1))
-        self.assertEqual((result['percent'],result['input']), ('100.0%','4'))
+        self.assertEqual((result['percent'],result['input']), ('4/4','4'))
         self.assertGreaterEqual(result['offset'],0)
 
     def test_immediate_pdf_progress_capture_respects_jump_then_manual_scroll(self):
