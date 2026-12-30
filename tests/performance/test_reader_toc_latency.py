@@ -148,7 +148,7 @@ class ReaderTocLatencyTests(unittest.TestCase):
     def test_click_outside_closes_but_panel_content_keeps_it_open(self):
         self.open_text()
         self.page.locator('#history').click()
-        self.page.locator('#history-panel > header > strong').click()
+        self.page.locator('#history-panel > header').click(position={'x': 4, 'y': 21})
         self.assertEqual(self.page.locator('#history').get_attribute('aria-expanded'), 'true')
         self.page.mouse.click(6, 200)
         self.page.wait_for_function("()=>document.querySelector('#history-panel').hidden")
