@@ -92,7 +92,7 @@ class ReaderAccessibilityTests(unittest.TestCase):
         self.assertEqual(state, ['light', False, '#f4f5f6', 'light'])
 
     def test_compact_number_editors_hide_default_outline_only(self):
-        self.page.set_viewport_size({'width': 390, 'height': 844})
+        self.page.set_viewport_size({'width': 900, 'height': 844})
         # Use the existing offline PDF engine and real toolbar controls.
         self.page.goto(self.origin + support.PREFIX + '/static/reader.html?' + urlencode(dict(
             url='https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/accessible.pdf', ext='pdf')))
@@ -239,6 +239,8 @@ class ReaderAccessibilityTests(unittest.TestCase):
         zoom = self.page.locator('#zoom')
         self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
         self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+        self.page.locator('#zoom-toggle').click()
+        self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
         zoom.fill('80')
         zoom.press('Enter')
         self.page.goto(mht)
@@ -254,6 +256,8 @@ class ReaderAccessibilityTests(unittest.TestCase):
         self.assert_html_zoom(80)
         self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
         self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+        self.page.locator('#zoom-toggle').click()
+        self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
         zoom.fill('100')
         zoom.press('Enter')
         self.assert_html_zoom(100)

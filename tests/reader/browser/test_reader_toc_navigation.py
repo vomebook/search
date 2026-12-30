@@ -140,6 +140,7 @@ class TocNavigationTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#viewport').evaluate('node=>node.scrollTop'), 1200)
 
     def test_page_input_blur_refreshes_untouched_value_but_commits_an_edit(self):
+        self.page.set_viewport_size({'width': 900, 'height': 844})
         support.PdfFollowupTests.open(self)
         self.page.wait_for_function("()=>document.documentElement.dataset.readerPhase==='ready'")
         self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")

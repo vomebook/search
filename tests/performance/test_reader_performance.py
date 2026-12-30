@@ -615,6 +615,8 @@ class ReaderPerformanceTest(unittest.TestCase):
                 if not zoom_hidden:
                     page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
                     page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+                    page.locator("#zoom-toggle").click()
+                    page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
                     page.locator("#zoom-in").click()
                     self.assertEqual(page.locator("#zoom").input_value(), "110")
                     page.locator('#history-close').click()
@@ -794,8 +796,7 @@ class ReaderPerformanceTest(unittest.TestCase):
         self.assertTrue(state['source'] and all(row['range'] for row in state['source']))
         page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
         page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-        page.locator('#page-number').fill('3')
-        page.locator('#page-number').dispatch_event('change')
+        page.locator('#page-number').evaluate("el => { el.value = '3'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
         page.locator('.reader-page[data-page="3"] canvas.ready').wait_for(timeout=10000)
         self.assertEqual(page.locator('#page-number').input_value(), '3')
         self.assertTrue(any(row['range'].startswith('bytes=2097152-') and row['if_range'] == '"synthetic-reader"'
@@ -818,8 +819,7 @@ class ReaderPerformanceTest(unittest.TestCase):
         page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=10000)
         page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
         page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-        page.locator('#page-number').fill('3')
-        page.locator('#page-number').dispatch_event('change')
+        page.locator('#page-number').evaluate("el => { el.value = '3'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
         page.wait_for_function("() => document.querySelector('#page-number').value === '3'")
         deadline = time.monotonic() + 10
         while not held and time.monotonic() < deadline:
@@ -846,8 +846,7 @@ class ReaderPerformanceTest(unittest.TestCase):
         page.locator('.reader-page[data-page="1"] canvas.ready').wait_for(timeout=10000)
         page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
         page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-        page.locator('#page-number').fill('3')
-        page.locator('#page-number').dispatch_event('change')
+        page.locator('#page-number').evaluate("el => { el.value = '3'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
         page.locator('.reader-page[data-page="3"] canvas.ready').wait_for(timeout=10000)
         boxes = page.locator('.reader-page:has(canvas.ready)').evaluate_all("""pages => pages.map(page => {
           const shell=page.getBoundingClientRect(), canvas=page.querySelector('canvas.ready').getBoundingClientRect();
@@ -1518,6 +1517,8 @@ class ReaderPerformanceTest(unittest.TestCase):
         })""")
         self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
         self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+        self.page.locator("#zoom-toggle").click()
+        self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
         self.page.locator("#zoom-in").click(click_count=5)
         self.page.wait_for_function("before => document.querySelector('.reader-page canvas').width > before * 1.45", arg=before["pixels"])
         after = self.page.evaluate("""() => ({

@@ -547,8 +547,7 @@ class PdfFollowupTests(unittest.TestCase):
             fail_ranges[0] = True
             self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
             self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-            self.page.locator('#page-number').fill('10')
-            self.page.locator('#page-number').press('Enter')
+            self.page.locator('#page-number').evaluate("el => { el.value = '10'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
         fail_ranges[0] = True
         try:
             self.page.locator('#reader-engine-retry').wait_for(timeout=6000)

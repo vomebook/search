@@ -259,6 +259,10 @@ body {
   font-size: 14px;
   text-wrap: balance;
 }
+.reader-panel > header > #zoom-toggle,
+.zoom-popover {
+  display: none;
+}
 .reader-panel > header > .text-action {
   flex: none;
   min-width: 6em;
@@ -1628,13 +1632,77 @@ body {
     width: 85vw;
   }
   .reader-panel > header {
+    position: relative;
     height: 42px;
-    justify-content: flex-end;
+    justify-content: flex-start;
     gap: 2px;
     padding: 0 4px 0 8px;
   }
   .reader-panel > header > strong {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .reader-panel > header > #zoom-toggle {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+  }
+  .reader-panel > header:has(.zoom-controls[hidden]) > #zoom-toggle,
+  .reader-panel > header:has(.zoom-controls[hidden]) > .zoom-popover {
     display: none;
+  }
+  .reader-panel > header .zoom-popover {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 6px;
+    z-index: 30;
+    display: flex;
+    padding: 6px 8px;
+    border: 1px solid #3b4147;
+    border-radius: 6px;
+    background: #25292d;
+    box-shadow: 0 6px 18px #0009;
+  }
+  .reader-panel > header .zoom-popover[hidden] {
+    display: none;
+  }
+  .reader-panel > header .zoom-popover .zoom-controls {
+    height: 30px;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  .reader-panel > header .zoom-popover .zoom-controls .icon-button {
+    width: 30px;
+    height: 30px;
+  }
+  .reader-panel > header .zoom-popover .zoom-controls .icon-button svg {
+    width: 15px;
+    height: 15px;
+  }
+  .reader-panel > header .zoom-popover .zoom-controls .compact-input {
+    height: 28px;
+    padding-right: 2px;
+    font-size: 11px;
+  }
+  .reader-panel > header .zoom-popover .zoom-controls .compact-input input {
+    width: 32px;
+    height: 26px;
+    font-size: 12px;
+  }
+  :root[data-theme="light"] .reader-panel > header .zoom-popover {
+    border-color: #c7ccd0;
+    background: #fff;
+    box-shadow: 0 6px 18px #0003;
+  }
+  :root[data-theme="light"] .reader-panel > header .zoom-popover .zoom-controls {
+    border: 0;
+    background: transparent;
   }
   .reader-panel > header > .theme-toggle,
   .reader-panel > header > #history-close {
@@ -1725,34 +1793,16 @@ body {
   }
   .reader-progress-row .reader-progress-range {
     flex: 1 1 0;
-    min-width: 32px;
+    min-width: 0;
     width: auto;
+    height: 28px;
   }
   .reader-progress-row .reader-progress-percent {
     min-width: 34px;
     font-size: 10px;
   }
   .reader-progress-row .page-controls {
-    flex: none;
-    gap: 0;
-  }
-  .reader-progress-row .page-controls .icon-button {
-    width: 22px;
-    height: 26px;
-  }
-  .reader-progress-row .page-controls .icon-button svg {
-    width: 14px;
-    height: 14px;
-  }
-  .reader-progress-row .page-controls .compact-input {
-    height: 26px;
-    padding-right: 2px;
-    font-size: 10px;
-  }
-  .reader-progress-row .page-controls .compact-input input {
-    width: 24px;
-    height: 24px;
-    padding: 0 1px;
+    display: none;
   }
   .panel-search-toggle {
     min-width: 42px;
@@ -1841,10 +1891,7 @@ body {
 
 @media (max-width: 340px) {
   .reader-progress-row .reader-progress-range {
-    min-width: 16px;
-  }
-  .reader-progress-row:has(.page-controls:not([hidden])) .reader-progress-percent {
-    display: none;
+    min-width: 0;
   }
   .reader-panel > header {
     gap: 1px;

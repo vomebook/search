@@ -940,8 +940,7 @@ class ReaderOptimizationTests(unittest.TestCase):
                 if width <= 600:
                     self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
                     self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-                self.page.locator('#page-number').fill('2')
-                self.page.locator('#page-number').press('Enter')
+                self.page.locator('#page-number').evaluate("el => { el.value = '2'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
                 self.page.wait_for_function('() => !!window.__releaseLoadingPage')
                 shell=self.page.locator('.reader-page[data-page="2"]')
                 state=shell.locator('.reader-page-state')

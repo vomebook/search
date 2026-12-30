@@ -365,8 +365,7 @@ class DjvuRangeBrowserTests(unittest.TestCase):
         if self.page.evaluate("() => innerWidth <= 600"):
             self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
             self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
-        self.page.locator('#page-number').fill('3')
-        self.page.locator('#page-number').press('Enter')
+        self.page.locator('#page-number').evaluate("el => { el.value = '3'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
         self.page.wait_for_function("() => document.querySelector('#page-number').value === '3'")
         if self.page.evaluate("() => innerWidth <= 600"):
             self.page.locator('#history-close').click()

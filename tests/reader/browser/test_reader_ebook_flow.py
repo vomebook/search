@@ -267,11 +267,13 @@ class EbookFlowTests(unittest.TestCase):
                 for width, zoom in [(320,100),(390,150),(980,100),(1440,150)]:
                     self.page.set_viewport_size({'width':width,'height':750})
                     self.page.wait_for_function(
-                        "mobile => mobile ? (!!document.querySelector('#zoom').closest('#history-panel > header') && !!document.querySelector('.page-controls').closest('.reader-progress-row')) : (!!document.querySelector('#zoom').closest('.reader-actions') && !!document.querySelector('.page-controls').closest('.reader-actions'))",
+                        "mobile => mobile ? (!!document.querySelector('#zoom').closest('#zoom-popover') && !!document.querySelector('.page-controls').closest('.reader-progress-row')) : (!!document.querySelector('#zoom').closest('.reader-actions') && !!document.querySelector('.page-controls').closest('.reader-actions'))",
                         arg=width <= 600)
                     if width <= 600:
                         self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
                         self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+                        self.page.locator('#zoom-toggle').click()
+                        self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
                     self.page.locator('#zoom').fill(str(zoom))
                     self.page.locator('#zoom').dispatch_event('change')
                     if width <= 600:

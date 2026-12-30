@@ -90,6 +90,9 @@ class ReaderStyleTests(unittest.TestCase):
         self.page.set_viewport_size({'width':390,'height':740})
         self.assertEqual(text.evaluate('e=>getComputedStyle(e).fontSize'), '14px')
         self.page.locator('#history').click()
+        self.page.wait_for_function("() => document.querySelector('#history-panel').classList.contains('is-open')")
+        self.page.locator('#zoom-toggle').click()
+        self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
         self.page.locator('#zoom').fill('150')
         self.page.locator('#zoom').dispatch_event('change')
         self.assertEqual(text.evaluate('e=>getComputedStyle(e).fontSize'), '21px')
@@ -431,13 +434,13 @@ class ReaderStyleTests(unittest.TestCase):
             self.page.locator('#full-search-toggle').click()
             self.settle()
             metrics = self.page.locator('#history-panel > header').evaluate('''header => {
-              const buttons = [...header.querySelectorAll('button')].filter(node => !node.hidden && getComputedStyle(node).display !== 'none');
+              const buttons = [...header.querySelectorAll('button')].filter(node => !node.hidden && node.getClientRects().length > 0);
               const bounds = header.getBoundingClientRect();
               const boxes = buttons.map(node => node.getBoundingClientRect());
               return {ids: buttons.map(node => node.id), fits: boxes.every(rect => rect.left >= bounds.left && rect.right <= bounds.right),
                 gaps: boxes.slice(1).map((rect, index) => rect.left - boxes[index].right), overflow: header.scrollWidth > header.clientWidth};
             }''')
-            expected = (['zoom-out', 'zoom-in', 'full-search-toggle', 'page-invert-toggle',
+            expected = (['zoom-toggle', 'full-search-toggle', 'page-invert-toggle',
                          'theme-toggle', 'history-close'] if width <= 600 else
                         ['full-search-toggle', 'page-invert-toggle', 'theme-toggle', 'history-close'])
             self.assertEqual(metrics['ids'], expected)
@@ -604,7 +607,7 @@ class ReaderStyleTests(unittest.TestCase):
                 self.page.set_viewport_size({'width': width, 'height': 700})
                 self.page.wait_for_function(
                     "() => document.querySelector('.page-controls').parentElement.classList.contains('reader-progress-row')"
-                    " && document.querySelector('.zoom-controls').closest('#history-panel > header')"
+                    " && !!document.querySelector('.zoom-controls').closest('#zoom-popover')"
                 )
                 self.page.evaluate('''([pagination, zoom]) => {
                   document.querySelector('.page-controls').hidden = !pagination;
@@ -616,6 +619,7 @@ class ReaderStyleTests(unittest.TestCase):
                   const toolbar = actions.closest('header');
                   const title = document.querySelector('#title');
                   const path = document.querySelector('#reader-path');
+                  const zoomToggle = document.querySelector('#zoom-toggle');
                   return {
                     toolbar: rect(toolbar), back: rect(document.querySelector('#back')),
                     heading: rect(title.parentElement), menu: rect(document.querySelector('#history')),
@@ -631,9 +635,9 @@ class ReaderStyleTests(unittest.TestCase):
                       box: rect(path)},
                     titlePath: title.parentElement === path.parentElement,
                     pageParent: document.querySelector('.page-controls').parentElement.className,
-                    zoomParent: document.querySelector('.zoom-controls').closest('#history-panel > header') ? 'header' : '',
-                    zoomBeforeSearch: document.querySelector('.zoom-controls').nextElementSibling?.id === 'full-search-toggle',
-                    panelTitleVisible: !!document.querySelector('#reader-panel-title').getClientRects().length,
+                    zoomParent: document.querySelector('.zoom-controls').closest('#zoom-popover') ? 'zoom-popover' : '',
+                    zoomToggleVisible: !!zoomToggle.getClientRects().length,
+                    zoomToggleText: zoomToggle.textContent.trim(),
                   };
                 }''')
                 toolbar, strip = layout['toolbar'], layout['strip']
@@ -664,9 +668,8 @@ class ReaderStyleTests(unittest.TestCase):
                     self.assertGreaterEqual(box['top'], toolbar['top'] - 0.5)
                     self.assertLessEqual(box['bottom'], toolbar['bottom'] + 0.5)
                 self.assertIn('reader-progress-row', layout['pageParent'])
-                self.assertEqual(layout['zoomParent'], 'header')
-                self.assertTrue(layout['zoomBeforeSearch'])
-                self.assertFalse(layout['panelTitleVisible'])
+                self.assertEqual(layout['zoomParent'], 'zoom-popover')
+                self.assertEqual(layout['zoomToggleText'], '缩放')
 
                 self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
                 self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
@@ -675,55 +678,92 @@ class ReaderStyleTests(unittest.TestCase):
                   const header = document.querySelector('#history-panel > header');
                   const row = document.querySelector('.reader-progress-row');
                   const visible = node => !!node?.getClientRects().length;
-                  const inside = (node, bounds) => {
-                    if (!visible(node)) return true;
-                    const box = node.getBoundingClientRect();
-                    return box.left >= bounds.left - 0.5 && box.right <= bounds.right + 0.5 &&
-                      box.top >= bounds.top - 0.5 && box.bottom <= bounds.bottom + 0.5;
-                  };
+                  const inside = (box, bounds) => box.left >= bounds.left - 0.5 && box.right <= bounds.right + 0.5 &&
+                    box.top >= bounds.top - 0.5 && box.bottom <= bounds.bottom + 0.5;
                   const headerBox = rect(header);
                   const rowBox = rect(row);
+                  const title = document.querySelector('#reader-panel-title');
+                  const zoomToggle = document.querySelector('#zoom-toggle');
+                  const popover = document.querySelector('#zoom-popover');
                   const zoom = document.querySelector('.zoom-controls');
+                  const range = document.querySelector('.reader-progress-range');
                   return {
                     header: headerBox, headerScroll: [header.scrollWidth, header.clientWidth],
-                    titleVisible: visible(document.querySelector('#reader-panel-title')),
-                    zoom: visible(zoom) ? rect(zoom) : null,
-                    zoomNext: zoom.nextElementSibling?.id || '',
-                    zoomInside: inside(zoom, headerBox),
-                    headerFits: [...header.querySelectorAll('button, .zoom-controls')].every(node => inside(node, headerBox)),
+                    title: {visible: visible(title), text: title.textContent.trim(), box: rect(title), inside: inside(rect(title), headerBox)},
+                    headerFits: [...header.children].filter(node => node.id !== 'zoom-popover')
+                      .every(node => !visible(node) || inside(rect(node), headerBox)),
+                    zoomToggle: {visible: visible(zoomToggle), text: zoomToggle.textContent.trim(),
+                      expanded: zoomToggle.getAttribute('aria-expanded'), box: rect(zoomToggle),
+                      inside: !visible(zoomToggle) || inside(rect(zoomToggle), headerBox)},
+                    popoverHidden: popover.hidden,
+                    zoomParent: zoom.parentElement.id,
                     row: rowBox, rowDisplay: getComputedStyle(row).display,
                     rowScroll: [row.scrollWidth, row.clientWidth],
-                    rowFits: [...row.querySelectorAll('#page-prev, #page-number, #page-next, .reader-progress-range, .reader-progress-percent')]
-                      .every(node => inside(node, rowBox)),
+                    rowFits: [...row.querySelectorAll('.page-controls, .reader-progress-range, .reader-progress-percent, .reader-progress-undo, .reader-chapter-prev, .reader-chapter-next')]
+                      .every(node => !visible(node) || inside(rect(node), rowBox)),
                     pagePrev: visible(document.querySelector('#page-prev')),
                     pageNumber: visible(document.querySelector('#page-number')),
                     pageNext: visible(document.querySelector('#page-next')),
                     pageGroup: visible(document.querySelector('.page-controls')),
-                    range: visible(document.querySelector('.reader-progress-range')),
+                    range: visible(range),
+                    rangeWidth: range.getBoundingClientRect().width,
+                    rowWidth: row.getBoundingClientRect().width,
                     zoomButtons: ['#zoom-out', '#zoom', '#zoom-in'].map(id => visible(document.querySelector(id))),
                   };
                 }''')
-                self.assertFalse(controls['titleVisible'])
+                self.assertTrue(controls['title']['visible'])
+                self.assertEqual(controls['title']['text'], '阅读选项')
+                self.assertTrue(controls['title']['inside'])
                 self.assertLessEqual(controls['headerScroll'][0], controls['headerScroll'][1] + 1)
                 self.assertTrue(controls['headerFits'])
-                self.assertTrue(controls['zoomInside'])
-                self.assertEqual(controls['zoomNext'], 'full-search-toggle')
-                if zoom:
-                    self.assertIsNotNone(controls['zoom'])
-                    self.assertEqual(controls['zoomButtons'], [True, True, True])
-                else:
-                    self.assertIsNone(controls['zoom'])
-                    self.assertEqual(controls['zoomButtons'], [False, False, False])
+                self.assertEqual(controls['zoomToggle']['text'], '缩放')
+                self.assertEqual(controls['zoomToggle']['visible'], zoom)
+                self.assertTrue(controls['zoomToggle']['inside'])
+                self.assertEqual(controls['zoomToggle']['expanded'], 'false')
+                self.assertTrue(controls['popoverHidden'])
+                self.assertEqual(controls['zoomParent'], 'zoom-popover')
                 self.assertEqual(controls['rowDisplay'], 'flex')
                 self.assertLessEqual(controls['rowScroll'][0], controls['rowScroll'][1] + 1)
                 self.assertTrue(controls['rowFits'])
                 self.assertTrue(controls['range'])
+                self.assertGreater(controls['rangeWidth'], controls['rowWidth'] * 0.35)
                 self.assertEqual([controls['pagePrev'], controls['pageNumber'], controls['pageNext'], controls['pageGroup']],
-                                 [pagination] * 4)
-                if pagination or zoom:
-                    first = '#page-prev' if pagination else '#zoom-out'
-                    self.page.locator(first).focus()
-                    self.assertEqual(self.page.evaluate('() => document.activeElement.id'), first[1:])
+                                 [False] * 4)
+                self.assertEqual(controls['zoomButtons'], [False, False, False])
+                if zoom:
+                    self.page.locator('#zoom-toggle').click()
+                    self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
+                    opened = self.page.evaluate('''() => {
+                      const rect = node => node.getBoundingClientRect().toJSON();
+                      const panel = rect(document.querySelector('#history-panel'));
+                      const popover = rect(document.querySelector('#zoom-popover'));
+                      const visible = node => !!node?.getClientRects().length;
+                      return {
+                        hidden: document.querySelector('#zoom-popover').hidden,
+                        expanded: document.querySelector('#zoom-toggle').getAttribute('aria-expanded'),
+                        parentId: document.querySelector('.zoom-controls').parentElement.id,
+                        buttons: ['#zoom-out', '#zoom', '#zoom-in'].map(id => visible(document.querySelector(id))),
+                        fits: popover.left >= panel.left - 0.5 && popover.right <= panel.right + 0.5 &&
+                          popover.top >= panel.top - 0.5 && popover.bottom <= panel.bottom + 0.5,
+                      };
+                    }''')
+                    self.assertFalse(opened['hidden'])
+                    self.assertEqual(opened['expanded'], 'true')
+                    self.assertEqual(opened['parentId'], 'zoom-popover')
+                    self.assertEqual(opened['buttons'], [True, True, True])
+                    self.assertTrue(opened['fits'])
+                    self.page.locator('#zoom-out').focus()
+                    self.assertEqual(self.page.evaluate('() => document.activeElement.id'), 'zoom-out')
+                    self.page.keyboard.press('Escape')
+                    self.page.wait_for_function("() => document.querySelector('#zoom-popover').hidden")
+                    self.assertEqual(self.page.locator('#zoom-toggle').get_attribute('aria-expanded'), 'false')
+                    self.assertEqual(self.page.evaluate('() => document.activeElement.id'), 'zoom-toggle')
+                else:
+                    self.assertFalse(self.page.locator('#zoom-popover').evaluate('node => !node.hidden'))
+                    self.assertEqual(controls['zoomButtons'], [False, False, False])
+                    self.page.locator('.reader-progress-range').focus()
+                    self.assertTrue(self.page.evaluate(
+                        "() => document.activeElement.classList.contains('reader-progress-range')"))
                 self.page.locator('#history-close').click()
                 self.page.wait_for_function("() => document.querySelector('#history-panel').hidden")
 
@@ -733,12 +773,16 @@ class ReaderStyleTests(unittest.TestCase):
           pageParent: document.querySelector('.page-controls').parentElement.className,
           zoomParent: document.querySelector('.zoom-controls').parentElement.className,
           panelTitleDisplay: getComputedStyle(document.querySelector('#reader-panel-title')).display,
+          zoomToggleDisplay: getComputedStyle(document.querySelector('#zoom-toggle')).display,
+          popoverDisplay: getComputedStyle(document.querySelector('#zoom-popover')).display,
           titleFont: getComputedStyle(document.querySelector('#title')).fontSize,
           pathFont: getComputedStyle(document.querySelector('#reader-path')).fontSize,
         })''')
         self.assertIn('reader-actions', desktop['pageParent'])
         self.assertIn('reader-actions', desktop['zoomParent'])
         self.assertNotEqual(desktop['panelTitleDisplay'], 'none')
+        self.assertEqual(desktop['zoomToggleDisplay'], 'none')
+        self.assertEqual(desktop['popoverDisplay'], 'none')
         self.assertEqual(desktop['titleFont'], '14px')
         self.assertEqual(desktop['pathFont'], '12px')
 
@@ -746,6 +790,7 @@ class ReaderStyleTests(unittest.TestCase):
         context = self.browser.new_context(viewport={'width': 280, 'height': 700}, is_mobile=True, has_touch=True)
         try:
             page = context.new_page()
+            page.emulate_media(reduced_motion='reduce')
             page.route('**/api/reader-content**', lambda route: route.fulfill(content_type='text/plain', body='Readable text'))
             source = urllib.parse.quote('https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/touch.txt', safe='')
             base = self.page.url.split('?', 1)[0]
@@ -758,11 +803,12 @@ class ReaderStyleTests(unittest.TestCase):
             initial = page.evaluate("""() => {
               const actions = document.querySelector('.reader-actions'), toolbar = document.querySelector('.reader-toolbar');
               const pageControls = document.querySelector('.page-controls'), zoomControls = document.querySelector('.zoom-controls');
+              const zoomToggle = document.querySelector('#zoom-toggle');
               return {
                 actionsScroll: [actions.scrollWidth, actions.clientWidth],
                 toolbarWidth: toolbar.getBoundingClientRect().width,
-                controlsParent: [pageControls.parentElement.className, zoomControls.parentElement.tagName,
-                  zoomControls.nextElementSibling?.id || '', !!document.querySelector('#reader-panel-title').getClientRects().length],
+                controlsParent: [pageControls.parentElement.className, zoomControls.parentElement.id,
+                  zoomToggle.textContent.trim(), !!zoomToggle.getClientRects().length],
                 titleVisible: !!document.querySelector('#title').getClientRects().length,
                 pathVisible: !!document.querySelector('#reader-path').getClientRects().length,
               };
@@ -770,30 +816,63 @@ class ReaderStyleTests(unittest.TestCase):
             self.assertLessEqual(initial['actionsScroll'][0], initial['actionsScroll'][1] + 0.5)
             self.assertEqual(initial['toolbarWidth'], 280)
             self.assertIn('reader-progress-row', initial['controlsParent'][0])
-            self.assertEqual(initial['controlsParent'][1:], ['HEADER', 'full-search-toggle', False])
+            self.assertEqual(initial['controlsParent'][1:], ['zoom-popover', '缩放', False])
             self.assertTrue(initial['titleVisible'])
             self.assertTrue(initial['pathVisible'])
             page.locator('#history').evaluate('b => b.click()')
             page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
             panel = page.evaluate("""() => {
               const aside = document.querySelector('#history-panel'), header = aside.querySelector('header');
-              const row = document.querySelector('.reader-progress-row'), zoom = document.querySelector('.zoom-controls');
+              const row = document.querySelector('.reader-progress-row');
+              const title = document.querySelector('#reader-panel-title');
+              const zoomToggle = document.querySelector('#zoom-toggle');
+              const range = document.querySelector('.reader-progress-range');
               const r = node => node.getBoundingClientRect().toJSON();
+              const visible = node => !!node?.getClientRects().length;
               const inside = (box, bounds) => box.left >= bounds.left - 0.5 && box.right <= bounds.right + 0.5 &&
                 box.top >= bounds.top - 0.5 && box.bottom <= bounds.bottom + 0.5;
-              const p = r(aside), h = r(header), z = r(zoom), rw = r(row);
+              const p = r(aside), h = r(header), rw = r(row);
               return {
-                panel: p, header: h, row: rw, zoom: z,
-                headerFits: inside(z, h) && z.right <= r(document.querySelector('#full-search-toggle')).left + 0.5,
+                panel: p, header: h, row: rw, title: r(title),
+                titleVisible: visible(title),
+                zoomToggle: {text: zoomToggle.textContent.trim(), visible: visible(zoomToggle),
+                  inside: !visible(zoomToggle) || inside(r(zoomToggle), h)},
+                headerFits: [...header.children].filter(node => node.id !== 'zoom-popover')
+                  .every(node => !visible(node) || inside(r(node), h)),
+                headerScroll: [header.scrollWidth, header.clientWidth],
                 rowFits: inside(rw, p), scroll: [row.scrollWidth, row.clientWidth],
-                pageFits: [...row.querySelectorAll('#page-prev, #page-number, #page-next')]
-                  .filter(node => node.getClientRects().length).every(node => inside(r(node), rw)),
+                pageVisible: visible(document.querySelector('.page-controls')),
+                rangeVisible: visible(range), rangeWidth: range.getBoundingClientRect().width,
+                popoverHidden: document.querySelector('#zoom-popover').hidden,
               };
             }""")
+            self.assertTrue(panel['titleVisible'])
+            self.assertEqual(panel['zoomToggle'], {'text': '缩放', 'visible': True, 'inside': True})
             self.assertTrue(panel['headerFits'])
+            self.assertLessEqual(panel['headerScroll'][0], panel['headerScroll'][1] + 0.5)
             self.assertTrue(panel['rowFits'])
-            self.assertTrue(panel['pageFits'])
             self.assertLessEqual(panel['scroll'][0], panel['scroll'][1] + 0.5)
+            self.assertFalse(panel['pageVisible'])
+            self.assertTrue(panel['rangeVisible'])
+            self.assertGreater(panel['rangeWidth'], 70)
+            self.assertTrue(panel['popoverHidden'])
+            page.locator('#zoom-toggle').click()
+            page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
+            opened = page.evaluate("""() => {
+              const aside = document.querySelector('#history-panel'), popover = document.querySelector('#zoom-popover');
+              const p = aside.getBoundingClientRect(), z = popover.getBoundingClientRect();
+              const visible = node => !!node?.getClientRects().length;
+              return {
+                fits: z.left >= p.left - 1 && z.right <= p.right + 1 && z.top >= p.top - 1 && z.bottom <= p.bottom + 1,
+                buttons: ['#zoom-out', '#zoom', '#zoom-in'].map(id => visible(document.querySelector(id))),
+                expanded: document.querySelector('#zoom-toggle').getAttribute('aria-expanded'),
+              };
+            }""")
+            self.assertTrue(opened['fits'])
+            self.assertEqual(opened['buttons'], [True, True, True])
+            self.assertEqual(opened['expanded'], 'true')
+            page.keyboard.press('Escape')
+            page.wait_for_function("() => document.querySelector('#zoom-popover').hidden")
             page.locator('#history-close').click()
             page.wait_for_function("() => document.querySelector('#history-panel').hidden")
             page.set_viewport_size({'width': 700, 'height': 700})
@@ -802,14 +881,17 @@ class ReaderStyleTests(unittest.TestCase):
               pageClass: document.querySelector('.page-controls').parentElement.className,
               zoomClass: document.querySelector('.zoom-controls').parentElement.className,
               titleDisplay: getComputedStyle(document.querySelector('#reader-panel-title')).display,
+              zoomToggleDisplay: getComputedStyle(document.querySelector('#zoom-toggle')).display,
             })""")
             self.assertIn('reader-actions', desktop['pageClass'])
             self.assertIn('reader-actions', desktop['zoomClass'])
             self.assertNotEqual(desktop['titleDisplay'], 'none')
+            self.assertEqual(desktop['zoomToggleDisplay'], 'none')
             page.set_viewport_size({'width': 280, 'height': 700})
             page.wait_for_function(
                 "() => document.querySelector('.page-controls').parentElement.classList.contains('reader-progress-row')"
-                " && document.querySelector('.zoom-controls').nextElementSibling?.id === 'full-search-toggle'"
+                " && !!document.querySelector('.zoom-controls').closest('#zoom-popover')"
+                " && document.querySelector('#zoom-toggle').textContent.trim() === '缩放'"
             )
         finally:
             context.close()
@@ -841,29 +923,37 @@ class ReaderStyleTests(unittest.TestCase):
             without = page.evaluate("""() => {
               const tools = document.querySelector('.reader-progress-tools');
               const row = document.querySelector('.reader-progress-row');
+              const range = document.querySelector('.reader-progress-range');
               const percent = document.querySelector('.reader-progress-percent');
               return {
                 tabText: document.querySelector('#toc-tab').textContent.trim(),
                 tabVisible: !!document.querySelector('#toc-tab').getClientRects().length,
+                titleVisible: !!document.querySelector('#reader-panel-title').getClientRects().length,
                 toolsParent: tools.parentElement.id,
                 noToc: tools.classList.contains('reader-no-toc'),
                 summaryVisible: !!document.querySelector('.reader-progress-summary-value').getClientRects().length,
                 rowDisplay: getComputedStyle(row).display,
                 rowScroll: [row.scrollWidth, row.clientWidth],
+                rowWidth: row.getBoundingClientRect().width,
+                rangeWidth: range.getBoundingClientRect().width,
                 pageInRow: document.querySelector('.page-controls').parentElement === row,
                 pageVisible: !!document.querySelector('.page-controls').getClientRects().length,
                 percentVisible: !!percent.getClientRects().length,
-                rangeVisible: !!document.querySelector('.reader-progress-range').getClientRects().length,
+                rangeVisible: !!range.getClientRects().length,
               };
             }""")
             self.assertTrue(without['tabVisible'])
             self.assertEqual(without['tabText'], '阅读')
+            self.assertTrue(without['titleVisible'])
             self.assertEqual(without['toolsParent'], 'toc-panel')
             self.assertTrue(without['noToc'])
             self.assertTrue(without['summaryVisible'])
             self.assertEqual(without['rowDisplay'], 'flex')
             self.assertLessEqual(without['rowScroll'][0], without['rowScroll'][1] + 1)
-            self.assertTrue(without['pageInRow'] and without['pageVisible'] and without['rangeVisible'])
+            self.assertTrue(without['pageInRow'])
+            self.assertFalse(without['pageVisible'])
+            self.assertTrue(without['rangeVisible'])
+            self.assertGreater(without['rangeWidth'], without['rowWidth'] * 0.35)
             self.assertFalse(without['percentVisible'])
         finally:
             context1.close()
@@ -875,6 +965,7 @@ class ReaderStyleTests(unittest.TestCase):
             with_toc = page.evaluate("""() => {
               const tools = document.querySelector('.reader-progress-tools');
               const row = document.querySelector('.reader-progress-row');
+              const range = document.querySelector('.reader-progress-range');
               const percent = document.querySelector('.reader-progress-percent');
               const panel = document.querySelector('#history-panel').getBoundingClientRect();
               const chapterPrev = document.querySelector('.reader-chapter-prev');
@@ -882,33 +973,77 @@ class ReaderStyleTests(unittest.TestCase):
               return {
                 tocTabVisible: !!document.querySelector('#toc-tab').getClientRects().length,
                 tabText: document.querySelector('#toc-tab').textContent.trim(),
+                titleVisible: !!document.querySelector('#reader-panel-title').getClientRects().length,
                 toolsParent: tools.parentElement.id,
                 noToc: tools.classList.contains('reader-no-toc'),
                 summaryVisible: !!document.querySelector('.reader-progress-summary-value').getClientRects().length,
                 rowDisplay: getComputedStyle(row).display,
                 rowScroll: [row.scrollWidth, row.clientWidth],
+                rowWidth: row.getBoundingClientRect().width,
+                rangeWidth: range.getBoundingClientRect().width,
                 rowBottom: row.getBoundingClientRect().bottom,
                 panelBottom: panel.bottom,
                 pageInRow: document.querySelector('.page-controls').parentElement === row,
                 pageVisible: !!document.querySelector('.page-controls').getClientRects().length,
-                rangeVisible: !!document.querySelector('.reader-progress-range').getClientRects().length,
+                rangeVisible: !!range.getClientRects().length,
                 percentVisible: !!percent.getClientRects().length,
                 chaptersVisible: !!chapterPrev.getClientRects().length || !!chapterNext.getClientRects().length,
               };
             }""")
             self.assertTrue(with_toc['tocTabVisible'])
             self.assertEqual(with_toc['tabText'], '目录')
+            self.assertTrue(with_toc['titleVisible'])
             self.assertEqual(with_toc['toolsParent'], 'history-panel')
             self.assertFalse(with_toc['noToc'])
             self.assertFalse(with_toc['summaryVisible'])
             self.assertEqual(with_toc['rowDisplay'], 'flex')
             self.assertLessEqual(with_toc['rowScroll'][0], with_toc['rowScroll'][1] + 1)
             self.assertLessEqual(with_toc['rowBottom'], with_toc['panelBottom'] + 0.5)
-            self.assertTrue(with_toc['pageInRow'] and with_toc['pageVisible'] and with_toc['rangeVisible'])
+            self.assertTrue(with_toc['pageInRow'])
+            self.assertFalse(with_toc['pageVisible'])
+            self.assertTrue(with_toc['rangeVisible'])
+            self.assertGreater(with_toc['rangeWidth'], with_toc['rowWidth'] * 0.35)
             self.assertTrue(with_toc['percentVisible'])
             self.assertTrue(with_toc['chaptersVisible'])
         finally:
             context2.close()
+
+    def test_mobile_progress_bar_is_draggable_without_page_controls(self):
+        self.page.emulate_media(reduced_motion='reduce')
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        self.page.wait_for_function(
+            "() => document.querySelector('.page-controls').parentElement.classList.contains('reader-progress-row')"
+            " && !!document.querySelector('.zoom-controls').closest('#zoom-popover')")
+        self.page.evaluate("() => { document.querySelector('.page-controls').hidden = false; }")
+        self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+        self.page.wait_for_function("() => document.querySelector('#history-panel').classList.contains('is-open')")
+        range_box = self.page.locator('.reader-progress-range').bounding_box()
+        self.assertIsNotNone(range_box)
+        state = self.page.evaluate("""() => ({
+          pageVisible: !!document.querySelector('.page-controls').getClientRects().length,
+          rangeVisible: !!document.querySelector('.reader-progress-range').getClientRects().length,
+          rangeWidth: document.querySelector('.reader-progress-range').getBoundingClientRect().width,
+          rowWidth: document.querySelector('.reader-progress-row').getBoundingClientRect().width,
+        })""")
+        self.assertFalse(state['pageVisible'])
+        self.assertTrue(state['rangeVisible'])
+        self.assertGreater(state['rangeWidth'], state['rowWidth'] * 0.35)
+        y = range_box['y'] + range_box['height'] / 2
+        self.page.mouse.move(range_box['x'] + range_box['width'] * 0.1, y)
+        self.page.mouse.down()
+        self.page.mouse.move(range_box['x'] + range_box['width'] * 0.75, y, steps=6)
+        self.page.mouse.up()
+        self.page.wait_for_function("() => Number(document.querySelector('.reader-progress-range').value) > 50")
+        dragged = self.page.evaluate("""() => ({
+          value: Number(document.querySelector('.reader-progress-range').value),
+          scrollTop: document.querySelector('#viewport').scrollTop,
+          summary: document.querySelector('.reader-progress-summary-value').textContent,
+          aria: document.querySelector('.reader-progress-range').getAttribute('aria-valuetext'),
+        })""")
+        self.assertGreater(dragged['value'], 50)
+        self.assertGreater(dragged['scrollTop'], 0)
+        self.assertGreater(float(dragged['summary'].rstrip('%')), 50)
+        self.assertEqual(dragged['aria'], f"{dragged['value']:.1f}%")
 
     def test_mobile_folder_action_has_contrast_and_stays_out_of_header(self):
         self.page.set_viewport_size({'width': 320, 'height': 568})

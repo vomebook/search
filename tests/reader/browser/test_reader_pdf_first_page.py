@@ -214,10 +214,14 @@ class PdfFirstPageTests(unittest.TestCase):
         page.goto(source + prefix + "/reader.html?" + urlencode({"url": SOURCE, "ext": "pdf"}), wait_until="domcontentloaded")
 
     def open_controls(self, page):
-        # Mobile page/zoom controls live at the top of the reading options panel.
+        # Mobile hides page/zoom controls in favour of the progress bar and zoom popover;
+        # these transport fixtures exercise the desktop toolbar controls.
         if page.evaluate("() => innerWidth <= 600"):
-            page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
-            page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
+            size = page.viewport_size or {"width": 900, "height": 844}
+            page.set_viewport_size({**size, "width": 900})
+            page.wait_for_function("() => document.querySelector('.page-controls').parentElement.classList.contains('reader-actions')")
+        page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
+        page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
 
     def test_long_retry_after_on_initial_range_never_retries_early(self):
         payload=sparse_pdf()

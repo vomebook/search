@@ -350,19 +350,47 @@ export function createReaderBindings(readerContext) {
     const toolbarActions = document.querySelector(".reader-actions");
     const panelHeader = document.querySelector("#history-panel > header");
     const fullSearchToggle = document.querySelector("#full-search-toggle");
+    const zoomToggle = document.querySelector("#zoom-toggle");
+    const zoomPopover = document.querySelector("#zoom-popover");
     const progressRow = document.querySelector(".reader-progress-row");
     if (!(toolbarActions instanceof HTMLElement) || !(panelHeader instanceof HTMLElement) ||
-        !(fullSearchToggle instanceof HTMLElement) || !(progressRow instanceof HTMLElement)) return;
+        !(fullSearchToggle instanceof HTMLElement) || !(progressRow instanceof HTMLElement) ||
+        !(zoomToggle instanceof HTMLElement) || !(zoomPopover instanceof HTMLElement)) return;
     const pageControls = toolbarActions.querySelector(".page-controls");
     const zoomControls = toolbarActions.querySelector(".zoom-controls");
     if (!(pageControls instanceof HTMLElement) || !(zoomControls instanceof HTMLElement)) return;
     const anchor = document.createComment("reader-toolbar-controls");
     toolbarActions.insertBefore(anchor, pageControls);
     const media = matchMedia("(max-width: 600px)");
+    /** @param {boolean} open */
+    const setZoomPopoverOpen = (open) => {
+      const next = open && media.matches && !zoomControls.hidden;
+      zoomPopover.hidden = !next;
+      zoomToggle.setAttribute("aria-expanded", String(next));
+    };
+    const toggleZoomPopover = () => setZoomPopoverOpen(Boolean(zoomPopover.hidden));
+    /** @param {MouseEvent} event */
+    const closeZoomPopoverOutside = (event) => {
+      if (zoomPopover.hidden) return;
+      const target = event.target instanceof Node ? event.target : null;
+      if (target && (zoomPopover.contains(target) || zoomToggle.contains(target))) return;
+      setZoomPopoverOpen(false);
+    };
+    /** @param {KeyboardEvent} event */
+    const closeZoomPopoverOnEscape = (event) => {
+      if (event.key !== "Escape" || zoomPopover.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setZoomPopoverOpen(false);
+      zoomToggle.focus({ preventScroll: true });
+    };
+    zoomToggle.addEventListener("click", toggleZoomPopover);
+    document.addEventListener("click", closeZoomPopoverOutside);
+    document.addEventListener("keydown", closeZoomPopoverOnEscape, true);
     const sync = () => {
+      setZoomPopoverOpen(false);
       if (media.matches) {
-        if (zoomControls.parentElement !== panelHeader || zoomControls.nextElementSibling !== fullSearchToggle)
-          panelHeader.insertBefore(zoomControls, fullSearchToggle);
+        if (zoomControls.parentElement !== zoomPopover) zoomPopover.appendChild(zoomControls);
         if (pageControls.parentElement !== progressRow || progressRow.firstElementChild !== pageControls)
           progressRow.insertBefore(pageControls, progressRow.firstElementChild);
         return;
@@ -374,7 +402,12 @@ export function createReaderBindings(readerContext) {
     };
     sync();
     media.addEventListener("change", sync);
-    readerContext.trackReaderResource(() => media.removeEventListener("change", sync));
+    readerContext.trackReaderResource(() => {
+      media.removeEventListener("change", sync);
+      zoomToggle.removeEventListener("click", toggleZoomPopover);
+      document.removeEventListener("click", closeZoomPopoverOutside);
+      document.removeEventListener("keydown", closeZoomPopoverOnEscape, true);
+    });
   }
 
   function bindZoomAndPageControls() {
