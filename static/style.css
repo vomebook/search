@@ -2054,15 +2054,21 @@ body.theme-transitioning .footer {
 }
 
 body.mobile .multi-action-bar {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   height: auto;
   min-height: var(--toolbar-h);
   padding: 4px 6px;
   gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+
+body.mobile .multi-action-bar::-webkit-scrollbar { display: none; }
 
 body.mobile .multi-action-btn {
   flex-shrink: 0;
+  white-space: nowrap;
   padding: 4px 6px;
   font-size: 11px;
 }

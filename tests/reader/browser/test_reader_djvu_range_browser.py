@@ -362,12 +362,15 @@ class DjvuRangeBrowserTests(unittest.TestCase):
         self.page.goto(reader_url, wait_until='domcontentloaded')
         self.page.locator('.reader-page[data-page="1"] canvas.ready').wait_for()
         self.page.wait_for_function("() => document.documentElement.dataset.readerPhase === 'ready'")
-        if self.page.evaluate('() => innerWidth <= 600'):
+        if self.page.evaluate("() => innerWidth <= 600"):
             self.page.locator('#history').evaluate("b => { if (b.getAttribute('aria-expanded') !== 'true') b.click(); }")
             self.page.wait_for_function("() => !document.querySelector('#history-panel').hidden")
         self.page.locator('#page-number').fill('3')
         self.page.locator('#page-number').press('Enter')
         self.page.wait_for_function("() => document.querySelector('#page-number').value === '3'")
+        if self.page.evaluate("() => innerWidth <= 600"):
+            self.page.locator('#history-close').click()
+            self.page.wait_for_function("() => document.querySelector('#history-panel').hidden")
         # Hold an early speculative read so it cannot warm the byte cache.
         hold_followup, unavailable = False, True
         for route in held:
