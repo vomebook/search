@@ -113,7 +113,16 @@ class TocNavigationTests(unittest.TestCase):
         self.page.locator('#toc-tab').click()
         previous = self.page.locator('.reader-chapter-prev')
         following = self.page.locator('.reader-chapter-next')
+        self.assertEqual(previous.get_attribute('aria-label'), '上一页')
+        self.assertEqual(following.get_attribute('aria-label'), '下一页')
         self.assertTrue(previous.is_disabled())
+        for button, page in ((following, '2'), (following, '3'), (previous, '2'), (previous, '1')):
+            button.click()
+            self.page.wait_for_function('p=>document.querySelector("#page-number").value===p', arg=page)
+            self.assertTrue(self.panel_open())
+        self.assertTrue(previous.is_disabled())
+        self.page.set_viewport_size({'width': 1280, 'height': 844})
+        self.page.wait_for_function("() => document.querySelector('.reader-chapter-next').getAttribute('aria-label') === '下一章'")
         for button, index, page in ((following, 1, 6), (following, 3, 9), (previous, 1, 6)):
             button.click()
             self.page.wait_for_function('i=>__toc.nav().currentChapterIndex===i', arg=index)

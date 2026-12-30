@@ -1085,6 +1085,43 @@ class ReaderStyleTests(unittest.TestCase):
         self.assertGreater(metric['rangeWidth'], metric['rowWidth'] * 0.35)
         self.assertEqual(metric['summaryText'], metric['text'])
         self.assertEqual(metric['summaryFont'], '13px')
+        previous = self.page.locator('.reader-chapter-prev')
+        following = self.page.locator('.reader-chapter-next')
+        self.assertTrue(previous.is_visible() and following.is_visible())
+        self.assertEqual(previous.get_attribute('aria-label'), '上一页')
+        self.assertEqual(following.get_attribute('aria-label'), '下一页')
+        self.assertTrue(previous.is_disabled())
+        self.assertFalse(following.is_disabled())
+        following.click()
+        self.page.wait_for_function("() => document.querySelector('#page-number').value === '2'")
+        self.assertEqual(metric['text'], '1/30')
+        self.assertEqual(self.page.locator('.reader-progress-percent').text_content(), '2/30')
+        self.assertFalse(previous.is_disabled())
+        following.click()
+        self.page.wait_for_function("() => document.querySelector('#page-number').value === '3'")
+        self.assertEqual(self.page.locator('.reader-progress-percent').text_content(), '3/30')
+        previous.click()
+        self.page.wait_for_function("() => document.querySelector('#page-number').value === '2'")
+        previous.click()
+        self.page.wait_for_function("() => document.querySelector('#page-number').value === '1'")
+        self.page.set_viewport_size({'width': 900, 'height': 844})
+        self.page.wait_for_function("() => /^\\d+\\.\\d%$/.test(document.querySelector('.reader-progress-percent').textContent) && !document.querySelector('.reader-progress-percent').classList.contains('is-pages')")
+        desktop = self.page.evaluate("""() => ({
+          text: document.querySelector('.reader-progress-percent').textContent,
+          aria: document.querySelector('.reader-progress-range').getAttribute('aria-valuetext'),
+          summary: document.querySelector('.reader-progress-summary-value').textContent,
+          summaryFont: getComputedStyle(document.querySelector('.reader-progress-summary-value')).fontSize,
+          summaryPages: document.querySelector('.reader-progress-summary-value').classList.contains('is-pages'),
+          pageVisible: !!document.querySelector('.page-controls').getClientRects().length,
+        })""")
+        self.assertTrue(desktop['text'].endswith('%') and desktop['aria'] == desktop['text'], desktop)
+        self.assertEqual(desktop['summary'], desktop['text'])
+        self.assertEqual(desktop['summaryFont'], '20px')
+        self.assertFalse(desktop['summaryPages'])
+        self.assertTrue(desktop['pageVisible'])
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        self.page.wait_for_function("() => /^\\d+\\/30$/.test(document.querySelector('.reader-progress-percent').textContent) && document.querySelector('.reader-progress-percent').classList.contains('is-pages')")
+        self.assertEqual(self.page.locator('.reader-progress-summary-value').text_content(), '1/30')
         self.page.locator('#zoom-toggle').click()
         self.page.wait_for_function("() => !document.querySelector('#zoom-popover').hidden")
         popover = self.page.locator('#zoom-popover').bounding_box()

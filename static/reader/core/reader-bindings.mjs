@@ -400,10 +400,14 @@ export function createReaderBindings(readerContext) {
         toolbarActions.insertBefore(zoomControls, anchor);
       }
     };
+    const handleMediaChange = () => {
+      sync();
+      readerContext.updateProgressTools();
+    };
     sync();
-    media.addEventListener("change", sync);
+    media.addEventListener("change", handleMediaChange);
     readerContext.trackReaderResource(() => {
-      media.removeEventListener("change", sync);
+      media.removeEventListener("change", handleMediaChange);
       zoomToggle.removeEventListener("click", toggleZoomPopover);
       document.removeEventListener("click", closeZoomPopoverOutside);
       document.removeEventListener("keydown", closeZoomPopoverOnEscape, true);
@@ -941,12 +945,20 @@ export function createReaderBindings(readerContext) {
       readerContext.updateProgressTools();
       if (restoreFocus) readerContext.progressRange.focus({ preventScroll: true });
     });
-    readerContext.chapterPrev.addEventListener("click", () =>
-      readerContext.activateChapter(readerContext.adjacentTocIndex(-1))
-    );
-    readerContext.chapterNext.addEventListener("click", () =>
-      readerContext.activateChapter(readerContext.adjacentTocIndex(1))
-    );
+    const isMobilePaged = () => readerContext.documentState.pageCount > 0 &&
+      typeof matchMedia === "function" && matchMedia("(max-width: 600px)").matches;
+    /** @param {number} delta */
+    const turnMobilePage = (delta) => {
+      if (!isMobilePaged()) return false;
+      void readerContext.goToPage(readerContext.documentState.page + delta);
+      return true;
+    };
+    readerContext.chapterPrev.addEventListener("click", () => {
+      if (!turnMobilePage(-1)) readerContext.activateChapter(readerContext.adjacentTocIndex(-1));
+    });
+    readerContext.chapterNext.addEventListener("click", () => {
+      if (!turnMobilePage(1)) readerContext.activateChapter(readerContext.adjacentTocIndex(1));
+    });
   }
 
   function ownPdfSearchStorageAndStart() {

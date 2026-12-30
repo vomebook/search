@@ -424,10 +424,14 @@ export function createReaderProgress(readerContext) {
     await restoreInitialPosition(entry, generation);
   }
 
+  function mobileProgressLayout() {
+    return typeof matchMedia === "function" && matchMedia("(max-width: 600px)").matches;
+  }
+
   /** @param {number} [percent] */
   function progressMetricLabel(percent) {
     const count = readerContext.documentState.pageCount;
-    if (count > 0) {
+    if (count > 0 && mobileProgressLayout()) {
       const page = Math.min(count, Math.max(1, readerContext.documentState.page));
       return `${page}/${count}`;
     }
@@ -442,7 +446,7 @@ export function createReaderProgress(readerContext) {
       const value = /** @type {HTMLElement} */
         (readerContext.readingProgressSummary.querySelector(".reader-progress-summary-value")),
         label = progressMetricLabel(percent);
-      const paged = readerContext.documentState.pageCount > 0;
+      const paged = readerContext.documentState.pageCount > 0 && mobileProgressLayout();
       if (value.classList.contains("is-pages") !== paged) value.classList.toggle("is-pages", paged);
       if (value.textContent !== label) value.textContent = label;
     }
@@ -457,7 +461,7 @@ export function createReaderProgress(readerContext) {
   /** @param {number} percent */
   function updateProgressRange(percent) {
     const value = String(percent), label = progressMetricLabel(percent);
-    const paged = readerContext.documentState.pageCount > 0;
+    const paged = readerContext.documentState.pageCount > 0 && mobileProgressLayout();
     if (readerContext.progressRange.value !== value) readerContext.progressRange.value = value;
     if (readerContext.progressPercent.classList.contains("is-pages") !== paged)
       readerContext.progressPercent.classList.toggle("is-pages", paged);
@@ -467,13 +471,24 @@ export function createReaderProgress(readerContext) {
   }
 
   function updateChapterProgressButtons() {
-    const hasChapters = readerContext.navigationState.tocEntries.some(isChapterDestination),
-      hasPreviousChapter = readerContext.adjacentTocIndex(-1) >= 0,
-      hasNextChapter = readerContext.adjacentTocIndex(1) >= 0;
+    const pageCount = readerContext.documentState.pageCount,
+      mobilePaged = pageCount > 0 && mobileProgressLayout(),
+      hasChapters = mobilePaged || readerContext.navigationState.tocEntries.some(isChapterDestination),
+      hasPrevious = mobilePaged ? readerContext.documentState.page > 1 : readerContext.adjacentTocIndex(-1) >= 0,
+      hasNext = mobilePaged ? readerContext.documentState.page < pageCount : readerContext.adjacentTocIndex(1) >= 0;
     if (readerContext.chapterPrev.hidden !== !hasChapters) readerContext.chapterPrev.hidden = !hasChapters;
     if (readerContext.chapterNext.hidden !== !hasChapters) readerContext.chapterNext.hidden = !hasChapters;
-    if (readerContext.chapterPrev.disabled !== !hasPreviousChapter) readerContext.chapterPrev.disabled = !hasPreviousChapter;
-    if (readerContext.chapterNext.disabled !== !hasNextChapter) readerContext.chapterNext.disabled = !hasNextChapter;
+    if (readerContext.chapterPrev.disabled !== !hasPrevious) readerContext.chapterPrev.disabled = !hasPrevious;
+    if (readerContext.chapterNext.disabled !== !hasNext) readerContext.chapterNext.disabled = !hasNext;
+    const prevLabel = mobilePaged ? "上一页" : "上一章", nextLabel = mobilePaged ? "下一页" : "下一章";
+    if (readerContext.chapterPrev.getAttribute("aria-label") !== prevLabel) {
+      readerContext.chapterPrev.setAttribute("aria-label", prevLabel);
+      readerContext.chapterPrev.setAttribute("title", prevLabel);
+    }
+    if (readerContext.chapterNext.getAttribute("aria-label") !== nextLabel) {
+      readerContext.chapterNext.setAttribute("aria-label", nextLabel);
+      readerContext.chapterNext.setAttribute("title", nextLabel);
+    }
   }
 
   function updateProgressTools() {
