@@ -629,8 +629,10 @@ export function createReaderHtmlFormat(readerContext) {
     const base = originalDocumentUrl();
     const baseHref = base?.href.split("#", 1)[0];
     if (base && isReaderDatasetFile(base)) {
-      for (const [tag, attribute] of [["img", "src"], ["video", "src"], ["video", "poster"],
-        ["audio", "src"], ["source", "src"]]) {
+      /** @type {Array<[string, string]>} */
+      const resourceAttributes = [["img", "src"], ["video", "src"], ["video", "poster"],
+        ["audio", "src"], ["source", "src"]];
+      for (const [tag, attribute] of resourceAttributes) {
         for (const node of article.querySelectorAll(`${tag}[${attribute}]`)) {
           rewriteMarkdownResource(node, attribute, base);
         }
