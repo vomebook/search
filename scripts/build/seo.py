@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 import gzip
@@ -9,6 +10,7 @@ import hashlib
 from functools import lru_cache
 from html import escape
 import json
+import os
 from pathlib import Path
 import re
 from typing import NamedTuple, NotRequired, TypedDict, cast
@@ -502,10 +504,20 @@ def main() -> int:
         raise ValueError('Use a fresh build output; refusing stale catalog artifacts')
     if any((output / relative).exists() for relative in result['files']):
         raise ValueError('Refusing to overwrite existing catalog or sitemap files')
-    for relative, body in result['files'].items():
-        target = output / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body, encoding='utf-8')
+    items = list(result['files'].items())
+    workers = min(16, max(2, (os.cpu_count() or 1) * 2), max(1, len(items)))
+
+    def write_chunk(chunk):
+        for relative, body in chunk:
+            target = output / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding='utf-8')
+
+    if items:
+        chunks = [items[index::workers] for index in range(workers)]
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='seo-write') as pool:
+            for _ in pool.map(write_chunk, chunks):
+                pass
     (output / 'seo-publication.json').write_text(json.dumps(result['manifest'], ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps({key: result['manifest'][key] for key in ('project', 'record_count', 'detail_count', 'folder_count')}))
     return 0
