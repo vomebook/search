@@ -507,7 +507,7 @@ def main() -> int:
     items = list(result['files'].items())
     workers = min(16, max(2, (os.cpu_count() or 1) * 2), max(1, len(items)))
 
-    def write_chunk(chunk):
+    def write_chunk(chunk: list[tuple[str, str]]) -> None:
         for relative, body in chunk:
             target = output / relative
             target.parent.mkdir(parents=True, exist_ok=True)
