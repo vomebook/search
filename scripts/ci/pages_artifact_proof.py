@@ -1,7 +1,6 @@
 """Bind the selected generation and complete candidate tree across artifact tests."""
 import hashlib
 import json
-from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -39,49 +38,23 @@ def summarize(files, generation, manifest, total_bytes):
     return {'generation': generation, 'files': len(files), 'bytes': total_bytes, 'sha256': digest.hexdigest()}
 
 
-def _artifact_entries(root):
-    entries = []
-    def walk(directory, prefix):
-        with os.scandir(directory) as iterator:
-            for entry in iterator:
-                relative = prefix + entry.name
-                if entry.is_symlink():
-                    raise ValueError('Artifact symlinks are not allowed')
-                if entry.is_dir(follow_symlinks=False):
-                    walk(entry.path, relative + '/')
-                elif entry.is_file(follow_symlinks=False):
-                    entries.append((entry.path, relative))
-                else:
-                    raise ValueError('Unexpected artifact entry')
-    walk(root, '')
-    return entries
-
-
-def _hash_artifact_chunk(chunk):
-    hashed = []
-    total = 0
-    for filename, relative in chunk:
-        with open(filename, 'rb') as stream:
-            digest, size = file_sha(stream)
-        hashed.append((relative, digest))
-        total += size
-    return hashed, total
-
-
 def fingerprint(root, generation):
     root = Path(root)
     if not root.is_dir() or root.is_symlink():
         raise ValueError('Invalid artifact root')
-    entries = _artifact_entries(root)
-    workers = min(16, max(2, len(entries)))
-    chunks = [entries[index::workers] for index in range(workers)] if entries else []
     files = {}
     total_bytes = 0
-    if chunks:
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='pages-fingerprint') as pool:
-            for hashed, size in pool.map(_hash_artifact_chunk, chunks):
-                files.update(hashed)
-                total_bytes += size
+    for path in root.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('Artifact symlinks are not allowed')
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise ValueError('Unexpected artifact entry')
+        with path.open('rb') as stream:
+            digest, size = file_sha(stream)
+        files[path.relative_to(root).as_posix()] = digest
+        total_bytes += size
     return summarize(files, generation, (root / MANIFEST).read_bytes(), total_bytes)
 
 
