@@ -1488,6 +1488,7 @@ class BrowserBehaviorTest(unittest.TestCase):
 
     def test_reader_back_restores_virtual_search_scroll(self):
         self.load()
+        self.page.wait_for_function("STATE.dataLoaded === true", timeout=30000)
         before = self.page.evaluate("""async () => {
             STATE.results = Array.from({length: 240}, (_, index) => ({
                 Repo: "VoiceOfML/VOMEBOOK",
