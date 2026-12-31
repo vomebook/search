@@ -245,6 +245,51 @@ class ReaderRefactorTest(unittest.TestCase):
         self.assertEqual(args['ext'][0], 'pdf')
         self.assertEqual(urllib.parse.unquote(args['url'][0]), base + 'files/report.pdf')
 
+    def test_wengearchives_relative_attachments_and_download_links_open_in_reader(self):
+        support.route_local_vendor_fallback(self.page)
+        base = 'https://huggingface.co/datasets/VoiceOfML/WengeArchives/resolve/main/北京/'
+        body = ('# 北京资料\n\n'
+                '![附件图](附件/外链_1234abcd_照片.png)\n\n'
+                '[PDF附件](附件/外链_1234abcd_文件.pdf)\n\n'
+                '[另一篇](2010_某文.md)\n\n'
+                '[外链PDF](https://example.org/a.pdf)\n\n'
+                '[镜像下载参数](https://hf-mirror.com/datasets/VoiceOfML/WengeArchives/'
+                'resolve/main/上海/附件/foo.pdf?download=true)\n\n'
+                '[其他数据集参数](https://huggingface.co/datasets/VoiceOfML/Test/'
+                'resolve/main/books/book.pdf?download=true)\n')
+        self.serve(body, 'text/markdown')
+        values = {'url': base + '2010_某文.md', 'ext': 'md', 'title': '北京资料'}
+        self.open(self.origin + '/static/reader.html?' + urllib.parse.urlencode(values))
+        article = self.page.locator('.reader-markdown')
+        src = article.locator('img').get_attribute('src')
+        self.assertEqual(urllib.parse.unquote(src), base + '附件/外链_1234abcd_照片.png')
+
+        def reader_target(label, extension):
+            href = article.get_by_role('link', name=label, exact=True).get_attribute('href')
+            target = urllib.parse.urlsplit(href)
+            args = urllib.parse.parse_qs(target.query)
+            self.assertTrue(target.path.endswith('/static/reader.html'))
+            self.assertEqual(args['ext'][0], extension)
+            return urllib.parse.unquote(args['url'][0])
+
+        self.assertEqual(reader_target('PDF附件', 'pdf'), base + '附件/外链_1234abcd_文件.pdf')
+        self.assertEqual(reader_target('另一篇', 'md'), base + '2010_某文.md')
+        self.assertEqual(reader_target('镜像下载参数', 'pdf'),
+                         'https://hf-mirror.com/datasets/VoiceOfML/WengeArchives/resolve/main/上海/附件/foo.pdf')
+        self.assertEqual(article.get_by_role('link', name='外链PDF', exact=True).get_attribute('href'),
+                         'https://example.org/a.pdf')
+        self.assertEqual(article.get_by_role('link', name='其他数据集参数', exact=True).get_attribute('href'),
+                         'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/books/book.pdf?download=true')
+
+    def test_wengearchives_mirror_base_rewrites_relative_media(self):
+        support.route_local_vendor_fallback(self.page)
+        base = 'https://hf-mirror.com/datasets/VoiceOfML/WengeArchives/resolve/main/上海/'
+        self.serve('# 上海资料\n\n![图](附件/图.jpg)\n', 'text/markdown')
+        values = {'url': base + '2010_某文.md', 'ext': 'md', 'title': '上海资料'}
+        self.open(self.origin + '/static/reader.html?' + urllib.parse.urlencode(values))
+        src = self.page.locator('.reader-markdown img').get_attribute('src')
+        self.assertEqual(urllib.parse.unquote(src), base + '附件/图.jpg')
+
     def test_markdown_reflows_prose_and_keeps_code_and_tables_in_reading_column(self):
         self.page.set_viewport_size({'width': 320, 'height': 780})
         self.page.emulate_media(reduced_motion='reduce')

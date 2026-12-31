@@ -1,5 +1,6 @@
 import { bindReaderScrollIntent } from "../core/reader-bindings.mjs";
 import { CLEAN_WEB_HTML_STYLE, HTML_PROSE_STYLE, PHPWIND_HTML_STYLE, wrapEbookTables } from "../ui/reader-document-styles.mjs";
+import { normalizeWengeArchivesDatasetUrl } from "./reader-wengearchives.mjs";
 
 // Reading view styles for the reviewed Tieba archive.
 const TIEBA_READING_STYLE = `<style>
@@ -535,16 +536,22 @@ export function createReaderHtmlFormat(readerContext) {
       /^\/datasets\/VoiceOfML\/[^/]+\/(?:resolve|raw)\/[^/]+\/.+/.test(url.pathname);
   }
 
+  /** @param {URL} url @returns {URL | null} */
+  function readerDatasetFile(url) {
+    return normalizeWengeArchivesDatasetUrl(url) ?? (isReaderDatasetFile(url) ? url : null);
+  }
+
   /** @param {URL} url @param {string | undefined} baseHref @param {URL} reader */
   function readerMarkdownLink(url, baseHref, reader) {
     try {
-      if (!isReaderDatasetFile(url)) return null;
-      const filename = decodeURIComponent(url.pathname.slice(url.pathname.lastIndexOf("/") + 1));
+      const datasetFile = readerDatasetFile(url);
+      if (!datasetFile) return null;
+      const filename = decodeURIComponent(datasetFile.pathname.slice(datasetFile.pathname.lastIndexOf("/") + 1));
       const ext = /\.[a-z0-9]+$/i.exec(filename)?.[0].slice(1).toLowerCase();
       if (!ext || VoiceOfMLReader.capability(ext).readerMode !== VoiceOfMLReader.ReaderMode.ORIGINAL) return null;
       const fragment = url.hash;
       if (fragment && !["md", "markdown"].includes(ext)) return null;
-      const target = url.href.replace(/#.*$/, "");
+      const target = datasetFile.href.replace(/#.*$/, "");
       if (fragment && target === baseHref) return fragment;
       reader.search = "";
       reader.hash = "";
@@ -628,7 +635,7 @@ export function createReaderHtmlFormat(readerContext) {
     // Cache-backed text still resolves relative links against the original file.
     const base = originalDocumentUrl();
     const baseHref = base?.href.split("#", 1)[0];
-    if (base && isReaderDatasetFile(base)) {
+    if (base && readerDatasetFile(base)) {
       /** @type {Array<[string, string]>} */
       const resourceAttributes = [["img", "src"], ["video", "src"], ["video", "poster"],
         ["audio", "src"], ["source", "src"]];

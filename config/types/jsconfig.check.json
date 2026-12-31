@@ -35,6 +35,7 @@
     "../../static/reader/formats/reader-format-adapters.js",
     "../../static/reader/formats/reader-image-loader.mjs",
     "../../static/reader/formats/reader-html-format.mjs",
+    "../../static/reader/formats/reader-wengearchives.mjs",
     "../../static/reader/formats/reader-media-format.mjs",
     "../../static/reader/formats/reader-section-virtualizer.js",
     "../../static/reader/formats/reader-text-format.mjs",
