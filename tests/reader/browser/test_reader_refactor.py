@@ -222,6 +222,29 @@ class ReaderRefactorTest(unittest.TestCase):
         self.assertEqual(urllib.parse.urlsplit(self.page.url).fragment, 'section')
         self.page.wait_for_function("() => { const n=document.querySelector('#section'), v=document.querySelector('#viewport'); return n && Math.abs(n.getBoundingClientRect().top-v.getBoundingClientRect().top)<40; }")
 
+    def test_markdown_relative_images_and_pdf_links_open_in_reader(self):
+        support.route_local_vendor_fallback(self.page)
+        base = 'https://huggingface.co/datasets/VoiceOfML/Test/resolve/main/books/'
+        body = ('# Attachments\n\n'
+                '![relative](images/photo.png)\n\n'
+                '![parent](../shared/photo.png)\n\n'
+                '![absolute](https://example.org/photo.png)\n\n'
+                '[pdf](files/report.pdf)\n')
+        self.serve(body, 'text/markdown')
+        self.open(self.reader_url('md', name='books/index'))
+        article = self.page.locator('.reader-markdown')
+        srcs = article.locator('img').evaluate_all(
+            'nodes => nodes.map(node => node.getAttribute("src"))')
+        self.assertEqual(srcs, [urllib.parse.urljoin(base, 'images/photo.png'),
+                                urllib.parse.urljoin(base, '../shared/photo.png'),
+                                'https://example.org/photo.png'])
+        href = article.get_by_role('link', name='pdf', exact=True).get_attribute('href')
+        target = urllib.parse.urlsplit(href)
+        args = urllib.parse.parse_qs(target.query)
+        self.assertTrue(target.path.endswith('/static/reader.html'))
+        self.assertEqual(args['ext'][0], 'pdf')
+        self.assertEqual(urllib.parse.unquote(args['url'][0]), base + 'files/report.pdf')
+
     def test_markdown_reflows_prose_and_keeps_code_and_tables_in_reading_column(self):
         self.page.set_viewport_size({'width': 320, 'height': 780})
         self.page.emulate_media(reduced_motion='reduce')

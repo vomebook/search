@@ -568,6 +568,15 @@ export function createReaderHtmlFormat(readerContext) {
     }
   }
 
+  /** @param {Element} node @param {string} attribute @param {URL | null} base */
+  function rewriteMarkdownResource(node, attribute, base) {
+    if (!base) return;
+    const value = (node.getAttribute(attribute) || "").trim();
+    if (!value || isLocalFragment(value) || absoluteReference.test(value)) return;
+    const destination = resolveMarkdownDestination(value, base, true);
+    if (destination) node.setAttribute(attribute, destination.href);
+  }
+
   /** @param {Element} link @param {URL | null} base @param {string | undefined} baseHref @param {URL} reader */
   function rewriteMarkdownLink(link, base, baseHref, reader) {
     const value = (link.getAttribute("href") || "").trim();
@@ -619,6 +628,14 @@ export function createReaderHtmlFormat(readerContext) {
     // Cache-backed text still resolves relative links against the original file.
     const base = originalDocumentUrl();
     const baseHref = base?.href.split("#", 1)[0];
+    if (base && isReaderDatasetFile(base)) {
+      for (const [tag, attribute] of [["img", "src"], ["video", "src"], ["video", "poster"],
+        ["audio", "src"], ["source", "src"]]) {
+        for (const node of article.querySelectorAll(`${tag}[${attribute}]`)) {
+          rewriteMarkdownResource(node, attribute, base);
+        }
+      }
+    }
     const reader = new URL(location.pathname, location.origin);
     /** @type {WeakSet<Element>} */
     const readerLinks = new WeakSet();
