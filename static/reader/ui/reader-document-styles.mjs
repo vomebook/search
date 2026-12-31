@@ -70,8 +70,7 @@ body code:not(pre code){white-space:normal!important;overflow-wrap:anywhere!impo
 }
 /* Linked or centered illustrations can fill the column before authored indents apply. */
 @media(max-width:600px){
-  body p:has(> a:first-child > img),
-  body p[align="center"]:has(img){text-indent:0!important}
+  body :is(p,li,div,td,th):has(img){text-indent:0!important}
   body blockquote{margin-inline:0!important;padding-inline:.5em!important}
   body blockquote:has(> table){padding-inline:0!important}
   body ul,body ol{padding-inline-start:1.4em}
@@ -80,6 +79,7 @@ body code:not(pre code){white-space:normal!important;overflow-wrap:anywhere!impo
   body [style*="position: absolute" i]:not([style*="left" i]):not([style*="right" i]){position:static!important}
 }
 body :is(input,textarea,select,button){box-sizing:border-box!important;max-inline-size:100%!important;min-inline-size:0!important}
+body :is(ins,del,a,span,strong,b,em,font,label){max-inline-size:100%!important;min-inline-size:0!important}
 /* Large authored indents on short lines can place dates/signatures beyond a phone column. */
 @media(max-width:600px){body [data-reader-word-inset]{text-indent:min(var(--reader-word-indent), 2.5em)!important}}
 @supports not (text-wrap-mode:wrap){

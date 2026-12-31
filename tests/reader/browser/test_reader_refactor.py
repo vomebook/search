@@ -3459,6 +3459,10 @@ class ReaderRefactorTest(unittest.TestCase):
                 '<hr id="wide-rule" width="760">'
                 '<textarea id="comment-box" cols="65" rows="3"></textarea>'
                 '<div id="hidden-tail" style="position:absolute;display:\'none\'"><hr width="750"></div>'
+                '<ins id="empty-spacer" style="display:block;width:468px;height:15px"></ins>'
+                '<p id="indented-image" style="text-indent:2em"><a></a><a href="#note">'
+                '<img width="481" height="315" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">'
+                '</a></p>'
                 '<table id="article-frame" width="560" border="0"><tbody><tr><th>旧站标题</th></tr>'
                 '<tr><td><hr></td></tr><tr><td><p id="article-body">旧站文章正文。</p></td></tr></tbody></table>'
                 '<blockquote><table class="tableborder1" width="90%"><tbody><tr><td>'
@@ -3492,7 +3496,8 @@ class ReaderRefactorTest(unittest.TestCase):
         self.assertEqual(frame.locator('#article-frame').evaluate('n => getComputedStyle(n).display'), 'block')
         self.assertEqual(frame.locator('#hidden-tail').evaluate('n => getComputedStyle(n).display'), 'none')
         viewport = frame.locator('html').evaluate('n => n.clientWidth')
-        for selector in ('#comment-box', '#article-body', '#forum-prose'):
+        for selector in ('#comment-box', '#empty-spacer', '#indented-image',
+                         '#indented-image img', '#article-body', '#forum-prose'):
             self.assertLessEqual(frame.locator(selector).evaluate('n => n.getBoundingClientRect().right'),
                                  viewport, selector)
         quote = frame.locator('blockquote')
