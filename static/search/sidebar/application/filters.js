@@ -118,7 +118,7 @@
     /** @param {VoiceOfMLFilterCount[] | null} repos */
     function showRepoFilter(repos) {
       const ordered = Array.isArray(repos) ? repos.slice() : [];
-      ordered.sort((a, b) => (a.count || 0) - (b.count || 0) ||
+      ordered.sort((a, b) => (b.count || 0) - (a.count || 0) ||
         String(a.name || "").localeCompare(String(b.name || ""), "zh-CN"));
       ensureFolderTree(ordered);
     }

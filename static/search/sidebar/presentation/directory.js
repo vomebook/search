@@ -39,7 +39,7 @@ function renderRepoListItems(repos) {
   if (previousKey === "global") deps.scroll.remember();
   const focused = deps.content.contains(document.activeElement) ? document.activeElement?.closest('.repo-list-item') : null;
   var ordered = (repos || []).slice().sort(function(a, b) {
-    return (a.count || 0) - (b.count || 0) ||
+    return (b.count || 0) - (a.count || 0) ||
       String(a.name || "").localeCompare(String(b.name || ""), "zh-CN");
   });
   const list = document.createElement("div");

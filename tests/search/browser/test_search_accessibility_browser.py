@@ -947,7 +947,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.page.get_by_role('button', name='搜索：paging remembered', exact=True).press('Enter')
         self.assertEqual(self.page.evaluate('submissions'), [['paging remembered', dict(restore=True, blur=True)]])
 
-    def test_global_repository_sidebar_orders_by_count_ascending(self):
+    def test_global_repository_sidebar_orders_by_count_descending(self):
         observed = self.page.evaluate("""()=>{
           routeRenderId++;
           STATE.leftSidebarOpen=true;updateSidebarVisibility();
@@ -958,7 +958,7 @@ class SearchAccessibilityTests(unittest.TestCase):
           ]);
           return Array.from(DOM.sidebarContent.querySelectorAll('.repo-list-item'),node=>node.dataset.repo);
         }""")
-        self.assertEqual(observed, ['Small', 'Medium', 'Large'])
+        self.assertEqual(observed, ['Large', 'Medium', 'Small'])
 
     def test_single_repository_browser_order_is_not_count_sorted(self):
         observed = self.page.evaluate("""()=>{
@@ -1055,7 +1055,7 @@ class SearchAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["savedB"], 900)
         self.assertEqual(result["restoredA"], 500)
 
-    def test_global_repository_filter_orders_by_count_ascending(self):
+    def test_global_repository_filter_orders_by_count_descending(self):
         observed = self.page.evaluate("""async()=>{
           repoList=[{name:'VoiceOfML/Large',count:30},{name:'VoiceOfML/Small',count:2},{name:'VoiceOfML/Medium',count:10}];
           STATE.filterRepos=[];routeRenderId++;
@@ -1071,8 +1071,8 @@ class SearchAccessibilityTests(unittest.TestCase):
           };
         }""")
         self.assertEqual(observed, {
-            'state': ['VoiceOfML/Small', 'VoiceOfML/Medium', 'VoiceOfML/Large'],
-            'dom': ['Small', 'Medium', 'Large'],
+            'state': ['VoiceOfML/Large', 'VoiceOfML/Medium', 'VoiceOfML/Small'],
+            'dom': ['Large', 'Medium', 'Small'],
         })
 
     def test_sidebar_native_repository_directory_file_and_breadcrumb_actions(self):
