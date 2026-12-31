@@ -860,13 +860,22 @@ export function createReaderHtmlFormat(readerContext) {
     const restrict = offlineAttributeRestriction();
     DOMPurify.addHook("uponSanitizeAttribute", restrict);
     try {
-      return DOMPurify.sanitize(text, {
+      const config = {
         USE_PROFILES: { html: true },
         RETURN_DOM_FRAGMENT: true,
         ADD_TAGS: ["style"],
         FORBID_TAGS: ["base", "embed", "form", "iframe", "object", "script"],
         FORBID_ATTR: ["action", "formaction", "srcdoc", "data-reader-phpwind", "data-reader-reviewed-thread", "data-reader-word-inset", "data-reader-layout-table"]
-      });
+      };
+      const clean = /** @type {unknown} */ (DOMPurify.sanitize(text, config));
+      if (clean instanceof DocumentFragment) return clean;
+      // Frameset documents have no body for DOMPurify to return. Recover the
+      // safe noframes fallback (or an explicit notice) instead of crashing.
+      const parsed = new DOMParser().parseFromString(text, "text/html");
+      const fallback = parsed.querySelector("noframes")?.innerHTML ||
+        "<p>此页面使用框架，未提供可直接显示的正文。</p>";
+      const recovered = /** @type {unknown} */ (DOMPurify.sanitize(fallback, config));
+      return recovered instanceof DocumentFragment ? recovered : document.createDocumentFragment();
     } finally {
       DOMPurify.removeHook("uponSanitizeAttribute", restrict);
     }
@@ -908,9 +917,171 @@ export function createReaderHtmlFormat(readerContext) {
       let stripped = cacheable ? inlineStyles.get(value) : undefined;
       if (stripped === undefined) {
         stripped = stripUrls(value);
+        if (/display\s*:\s*['"]none['"]/i.test(stripped)) stripped = `${stripped};display:none!important`;
         if (cacheable && inlineStyles.size < 128) inlineStyles.set(value, stripped);
       }
       if (stripped !== value) element.setAttribute("style", stripped);
+    }
+  }
+
+  const LEGACY_PRE_INLINE = new Set([
+    "a", "b", "strong", "em", "i", "u", "s", "small", "big", "sub", "sup",
+    "mark", "del", "ins", "q", "cite", "abbr", "time"
+  ]);
+  const LEGACY_PRE_BLOCKS = new Set([
+    "ul", "ol", "li", "p", "div", "center", "section", "article", "blockquote",
+    "h1", "h2", "h3", "h4", "h5", "h6", "table", "tr", "td", "th"
+  ]);
+
+  /** @typedef {{ text: string, stack: Element[] }} LegacyPreRun */
+  /** @typedef {{ runs: LegacyPreRun[], text: string }} LegacyPreLine */
+
+  /** @param {string} text @returns {number} */
+  function cjkTextRatio(text) {
+    if (!text) return 0;
+    const matches = text.match(/[\u3400-\u9fff\uf900-\ufaff]/g);
+    return (matches ? matches.length : 0) / text.length;
+  }
+
+  /** @param {Node} node @returns {number} */
+  function visibleTextLength(node) {
+    if (node.nodeType === 3) return /** @type {Text} */ (node).data.length;
+    if (node.nodeType !== 1 && node.nodeType !== 11) return 0;
+    if (node.nodeType === 1) {
+      const name = /** @type {Element} */ (node).localName;
+      if (name === "style" || name === "script" || name === "noscript" || name === "template") return 0;
+    }
+    let total = 0;
+    for (const child of node.childNodes) total += visibleTextLength(child);
+    return total;
+  }
+
+  /** @param {Element} pre @returns {LegacyPreLine[]} */
+  function collectLegacyPreLines(pre) {
+    /** @type {LegacyPreLine[]} */
+    const lines = [];
+    /** @type {LegacyPreRun[]} */
+    let runs = [];
+    let text = "";
+    const pushLine = () => { lines.push({ runs, text }); runs = []; text = ""; };
+    /** @param {string} value @param {Element[]} stack */
+    const addRun = (value, stack) => {
+      if (!value) return;
+      runs.push({ text: value, stack: [...stack] });
+      text += value;
+    };
+    /** @param {Node} node @param {Element[]} stack */
+    const walk = (node, stack) => {
+      if (node.nodeType === 3) {
+        const parts = /** @type {Text} */ (node).data.replace(/\r\n?/g, "\n").split("\n");
+        parts.forEach((part, index) => {
+          if (index) pushLine();
+          if (part) addRun(part, stack);
+        });
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const element = /** @type {Element} */ (node);
+      const name = element.localName;
+      if (name === "br") { pushLine(); return; }
+      const boundary = LEGACY_PRE_BLOCKS.has(name);
+      if (boundary) pushLine();
+      if (LEGACY_PRE_INLINE.has(name)) stack.push(element);
+      for (const child of element.childNodes) walk(child, stack);
+      if (LEGACY_PRE_INLINE.has(name)) stack.pop();
+      if (boundary) pushLine();
+    };
+    for (const child of pre.childNodes) walk(child, []);
+    pushLine();
+    return lines;
+  }
+
+  /** @param {LegacyPreLine} line @returns {{ runs: LegacyPreRun[], text: string, indent: boolean }} */
+  function trimLegacyPreLine(line) {
+    const indent = /^(?: {2,}|\t|\u3000)/.test(line.text);
+    const runs = line.runs.map(run => ({ text: run.text, stack: run.stack }));
+    while (runs.length) {
+      const first = runs[0];
+      if (!first) break;
+      const trimmed = first.text.replace(/^[\t \u3000]+/, "");
+      if (trimmed) { runs[0] = { text: trimmed, stack: first.stack }; break; }
+      runs.shift();
+    }
+    while (runs.length) {
+      const last = runs[runs.length - 1];
+      if (!last) break;
+      const trimmed = last.text.replace(/[\t \u3000]+$/, "");
+      if (trimmed) { runs[runs.length - 1] = { text: trimmed, stack: last.stack }; break; }
+      runs.pop();
+    }
+    return { runs, text: runs.map(run => run.text).join(""), indent };
+  }
+
+  /** @param {LegacyPreRun} run @returns {Node} */
+  function materializeLegacyRun(run) {
+    /** @type {Node} */
+    let node = document.createTextNode(run.text);
+    for (let index = run.stack.length - 1; index >= 0; index--) {
+      const source = run.stack[index];
+      if (!source) continue;
+      const clone = /** @type {Element} */ (source.cloneNode(false));
+      clone.appendChild(node);
+      node = clone;
+    }
+    return node;
+  }
+
+  /** @param {string} char @returns {boolean} */
+  function isCjkEdge(char) {
+    return /[\u2018-\u201f\u2e80-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/.test(char);
+  }
+
+  /** @param {DocumentFragment} root */
+  function normalizeLegacyProsePre(root) {
+    const total = visibleTextLength(root);
+    for (const pre of [...root.querySelectorAll("pre")]) {
+      if (pre.querySelector("img,video,audio,svg,table,iframe,object,canvas,[id],a[name]")) continue;
+      const rawText = pre.textContent || "";
+      const compact = rawText.replace(/\s+/g, "");
+      if (!compact || cjkTextRatio(compact) < 0.3) continue;
+      const codeChild = !!pre.querySelector("code");
+      const single = rawText.replace(/^\n+|\n+$/g, "");
+      const indentedNote = codeChild && compact.length <= 100 && !/\n/.test(single) &&
+        /^[\t ]{8,}\S/.test(single);
+      if (codeChild && !indentedNote) continue;
+      if (indentedNote) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = single.trim();
+        if (pre.id) paragraph.id = pre.id;
+        pre.replaceWith(paragraph);
+        continue;
+      }
+      const structural = !!pre.querySelector("ul,ol,li,font,center,p,div,br");
+      const docwide = compact.length >= 200 && compact.length * 100 >= total * 45;
+      const singleLine = !pre.querySelector("br") && !/[\r\n]/.test(rawText.trim());
+      const proseLine = singleLine && compact.length >= 20;
+      if (!docwide && !proseLine && !(structural && compact.length >= 200)) continue;
+      const container = document.createElement("div");
+      container.className = "reader-legacy-prose";
+      if (pre.id) container.id = pre.id;
+      /** @type {HTMLParagraphElement | null} */
+      let paragraph = null;
+      let lastChar = "";
+      for (const line of collectLegacyPreLines(pre)) {
+        const trimmed = trimLegacyPreLine(line);
+        if (!trimmed.text.trim()) { paragraph = null; lastChar = ""; continue; }
+        if (!paragraph) {
+          paragraph = document.createElement("p");
+          if (trimmed.indent) paragraph.setAttribute("data-reader-legacy-indent", "");
+          container.append(paragraph);
+        } else if (!isCjkEdge(lastChar) && !isCjkEdge(trimmed.text.trimStart()[0] || "")) {
+          paragraph.append(document.createTextNode(" "));
+          lastChar = " ";
+        }
+        for (const run of trimmed.runs) paragraph.append(materializeLegacyRun(run));
+        lastChar = trimmed.text.trimEnd().slice(-1) || lastChar;
+      }
+      if (container.firstChild) pre.replaceWith(container);
     }
   }
 
@@ -922,7 +1093,7 @@ export function createReaderHtmlFormat(readerContext) {
       if (!(line instanceof HTMLElement) || line.closest("table") || line.querySelector("br,img,pre,code") ||
           line.textContent.trim().length > 24) continue;
       const match = /^(\d+(?:\.\d+)?)(px|pt)$/.exec(line.style.textIndent);
-      if (!match || Number(match[1]) * (match[2] === "pt" ? 4 / 3 : 1) < 240) continue;
+      if (!match || Number(match[1]) * (match[2] === "pt" ? 4 / 3 : 1) < 64) continue;
       line.style.setProperty("--reader-word-indent", line.style.textIndent);
       line.setAttribute("data-reader-word-inset", "");
     }
@@ -974,6 +1145,7 @@ export function createReaderHtmlFormat(readerContext) {
       if (first instanceof Text && first.data.startsWith("\n")) first.insertData(0, "\n");
     });
     stripOfflineStyles(template);
+    normalizeLegacyProsePre(template.content);
     markWordMobileInsets(template.content);
     return renderOfflineArchiveView(template, phpwind, reviewedView, archiveDigest, viewResult);
   }
@@ -1018,6 +1190,16 @@ export function createReaderHtmlFormat(readerContext) {
     // multi-row layout shells. Mark those shells without flattening semantic
     // or data tables, which keep their own horizontal scroll regions.
     const fresh = `${layout}:not([data-reader-layout-table])`;
+    const singleColumn = 'table:not([data-reader-layout-table])' +
+      ':not([role]:not([role="presentation"],[role="none"]))' +
+      ':is([width]:not([width$="%"])):has(> tbody > tr > th)' +
+      ':not(:has(> caption, > thead, > tfoot, > tbody > tr > :nth-child(2)))' +
+      ':has(> tbody > tr > td :is(hr,p,div,br))';
+    root.querySelectorAll(singleColumn).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "single"));
+    const forumShell = `${fresh}:is([class*="tableborder" i],[class*="tablebody" i])`;
+    root.querySelectorAll(forumShell).forEach(table =>
+      table.setAttribute("data-reader-layout-table", "shell"));
     const fixed = `${fresh}:is([width]:not([width$="%"]),` +
       ' [style*="width" i]:not([style*="min-width" i]):not([style*="max-width" i]))';
     const nested = `${fixed}:has(> tbody > tr > td table)`;

@@ -16,19 +16,27 @@ export const HTML_FRAME_STYLE =
 export const HTML_PROSE_STYLE = `<style>
 :root{color-scheme:light!important;--paper:#f7f3eb;--ink:#202124;--link:#185abc;
   font-size:17px!important;text-size-adjust:none!important;-webkit-text-size-adjust:none!important}
-@media(max-width:600px){:root{font-size:14px!important}}
+@media(max-width:600px){:root{font-size:16px!important}}
 :root[data-reader-theme="dark"]{color-scheme:dark!important;--paper:#202224;--ink:#e7e9eb;--link:#8ab4e8}
 html,body{background:var(--paper)!important;color:var(--ink)!important}
 body{box-sizing:border-box;max-inline-size:76ch!important;min-inline-size:0!important;
   margin-inline:auto!important;padding-inline:clamp(10px,3vw,24px);overflow-wrap:anywhere;
+  font-family:system-ui,-apple-system,"Segoe UI","Noto Sans SC","Microsoft YaHei",sans-serif;
   font-size:1rem!important;line-height:1.75}
 .reader-forum-document{font-size:1rem}
+.reader-legacy-prose{margin:0;padding:0}
+.reader-legacy-prose p{margin:0 0 .75em;min-inline-size:0;max-inline-size:100%}
+.reader-legacy-prose p:last-child{margin-bottom:0}
+.reader-legacy-prose p[data-reader-legacy-indent]{text-indent:2em}
+body blockquote{margin-block:.8em!important;margin-inline:.75em!important;padding-inline:.75em!important}
+body blockquote:has(> table){margin-inline:0!important;padding-inline:0!important}
 body :is(article,aside,blockquote,dd,div,dl,dt,figure,figcaption,footer,header,h1,h2,h3,h4,h5,h6,li,main,ol,p,section,ul):not(pre *, .reader-ebook-table-scroll *){
   box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:100%!important;
 }
 body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){
   text-wrap-mode:wrap!important;overflow-wrap:anywhere!important;
 }
+body code:not(pre code){white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important}
 [data-reader-layout-table="single"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:fixed!important}
 [data-reader-layout-table="columns"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:auto!important}
 [data-reader-layout-table="shell"]{inline-size:100%!important;max-inline-size:100%!important;table-layout:auto!important}
@@ -64,9 +72,16 @@ body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){
 @media(max-width:600px){
   body p:has(> a:first-child > img),
   body p[align="center"]:has(img){text-indent:0!important}
+  body blockquote{margin-inline:0!important;padding-inline:.5em!important}
+  body blockquote:has(> table){padding-inline:0!important}
+  body ul,body ol{padding-inline-start:1.4em}
+  body dd{margin-inline-start:1.2em}
+  body [style*="position:absolute" i]:not([style*="left" i]):not([style*="right" i]),
+  body [style*="position: absolute" i]:not([style*="left" i]):not([style*="right" i]){position:static!important}
 }
+body :is(input,textarea,select,button){box-sizing:border-box!important;max-inline-size:100%!important;min-inline-size:0!important}
 /* Large authored indents on short lines can place dates/signatures beyond a phone column. */
-@media(max-width:600px){body [data-reader-word-inset]{text-indent:clamp(0px, var(--reader-word-indent), 70%)!important}}
+@media(max-width:600px){body [data-reader-word-inset]{text-indent:min(var(--reader-word-indent), 2.5em)!important}}
 @supports not (text-wrap-mode:wrap){
   body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){white-space:normal!important}
 }
@@ -74,6 +89,8 @@ body :where(:not(pre,pre *,code,code *,.reader-ebook-table-scroll *)){
    Cap media to the reading column even in a scrollable table, while keeping
    multi-column data and preformatted text horizontally scrollable. */
 body :is(img,video){max-inline-size:100%!important;block-size:auto!important}
+body :is(canvas,svg){max-inline-size:100%!important}
+body hr{box-sizing:border-box!important;max-inline-size:100%!important}
 .reader-ebook-table-scroll{container-type:inline-size}
 @supports (width:1cqi){.reader-ebook-table-scroll :is(img,video){max-inline-size:min(100%,100cqi)!important}}
 body :is(pre,.reader-ebook-table-scroll){box-sizing:border-box!important;max-inline-size:100%!important;overflow-x:auto!important}

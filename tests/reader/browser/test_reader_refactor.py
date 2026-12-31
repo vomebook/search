@@ -3428,7 +3428,7 @@ class ReaderRefactorTest(unittest.TestCase):
         self.assertEqual(frame.locator('#pre').text_content(), '\n　　　' + 'unwrapped-code' * 45)
         self.assertEqual(frame.locator('#url').get_attribute('href'), '#target')
         self.assertEqual(frame.locator('#transparent').evaluate('n => getComputedStyle(n).color'), 'rgba(0, 0, 0, 0)')
-        self.assertEqual(frame.locator('body').evaluate('n => getComputedStyle(n).fontSize'), '14px')
+        self.assertEqual(frame.locator('body').evaluate('n => getComputedStyle(n).fontSize'), '16px')
         self.assertIn(frame.locator('html').evaluate('n => getComputedStyle(n).webkitTextSizeAdjust'), ('none', '100%'))
         support.open_reader_panel(self.page)
         for expected in ('rgb(247, 243, 235)', 'rgb(32, 34, 36)', 'rgb(247, 243, 235)'):
@@ -3440,6 +3440,79 @@ class ReaderRefactorTest(unittest.TestCase):
                              'rgb(255, 255, 255)' if expected == 'rgb(32, 34, 36)' else 'rgb(17, 17, 17)')
             for selector in ('#pre', '.reader-ebook-table-scroll'):
                 self.assertTrue(frame.locator(selector).evaluate('n => n.scrollWidth > n.clientWidth'))
+
+    def test_legacy_prose_pre_and_forum_layout_tables_reflow_on_mobile(self):
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        html = ('<!doctype html><meta charset="utf-8"><title>legacy prose</title>'
+                '<pre id="prose">　　这是第一段第一行，内容需要在手机屏幕内自然重排而\n'
+                '不是横向滚动。这一句继续延长正文，让整段文字明显超过整页文本的一半，\n'
+                '以证明硬换行会合并成同一段。再补充一些文字确保段落长度足够。\n'
+                '这一行继续增加正文长度，使得整篇文档以这段旧式预排版文本为主体，\n'
+                '从而触发旧网页正文段落的自动重排规则，同时保留原有的文字内容。\n'
+                '再多写一行用于测试跨行合并时不会在中文之间插入多余空格，\n'
+                '并且每个自然段之间仍按原来的空行分开显示。\n\n'
+                '    第二段包含一个<a href="#note">注释链接</a>，以及足够长的中文句子来验证重排。\n'
+                '    继续第二段的硬换行内容。</pre>'
+                '<p id="note">注释</p>'
+                '<pre id="code">  def demo():\n    return "ok"</pre>'
+                '<pre id="note-pre"><code>                    （作者：林一章）</code></pre>'
+                '<hr id="wide-rule" width="760">'
+                '<textarea id="comment-box" cols="65" rows="3"></textarea>'
+                '<div id="hidden-tail" style="position:absolute;display:\'none\'"><hr width="750"></div>'
+                '<table id="article-frame" width="560" border="0"><tbody><tr><th>旧站标题</th></tr>'
+                '<tr><td><hr></td></tr><tr><td><p id="article-body">旧站文章正文。</p></td></tr></tbody></table>'
+                '<blockquote><table class="tableborder1" width="90%"><tbody><tr><td>'
+                '<table class="tablebody2" width="90%"><tbody><tr><td><p id="forum-prose">'
+                + '旧论坛帖子正文需要完整显示。' * 10 +
+                '</p></td></tr></tbody></table></td></tr></tbody></table></blockquote>')
+        self.serve(html, 'text/html')
+        self.open(self.reader_url('html', name='legacy-prose-layout'))
+        frame = self.page.frame_locator('.html-frame')
+        self.assertEqual(frame.locator('pre#prose').count(), 0)
+        legacy = frame.locator('.reader-legacy-prose')
+        self.assertEqual(legacy.count(), 1)
+        self.assertEqual(legacy.locator('p').count(), 2)
+        self.assertIn('这是第一段第一行，内容需要在手机屏幕内自然重排而不是横向滚动。',
+                      legacy.locator('p').first.inner_text().replace('\n', ''))
+        self.assertEqual(legacy.locator('a[href="#note"]').count(), 1)
+        self.assertEqual(legacy.locator('a[href="#note"]').inner_text(), '注释链接')
+        self.assertIn('第二段包含一个注释链接，以及足够长的中文句子来验证重排。继续第二段的硬换行内容。',
+                      legacy.locator('p').nth(1).inner_text())
+        self.assertEqual(frame.locator('pre#code').text_content(), '  def demo():\n    return "ok"')
+        self.assertEqual(frame.locator('pre#note-pre').count(), 0)
+        self.assertEqual(frame.locator('#note-pre').inner_text(), '（作者：林一章）')
+        rule = frame.locator('#wide-rule')
+        self.assertLessEqual(rule.evaluate('n => n.getBoundingClientRect().right'),
+                             frame.locator('html').evaluate('n => n.clientWidth'))
+        self.assertEqual(frame.locator('.tableborder1').get_attribute('data-reader-layout-table'), 'shell')
+        self.assertEqual(frame.locator('.tablebody2').get_attribute('data-reader-layout-table'), 'shell')
+        self.assertEqual(frame.locator('.tableborder1').evaluate('n => getComputedStyle(n).display'), 'block')
+        self.assertEqual(frame.locator('.tablebody2').evaluate('n => getComputedStyle(n).display'), 'block')
+        self.assertEqual(frame.locator('#article-frame').get_attribute('data-reader-layout-table'), 'single')
+        self.assertEqual(frame.locator('#article-frame').evaluate('n => getComputedStyle(n).display'), 'block')
+        self.assertEqual(frame.locator('#hidden-tail').evaluate('n => getComputedStyle(n).display'), 'none')
+        viewport = frame.locator('html').evaluate('n => n.clientWidth')
+        for selector in ('#comment-box', '#article-body', '#forum-prose'):
+            self.assertLessEqual(frame.locator(selector).evaluate('n => n.getBoundingClientRect().right'),
+                                 viewport, selector)
+        quote = frame.locator('blockquote')
+        self.assertGreater(quote.evaluate('n => n.getBoundingClientRect().width'), 300)
+        self.assertTrue(frame.locator('html').evaluate(
+            'n => n.scrollWidth <= n.clientWidth'))
+        self.assertEqual(frame.locator('body').evaluate('n => getComputedStyle(n).fontSize'), '16px')
+
+    def test_frameset_html_recovers_noframes_fallback_instead_of_failing(self):
+        for name, body, expected in (
+            ('frames-noframes', '<frameset><frame src="main.htm"><noframes><p id="fallback">无框架正文</p>'
+             '</noframes></frameset>', '无框架正文'),
+            ('frames-empty', '<frameset><frame src="main.htm"></frameset>', '此页面使用框架'),
+        ):
+            with self.subTest(name=name):
+                self.serve(f'<!doctype html><meta charset="utf-8"><title>{name}</title>{body}', 'text/html')
+                self.open(self.reader_url('html', name=name))
+                frame = self.page.frame_locator('.html-frame')
+                self.assertIn(expected, frame.locator('body').inner_text())
+                self.assertTrue(frame.locator('html').evaluate('n => n.scrollWidth <= n.clientWidth'))
 
     def test_html_table_illustration_does_not_push_article_past_the_viewport(self):
         self.page.set_viewport_size({'width': 390, 'height': 844})
@@ -3923,12 +3996,18 @@ class ReaderRefactorTest(unittest.TestCase):
     def test_word_signature_indent_fits_mobile_without_changing_desktop(self):
         self.page.set_viewport_size({'width':390,'height':844})
         self.serve('<p class="MsoNormal" style="text-indent:24pt">普通段落</p>'
+                   '<p id="inset-title" class="MsoNormal" style="text-indent:133pt">'
+                   '<span>&nbsp;&nbsp;&nbsp;&nbsp;钟<span>&nbsp;&nbsp;</span>声</span></p>'
                    '<p id="date" class="MsoNormal" style="text-indent:288pt">2010年7月4日</p>'
                    '<table><tr><td><p class="MsoNormal" style="text-indent:288pt">数据</p></td></tr></table>', 'text/html')
         self.open(self.reader_url('html', name='word-signature'))
         frame = self.page.frame_locator('.html-frame')
+        title = frame.locator('#inset-title')
         date = frame.locator('#date')
-        self.assertEqual(frame.locator('[data-reader-word-inset]').count(),1)
+        self.assertEqual(frame.locator('[data-reader-word-inset]').count(),2)
+        self.assertTrue(title.evaluate('e => e.scrollWidth <= e.clientWidth + 1'))
+        self.assertIn('钟', title.inner_text())
+        self.assertIn('声', title.inner_text())
         self.assertTrue(date.evaluate('e => e.scrollWidth <= e.clientWidth + 1'))
         self.assertEqual(date.inner_text(),'2010年7月4日')
         self.page.set_viewport_size({'width':1200,'height':850})
