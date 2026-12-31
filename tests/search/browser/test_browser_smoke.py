@@ -1653,8 +1653,8 @@ class BrowserBehaviorTest(unittest.TestCase):
             sectionTitle: document.querySelector('#filter-folder-section .filter-title-leading > span')?.textContent,
             details: document.querySelectorAll('#right-sidebar details').length};
         }""")
-        self.assertEqual(result, {'repoSection': 0, 'treeRepoRows': 13, 'firstRepo': 'Repo-00',
-            'lastRepo': 'Repo-12', 'rootRows': 0, 'sectionTitle': '路径过滤', 'details': 0})
+        self.assertEqual(result, {'repoSection': 0, 'treeRepoRows': 13, 'firstRepo': 'Repo-12',
+            'lastRepo': 'Repo-00', 'rootRows': 0, 'sectionTitle': '路径过滤', 'details': 0})
         checkbox = self.page.locator('#filter-folder-tree input[value="@Repo-00"]')
         checkbox.check()
         self.page.wait_for_function("STATE.filterRepos.includes('VoiceOfML/Repo-00') && STATE.filterFolderSubtrees.includes('@Repo-00')", timeout=10000)

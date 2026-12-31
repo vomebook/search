@@ -46,8 +46,8 @@ test('repository and extension filters render ordered global metadata without fo
   f.pendingExtensions[0].resolve([{name: 'pdf', count: 2}, {name: 'txt', count: 3}]);
   await render;
   const {publishedTree, renderedExtensions} = f.rendered();
-  assert.deepEqual(Array.from(publishedTree, item => item.repoFull), ['VoiceOfML/A', 'VoiceOfML/B']);
-  assert.deepEqual(Array.from(publishedTree, item => item.path), ['@A', '@B']);
+  assert.deepEqual(Array.from(publishedTree, item => item.repoFull), ['VoiceOfML/B', 'VoiceOfML/A']);
+  assert.deepEqual(Array.from(publishedTree, item => item.path), ['@B', '@A']);
   assert.deepEqual(Array.from(publishedTree, item => item.isRepoNode), [true, true]);
   assert.deepEqual(Array.from(renderedExtensions.items, item => item.key), ['txt', 'pdf']);
   assert.deepEqual(Array.from(renderedExtensions.items, item => item.count), [3, 2]);
@@ -170,13 +170,13 @@ test('prefetched static root metadata reveals repository direct-file toggles wit
   const nodes = Array.from(f.rendered().publishedTree);
   const a = nodes.find(node => node.repoShort === 'A');
   assert.equal(initialCalls, 0);
-  assert.deepEqual(rootCalls, ['VoiceOfML/A', 'VoiceOfML/B']);
+  assert.deepEqual(rootCalls, ['VoiceOfML/B', 'VoiceOfML/A']);
   assert.equal(a.hasDirectFiles, true);
   assert.equal(a.showSelfToggle, true);
   assert.equal(f.tree.updated.length, 1);
   assert.equal(f.tree.updated[0], a);
   await f.controller.renderRepos(1);
   for (let i = 0; i < 4; i++) await turn();
-  assert.deepEqual(rootCalls, ['VoiceOfML/A', 'VoiceOfML/B']);
+  assert.deepEqual(rootCalls, ['VoiceOfML/B', 'VoiceOfML/A']);
   assert.equal(f.tree.updated.length, 1);
 });

@@ -98,7 +98,7 @@ class SidebarReorderRegressionTest(unittest.TestCase):
           window.addEventListener('hashchange', event => record({type: 'hashchange',
             old: event.oldURL, next: event.newURL, now: snapshot()}));
           const original = renderRepoListItems;
-          const synthetic = [{name:'VoiceOfML/VOMEBOOK',count:1},
+          const synthetic = [{name:'VoiceOfML/VOMEBOOK',count:3},
                              {name:'VoiceOfML/SyntheticB',count:2}];
           renderRepoListItems = function() { return original(synthetic); };
           original(synthetic);
@@ -209,10 +209,10 @@ class SidebarApiRefreshRegressionTest(unittest.TestCase):
 
         self.context.route("**/*", block_external)
         requests = []
-        refreshed = [{"name": "VoiceOfML/VOMEBOOK", "count": 1},
-                     {"name": "VoiceOfML/SNAPSHOT", "count": 2}]
-        snapshot = [{"name": "VoiceOfML/SNAPSHOT", "count": 1},
-                    {"name": "VoiceOfML/VOMEBOOK", "count": 2}]
+        refreshed = [{"name": "VoiceOfML/VOMEBOOK", "count": 2},
+                     {"name": "VoiceOfML/SNAPSHOT", "count": 1}]
+        snapshot = [{"name": "VoiceOfML/SNAPSHOT", "count": 2},
+                    {"name": "VoiceOfML/VOMEBOOK", "count": 1}]
 
         def fulfill(route, kind, body):
             requests.append(kind)
