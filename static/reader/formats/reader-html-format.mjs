@@ -1,6 +1,7 @@
 import { bindReaderScrollIntent } from "../core/reader-bindings.mjs";
 import { CLEAN_WEB_HTML_STYLE, HTML_PROSE_STYLE, PHPWIND_HTML_STYLE, wrapEbookTables } from "../ui/reader-document-styles.mjs";
 import { normalizeWengeArchivesDatasetUrl } from "./reader-wengearchives.mjs";
+import { isArchiveOrInstallerExtension } from "./reader-dataset-formats.mjs";
 
 // Reading view styles for the reviewed Tieba archive.
 const TIEBA_READING_STYLE = `<style>
@@ -541,6 +542,15 @@ export function createReaderHtmlFormat(readerContext) {
     return normalizeWengeArchivesDatasetUrl(url) ?? (isReaderDatasetFile(url) ? url : null);
   }
 
+  /** @param {URL} url */
+  function canonicalDatasetSource(url) {
+    const canonical = new URL(url.href);
+    canonical.hostname = "huggingface.co";
+    canonical.search = "";
+    canonical.hash = "";
+    return canonical.href;
+  }
+
   /** @param {URL} url @param {string | undefined} baseHref @param {URL} reader */
   function readerMarkdownLink(url, baseHref, reader) {
     try {
@@ -548,15 +558,25 @@ export function createReaderHtmlFormat(readerContext) {
       if (!datasetFile) return null;
       const filename = decodeURIComponent(datasetFile.pathname.slice(datasetFile.pathname.lastIndexOf("/") + 1));
       const ext = /\.[a-z0-9]+$/i.exec(filename)?.[0].slice(1).toLowerCase();
-      if (!ext || VoiceOfMLReader.capability(ext).readerMode !== VoiceOfMLReader.ReaderMode.ORIGINAL) return null;
+      if (!ext || isArchiveOrInstallerExtension(ext)) return null;
       const fragment = url.hash;
       if (fragment && !["md", "markdown"].includes(ext)) return null;
       const target = datasetFile.href.replace(/#.*$/, "");
       if (fragment && target === baseHref) return fragment;
       reader.search = "";
       reader.hash = "";
-      reader.searchParams.set("url", target);
-      reader.searchParams.set("ext", ext);
+      const native = !["tif", "tiff"].includes(ext) &&
+        VoiceOfMLReader.capability(ext).readerMode === VoiceOfMLReader.ReaderMode.ORIGINAL;
+      if (native) {
+        reader.searchParams.set("url", target);
+        reader.searchParams.set("ext", ext);
+      } else {
+        // Converted formats are resolved by the Reader through the source ID;
+        // the backend attaches the converted bucket asset and extension.
+        reader.searchParams.set("id", VoiceOfMLReader.shortSourceId(canonicalDatasetSource(datasetFile)));
+        reader.searchParams.set("title", filename);
+        reader.searchParams.set("ext", ext);
+      }
       reader.hash = fragment;
       return reader.href;
     } catch (_) {

@@ -73,6 +73,7 @@
     "../../static/reader/core/reader-contract.js",
     "../../static/reader/formats/reader-html-format.mjs",
     "../../static/reader/formats/reader-wengearchives.mjs",
+    "../../static/reader/formats/reader-dataset-formats.mjs",
     "../../static/reader/search/reader-book-text.js",
     "../../static/reader/search/reader-chapter-search.mjs",
     "../../static/reader/search/reader-dom-search.mjs",

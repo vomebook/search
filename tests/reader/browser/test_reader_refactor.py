@@ -158,7 +158,9 @@ class ReaderRefactorTest(unittest.TestCase):
 
 [foreign](https://huggingface.co/datasets/Other/Test/resolve/main/book.md)
 
-[unsupported](archive.chm)
+[convertible](archive.chm)
+
+[archive](archive.rar)
 
 [query](chapter%20one.md?download=true)
 
@@ -204,7 +206,13 @@ class ReaderRefactorTest(unittest.TestCase):
         self.assertEqual(article.get_by_role('link', name='self', exact=True).get_attribute('href'), '#local')
         self.assertEqual(article.get_by_role('link', name='outside').get_attribute('href'), 'https://example.org/article.md')
         self.assertTrue(article.get_by_role('link', name='foreign').get_attribute('href').startswith('https://huggingface.co/datasets/Other/'))
-        self.assertEqual(article.get_by_role('link', name='unsupported').get_attribute('href'), base + 'archive.chm')
+        convertible = urllib.parse.urlsplit(article.get_by_role('link', name='convertible').get_attribute('href'))
+        convertible_args = urllib.parse.parse_qs(convertible.query)
+        self.assertTrue(convertible.path.endswith('/static/reader.html'))
+        self.assertEqual(convertible_args['ext'][0], 'chm')
+        self.assertRegex(convertible_args['id'][0], r'^[0-9a-z]{13}$')
+        self.assertNotIn('url', convertible_args)
+        self.assertEqual(article.get_by_role('link', name='archive').get_attribute('href'), base + 'archive.rar')
         self.assertEqual(article.get_by_role('link', name='query').get_attribute('href'), base + 'chapter%20one.md?download=true')
         self.assertEqual(article.get_by_role('link', name='pdf-fragment').get_attribute('href'), base + 'book.pdf#page=4')
         self.assertIn('ext=md', article.get_by_role('link', name='mirror').get_attribute('href'))
@@ -252,6 +260,8 @@ class ReaderRefactorTest(unittest.TestCase):
                 '![附件图](附件/外链_1234abcd_照片.png)\n\n'
                 '[PDF附件](附件/外链_1234abcd_文件.pdf)\n\n'
                 '[另一篇](2010_某文.md)\n\n'
+                '[旧文档](附件/旧资料.doc)\n\n'
+                '[压缩包](附件/素材.rar)\n\n'
                 '[外链PDF](https://example.org/a.pdf)\n\n'
                 '[镜像下载参数](https://hf-mirror.com/datasets/VoiceOfML/WengeArchives/'
                 'resolve/main/上海/附件/foo.pdf?download=true)\n\n'
@@ -274,6 +284,14 @@ class ReaderRefactorTest(unittest.TestCase):
 
         self.assertEqual(reader_target('PDF附件', 'pdf'), base + '附件/外链_1234abcd_文件.pdf')
         self.assertEqual(reader_target('另一篇', 'md'), base + '2010_某文.md')
+        converted = urllib.parse.urlsplit(article.get_by_role('link', name='旧文档', exact=True).get_attribute('href'))
+        converted_args = urllib.parse.parse_qs(converted.query)
+        self.assertTrue(converted.path.endswith('/static/reader.html'))
+        self.assertEqual(converted_args['ext'][0], 'doc')
+        self.assertRegex(converted_args['id'][0], r'^[0-9a-z]{13}$')
+        self.assertNotIn('url', converted_args)
+        self.assertEqual(article.get_by_role('link', name='压缩包', exact=True).get_attribute('href'),
+                         base + '附件/素材.rar')
         self.assertEqual(reader_target('镜像下载参数', 'pdf'),
                          'https://hf-mirror.com/datasets/VoiceOfML/WengeArchives/resolve/main/上海/附件/foo.pdf')
         self.assertEqual(article.get_by_role('link', name='外链PDF', exact=True).get_attribute('href'),
