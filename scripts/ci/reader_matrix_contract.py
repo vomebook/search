@@ -25,10 +25,10 @@ WORKFLOW = ROOT / '.github/workflows/reader-refactor.yml'
 ORIGINAL = Path(__file__).with_name('reader_matrix_original_2a7436bf.yml')
 ORIGINAL_COMMIT = '2a7436bfd0f3f97f26edc18326558cdaee13bacb'
 ORIGINAL_SHA256 = '03bc625cb66d6c19010602be7c3c9504d1cb5647d15928405db20f82c24735ba'
-POLICY_SHA256 = '5eaefc5be867dec85f37a718f5c6083b5c83a46ef9f8f1ecac7807b365a5eeb3'
+POLICY_SHA256 = 'd35ac13046da09b450d7b338de49797a2a8cd9992f9dfe296e176eb0a648190e'
 JOBS = ('github-search', 'huggingface-search')
 SHARDS = ['static', 'core', 'loading', 'navigation', 'search']
-BROWSER_IMAGE = 'mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a'
+BROWSER_IMAGE = 'mcr.microsoft.com/playwright/python@sha256:3904b649889b853eb51d148a6d0aa07e6c3146d749ec99ec894d0c265143fb8c'
 BROWSER_SHARDS = {'github-search': "matrix.shard == 'core' || matrix.shard == 'loading'",
                   'huggingface-search': "matrix.shard != 'static' && matrix.shard != 'navigation'"}
 HOST_BROWSERS = {'github-search': "matrix.shard == 'navigation' || matrix.shard == 'search'",
@@ -486,7 +486,7 @@ def coverage_venv_cache(records):
     require(install.get('if') == "${{ matrix.shard == 'static' }}", 'coverage setup condition changed')
     old = ('"$COVERAGE_PYTHON" -m venv "$RUNNER_TEMP/hf-coverage-venv"\n'
            '"$RUNNER_TEMP/hf-coverage-venv/bin/python" -m pip install -r requirements.txt '
-           '-r config/dependencies/static-check.txt playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0\n')
+           '-r config/dependencies/static-check.txt playwright==1.66.1 Pillow==13.0.0 httpx==0.29.0\n')
     require(install['run'].count(old) == 1, 'unexpected isolated coverage install')
     wrapped = ('if [[ -x "$RUNNER_TEMP/hf-coverage-venv/bin/python" ]]; then\n'
                '  echo "Using cached isolated coverage venv"\n'
@@ -501,7 +501,7 @@ def coverage_venv_cache(records):
             'key': "hf-coverage-venv-${{ runner.os }}-${{ runner.arch }}-py312.16-"
                    "${{ hashFiles('huggingface-search/requirements.txt', "
                    "'huggingface-search/config/dependencies/static-check.txt') }}-"
-                   "pw1.66.0-pillow13.0.0-httpx0.29.0-v1",
+                   "pw1.66.1-pillow13.0.0-httpx0.29.0-v1",
         },
     }
     updated = {**records[index], 'setup': {**install, 'run': install['run'].replace(old, wrapped, 1)}}

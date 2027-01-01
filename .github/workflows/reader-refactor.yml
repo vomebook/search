@@ -26,8 +26,8 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       # Empty image preserves native Ubuntu for host-only shards. Image shards use
-      # Microsoft Playwright Python v1.66.0-noble, linux/amd64.
-      image: ${{ (matrix.shard == 'core' || matrix.shard == 'loading') && 'mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a' || '' }}
+      # Microsoft Playwright Python v1.66.1-noble, linux/amd64.
+      image: ${{ (matrix.shard == 'core' || matrix.shard == 'loading') && 'mcr.microsoft.com/playwright/python@sha256:3904b649889b853eb51d148a6d0aa07e6c3146d749ec99ec894d0c265143fb8c' || '' }}
       options: --ipc=host
     defaults:
       run:
@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.66.0-pillow13.0.0-pypdf7.4.1-${{ github.job }}
+          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.66.1-pillow13.0.0-pypdf7.4.2-${{ github.job }}
       - name: Cache npm downloads
         uses: actions/cache@v6
         with:
@@ -76,7 +76,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.66.0-chromium-firefox
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.66.1-chromium-firefox
       - name: Configure official Ubuntu mirrors
         if: ${{ !(matrix.shard == 'core' || matrix.shard == 'loading') }}
         run: |
@@ -92,7 +92,7 @@ jobs:
           fi
       - name: Install Python dependencies
         timeout-minutes: 10
-        run: python -m pip install playwright==1.66.0 Pillow==13.0.0 pypdf==7.4.1 -r config/dependencies/static-check.txt
+        run: python -m pip install playwright==1.66.1 Pillow==13.0.0 pypdf==7.4.2 -r config/dependencies/static-check.txt
       - name: Install npm dependencies
         timeout-minutes: 10
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -416,8 +416,8 @@ jobs:
   firefox-staged-pdf:
     runs-on: ubuntu-24.04
     container:
-      # Microsoft Playwright Python v1.66.0-noble, linux/amd64 manifest.
-      image: mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a
+      # Microsoft Playwright Python v1.66.1-noble, linux/amd64 manifest.
+      image: mcr.microsoft.com/playwright/python@sha256:3904b649889b853eb51d148a6d0aa07e6c3146d749ec99ec894d0c265143fb8c
       options: --ipc=host
     defaults:
       run:
@@ -446,7 +446,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.66.0-pillow13.0.0-pypdf7.4.1-${{ github.job }}
+          key: pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('config/dependencies/static-check.txt') }}-pw1.66.1-pillow13.0.0-pypdf7.4.2-${{ github.job }}
       - name: Cache npm downloads
         uses: actions/cache@v6
         with:
@@ -454,7 +454,7 @@ jobs:
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ github.job }}
       - name: Install Python dependencies
         timeout-minutes: 10
-        run: python -m pip install playwright==1.66.0 Pillow==13.0.0 pypdf==7.4.1 -r config/dependencies/static-check.txt
+        run: python -m pip install playwright==1.66.1 Pillow==13.0.0 pypdf==7.4.2 -r config/dependencies/static-check.txt
       - name: Install npm dependencies
         timeout-minutes: 10
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -504,8 +504,8 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       # Empty image preserves native Ubuntu for host-only shards. Image shards use
-      # Microsoft Playwright Python v1.66.0-noble, linux/amd64.
-      image: ${{ matrix.shard != 'static' && matrix.shard != 'navigation' && 'mcr.microsoft.com/playwright/python@sha256:32b42101e8c7e01caef809e7211a7114be177e3ebf4ebc68220fe66d2d316f9a' || '' }}
+      # Microsoft Playwright Python v1.66.1-noble, linux/amd64.
+      image: ${{ matrix.shard != 'static' && matrix.shard != 'navigation' && 'mcr.microsoft.com/playwright/python@sha256:3904b649889b853eb51d148a6d0aa07e6c3146d749ec99ec894d0c265143fb8c' || '' }}
       options: --ipc=host
     defaults:
       run:
@@ -586,7 +586,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: hf-pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('huggingface-search/requirements.txt', 'huggingface-search/config/dependencies/static-check.txt') }}-pw1.66.0-pillow13.0.0-httpx0.29.0
+          key: hf-pip-${{ runner.os }}-${{ runner.arch }}-py315-${{ hashFiles('huggingface-search/requirements.txt', 'huggingface-search/config/dependencies/static-check.txt') }}-pw1.66.1-pillow13.0.0-httpx0.29.0
       - name: Cache npm downloads
         uses: actions/cache@v6
         with:
@@ -597,7 +597,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: hf-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.66.0-chromium-firefox
+          key: hf-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.distro.outputs.version }}-1.66.1-chromium-firefox
       - name: Configure official Ubuntu mirrors
         if: ${{ !(matrix.shard != 'static' && matrix.shard != 'navigation') }}
         run: |
@@ -614,13 +614,13 @@ jobs:
       - name: Install Python dependencies
         timeout-minutes: 10
         working-directory: huggingface-search
-        run: python -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0
+        run: python -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.66.1 Pillow==13.0.0 httpx==0.29.0
       - name: Cache isolated coverage venv
         if: ${{ matrix.shard == 'static' }}
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/hf-coverage-venv
-          key: hf-coverage-venv-${{ runner.os }}-${{ runner.arch }}-py312.16-${{ hashFiles('huggingface-search/requirements.txt', 'huggingface-search/config/dependencies/static-check.txt') }}-pw1.66.0-pillow13.0.0-httpx0.29.0-v1
+          key: hf-coverage-venv-${{ runner.os }}-${{ runner.arch }}-py312.16-${{ hashFiles('huggingface-search/requirements.txt', 'huggingface-search/config/dependencies/static-check.txt') }}-pw1.66.1-pillow13.0.0-httpx0.29.0-v1
       - name: Install isolated coverage dependencies
         if: ${{ matrix.shard == 'static' }}
         timeout-minutes: 10
@@ -633,7 +633,7 @@ jobs:
             echo "Using cached isolated coverage venv"
           else
             "$COVERAGE_PYTHON" -m venv "$RUNNER_TEMP/hf-coverage-venv"
-            "$RUNNER_TEMP/hf-coverage-venv/bin/python" -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0
+            "$RUNNER_TEMP/hf-coverage-venv/bin/python" -m pip install -r requirements.txt -r config/dependencies/static-check.txt playwright==1.66.1 Pillow==13.0.0 httpx==0.29.0
           fi
       - name: Install npm dependencies
         timeout-minutes: 10

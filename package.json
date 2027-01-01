@@ -25,7 +25,7 @@
   },
   "_overrideNote": "Pin patched minimatch and cross-spawn versions within ESLint's supported ranges; rerun checker regressions when updating ESLint.",
   "overrides": {
-    "minimatch": "11.0.17",
+    "minimatch": "11.0.33",
     "cross-spawn": "7.1.2"
   },
   "devDependencies": {
@@ -34,7 +34,7 @@
     "eslint": "10.17.0",
     "espree": "11.2.0",
     "fake-indexeddb": "6.2.9",
-    "globals": "17.15.0",
+    "globals": "17.15.1",
     "parse5": "8.1.1",
     "postcss": "8.5.35",
     "pyright": "1.1.414",

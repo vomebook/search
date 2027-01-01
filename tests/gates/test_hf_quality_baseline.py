@@ -145,7 +145,7 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
         self.assertNotIn('continue-on-error:', firefox)
         self.assertNotIn('if:', firefox)
         for job in (github, firefox):
-            for command in ('python-version: "3.15.3"', 'playwright==1.66.0', 'pypdf==7.4.1',
+            for command in ('python-version: "3.15.3"', 'playwright==1.66.1', 'pypdf==7.4.2',
                             'npm ci --ignore-scripts --no-audit --no-fund',
                             'curl git-lfs', 'qpdf --version',
                             'node scripts/build/copy_reader_vendor.mjs static/vendor'):
@@ -155,7 +155,7 @@ class ReaderWorkflowParallelTests(unittest.TestCase):
             self.assertNotIn('path: node_modules', job)
         hf = workflow.split('  huggingface-search:\n', 1)[1]
         for command in ('python -m pip install -r requirements.txt -r config/dependencies/static-check.txt '
-                        'playwright==1.66.0 Pillow==13.0.0 httpx==0.29.0',
+                        'playwright==1.66.1 Pillow==13.0.0 httpx==0.29.0',
                         'npm ci --ignore-scripts --no-audit --no-fund',
                         'curl git-lfs gcc libc6-dev', 'gcc --version',
                         'node scripts/build/copy_reader_vendor.mjs static/vendor',

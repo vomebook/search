@@ -187,11 +187,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-${{ runner.arch }}-pdf-pip-playwright-1.66.0-pypdf-7.4.1
+          key: ${{ runner.os }}-${{ runner.arch }}-pdf-pip-playwright-1.66.1-pypdf-7.4.2
       - name: Install PDF Python dependencies
         if: steps.intent.outputs.reader == 'false'
         timeout-minutes: 10
-        run: python3 -m pip install playwright==1.66.0 pypdf==7.4.1
+        run: python3 -m pip install playwright==1.66.1 pypdf==7.4.2
       - name: Configure official Ubuntu mirrors
         if: steps.intent.outputs.reader == 'false'
         run: |
@@ -222,7 +222,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.pdf-distro.outputs.version }}-playwright-1.66.0-chromium
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.pdf-distro.outputs.version }}-playwright-1.66.1-chromium
       - name: Install Playwright Chromium browser
         if: steps.intent.outputs.reader == 'false'
         timeout-minutes: 15

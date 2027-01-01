@@ -68,14 +68,14 @@
       sha256: "43710009ea26bfbcb615524946e46e3aaf8ad927514f5e465e8ff6d18044ffe9"
     },
     marked: {
-      url: "https://cdn.jsdelivr.net/npm/marked@18.4.2/lib/marked.umd.js",
+      url: "https://cdn.jsdelivr.net/npm/marked@18.4.5/lib/marked.umd.js",
       file: "marked.min.js",
-      sha256: "ea991c98719f156fce04f95081916679f274f1e5c54ae37f33df69daf162b70e"
+      sha256: "f87bccdf9b1d7003932eccc61bf8c1057ffa480122c341ef2daaa6c8c2bc21b3"
     },
     purify: {
-      url: "https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js",
+      url: "https://cdn.jsdelivr.net/npm/dompurify@3.5.3/dist/purify.min.js",
       file: "purify.min.js",
-      sha256: "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64"
+      sha256: "67e92273428249a5085fb71928eb3f15f05953acb6c711d40ae7df8fa985f09f"
     }
   };
   for (const vendor of Object.values(vendors)) {

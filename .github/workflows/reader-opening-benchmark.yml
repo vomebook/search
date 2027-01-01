@@ -48,7 +48,7 @@ jobs:
           git clone --single-branch --branch main --no-checkout "$url" huggingface-search
           git -C huggingface-search checkout --detach "$revision"
           test "$(git -C huggingface-search rev-parse HEAD)" = "$revision"
-          python -m pip install playwright==1.66.0
+          python -m pip install playwright==1.66.1
           python -m playwright install --with-deps chromium
       - name: Benchmark production HF
         working-directory: huggingface-search
