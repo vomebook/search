@@ -17,14 +17,14 @@ Crates (37):
   - bytes 1.12.2
   - cfg-if 1.0.5
   - crc32fast 1.5.6
-  - djvu-bitmap 1.0.0-rc.3
-  - djvu-bzz 1.0.0-rc.3
-  - djvu-iff 1.0.0-rc.3
-  - djvu-iw44 1.0.0-rc.3
-  - djvu-jb2 1.0.0-rc.3
-  - djvu-pixmap 1.0.0-rc.3
-  - djvu-rs 1.0.0-rc.3
-  - djvu-zp 1.0.0-rc.3
+  - djvu-bitmap 1.0.0
+  - djvu-bzz 1.0.0
+  - djvu-iff 1.0.0
+  - djvu-iw44 1.0.0
+  - djvu-jb2 1.0.0
+  - djvu-pixmap 1.0.0
+  - djvu-rs 1.0.0
+  - djvu-zp 1.0.0
   - fdeflate 0.3.7
   - flate2 1.1.11
   - futures-core 0.3.34
@@ -355,7 +355,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-  - djvu-rs 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
+  - djvu-rs 1.0.0 (https://github.com/matyushkin/djvu-rs)
 
 MIT License
 
@@ -384,13 +384,13 @@ MIT License
 
 Used by:
   - async-stream 0.3.6 (https://github.com/tokio-rs/async-stream)
-  - djvu-bitmap 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
-  - djvu-bzz 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
-  - djvu-iff 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
-  - djvu-iw44 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
-  - djvu-jb2 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
-  - djvu-pixmap 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
-  - djvu-zp 1.0.0-rc.3 (https://github.com/matyushkin/djvu-rs)
+  - djvu-bitmap 1.0.0 (https://github.com/matyushkin/djvu-rs)
+  - djvu-bzz 1.0.0 (https://github.com/matyushkin/djvu-rs)
+  - djvu-iff 1.0.0 (https://github.com/matyushkin/djvu-rs)
+  - djvu-iw44 1.0.0 (https://github.com/matyushkin/djvu-rs)
+  - djvu-jb2 1.0.0 (https://github.com/matyushkin/djvu-rs)
+  - djvu-pixmap 1.0.0 (https://github.com/matyushkin/djvu-rs)
+  - djvu-zp 1.0.0 (https://github.com/matyushkin/djvu-rs)
 
 MIT License
 

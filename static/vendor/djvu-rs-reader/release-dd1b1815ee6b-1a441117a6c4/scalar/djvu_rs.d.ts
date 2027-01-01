@@ -457,7 +457,8 @@ export class WasmRenderRequest {
      */
     clear_region(): void;
     /**
-     * A full-quality render of the whole page at `target_dpi`.
+     * A full-quality render of the whole page at `target_dpi`. Here and in
+     * every other method, a `target_dpi` of `0` is the page's own resolution.
      */
     constructor(target_dpi: number);
     /**

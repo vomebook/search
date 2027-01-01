@@ -1,22 +1,23 @@
-Current Reader decoder: djvu-rs 1.0.0-rc.3 (MIT).
-Upstream revision: 729069df443749be408571294273bcb629163e2e
+Current Reader decoder: djvu-rs 1.0.0 (MIT).
+Upstream revision: 521898d62323bedd7aeea864d07d9627e2bf6ae8
 Local strict-render, bounded range, large-page geometry, and 1 GiB source and range limit patches are retained in src/wasm.rs,
 src/djvu_async.rs, and src/djvu_document/{mod,bookmark}.rs.
 The current scalar and SIMD builds both expose range and verified full-source APIs.
 
 Decoder files are downloaded from vomebook/search-static during static builds
 and are not stored in this repository. Exact build source:
-https://huggingface.co/buckets/vomebook/search-static/resolve/vendor/djvu-rs-reader/range-source-v1.0.0-rc.3-large-pages-1g-r2.zip
+https://huggingface.co/buckets/vomebook/search-static/resolve/vendor/djvu-rs-reader/range-source-v1.0.0-large-pages-1g.zip
 (non-build repository documentation, test corpora, and prebuilt binaries excluded;
-the archive includes Cargo.lock, reader-integration.patch, and the 1 GiB limit patch).
+the archive includes Cargo.lock, reader-integration.patch, reader-large-pages.patch,
+and the 1 GiB limit patch).
 Rust 1.99.1, wasm-bindgen-cli 0.2.129. Cargo.lock fixes wasm-bindgen 0.2.129,
 js-sys 0.3.106, and wasm-bindgen-futures 0.4.79. Build with
   cargo build --locked --release --target wasm32-unknown-unknown --features wasm-lazy --lib
 For the SIMD build, set RUSTFLAGS='-D warnings -C target-feature=+simd128' and
 run the same command. Run wasm-bindgen --target web on each variant.
 No wasm-opt pass was used.
-Notices for the current build: THIRD_PARTY_NOTICES-v1.0.0-rc.3.txt.
-Source SHA-256: d34a187b4a5908ffd09727278cadb25a3185b61b8ad272cb77a830552757daee
-Scalar WASM SHA-256: c8bf09e5272949da55ddba85da1ef1c18e3bf7bdff7bcfeb6da53294245460c2
-SIMD WASM SHA-256: dd9b02611c465821bb47145627f9abcdd1721eccc64c4fe307e52ccdfc3d3385
-Scalar/SIMD JS SHA-256: 402148001e7d5ad9336eef18ddc4665b60748552375ef03bfd1ee5e8d2adf65d
+Notices for the current build: THIRD_PARTY_NOTICES-v1.0.0.txt.
+Source SHA-256: 8a9112c1dfb7ca80520baf4b1e56b4dd73a4364e007bb10f14d407a7f9c57e3e
+Scalar WASM SHA-256: dd1b1815ee6b23f791c0dd96f07ce210d4c1bed91b1bce3bd9f46908a1ced613
+SIMD WASM SHA-256: 1a441117a6c465e932645b38d96c7cd028da99553c96e260557f947b1117a37f
+Scalar/SIMD JS SHA-256: ab1867f74f95d0f41d02a9fa3c947c2142db50a232825e7ef248992e076fad96
