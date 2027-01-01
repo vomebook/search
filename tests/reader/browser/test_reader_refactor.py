@@ -290,7 +290,7 @@ class ReaderRefactorTest(unittest.TestCase):
         self.assertEqual(converted_args['ext'][0], 'doc')
         self.assertRegex(converted_args['id'][0], r'^[0-9a-z]{13}$')
         self.assertNotIn('url', converted_args)
-        self.assertEqual(article.get_by_role('link', name='压缩包', exact=True).get_attribute('href'),
+        self.assertEqual(urllib.parse.unquote(article.get_by_role('link', name='压缩包', exact=True).get_attribute('href')),
                          base + '附件/素材.rar')
         self.assertEqual(reader_target('镜像下载参数', 'pdf'),
                          'https://hf-mirror.com/datasets/VoiceOfML/WengeArchives/resolve/main/上海/附件/foo.pdf')
