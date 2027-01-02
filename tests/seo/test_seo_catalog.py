@@ -519,6 +519,7 @@ class CatalogTests(unittest.TestCase):
     def test_reader_shell_is_explicitly_non_indexable(self):
         shell = (ROOT / "static/reader.html").read_text(encoding="utf-8")
         self.assertIn('<meta name="robots" content="noindex, nofollow, noarchive"', shell)
+        self.assertIn('<noscript><meta http-equiv="refresh" content="0; url=https://voiceofml-search.hf.space/nojs/" /></noscript>', shell)
 
 
 @unittest.skipUnless(hasattr(seo, "enrich_search_shell"), "HF-only shell enrichment")
