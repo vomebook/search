@@ -123,6 +123,27 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("返回上级目录", leaf)
         self.assertIn("资料", leaf)
 
+    def test_catalog_orders_datasets_by_record_count_descending(self):
+        payload = {
+            "v": 2,
+            "rp": ["VoiceOfML/Zeta", "VoiceOfML/Alpha", "VoiceOfML/Mid"],
+            "fd": [[]],
+            "rc": [
+                [0, "z1", "txt", 0, 1, 0],
+                [0, "z2", "txt", 0, 1, 0],
+                [1, "a1", "txt", 0, 1, 0],
+                [2, "m1", "txt", 0, 1, 0],
+                [2, "m2", "txt", 0, 1, 0],
+            ],
+        }
+        result = seo.build_catalog(seo.decode_corpus(payload), project="pages",
+                                   corpus_identity="fixture-generation")
+        catalog = result["files"]["catalog/index.html"]
+        self.assertLess(catalog.index('href="/search/Mid/"'), catalog.index('href="/search/Zeta/"'))
+        self.assertLess(catalog.index('href="/search/Zeta/"'), catalog.index('href="/search/Alpha/"'))
+        self.assertLess(catalog.index(">Mid</a> — 2 条记录"), catalog.index(">Zeta</a> — 2 条记录"))
+        self.assertLess(catalog.index(">Zeta</a> — 2 条记录"), catalog.index(">Alpha</a> — 1 条记录"))
+
     def test_pages_has_real_repo_paths_and_exact_self_canonicals(self):
         result = self.build()
         self.assertIn("Alpha/index.html", result["files"])

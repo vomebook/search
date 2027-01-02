@@ -404,9 +404,10 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         page_urls.append(url)
 
     def render_catalog() -> None:
+        repo_order = sorted(by_repo, key=lambda repo: (-len(by_repo[repo]), repo))
         repo_links = "<ul>" + "".join(
             "<li>" + anchor(repo_route(repo), repo.split("/")[-1])
-            + f" — {len(by_repo[repo]):,} 条记录</li>" for repo in sorted(by_repo)) + "</ul>"
+            + f" — {len(by_repo[repo]):,} 条记录</li>" for repo in repo_order) + "</ul>"
         body = ('<p>按来源仓库浏览公开资料。下列数量是文件元数据记录数，不是去重后的书籍数。</p>'
                 + search_form() + repo_links
                 + f'<p>全部 {len(entries):,} 条记录均已提供详情页，并按目录提供 {len(dirs) - len(by_repo):,} 个目录页。</p>'
