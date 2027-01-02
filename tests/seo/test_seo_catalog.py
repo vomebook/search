@@ -158,8 +158,12 @@ class CatalogTests(unittest.TestCase):
         detail = next(path for path, body in result["files"].items() if path.startswith("book/"))
         facts = Facts(result["files"][detail])
         self.assertIn("/search/catalog/folders/", "".join(facts.links))
-        self.assertTrue(any(link.endswith("/resolve/main/0/7/000000.txt") for link in facts.links))
+        self.assertFalse(any(link.endswith("/resolve/main/0/7/000000.txt") for link in facts.links))
         self.assertTrue(any(link.endswith("/blob/main/0/7/000000.txt") for link in facts.links))
+        self.assertIn(seo.HF_NOJS_READER, "".join(facts.links))
+        self.assertIn(">原始文件</a>", result["files"][detail])
+        self.assertNotIn("下载原始文件", result["files"][detail])
+        self.assertNotIn("查看原始文件页面", result["files"][detail])
         body = result["files"][detail]
         self.assertIn("第一篇文章", body)
         self.assertIn("中文目录", body)
@@ -258,8 +262,9 @@ class CatalogTests(unittest.TestCase):
         escaped = "目录%20一/a%20b%26c%23d%25e.pdf"
         self.assertEqual(
             [link for link in facts.links if link.startswith("https://huggingface.co/")],
-            [base + "resolve/main/" + escaped, base + "blob/main/" + escaped],
+            [base + "blob/main/" + escaped],
         )
+        self.assertTrue(any(link.startswith(seo.HF_NOJS_READER) for link in facts.links))
         self.assertNotIn("%E7%9B%AE%E5%BD%95", "".join(facts.links))
         self.assertIn("%E7%9B%AE%E5%BD%95%20%E4%B8%80", seo.source_url(record))
         self.assertEqual(facts.jsonld, [])
@@ -436,7 +441,7 @@ class CatalogTests(unittest.TestCase):
                 if not path.startswith("book/"):
                     continue
                 facts = Facts(body)
-                source = next(link for link in facts.links if "/resolve/main/" in link)
+                source = next(link for link in facts.links if "/blob/main/" in link)
                 by_source[source] = facts
             self.assertEqual(len(by_source), 3)
             duplicate_details = [facts for source, facts in by_source.items()
@@ -495,6 +500,12 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn('name="twitter:', shell)
         self.assertNotIn("application/ld+json", shell)
         self.assertIn('name="google-site-verification"', shell)
+
+    def test_catalog_css_scales_mobile_headings(self):
+        css = seo.CATALOG_CSS
+        self.assertIn("@media(max-width:640px){", css)
+        self.assertIn("h1{font-size:1.4rem", css)
+        self.assertIn("h2{font-size:1.05rem", css)
 
     def test_catalog_landing_has_nojs_search_form_to_hf(self):
         result = self.build()

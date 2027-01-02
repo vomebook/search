@@ -40,6 +40,7 @@ class CatalogEntry(NamedTuple):
 
 PAGES = "https://vomebook.github.io/search/"
 HF_NOJS_SEARCH = "https://voiceofml-search.hf.space/nojs/search"
+HF_NOJS_READER = "https://voiceofml-search.hf.space/nojs/read/"
 BRAND = "马列之声"
 SITE_TITLE = BRAND
 RESERVED_ROUTES = frozenset({"catalog", "book", "folders", "static", "data", "api", "icons"})
@@ -54,8 +55,11 @@ DISCLAIMER = ("本页仅整理公开文件元数据，不代表已核实作者�
               "如资料信息或来源有误，请通过原始仓库反馈。")
 CATALOG_CSS = """body{font:16px/1.6 system-ui,sans-serif;margin:0;background:#fafafa;color:#222}
 main{max-width:900px;margin:auto;padding:20px 16px}a{color:#15b}nav{margin:16px 0}
+h1{font-size:1.9rem;line-height:1.3;margin:.4em 0}
+h2{font-size:1.25rem;line-height:1.35;margin:1.1em 0 .4em}
 li{margin:6px 0}dl{display:grid;grid-template-columns:5em 1fr;gap:6px}dd{margin:0;overflow-wrap:anywhere}
 .muted{color:#666}.crumbs{overflow-wrap:anywhere}
+@media(max-width:640px){body{font-size:15px}main{padding:14px 12px}h1{font-size:1.4rem;margin:.3em 0 .6em}h2{font-size:1.05rem;margin:1em 0 .35em}nav{margin:12px 0}dl{grid-template-columns:4.5em 1fr;gap:4px 8px}}
 @media(prefers-color-scheme:dark){body{background:#181a1d;color:#ddd}a{color:#9cf}}
 """
 
@@ -462,10 +466,10 @@ def build_catalog(records: list[CatalogRecord], *, project: str, corpus_identity
         for field, value in [('文件名', record['File']), ('仓库', display_repo(entry.repo)), ('原始路径', display_path(record)),
                              ('格式', record['Extension'].upper()), ('文件大小', size)]:
             body += '<dt>' + field + '</dt><dd>' + escape(value) + '</dd>'
-        body += '</dl><p><a href="' + escape(SITE_PATH + 'static/reader.html?id=' + entry.identifier, quote=True) + '">在线阅读</a> · '
+        body += '</dl><p><a href="' + escape(HF_NOJS_READER + entry.identifier, quote=True) + '">在线阅读</a> · '
         base = f'https://huggingface.co/datasets/{entry.repo}/'
         blob = base + 'blob/main/' + entry.source[len(base) + len('resolve/main/'):]
-        body += '<a href="' + escape(entry.source, quote=True) + '">下载原始文件</a> · <a href="' + escape(blob, quote=True) + '">查看原始文件页面</a></p>'
+        body += '<a href="' + escape(blob, quote=True) + '">原始文件</a></p>'
         title = f"{record['File']} — {label} — {BRAND}" if label else f"{record['File']} — {BRAND} 资源详情"
         page("book/" + entry.identifier + '/', title, body)
 
